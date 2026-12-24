@@ -32,9 +32,10 @@ async function planFor(c: Client, slots = 2) {
     ],
   });
 }
-for (const slots of [1, 2]) {
-  // spec: PRT-641, DMN-1742, AGT-535
-  test(`a ${slots}-slot coordinator, writers and reviewers keep native threads with Pi absent`, async () => {
+// spec: PRT-641, DMN-1742, AGT-535
+test.each([1, 2])(
+  "a %d-slot coordinator, writers and reviewers keep native threads with Pi absent",
+  async (slots) => {
     const f = configured();
     let t = await f.launch();
     let c = client(t.daemon);
@@ -92,8 +93,9 @@ for (const slots of [1, 2]) {
       await t.stop();
       removeDir(t);
     }
-  }, 30000);
-}
+  },
+  30000,
+);
 
 // spec: PRT-641, DMN-1742
 test("a raw client cannot widen a run, spend another workspace's offer, or dispatch a disabled account", async () => {

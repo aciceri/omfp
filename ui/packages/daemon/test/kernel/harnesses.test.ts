@@ -4,12 +4,13 @@ import { INDEX_TOPIC, threadTopic } from "@omfp/protocol";
 import { configured } from "./profiles.ts";
 import { client, RawSocket, removeDir, until } from "./support.ts";
 
-for (const [kind, answer] of [
+// spec: PRT-639, DMN-1735, DMN-1776
+test.each([
   ["claude", "resumed"],
   ["codex", "reply follow"],
-] as const) {
-  // spec: PRT-639, DMN-1735, DMN-1776
-  test(`a ${kind} thread starts and resumes without any Pi worker, including cold reads`, async () => {
+] as const)(
+  "a %s thread starts and resumes without any Pi worker, including cold reads",
+  async (kind, answer) => {
     const f = configured();
     let t = await f.launch();
     let c = client(t.daemon);
@@ -96,8 +97,9 @@ for (const [kind, answer] of [
       await t.stop();
       removeDir(t);
     }
-  }, 20000);
-}
+  },
+  20000,
+);
 
 // spec: DMN-1068, DMN-1251, DMN-1772, PRT-649
 test.each(["claude", "codex"])(
@@ -191,9 +193,10 @@ test("a raw client cannot invent an offer, widen access or reuse an offer for a 
   }
 });
 
-for (const kind of ["codex", "claude"] as const) {
-  // spec: DMN-1738
-  test(`a live ${kind} turn installs a board, calls a new tool and follows up without losing its session`, async () => {
+// spec: DMN-1738
+test.each(["codex", "claude"] as const)(
+  "a live %s turn installs a board, calls a new tool and follows up without losing its session",
+  async (kind) => {
     const f = configured();
     f.write([{ ...f[kind], tools: "omfp" }]);
     const t = await f.launch();
@@ -242,8 +245,9 @@ for (const kind of ["codex", "claude"] as const) {
       await t.stop();
       removeDir(t);
     }
-  }, 20000);
-}
+  },
+  20000,
+);
 
 // spec: DMN-1738
 test("a supervised install asks before applying and cannot spend an approval after revocation", async () => {

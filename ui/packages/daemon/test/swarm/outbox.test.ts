@@ -188,44 +188,45 @@ test("a check interrupted by owner replacement cannot release a later push", asy
 });
 
 // spec: DMN-1748, DMN-1773
-for (const persisted of [false, true]) {
-  test(`a lost publication ${persisted ? "acknowledgement" : "write"} suspends the run until a fresh read`, async () => {
-    using f = fixture();
-    const id = f.start("lost");
-    f.checked.resolve(true);
-    await f.reached.promise;
-    const save = f.book.save.bind(f.book);
-    const fault = new Error("Recording the observed tip failed.");
-    f.book.save = (...args) => {
-      if (args[1].publication?.kind !== "confirmed") return save(...args);
-      if (persisted) save(...args);
-      throw fault;
-    };
-    f.accept();
-    f.sent.resolve();
-    await turn();
-    f.book.save = save;
-    expect(f.errors).toEqual([fault]);
-    expect(f.book.get(id).view.publication?.kind).toBe(persisted ? "confirmed" : "sending");
-    try {
-      f.owner.read(id);
-      throw new Error("A suspended owner exposed active controls.");
-    } catch (failure) {
-      expect(failure).toMatchObject({ code: "internal", details: { suspendedRunId: id } });
-    }
-    expect(() => f.owner.control({ action: "resume", runId: id })).toThrow(/suspended/);
-    f.owner.wake();
-    await turn();
-    expect(() => f.owner.read(id)).toThrow(/suspended/);
-    if (persisted) f.owner.control({ action: "stop", runId: id });
-    else f.restart();
-    await turn();
-    expect(f.owner.read(id).publication).toEqual({ kind: "confirmed", from: base, commit: combined });
-    expect(f.status(id)).toBe(persisted ? "stopped" : "done");
-    expect(f.pushes).toBe(1);
-    expect(f.checks).toBe(1);
-  });
-}
+test.each([
+  ["write", false],
+  ["acknowledgement", true],
+] as const)("a lost publication %s suspends the run until a fresh read", async (_failure, persisted) => {
+  using f = fixture();
+  const id = f.start("lost");
+  f.checked.resolve(true);
+  await f.reached.promise;
+  const save = f.book.save.bind(f.book);
+  const fault = new Error("Recording the observed tip failed.");
+  f.book.save = (...args) => {
+    if (args[1].publication?.kind !== "confirmed") return save(...args);
+    if (persisted) save(...args);
+    throw fault;
+  };
+  f.accept();
+  f.sent.resolve();
+  await turn();
+  f.book.save = save;
+  expect(f.errors).toEqual([fault]);
+  expect(f.book.get(id).view.publication?.kind).toBe(persisted ? "confirmed" : "sending");
+  try {
+    f.owner.read(id);
+    throw new Error("A suspended owner exposed active controls.");
+  } catch (failure) {
+    expect(failure).toMatchObject({ code: "internal", details: { suspendedRunId: id } });
+  }
+  expect(() => f.owner.control({ action: "resume", runId: id })).toThrow(/suspended/);
+  f.owner.wake();
+  await turn();
+  expect(() => f.owner.read(id)).toThrow(/suspended/);
+  if (persisted) f.owner.control({ action: "stop", runId: id });
+  else f.restart();
+  await turn();
+  expect(f.owner.read(id).publication).toEqual({ kind: "confirmed", from: base, commit: combined });
+  expect(f.status(id)).toBe(persisted ? "stopped" : "done");
+  expect(f.pushes).toBe(1);
+  expect(f.checks).toBe(1);
+});
 
 // spec: DMN-1748, DMN-1773
 test("losing the send checkpoint acknowledgement prevents the push even if storage committed", async () => {

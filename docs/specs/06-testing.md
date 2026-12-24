@@ -93,6 +93,7 @@ written, and workers the tests start load the mutant too), and fails on a mutant
 | TST-136 | The mutation gate MUST exercise swarm scheduling and control decisions. Each module has a 100% floor. Any surviving change fails its shard. Report timeouts separately as in TST-135. |
 | TST-137 | The mutation commands MUST reject invalid job counts, time limits and shard coordinates before running any test or reporting a score. A job count must be a positive safe integer. Time limits must fit the timer, with zero selecting the automatic limit. A completed run MUST have one outcome per mutant. |
 | TST-138 | Keep the chosen tests and thresholds fixed from admission to the final score. A gate MAY run a focused test first. Every clean job MUST pass both that test and the unchanged full selection. A mutant can survive only by passing both under one time limit. A failure in the first test ends that mutant's run. |
+| TST-139 | A Pi thread test sandbox MUST discover user skills in its temporary home and restore the caller’s home on disposal. The developer’s installed skills MUST NOT affect the expected commands. |
 
 ## Continuous integration
 

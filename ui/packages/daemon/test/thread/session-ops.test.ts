@@ -138,21 +138,39 @@ test("a pending title does not write into a replacement session", async () => {
   }
 });
 
-// spec: DMN-1067
+// spec: TST-139
+test("disposing a nested Pi fixture restores the original home for resource discovery", () => {
+  const inner = new PiSandbox();
+  try {
+    expect(process.env.HOME).toBe(inner.home);
+    expect(inner.home).not.toBe(sandbox.home);
+  } finally {
+    inner.dispose();
+  }
+  expect(process.env.HOME).toBe(sandbox.home);
+});
+
+// spec: DMN-1067, TST-139
 test("startup and host calls discover Pi's extension commands, prompt templates and skills", async () => {
   const { agentDir } = sandbox.init(SCRIPT);
-  const write = (path: string, body: string) => {
-    const file = join(agentDir, path);
+  const write = (path: string, body: string, base = agentDir) => {
+    const file = join(base, path);
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, body);
   };
   write("extensions/extra.ts", `export default (pi) => pi.registerCommand("extra", { handler() {} });`);
   write("prompts/review.md", "---\ndescription: Review a change\n---\nReview the current change.");
   write("skills/sample/SKILL.md", "---\nname: sample\ndescription: A sample skill\n---\nSample instructions.");
+  write(
+    ".agents/skills/personal/SKILL.md",
+    "---\nname: personal\ndescription: A local skill\n---\nTest instructions.",
+    sandbox.home,
+  );
   const expected: AvailableSlashCommand[] = [
     { name: "extra", source: "extension" },
     { name: "review", source: "prompt", description: "Review a change" },
     { name: "skill:sample", source: "skill", description: "A sample skill" },
+    { name: "skill:personal", source: "skill", description: "A local skill" },
   ];
   const { session, call, events } = await start();
   expect(events).toContainEqual({ kind: "commands", commands: expected });

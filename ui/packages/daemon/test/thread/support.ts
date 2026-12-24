@@ -3,7 +3,7 @@
  * send, and a summary of a reduced transcript.
  */
 
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AgentMessage, isObject, type ThreadEvent, type ThreadState } from "@omfp/core";
@@ -87,13 +87,20 @@ export function decodeEvent(event: ThreadEvent): void {
   }
 }
 
-/** A temporary pi environment: the init of a thread in it, with `PI_CODING_AGENT_DIR` and `PI_OFFLINE` set. */
+/** Pi reads user skills in $HOME/.agents independently of its agent directory (TST-139). */
 export class PiSandbox {
   readonly root = mkdtempSync(join(tmpdir(), "omfp-thread-"));
-  private readonly saved = { dir: process.env.PI_CODING_AGENT_DIR, offline: process.env.PI_OFFLINE };
+  readonly home = join(this.root, "home");
+  private readonly saved = {
+    home: process.env.HOME,
+    dir: process.env.PI_CODING_AGENT_DIR,
+    offline: process.env.PI_OFFLINE,
+  };
 
   constructor() {
     // Set before any worker starts: pi reads them where `agentDir` is not passed (its tool binaries, crash log).
+    mkdirSync(this.home);
+    process.env.HOME = this.home;
     process.env.PI_CODING_AGENT_DIR = join(this.root, "agent");
     process.env.PI_OFFLINE = "1";
   }
@@ -117,6 +124,7 @@ export class PiSandbox {
   }
 
   dispose(): void {
+    restore("HOME", this.saved.home);
     restore("PI_CODING_AGENT_DIR", this.saved.dir);
     restore("PI_OFFLINE", this.saved.offline);
     rmSync(this.root, { recursive: true, force: true });

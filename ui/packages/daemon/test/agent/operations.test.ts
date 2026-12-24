@@ -1,8 +1,17 @@
 // The operations beside the conversation (DMN-1725). Ask through the actual boundary, including a lying host.
 import { expect, test } from "bun:test";
 import { Operations, Sessions } from "../../src/agent/operations.ts";
-import { asking, type Capability, serve } from "../../src/capability.ts";
+import { asking, type Capability, readNotice, serve } from "../../src/capability.ts";
 import { Endpoint } from "../../src/rpc.ts";
+
+// spec: ARC-013
+test("only the supervisor can publish a process change, including when a worker sends plausible state", () => {
+  expect(() => readNotice({ kind: "process", state: { state: "stopped" } })).toThrow(
+    /invalid event.*worker must stop/i,
+  );
+  const notice = readNotice({ kind: "agent", event: { type: "agent_start" }, state: { state: "stopped" } });
+  expect(notice).toEqual({ kind: "pi", event: { type: "agent_start" } });
+});
 
 // spec: DMN-1725
 test("the optional requests are unique and every answer must pass its own decoder", async () => {

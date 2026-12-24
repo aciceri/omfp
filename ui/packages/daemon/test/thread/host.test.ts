@@ -1,7 +1,7 @@
 // The thread host runs in a real supervised worker with a faux model loaded from a fixture module; the kernel side is
 // the test: it answers `omfp_eval` and folds the host's notices with the `@omfp/core` reducer.
 
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { readFileSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,6 +9,7 @@ import { createEditToolDefinition, type ExtensionToolContext } from "@earendil-w
 import { isObject, replay, type ThreadEvent } from "@omfp/core";
 import { toolCard } from "../../../app/src/vm/tool.ts";
 import { type ApprovalDecision, DECIDE_METHOD } from "../../src/agent/approval.ts";
+import { readNotice } from "../../src/capability.ts";
 import {
   type EvalParams,
   type EvalResult,
@@ -20,23 +21,12 @@ import {
 } from "../../src/contracts.ts";
 import { type AgentContext, AgentMethods } from "../../src/features/agents/contract.ts";
 import { previewingEdit } from "../../src/pi/features/edit-preview.ts";
-import { Host } from "../../src/supervisor.ts";
 import { EVAL_CALL } from "../fixtures/faux-eval.ts";
-import { conversationWith, decodeEvent, PiSandbox, summary, transcript } from "./support.ts";
+import { conversationWith, summary, transcript, useThreadHosts } from "./support.ts";
 
 const SCRIPT = fileURLToPath(new URL("../fixtures/faux-eval.ts", import.meta.url));
 
-let sandbox: PiSandbox;
-const hosts: Host[] = [];
-
-beforeEach(() => {
-  sandbox = new PiSandbox();
-});
-
-afterEach(() => {
-  for (const host of hosts.splice(0)) host.stop();
-  sandbox.dispose();
-});
+const sandbox = useThreadHosts(SCRIPT);
 
 /** The workspace facts the kernel gives the thread of `init`: its folder, no extra `AGENTS.md`. */
 function context(init: ThreadInit): AgentContext {
@@ -56,7 +46,7 @@ function thread(
   const events: ThreadEvent[] = [];
   const settled = Promise.withResolvers<void>();
   const ready = Promise.withResolvers<ThreadReady>();
-  const host = new Host(
+  const host = sandbox.host(
     {
       name: "thread/test",
       entry: new URL("../../src/hosts/thread.ts", import.meta.url),
@@ -80,7 +70,7 @@ function thread(
           return null;
         });
         endpoint.onNotice(ThreadNotices.event, (payload) => {
-          const event = payload as ThreadEvent;
+          const event = readNotice(payload);
           events.push(event);
           if (event.kind === "pi" && event.event.type === "agent_settled") settled.resolve();
         });
@@ -88,7 +78,6 @@ function thread(
       started: (value) => ready.resolve(value as ThreadReady),
     },
   );
-  hosts.push(host);
   return { host, events, settled: settled.promise, ready: ready.promise };
 }
 
@@ -99,8 +88,9 @@ const EXPECTED = [
   "assistant: The answer is 2 from the workspace.",
 ];
 
+// spec: ARC-013
 test("a prompt runs in the host, its eval reaches the kernel, and a new host resumes the session", async () => {
-  const init = sandbox.init(SCRIPT);
+  const init = sandbox.init();
   const evals: EvalParams[] = [];
   const first = thread(init, (params) => {
     evals.push(params);
@@ -115,11 +105,11 @@ test("a prompt runs in the host, its eval reaches the kernel, and a new host res
     session: { session_id: ready.sessionId, session_file: ready.sessionFile, resumed: false },
     messages: [],
   });
+  expect(Object.isFrozen(first.events[0])).toBe(true);
 
   const accepted = await conversationWith(first.host).say({ text: "What is 1 + 1?", when: "alone" });
   expect(typeof accepted.promptId).toBe("string");
   await first.settled;
-  for (const event of first.events) decodeEvent(event);
   expect(evals).toEqual([EVAL_CALL]);
   const state = replay(first.events);
   expect(transcript(state)).toEqual(EXPECTED);
@@ -128,7 +118,7 @@ test("a prompt runs in the host, its eval reaches the kernel, and a new host res
   expect(state.tools.map(({ tool_name, status }) => ({ tool_name, status }))).toEqual([
     { tool_name: "omfp_eval", status: "succeeded" },
   ]);
-  first.host.stop();
+  await first.host.stop();
 
   const second = thread(init, () => ({ output: "unused" }));
   await second.host.start();
@@ -137,7 +127,8 @@ test("a prompt runs in the host, its eval reaches the kernel, and a new host res
   // Nothing of pi's runs again on a resume: the rest is the features' own (the slash commands).
   expect(rest.filter((event) => event.kind === "pi")).toEqual([]);
   if (history?.kind !== "history") throw new Error("the host sent no history");
-  decodeEvent(history);
+  expect(Object.isFrozen(history.messages)).toBe(true);
+  expect(Object.isFrozen(history.messages[0])).toBe(true);
   expect(history.session).toEqual({ session_id: ready.sessionId, session_file: ready.sessionFile, resumed: true });
   expect(summary(history.messages)).toEqual(EXPECTED);
 });
@@ -146,7 +137,7 @@ test("a prompt runs in the host, its eval reaches the kernel, and a new host res
 test("a malformed read-only exception cannot let a Pi tool reach the workspace", async () => {
   const calls: EvalParams[] = [];
   const run = thread(
-    sandbox.init(SCRIPT),
+    sandbox.init(),
     (params) => {
       calls.push(params);
       return { output: "unexpected" };
@@ -162,7 +153,7 @@ test("a malformed read-only exception cannot let a Pi tool reach the workspace",
 
 // spec: UI-055
 test("pi edit previews the same bytes as its result even if the file is saved at preview time", async () => {
-  const { cwd } = sandbox.init(SCRIPT);
+  const { cwd } = sandbox.init();
   const ctx = { cwd } as ExtensionToolContext;
   const path = "plan.txt";
   const file = join(cwd, path);
@@ -201,7 +192,7 @@ test("pi edit previews the same bytes as its result even if the file is saved at
 
 // spec: UI-055
 test("pi edit with a preview picks the same file as pi's own: a dangling link named as written wins", async () => {
-  const { cwd } = sandbox.init(SCRIPT);
+  const { cwd } = sandbox.init();
   const ctx = { cwd } as ExtensionToolContext;
   // A curly apostrophe is another spelling pi tries for a straight one.
   writeFileSync(join(cwd, "a\u2019b.txt"), "step one\n");
@@ -216,7 +207,7 @@ test("pi edit with a preview picks the same file as pi's own: a dangling link na
 
 // spec: UI-055
 test("pi edit skips preview when already canceled and skips writing when canceled at preview time", async () => {
-  const { cwd } = sandbox.init(SCRIPT);
+  const { cwd } = sandbox.init();
   const file = join(cwd, "plan.txt");
   writeFileSync(file, "step one\n");
   const tool = previewingEdit(cwd);

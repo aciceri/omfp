@@ -6,7 +6,7 @@ import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { toolCard } from "../../../app/src/vm/tool.ts";
-import { thread, useSandbox } from "./support.ts";
+import { useSandbox } from "./support.ts";
 
 const sandbox = useSandbox();
 const A = ["const x = 1;", "console.log(x);", "console.log(", "  x + 1,", ");", ""].join("\n");
@@ -20,7 +20,7 @@ test("ast_grep finds structural matches and ast_edit rewrites them in the files"
   writeFileSync(join(init.cwd, "src", "a.ts"), A);
   writeFileSync(join(init.cwd, "src", "b.ts"), 'console.log("b");\n');
   writeFileSync(join(init.cwd, "src", "c.py"), 'print("c")\n');
-  const host = await thread(init);
+  const host = await sandbox.thread(init);
   const state = await host.prompt("ast");
   expect(state.transcript.at(-1)?.message).toMatchObject({ role: "assistant", content: [{ text: "rewritten" }] });
 

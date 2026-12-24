@@ -1,18 +1,17 @@
 // DMN-1723. A thread asks the same of Pi, a native harness and a scripted host.
 // Only the setup that keeps a turn open varies between implementations.
 
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 import type { ThreadEvent } from "@omfp/core";
 import { type ApprovalDecision, DECIDE_METHOD } from "../../src/agent/approval.ts";
 import type { Conversation } from "../../src/agent/conversation.ts";
-import type { Does } from "../../src/capability.ts";
+import { type Does, readNotice } from "../../src/capability.ts";
 import { type KernelCall, KernelMethodsForThreads, ThreadNotices } from "../../src/contracts.ts";
 import { AgentMethods } from "../../src/features/agents/contract.ts";
 import { NativeConversation } from "../../src/native/conversation.ts";
 import { RpcFailure } from "../../src/rpc.ts";
-import { Host } from "../../src/supervisor.ts";
-import { conversationWith, PiSandbox } from "../thread/support.ts";
+import { conversationWith, useThreadHosts } from "../thread/support.ts";
 import { Signals } from "../workspace/harness.ts";
 
 /** One agent in conversation, and how to bring it to a turn that stays open. */
@@ -27,24 +26,14 @@ interface Agent {
   release(): void;
 }
 
-let sandbox: PiSandbox;
-const hosts: Host[] = [];
-
-beforeEach(() => {
-  sandbox = new PiSandbox();
-});
-
-afterEach(() => {
-  for (const host of hosts.splice(0)) host.stop();
-  sandbox.dispose();
-});
+const sandbox = useThreadHosts(fileURLToPath(new URL("../fixtures/faux-eval.ts", import.meta.url)));
 
 /** A host of `entry` for a new thread; `evaluate` answers its agent's `omfp_eval`. */
 async function hosted(entry: string, evaluate: () => Promise<unknown>): Promise<Omit<Agent, "opening" | "release">> {
-  const init = sandbox.init(fileURLToPath(new URL("../fixtures/faux-eval.ts", import.meta.url)));
+  const init = sandbox.init();
   const events: ThreadEvent[] = [];
   const arrived = new Signals<ThreadEvent>();
-  const host = new Host(
+  const host = sandbox.host(
     {
       name: "thread/conversation",
       entry: new URL(entry, import.meta.url),
@@ -66,13 +55,13 @@ async function hosted(entry: string, evaluate: () => Promise<unknown>): Promise<
           return method === DECIDE_METHOD ? ({ mode: "yolo", decision: "allow" } satisfies ApprovalDecision) : null;
         });
         endpoint.onNotice(ThreadNotices.event, (payload) => {
-          events.push(payload as ThreadEvent);
-          arrived.push(payload as ThreadEvent);
+          const event = readNotice(payload);
+          events.push(event);
+          arrived.push(event);
         });
       },
     },
   );
-  hosts.push(host);
   await host.start();
   return { conversation: conversationWith(host), events, next: () => arrived.next() };
 }
@@ -143,7 +132,8 @@ async function withNative(): Promise<Agent> {
         }
       },
     },
-    (event) => {
+    (sent) => {
+      const event = readNotice(structuredClone(sent));
       events.push(event);
       arrived.push(event);
     },

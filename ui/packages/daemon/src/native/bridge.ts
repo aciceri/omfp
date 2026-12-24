@@ -5,9 +5,13 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { decode } from "@omfp/core";
+import { readRequest, request } from "../capability.ts";
 import { secret } from "../kernel/ids.ts";
 import { RpcFailure } from "../rpc.ts";
 import { type Invocation, invocation, tools } from "./tools.ts";
+
+const toolCall = request("tools/call", invocation, decode.str);
 
 const result = (text: string, isError = false) =>
   Response.json({ resultType: "complete", content: [{ type: "text", text }], ...(isError && { isError }) });
@@ -55,7 +59,12 @@ export function openBridge(invoke: (request: Invocation, signal: AbortSignal) =>
           return result("Too many tool calls are waiting. Nothing ran. Let an earlier call finish.", true);
         pending++;
         try {
-          const call = invocation(await request.json());
+          const call = await request.json().then(
+            (raw: unknown) => readRequest(toolCall, raw),
+            () => undefined,
+          );
+          if (!call)
+            return result("The tool call could not be read as JSON. Nothing ran. Check the message and retry.", true);
           const signal = AbortSignal.any([request.signal, turn.signal]);
           if (active !== turn || signal.aborted) return result("The turn ended. Nothing ran.", true);
           const text = await invoke(call, signal);

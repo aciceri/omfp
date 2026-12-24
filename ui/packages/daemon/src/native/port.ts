@@ -11,10 +11,10 @@ function read(value: unknown): Invocation {
   if (!isObject(value)) return decode.fail();
   return invocation({ name: value.name, arguments: value.input });
 }
-export const WorkspaceTools = {
+export const WorkspaceTools = Object.freeze({
   invoke: request("kernel.native_tool", decode.struct({ id, tool: read }), decode.str, LONG_CALL_DEADLINE_MS),
   cancel: request("kernel.native_cancel", id, nothing),
-};
+});
 
 export function connectBridge(endpoint: Endpoint) {
   const kernel = asking(WorkspaceTools, (name, input, deadline) => endpoint.call(name, input, deadline));

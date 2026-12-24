@@ -8,6 +8,7 @@ import { RpcFailure } from "../rpc.ts";
 import { type Enrollment, RunBook } from "../swarm/book.ts";
 import { Dispatcher } from "../swarm/dispatch.ts";
 import { localFleet } from "../swarm/local.ts";
+import { Targets } from "../swarm/targets.ts";
 import { DEFAULT_MAX_DEPTH } from "../workspace/settings.ts";
 import { systemClock } from "./jobs/clock.ts";
 
@@ -35,6 +36,11 @@ type Offers = (
 ) => readonly { readonly offer: string; readonly binding: Binding }[];
 export function installSwarms(k: KernelContext, offers: Offers) {
   const book = new RunBook(k.store);
+  const targets = new Targets(k.paths.configDir);
+  k.methods.define("swarms.targets", (raw, call) => {
+    const { workspaceId } = input(call, decode.exact(decode.struct({ workspaceId: SwarmWorkspace })), raw);
+    return targets.list(k.workspaces.require(workspaceId).path);
+  });
   const dispatch = new Dispatcher(book, localFleet(k), k.options.clock ?? systemClock, (cause) => {
     const code = cause instanceof RpcFailure ? cause.code : "internal";
     k.log(`Swarm dispatch failed (${code}). Check the saved run and outstanding receipts before resuming.`);

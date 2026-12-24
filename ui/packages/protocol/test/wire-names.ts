@@ -31,6 +31,7 @@ export const WIRE_NAMES: Readonly<
       "swarms.list",
       "swarms.get",
       "swarms.control",
+      "swarms.targets",
       "threads.create",
       "threads.update",
       "threads.reorder",

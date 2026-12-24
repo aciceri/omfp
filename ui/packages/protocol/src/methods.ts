@@ -31,6 +31,8 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<MethodName, string>> = {
   "swarms.list": "Lists up to fifty recent runs in a workspace, newest first.",
   "swarms.get": "Reads a run and its outstanding and completed work.",
   "swarms.control": "Pauses dispatch, steers a task, resumes work, or stops a child branch or a whole swarm.",
+  "swarms.targets":
+    "List configured branches and their current commits. Only a window can choose an integration target.",
   "threads.create":
     "Creates a thread in an existing or a new workspace; an agent's `parentThreadId` (its own thread) makes it a child, nested under the parent (`readOnly` by default for windows, AGT-420, AGT-421). `tools` limits its agent to the tools named (exact names the model sees), `[]` to none at all (AGT-500, AGT-501). `ephemeral: true` makes a disposable thread, deleted with its session once its run settled and nothing waits for it, listed in the left column only while it needs the user (DMN-1400).",
   "threads.update": "Renames a thread or changes its approval mode.",

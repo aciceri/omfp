@@ -1,15 +1,14 @@
 /** Owned configuration, one daemon and one filesystem. The client can select a grant, never supply one (DMN-1733). */
 import { createHash } from "node:crypto";
-import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
-import { decode, isObject } from "@omfp/core";
+import { realpathSync, statSync } from "node:fs";
+import { isAbsolute } from "node:path";
+import { decode } from "@omfp/core";
 import { HarnessAccess, HarnessIdentity, HarnessKind, HarnessTools, ProfileName } from "@omfp/protocol";
+import { field, path, reasonOf, settings } from "../operator.ts";
 import { RpcFailure } from "../rpc.ts";
 
 const { arrayOf, exact, fail, int, optional, str, struct, where } = decode;
 const version = where(int, (n) => n === 1);
-const field = where(str, (s) => s.length > 0 && s.length <= 4096 && !s.includes("\0"));
-const path = where(field, isAbsolute);
 const Profile = struct({
   id: ProfileName,
   kind: HarnessKind,
@@ -50,32 +49,6 @@ export function readBinding(serialized: string): Binding {
   }
 }
 
-const limit = 256 * 1024;
-function read(configDir: string) {
-  let fd: number;
-  try {
-    fd = openSync(join(configDir, "harnesses.json"), constants.O_RDONLY | constants.O_NONBLOCK);
-  } catch (error) {
-    if (isObject(error) && error.code === "ENOENT") return undefined;
-    throw error;
-  }
-  try {
-    const info = fstatSync(fd);
-    if (
-      !info.isFile() ||
-      info.size > limit ||
-      (info.mode & 0o022) !== 0 ||
-      (info.uid !== 0 && info.uid !== process.getuid?.())
-    )
-      fail();
-    const bytes = Buffer.alloc(info.size + 1);
-    if (readSync(fd, bytes) !== info.size) fail();
-    return Config(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, info.size))));
-  } finally {
-    closeSync(fd);
-  }
-}
-
 export interface LocalProfile {
   readonly binding: Binding;
   readonly home: string;
@@ -97,7 +70,7 @@ const local: Machine = Object.freeze({ node: "local", slots: 32, profiles: Objec
 export function machine(configDir: string | undefined, cwd: string): Machine {
   if (!configDir) return local;
   try {
-    const config = read(configDir);
+    const config = settings(configDir, "harnesses.json", Config);
     if (!config) return local;
     const eligible: LocalProfile[] = [];
     const names = new Set<string>();
@@ -138,8 +111,7 @@ export function machine(configDir: string | undefined, cwd: string): Machine {
     }
     return Object.freeze({ node: config.node, slots: config.slots ?? 32, profiles: Object.freeze(eligible) });
   } catch (error) {
-    const reason =
-      isObject(error) && typeof error.code === "string" && /^E[A-Z]{1,16}$/.test(error.code) ? error.code : "invalid";
+    const reason = reasonOf(error);
     throw new RpcFailure(
       "conflict",
       "Cannot use harnesses.json. No profile was selected. Check version 1, file ownership, paths, unique IDs and separate account homes.",

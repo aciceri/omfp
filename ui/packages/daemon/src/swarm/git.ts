@@ -19,6 +19,21 @@ function object(text: string) {
   if (!id) throw gitProblem("object lookup", "expected a full commit ID");
   return id;
 }
+export async function remoteHead(cwd: string, { destination, branch }: Target, signal: AbortSignal) {
+  const wanted = `refs/heads/${branch}`;
+  const { exit, text } = await execute(
+    cwd,
+    signal,
+    ["git", "ls-remote", "--refs", "--exit-code", "--", destination, wanted],
+    "branch lookup",
+    true,
+  );
+  if (exit !== 0) throw gitProblem("branch lookup", "exit", exit);
+  const [hash, ref, ...extra] = text.split("\t");
+  if (!hash || ref !== wanted || extra.length)
+    throw gitProblem("branch lookup", "expected exactly the enrolled branch");
+  return object(hash);
+}
 export class Git implements Integration {
   readonly #ref: string;
   readonly #target: Target;
@@ -37,16 +52,8 @@ export class Git implements Integration {
     if (exit !== 0) throw gitProblem(args[0], "exit", exit);
     return text;
   }
-  async tip() {
-    const value = await this.#git(
-      this.cwd,
-      ["ls-remote", "--refs", "--exit-code", "--", this.#target.destination, this.#ref],
-      true,
-    );
-    const [hash, ref, ...extra] = value.split("\t");
-    if (!hash || ref !== this.#ref || extra.length)
-      throw gitProblem("branch lookup", "expected exactly the enrolled branch");
-    return object(hash);
+  tip() {
+    return remoteHead(this.cwd, this.#target, this.signal);
   }
   async fetch() {
     await this.#git(this.cwd, [

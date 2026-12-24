@@ -1,5 +1,6 @@
 /** PRT-642. A full nonzero object name is safe as a Git argument. Only the repository can establish its type and history. */
 import { decode } from "@omfp/core";
+import { Offer, ProfileName } from "./harness.ts";
 
 const { exact, oneOf, struct, tagged, where } = decode;
 declare const oid: unique symbol;
@@ -29,3 +30,18 @@ export const Publication = tagged("kind", {
   ),
 });
 export type Publication = decode.Of<typeof Publication>;
+
+const branch = where(
+  decode.str,
+  (s) =>
+    s.length <= 200 &&
+    s
+      .split("/")
+      .every(
+        (p) => /^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(p) && !p.includes("..") && !p.endsWith(".") && !p.endsWith(".lock"),
+      ),
+);
+export const GitBranch = branch;
+export const SwarmTarget = exact(struct({ name: ProfileName, branch, suite: ProfileName, base: Commit, offer: Offer }));
+export type SwarmTarget = decode.Of<typeof SwarmTarget>;
+export const SwarmTargets = decode.bounded(SwarmTarget, 8);

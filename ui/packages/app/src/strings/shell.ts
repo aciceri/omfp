@@ -14,7 +14,11 @@ const profileSignIn = Object.freeze({
   antigravity: "agy acp · Antigravity CLI sign-in",
 } satisfies Record<HarnessIdentity["kind"], string>);
 
-const profileTitle = (p: HarnessIdentity) => `${p.id} · ${harnessNames[p.kind]}`;
+/** A profile named for its harness needs that name only once (UI-1768). */
+const profileTitle = (p: HarnessIdentity) => {
+  const harness = harnessNames[p.kind];
+  return p.id === harness ? harness : `${p.id} · ${harness}`;
+};
 const profileAccess = (p: HarnessIdentity) => (p.access === "full" ? "Full YOLO" : "Supervised");
 const profileScope = (p: HarnessIdentity) =>
   [
@@ -544,9 +548,13 @@ export const shell = {
       terminated: "terminated",
     } as Readonly<Record<string, string>>,
   },
-  /** `omfp:canvas`, the default view's empty side panel (UI-1000). */
+  /** `omfp:canvas`, the default view's empty side panel (UI-1000, UI-1767). */
   canvas: {
     title: "This panel is empty",
+    native: (profile: HarnessIdentity) =>
+      `${harnessNames[profile.kind]} uses native tools only on this profile. It can’t edit this panel.`,
+    install: (pi: boolean) =>
+      `To fill it, choose ${pi ? "Pi or " : ""}a profile marked “OMFP tools” in a new thread, or ask the workspace owner to add a widget.`,
     body: "Ask the agent to fill it: GitHub or Linear issues, the git diff, the repos in your workspace, anything. It can add tabs or remove the panel too. The limit is your imagination (or your agent's 😄).",
     views: "Each workspace can have several views; this is the default one.",
     tour: "New here? Ask the agent for a crash course on what omfp can do, from views and scheduled jobs to modal (vim-like) keybindings.",

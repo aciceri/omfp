@@ -1015,6 +1015,27 @@ describe("one meaning of job in the header", () => {
   });
 });
 
+// spec: UI-1768
+test("the header shows a matching profile and harness name once, keeping the account and machine", () => {
+  setup(
+    thread("t1", "Panel", "w1", {
+      harness: {
+        id: "Antigravity",
+        kind: "antigravity",
+        account: "local",
+        node: "Mac",
+        access: "supervised",
+        tools: "native",
+        checksLogin: false,
+      },
+      agentMethods: [],
+    }),
+  );
+  const chip = screen.getByTestId("harness-account");
+  expect(chip.textContent).toBe("Antigravity · local · Mac · Supervised");
+  expect(chip.title).toContain("Native tools only");
+});
+
 // spec: UI-388, UI-1764
 test("a native thread mentioning /login keeps its own sign-in instructions and never offers a Pi login", async () => {
   const t = setup(

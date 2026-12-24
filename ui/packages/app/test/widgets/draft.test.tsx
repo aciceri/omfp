@@ -30,14 +30,14 @@ function slowPngFile(): { file: File; release: () => void; read: Promise<ArrayBu
   return { file, release: () => gate.resolve(), read };
 }
 
-function setup() {
+function setup(methods?: readonly string[]) {
   const test = renderWithHost(
     <>
       <HeaderWidget />
       <ChatWidget />
     </>,
   );
-  test.client.connected();
+  test.client.connected(methods);
   test.client.index({
     workspaces: [{ ...workspace("w1", [folder("w1", "fe")]), name: "checkout" }],
     threads: [thread("t1", "older", "w1")],
@@ -48,6 +48,43 @@ function setup() {
 }
 
 describe("draft thread", () => {
+  // spec: UI-1737
+  test("without Pi a draft waits for an explicit account and sends no implicit fallback", async () => {
+    const { client, user, host } = setup(["harnesses.create", "harnesses.list", "swarms.start"]);
+    const identity = {
+      id: "Work",
+      kind: "claude",
+      node: "desk",
+      account: "office",
+      access: "full",
+      tools: "native",
+      checksLogin: true,
+    } as const;
+    const offer = "b".repeat(64);
+    act(() => client.callsTo("harnesses.list")[0]?.resolve({ profiles: [{ identity, offer }] }));
+    const input = screen.getByTestId("composer-input");
+    await user.type(input, "draft{Enter}");
+    expect(screen.queryByTestId("model-select") === null).toBe(true);
+    expect(client.callsTo("auth.models")).toHaveLength(0);
+    expect(client.callsTo("threads.create")).toHaveLength(0);
+    expect(client.callsTo("harnesses.create")).toHaveLength(0);
+    expect(await threadActions(host).sendDraft()).toBe(false);
+    expect((screen.getByTestId("send") as HTMLButtonElement).disabled).toBe(true);
+    const picker = within(await screen.findByTestId("harness-select")).getByRole("button");
+    expect(picker.textContent).toContain("Choose an account");
+    await user.click(picker);
+    await screen.findByRole("option", { name: /Work.*office/ });
+    expect(screen.queryByRole("option", { name: "Pi" })).toBeNull();
+    await user.click(screen.getByRole("option", { name: /Work.*office/ }));
+    await user.click(screen.getByTestId("send"));
+    expect(client.callsTo("harnesses.create")[0]?.params).toEqual({
+      workspaceId: "w1",
+      offer,
+      access: "full",
+      prompt: "draft",
+    });
+    expect(client.callsTo("threads.create")).toHaveLength(0);
+  });
   // spec: UI-1731, PRT-639
   test("a native draft selects one account and sends no Pi model or fallback on a stale offer", async () => {
     const { client, host, user } = setup();

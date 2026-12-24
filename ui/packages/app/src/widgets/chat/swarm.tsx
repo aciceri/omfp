@@ -29,11 +29,14 @@ function choices(
   peers: readonly HarnessOption[],
   access: string,
   delivery: boolean,
+  pi: boolean,
 ) {
   const names = new Set(["pi"]);
   const imported = new Set(peers);
   let alias = 0;
-  const accounts = [{ offer: "pi", name: "pi", label: text.local, meta: text.localInfo, enabled: true, pure: false }];
+  const accounts = pi
+    ? [{ offer: "pi", name: "pi", label: text.local, meta: text.localInfo, enabled: true, pure: false }]
+    : [];
   for (const profile of [...profiles, ...peers]) {
     const { identity, offer } = profile;
     const remote = imported.has(profile);
@@ -90,7 +93,13 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
   const checkPeers = supportsPeers && access === "full";
   const remote = useCall("swarms.offers", checkPeers ? { workspaceId: draft.workspaceId } : null);
   const peers = checkPeers && !remote.error && !remote.refreshing ? decodeHarnesses(remote.data) : undefined;
-  const accounts = choices(profiles?.profiles ?? [], peers?.profiles ?? [], access, delivery);
+  const accounts = choices(
+    profiles?.profiles ?? [],
+    peers?.profiles ?? [],
+    access,
+    delivery,
+    useSupports("threads.create"),
+  );
   const pool = picked.flatMap((id) => accounts.filter((p) => p.offer === id && p.enabled));
   const menu = [{ id: "", label: text.auto }, ...pool.map((p) => ({ id: p.name, label: p.label }))];
   const automatic = coordinator === "";

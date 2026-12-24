@@ -330,6 +330,7 @@ async function createFromDraft(
   // A first message may be images only, as in a thread (UI-060).
   if (
     draft === undefined ||
+    !client.model.supports(draft.harness ? "harnesses.create" : "threads.create") ||
     !canSendPrompt(host, draft.workspaceId) ||
     (!empty && prompt === "" && images.length === 0)
   ) {

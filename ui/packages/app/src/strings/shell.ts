@@ -141,6 +141,8 @@ export const shell = {
     model: "Model",
     modelPlaceholder: "Model…",
     profile: "Harness and account",
+    chooseAccount: "Choose an account",
+    noProfiles: "No accounts for this workspace",
     pi: "Pi",
     profileName: (p: HarnessIdentity) =>
       [

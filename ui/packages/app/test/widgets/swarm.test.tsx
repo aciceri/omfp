@@ -21,10 +21,10 @@ const offers = ["office", "personal"].map((account, i) => ({
     checksLogin: true,
   },
 }));
-function setup(legacy = false) {
+function setup(legacy = false, methods?: readonly string[]) {
   const t = renderWithHost(<ChatWidget />);
   if (legacy) t.client.connected(["threads.create"]);
-  else t.client.connected();
+  else t.client.connected(methods);
   t.client.index({ workspaces: [{ ...workspace(id, [folder(id, "fe")]), name: "checkout" }], threads: [] });
   t.flush();
   act(() => {
@@ -33,6 +33,17 @@ function setup(legacy = false) {
   });
   return { ...t, user: userEvent.setup() };
 }
+
+// spec: UI-1737
+test("a native-only daemon cannot offer Pi as a swarm destination", async () => {
+  const { client, user } = setup(false, ["harnesses.list", "harnesses.create", "swarms.start"]);
+  await user.click(await screen.findByRole("button", { name: "Swarm" }));
+  const panel = within(await screen.findByRole("dialog"));
+  act(() => client.callsTo("harnesses.list").at(-1)?.resolve({ profiles: offers }));
+  await user.click(panel.getByRole("radio", { name: "Full YOLO" }));
+  await panel.findByRole("checkbox", { name: /Work.*office/ });
+  expect(panel.queryByRole("checkbox", { name: /Pi · local/ }) === null).toBe(true);
+});
 
 // spec: UI-1732
 test("a draft authorises exactly the selected accounts, chooses full access explicitly and keeps one retry key", async () => {

@@ -5,7 +5,7 @@ import { CallError } from "@omfp/client";
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Frame } from "../../src/frame/frame.tsx";
-import { SELECTED_THREAD, type WidgetComponent } from "../../src/sdk/index.ts";
+import { DRAFT_THREAD, SELECTED_THREAD, type WidgetComponent } from "../../src/sdk/index.ts";
 import type { WidgetRegistry } from "../../src/view/resolve.ts";
 import { thread, workspace } from "../support/fixtures.ts";
 import { ManualTimers, renderWithHost, testHost } from "../support/host.tsx";
@@ -24,7 +24,7 @@ const registry: WidgetRegistry = new Map<string, WidgetComponent>(
 );
 
 /** A connected window whose index knows `models` (`undefined`: the daemon has not checked yet). */
-function setup(models: number | undefined) {
+function setup(models: number | undefined, methods?: readonly string[]) {
   const base = testHost(undefined, {
     importer: () => new Promise<unknown>(() => {}),
     reportTimers: new ManualTimers(),
@@ -32,7 +32,7 @@ function setup(models: number | undefined) {
   });
   base.client.answers.set("widgets.report", () => ({}));
   const test = renderWithHost(<Frame registry={registry} now={() => 0} />, base);
-  test.client.connected();
+  test.client.connected(methods);
   test.client.index({
     workspaces: [workspace("w1")],
     threads: [thread("t1", "checkout", "w1")],
@@ -50,6 +50,21 @@ function welcomed(): boolean {
 }
 
 describe("the first run", () => {
+  // spec: UI-1737
+  test("a Pi login never hides a draft that could run with a native account", () => {
+    const { host } = setup(0);
+    expect(welcomed()).toBe(true);
+    act(() => host.window.set(DRAFT_THREAD, { workspaceId: "w1" }));
+    expect(welcomed()).toBe(false);
+  });
+
+  // spec: UI-1737
+  test("a native-only window never requests the Pi credential status", () => {
+    const { client } = setup(undefined, ["harnesses.create", "harnesses.list"]);
+    expect(client.callsTo("auth.status")).toHaveLength(0);
+    expect(welcomed()).toBe(false);
+  });
+
   // spec: UI-500
   test("without a usable model and no thread selected, the main area welcomes and says why instead of the view", () => {
     setup(0);

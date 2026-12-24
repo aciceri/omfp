@@ -107,6 +107,7 @@ export function HeaderWidget(_props: WidgetProps): ReactNode {
 
 function DraftHeader({ draft }: { draft: DraftThread }): ReactNode {
   const [, setDraft] = useWindowState(DRAFT_THREAD);
+  const pi = useSupports("threads.create");
   const supported = useSnapshot((s) => s.methods?.has("harnesses.list") === true && s.methods.has("harnesses.create"));
   // The thread is created with the model chosen so far: no change while `threads.create` is on its way (UI-023).
   const [creating] = useWindowState(DRAFT_CREATING);
@@ -116,9 +117,9 @@ function DraftHeader({ draft }: { draft: DraftThread }): ReactNode {
         {strings.shell.untitled}
       </ChatTitle>
       {(supported || draft.harness) && (
-        <ProfilePicker key={draft.workspaceId} draft={draft} creating={creating} supported={supported} />
+        <ProfilePicker key={draft.workspaceId} draft={draft} creating={creating} supported={supported} pi={pi} />
       )}
-      {draft.harness === undefined && (
+      {pi && draft.harness === undefined && (
         <DraftModel
           model={draft.model}
           creating={creating}
@@ -154,7 +155,17 @@ function DraftModel({
   );
 }
 
-function ProfilePicker({ draft, creating, supported }: { draft: DraftThread; creating: boolean; supported: boolean }) {
+function ProfilePicker({
+  draft,
+  creating,
+  supported,
+  pi,
+}: {
+  draft: DraftThread;
+  creating: boolean;
+  supported: boolean;
+  pi: boolean;
+}) {
   const [, setDraft] = useWindowState(DRAFT_THREAD);
   const { workspaceId, harness } = draft;
   const { data, error, refresh } = useCall("harnesses.list", supported ? { workspaceId } : null);
@@ -162,7 +173,8 @@ function ProfilePicker({ draft, creating, supported }: { draft: DraftThread; cre
   const profiles = catalog?.profiles ?? [];
   const stale = harness !== undefined && !profiles.some((p) => p.offer === harness.offer);
   const failed = error !== undefined || (data !== undefined && !catalog);
-  if (!profiles.length && !harness && !failed) return null;
+  if (pi && !profiles.length && !harness && !failed) return null;
+  const empty = !pi && !profiles.length && data !== undefined;
   return (
     <Select
       label={text.profile}
@@ -171,7 +183,10 @@ function ProfilePicker({ draft, creating, supported }: { draft: DraftThread; cre
       className="omfp-thread-header__profile"
       isDisabled={creating}
       items={[
-        { id: "pi", label: text.pi, ...(failed && { meta: text.profileError }) },
+        ...(pi ? [{ id: "pi", label: text.pi, ...(failed && { meta: text.profileError }) }] : []),
+        ...(!pi && (failed || empty)
+          ? [{ id: "unavailable", label: failed ? text.profileError : text.noProfiles, isDisabled: true }]
+          : []),
         ...(stale
           ? [
               {
@@ -188,13 +203,14 @@ function ProfilePicker({ draft, creating, supported }: { draft: DraftThread; cre
           meta: text.profileInfo(p.identity),
         })),
       ]}
-      selectedKey={harness?.offer ?? "pi"}
+      placeholder={empty ? text.noProfiles : text.chooseAccount}
+      selectedKey={harness?.offer ?? (pi ? "pi" : null)}
       onOpenChange={(open) => {
         if (open && supported) refresh();
       }}
       onSelectionChange={(key) => {
         const selected = profiles.find((profile) => profile.offer === key);
-        if (key !== "pi" && !selected) return;
+        if (!(pi && key === "pi") && !selected) return;
         setDraft((current) =>
           current?.workspaceId !== workspaceId
             ? current

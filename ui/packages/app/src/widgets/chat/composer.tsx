@@ -263,7 +263,8 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
   const parts = useComposerParts(host.composer);
   const held = useComposerHeld(host.composer, undefined);
   const [creating] = useWindowState(DRAFT_CREATING);
-  const canSend = useCanSendPrompt(draft.workspaceId);
+  const destination = useSupports(draft.harness ? "harnesses.create" : "threads.create");
+  const canSend = useCanSendPrompt(draft.workspaceId) && destination;
   /** The message is on its way: sent, taken by a part making the thread, or in a `threads.create` still pending
    * after the part gave up. It is read-only and takes no images meanwhile. */
   const locked = sending || creating || held;
@@ -279,7 +280,7 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
     inputRef.current?.focus();
   }, [draft]);
   const send = () => {
-    if (!canSendPrompt(host, draft.workspaceId) || locked || (isBlank(message) && reads.size === 0)) {
+    if (!destination || !canSendPrompt(host, draft.workspaceId) || locked || (isBlank(message) && reads.size === 0)) {
       return;
     }
     word.dismiss();

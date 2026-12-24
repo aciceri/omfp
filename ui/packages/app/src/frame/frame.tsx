@@ -313,6 +313,7 @@ export function Frame({
             className="omfp-app"
             data-testid="app"
             data-layout={breakpoint}
+            data-views={state ? "daemon" : cached ? "cache" : "fallback"}
             data-launching={(launching && !launched) || undefined}
           >
             <ConnectionBanner />

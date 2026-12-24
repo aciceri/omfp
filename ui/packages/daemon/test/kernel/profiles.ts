@@ -6,14 +6,13 @@ import { fileURLToPath } from "node:url";
 import type { SwarmView } from "@omfp/protocol";
 import { type client, testDaemon, testDaemonPaths } from "./support.ts";
 
-export function configured() {
-  const paths = testDaemonPaths();
-  const home = join(paths.dir, "home"),
-    work = join(paths.dir, "work");
-  for (const dir of [home, work]) mkdirSync(dir);
+export function installProfiles(dir: string, workspace: string) {
+  const home = join(dir, "home"),
+    work = join(dir, "work");
+  for (const path of [home, work]) mkdirSync(path);
   const common = {
     command: [process.execPath],
-    workspaces: [paths.workspaces[0]],
+    workspaces: [workspace],
     access: "full",
     tools: "native",
     slots: 1,
@@ -36,12 +35,19 @@ export function configured() {
     command: [process.execPath, fileURLToPath(new URL("../fixtures/codex-peer.ts", import.meta.url)), "normal"],
   };
   const write = (profiles: readonly unknown[], node = "local") =>
-    writeFileSync(join(paths.dir, "harnesses.json"), JSON.stringify({ version: 1, node, profiles }));
+    writeFileSync(join(dir, "harnesses.json"), JSON.stringify({ version: 1, node, profiles }));
   write([claude, codex]);
+  return { claude, codex, write };
+}
+
+export function configured() {
+  const paths = testDaemonPaths();
+  const alpha = join(paths.dir, "alpha");
   return {
     paths,
+    ...installProfiles(paths.dir, alpha),
     hooks() {
-      const dir = join(paths.dir, "alpha", ".omfp");
+      const dir = join(alpha, ".omfp");
       mkdirSync(dir, { recursive: true });
       writeFileSync(
         join(dir, "init.ts"),
@@ -51,9 +57,6 @@ export function configured() {
       }`,
       );
     },
-    claude,
-    codex,
-    write,
     launch: (pi = false) =>
       testDaemon(
         {

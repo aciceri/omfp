@@ -9,9 +9,10 @@ A **harness** runs the conversation. It remembers the session, calls the model a
 tools. Pi comes with omfp. To use an existing Codex, Claude Code or Antigravity installation, give its local daemon
 a **profile**. A profile says which installation, sign-in, project folders and permissions to use.
 
-For example, start a Claude thread on Work. It keeps using the work sign-in even if Home has a free
-slot. To share the load, [start a swarm](../swarms/) and choose both accounts. New tasks can go to Home.
-A reply to the work thread still goes to Work.
+For example, start a Claude thread on Work. [Open it from a phone](../continuing-a-chat/) and
+your next message still uses the same work sign-in. To ask another account, send an edited part
+of the conversation to a new thread here or on Home. To balance new tasks automatically,
+[start a swarm](../swarms/) with the eligible accounts.
 
 ## Start with one local account
 
@@ -194,11 +195,9 @@ arbitrary filesystem changes. Save lasting changes in `.omfp/init.ts`.
 
 Returning to a native thread resumes the harness's own session. The account stays fixed. A changed
 profile, workspace, login or organization can prevent a new turn. Restore the original grant or use
-**Continue this chat**. On a phone, tap the branching arrow beside the thread title. Choose a local
-destination. Write your own note or tap **Last exchange** or **Recent chat** to copy up to 20
-completed messages and 60,000 characters. Review the text and edit it before choosing
-**Start thread**. Only that text goes into the new conversation. Both agents can see the same
-project files. If the reply is lost, check the thread list before trying again.
+**Continue this chat**. Pick a local account to share the same project files or send a draft to a
+paired machine with its own checkout. [Continue a chat on your phone](../continuing-a-chat/)
+shows how to review the text, choose an account and get back to the original.
 
 Controls follow the agent. Pi has its own session tree, compaction and model controls. Codex accepts
 steering during the active turn. For Claude Code and Antigravity, **Queue next** puts a message ahead of ordinary follow-ups

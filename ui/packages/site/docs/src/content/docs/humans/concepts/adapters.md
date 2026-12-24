@@ -2,7 +2,7 @@
 title: Adding a harness
 description: Connect a coding agent, preserve its sessions and test it without a model account.
 sidebar:
-  order: 8
+  order: 9
 ---
 
 Imagine a coding agent that can run a turn and resume it tomorrow, but has no command to

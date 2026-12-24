@@ -99,6 +99,12 @@ agent ask before certain calls, but it does not sandbox those calls.
 A native thread follows its chosen profile. For a [swarm](../concepts/swarms/), choose access and
 eligible accounts at launch. A Pi default cannot grant a swarm permission to use another account.
 
+## Pick up on your phone
+
+Open omfp at a [private address](../security/#reaching-omfp-from-a-phone-or-another-computer)
+both devices can reach. Choose **⋯ → Copy chat link** and open that link on the phone.
+[Continue a chat](../concepts/continuing-a-chat/) explains how to change agents or switch laptops.
+
 ## Help from inside
 
 The window's `:` line runs commands (`:help`, `:theme`, `:reload-init`, …) and `Space` starts the leader keys (`Space h h`

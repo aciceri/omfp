@@ -10,8 +10,10 @@
 <sub>The f stands for fabulous, right?</sub>
 
 omfp is a local workspace with the [Pi coding agent](https://pi.dev) built in.
-Run several agents in parallel from the desktop app or a browser. The default
-view starts with a chat and an empty side panel that you or an agent can fill.
+Start a conversation on your laptop and
+[keep talking on your phone](ui/packages/site/docs/src/content/docs/humans/concepts/continuing-a-chat.md).
+Switch agents or send a draft to another computer when you want a second opinion.
+The default view starts with a chat and an empty side panel that you or an agent can fill.
 
 For a pull request review, ask an agent to bring the diff and checks into one
 panel and have a second agent look for missing tests. Add a button that sends

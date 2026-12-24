@@ -1,14 +1,16 @@
 ---
 title: What omfp is
-description: A local workspace with Pi built in. Run coding agents in parallel and give each workspace its own tools and views.
+description: Keep a coding conversation open on your phone, change agents and give each project its own tools and views.
 sidebar:
   order: 1
 ---
 
-omfp is a local workspace with the [Pi coding agent](https://pi.dev) built in. Each conversation, or
-**thread**, keeps its own session. You can also [use Codex, Claude Code or Antigravity](../concepts/harnesses/)
-and [share new tasks across machines](../concepts/swarms/). Follow them from a browser or the
-desktop app, or from a phone over a [private connection](../security/).
+omfp is a local workspace for coding agents. Start a conversation on your laptop and
+[continue it from your phone](../concepts/continuing-a-chat/). Each conversation, or **thread**,
+keeps its own session. To switch agents or machines, choose the text that the next one should see.
+
+[Pi](https://pi.dev) comes built in. You can also [use Codex, Claude Code or Antigravity](../concepts/harnesses/)
+and [share new tasks across machines](../concepts/swarms/).
 
 The [default flavor](../flavor/) starts with a chat and a side panel. Ask an agent to add a Git diff, or have it
 build a React widget with buttons that act on your workspace. Save the widget and its actions in the workspace

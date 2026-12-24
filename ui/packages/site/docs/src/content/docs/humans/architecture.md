@@ -7,7 +7,9 @@ sidebar:
 
 Each machine runs a **daemon** (TypeScript on Bun). You can connect several **windows** over WebSocket,
 including a web browser, a phone and the Electron desktop app. The daemon owns the work between turns.
-It can send a task to [another enrolled machine](../concepts/swarms/) and receive its result.
+A second window on the same thread uses the same session. For a [handoff](../concepts/continuing-a-chat/),
+the receiving daemon holds a draft until a window chooses an account and starts a new thread.
+Separately, a daemon can send a task to [an enrolled worker](../concepts/swarms/) and receive its result.
 
 ```mermaid
 flowchart LR

@@ -2,8 +2,11 @@
 title: Swarms across two laptops
 description: Keep a coordinator at work, let new tasks use a second account and optionally review, test and push one combined change.
 sidebar:
-  order: 7
+  order: 8
 ---
+
+To pick up one conversation on a phone or another computer, [continue the chat](../continuing-a-chat/).
+This guide covers running several tasks at once.
 
 A swarm is a set of threads working on one goal. The **coordinator** gets the goal first. When a child
 finishes, the daemon returns its report to the same coordinator. A waiting parent gives up its slot,

@@ -35,8 +35,8 @@ export function configured() {
     home,
     command: [process.execPath, fileURLToPath(new URL("../fixtures/codex-peer.ts", import.meta.url)), "normal"],
   };
-  const write = (profiles: unknown[]) =>
-    writeFileSync(join(paths.dir, "harnesses.json"), JSON.stringify({ version: 1, node: "local", profiles }));
+  const write = (profiles: readonly unknown[], node = "local") =>
+    writeFileSync(join(paths.dir, "harnesses.json"), JSON.stringify({ version: 1, node, profiles }));
   write([claude, codex]);
   return {
     hooks() {

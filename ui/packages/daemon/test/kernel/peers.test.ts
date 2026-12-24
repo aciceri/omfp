@@ -3,6 +3,7 @@ import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { exchange } from "../../src/peer/channel.ts";
+import { Peers } from "../../src/peer/pool.ts";
 import type { Command } from "../../src/peer/protocol.ts";
 import { enroll, permitWorker } from "./enrolled.ts";
 import { configured, waitFor } from "./profiles.ts";
@@ -99,5 +100,48 @@ test("revoking a peer during the final SDK account check releases no prompt", as
     window.close();
     await worker.stop();
     removeDir(worker);
+  }
+}, 20000);
+
+// spec: DMN-1755
+test("only live peer offers for this project and direction leave the daemon", async () => {
+  const source = configured();
+  source.write([source.claude], "work");
+  const work = await source.launch();
+  const home = await configured().launch();
+  try {
+    const [cwd, other] = work.workspaces;
+    if (!cwd || !other) throw new Error("Missing test project");
+    const grant = permitWorker(home);
+    const outgoing = grant.outgoing(home, cwd);
+    enroll(work, [outgoing], []);
+    const peers = new Peers(work.dir);
+    const first = peers.list(cwd);
+    expect(peers.list(cwd)).toBe(first);
+    const catalog = await first;
+    expect(catalog.unavailable).toBe(0);
+    const [option] = catalog.profiles;
+    if (!option) throw new Error("Missing remote account");
+    expect(option).toMatchObject({ identity: { account: "business", id: "Work", node: "local" }, busy: false });
+    expect((await peers.list(other)).profiles).toEqual([]);
+    const binding = peers.enroll(cwd, "userAlias", option.offer);
+    expect(binding).toMatchObject({ member: { name: "userAlias", identity: option.identity }, peer: { slots: 1 } });
+    expect(peers.enroll(other, "alias", option.offer)).toBeUndefined();
+    expect(new Peers(work.dir).enroll(cwd, "alias", option.offer)).toBeUndefined();
+    for (const secret of [home.dir, work.dir, outgoing.token, outgoing.origin, source.claude.login])
+      expect(JSON.stringify({ catalog, binding })).not.toContain(secret);
+    enroll(work, [{ ...outgoing, account: "different" }], []);
+    expect(await peers.list(cwd)).toEqual({ profiles: [], unavailable: 1 });
+    expect(peers.enroll(cwd, "alias", option.offer)).toBeUndefined();
+    enroll(work, [outgoing], []);
+    expect(peers.enroll(cwd, "alias", option.offer)).toBeUndefined();
+    expect((await peers.list(cwd)).profiles[0]?.offer).toBe(option.offer);
+    source.write([source.claude], "renamed");
+    expect(peers.enroll(cwd, "alias", option.offer)).toBeUndefined();
+    expect(await peers.list(cwd)).toEqual({ profiles: [], unavailable: 1 });
+  } finally {
+    await Promise.all([home.stop(), work.stop()]);
+    removeDir(home);
+    removeDir(work);
   }
 }, 20000);

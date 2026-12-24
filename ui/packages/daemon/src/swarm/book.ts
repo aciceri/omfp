@@ -9,6 +9,7 @@ import {
   ProfileName,
   type SwarmMember,
   type SwarmPlan,
+  SwarmSlots,
   SwarmSummary,
   SwarmView,
   swarmStatus,
@@ -20,7 +21,8 @@ import { RpcFailure } from "../rpc.ts";
 import { begin } from "./schedule.ts";
 
 const { bounded, exact, fail, optional, struct, where } = decode;
-const pin = exact(struct({ name: ProfileName, revision: optional(Offer), peer: optional(ProfileName) }));
+const Peer = exact(struct({ key: Offer, slots: SwarmSlots, nodeSlots: SwarmSlots }));
+const pin = exact(struct({ name: ProfileName, revision: optional(Offer), peer: optional(Peer) }));
 const Delivery = exact(struct({ revision: Offer, lock: Offer }));
 export type Delivery = decode.Of<typeof Delivery>;
 const Receipt = where(
@@ -45,7 +47,11 @@ const Receipt = where(
 export type Receipt = decode.Of<typeof Receipt>;
 export type Enrollment =
   | { readonly member: Extract<SwarmMember, { kind: "pi" }> }
-  | { readonly member: Extract<SwarmMember, { kind: "native" }>; readonly revision: string; readonly peer?: string };
+  | {
+      readonly member: Extract<SwarmMember, { kind: "native" }>;
+      readonly revision: string;
+      readonly peer?: decode.Of<typeof Peer>;
+    };
 
 interface Row {
   id: string;

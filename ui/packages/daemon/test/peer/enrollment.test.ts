@@ -38,7 +38,8 @@ test("each direction needs its own enrollment and a matching full native account
   if (!send) throw new Error("Missing enrolled recipient");
   expect(accepts(send, seat)).toBe(true);
   expect(accepts({ ...send, node: "other" }, seat)).toBe(false);
-  expect(importId(send)).not.toBe(importId({ ...send, token: "d".repeat(64) }));
+  expect(importId("work", send)).not.toBe(importId("other", send));
+  expect(importId("work", send)).not.toBe(importId("work", { ...send, token: "d".repeat(64) }));
   expect(() => Seat({ ...seat, identity: { ...seat.identity, tools: "omfp" } })).toThrow();
 });
 // spec: DMN-1751

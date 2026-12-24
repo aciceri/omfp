@@ -118,6 +118,8 @@ export function allowsTurn(dir: string | undefined, workspace: string, revision:
     ) === true
   );
 }
-export function importId(rule: Send) {
-  return createHash("sha256").update(JSON.stringify(rule)).digest("hex").slice(0, 60);
+export function importId(source: string, rule: Send) {
+  return createHash("sha256")
+    .update(JSON.stringify([source, rule]))
+    .digest("hex");
 }

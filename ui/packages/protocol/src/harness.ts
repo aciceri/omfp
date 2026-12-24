@@ -17,7 +17,10 @@ export const HarnessIdentity = struct({
 });
 export type HarnessIdentity = Readonly<decode.Of<typeof HarnessIdentity>>;
 export const Offer = where(str, (s) => /^[0-9a-f]{64}$/.test(s));
-export const HarnessOption = struct({ identity: HarnessIdentity, offer: Offer });
+export const HarnessOption = struct({ identity: HarnessIdentity, offer: Offer, busy: decode.optional(bool) });
 export type HarnessOption = Readonly<decode.Of<typeof HarnessOption>>;
-export const HarnessCatalog = struct({ profiles: where(decode.arrayOf(HarnessOption), (p) => p.length <= 64) });
+export const HarnessCatalog = struct({
+  profiles: decode.bounded(HarnessOption, 64),
+  unavailable: decode.optional(where(decode.int, (n) => n >= 0 && n <= 32)),
+});
 export type HarnessCatalog = decode.Of<typeof HarnessCatalog>;

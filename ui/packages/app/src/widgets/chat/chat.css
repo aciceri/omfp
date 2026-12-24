@@ -1456,6 +1456,7 @@
     justify-content: space-between;
   }
   .omfp-handoff__link,
+  .omfp-handoff__links .omfp-button,
   .omfp-handoff [data-testid="handoff-pending"] {
     display: flex;
     align-items: center;

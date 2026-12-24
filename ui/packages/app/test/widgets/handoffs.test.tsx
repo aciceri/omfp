@@ -111,3 +111,17 @@ test("a response for another link cannot replace the selected conversation or di
   expect(screen.queryByRole("textbox")).toBeNull();
   expect(t.host.window.get(SELECTED_THREAD)).toBe("t1");
 });
+
+// spec: UI-1758
+test("continue can follow a local child or its source without sending anything", async () => {
+  const t = showing("send");
+  const next = thread("t3", "Review this fix", "w1", {
+    provenance: { createdBy: { kind: "user", handoffFrom: "t1" } },
+  });
+  t.client.index({ workspaces: [workspace("w1", [])], threads: [source, next, created] });
+  t.flush();
+  await t.user.click(await screen.findByRole("button", { name: /Review this fix/ }));
+  expect(t.host.window.get(SELECTED_THREAD)).toBe("t3");
+  expect(t.client.callsTo("harnesses.handoff")).toHaveLength(0);
+  expect(t.client.callsTo("handoffs.send")).toHaveLength(0);
+});

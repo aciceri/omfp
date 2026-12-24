@@ -580,7 +580,7 @@ export {
   useTerminal,
   useToolRun,
 } from "./sources.ts";
-export { ThreadLink } from "./thread-link.tsx";
+export { ThreadLink, threadLaunchPath } from "./thread-link.tsx";
 export {
   type TranscriptScrollListener,
   type TranscriptView,

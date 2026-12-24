@@ -1127,3 +1127,18 @@ test("the handoff keeps the selected text editable while the source receives ano
   await t.user.click(dialog.getByRole("button", { name: "Recent chat" }));
   expect(editor.value).toBe("You\nlate message");
 });
+
+// spec: UI-1757
+test("copy the running chat as a clean link without a login or the current view launch options", async () => {
+  const t = setup(thread("t1", "Sensitive title", "w1"));
+  const original = location.href;
+  try {
+    history.replaceState(null, "", "/app/test/reader?standalone=1#token=omitted&prompt=private");
+    await fromMore(t.user, "copy-chat-link");
+    await waitFor(async () => expect(await navigator.clipboard.readText()).toBe(`${location.origin}/#thread=t1`));
+    expect(t.client.callsTo("harnesses.handoff")).toHaveLength(0);
+    expect(t.client.callsTo("handoffs.send")).toHaveLength(0);
+  } finally {
+    history.replaceState(null, "", original);
+  }
+});

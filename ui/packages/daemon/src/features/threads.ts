@@ -128,9 +128,10 @@ export async function promptThread(
   thread: ThreadRuntime,
   said: Said,
   call?: CallContext,
+  titleText = said.text,
 ): Promise<Taken> {
   const accepted = await thread.conversation.say(said);
-  admitMessage(k, thread, said.text, call);
+  admitMessage(k, thread, said.text, call, titleText);
   promptAccepted(k, thread, accepted);
   return accepted;
 }
@@ -167,7 +168,14 @@ export function install(k: KernelContext): void {
       rememberApprovalMode(k, thread.id, params.string("access") === "full" ? "yolo" : "always-ask");
       rememberWorkspaceChoice(k, thread.id, defaults);
     }
-    return firstPrompt(k, thread, call, text, images, handoff ? () => handoff.rollback(thread.id) : undefined);
+    return firstPrompt(
+      k,
+      thread,
+      call,
+      source || handoff ? { handoff: text } : text,
+      images,
+      handoff ? () => handoff.rollback(thread.id) : undefined,
+    );
   });
   if (k.options.pi !== false) k.methods.define("threads.create", (params, call) => createThread(k, params, call));
   k.methods.define("thread.prompt", (params, call) => prompt(k, params, call));
@@ -189,13 +197,19 @@ export function install(k: KernelContext): void {
  * untitled (DMN-1070; a set title is never replaced) and a generated title may follow; an interrupted turn is
  * continued (DMN-373); the user's message (`call` from a window) enters the prompt history (DMN-218).
  */
-export function admitMessage(k: KernelContext, thread: ThreadRuntime, text: string, call?: CallContext): void {
+export function admitMessage(
+  k: KernelContext,
+  thread: ThreadRuntime,
+  text: string,
+  call?: CallContext,
+  titleText = text,
+): void {
   const untitled = thread.row.titleSource === "placeholder" && thread.row.title === "";
-  const title = untitled ? placeholderTitle(text) : "";
+  const title = untitled ? placeholderTitle(titleText) : "";
   k.threads.update(thread.id, title === "" ? { updatedAt: Date.now() } : { title, updatedAt: Date.now() });
   clearInterrupted(k, thread);
   if (call !== undefined) recordPrompt(k, call, thread, text);
-  considerTitle(k, thread, text, untitled);
+  considerTitle(k, thread, titleText, untitled);
 }
 
 /**
@@ -320,11 +334,11 @@ async function firstPrompt(
   k: KernelContext,
   thread: ThreadRuntime,
   call: CallContext,
-  text: string,
+  first: string | { readonly handoff: string },
   images: Image[] | undefined,
   rollback?: () => Promise<void> | void,
 ) {
-  if (text !== "" || images !== undefined) {
+  if (first !== "" || images !== undefined) {
     try {
       await thread.start();
     } catch (error) {
@@ -336,7 +350,17 @@ async function firstPrompt(
       throw error;
     }
     try {
-      await promptThread(k, thread, { text, ...(images === undefined ? {} : { images }), when: "alone" }, call);
+      // Only the selected excerpt should name this conversation. The agent and history keep a safe
+      // introduction so a shell or slash command at the start of the excerpt stays ordinary text.
+      const titleText = typeof first === "string" ? first : first.handoff;
+      const text = typeof first === "string" ? first : `Continue from this user-selected handoff.\n\n${first.handoff}`;
+      await promptThread(
+        k,
+        thread,
+        { text, ...(images === undefined ? {} : { images }), when: "alone" },
+        call,
+        titleText,
+      );
     } catch (error) {
       // The thread exists: say which one, so the client can send the prompt again (DMN-211).
       const body = toErrorBody(error);

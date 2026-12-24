@@ -80,7 +80,6 @@ export function installHarnesses(
     origin: { readonly from: string } | { readonly admit: Admission },
   ) {
     if (offer === "pi" && k.options.pi === false) throw piUnavailable();
-    // A selected excerpt can start with a shell or slash command. Carry it as the body of a message.
     return create(
       {
         workspaceId,
@@ -89,7 +88,7 @@ export function installHarnesses(
         ...(offer !== "pi" && { harness: selected(workspaceId, offer, access, call) }),
       },
       new Params("from" in origin ? "harnesses.handoff" : "handoffs.start", {
-        prompt: `Continue from this user-selected handoff.\n\n${prompt}`,
+        prompt,
         access,
       }),
       call,

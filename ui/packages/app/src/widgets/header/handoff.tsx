@@ -16,6 +16,7 @@ import {
   useSupports,
   useThread,
   useThreadActions,
+  useThreads,
   useWorkspace,
 } from "omfp/sdk";
 import { useState } from "react";
@@ -56,6 +57,35 @@ function Link({
       {back ? text.back(name) : text.forward(name)}
     </a>
   );
+}
+
+/** Both ends of a local continuation remain live. A moved or archived thread leaves the shortcut list. */
+function Related({ source, close }: { source: ThreadSummary; close: () => void }) {
+  const threads = useThreads();
+  const actions = useThreadActions();
+  const by = source.provenance.createdBy;
+  const origin = by.kind === "user" ? by.handoffFrom : undefined;
+  const related = [];
+  for (const item of threads.values()) {
+    if (item.id === source.id || item.workspaceId !== source.workspaceId || item.archivedAt != null) continue;
+    const previous = item.provenance.createdBy;
+    if (item.id !== origin && (previous.kind !== "user" || previous.handoffFrom !== source.id)) continue;
+    const name = item.title || item.harness?.id || header.pi;
+    related.push(
+      <Button
+        variant="quiet"
+        size="sm"
+        key={item.id}
+        onPress={() => {
+          close();
+          actions.select(item.id);
+        }}
+      >
+        {item.id === origin ? text.returnTo(name) : text.openLocal(name)}
+      </Button>,
+    );
+  }
+  return related.length ? <div className="omfp-handoff__links">{related}</div> : null;
 }
 
 export function HandoffDialog({ source, incoming, close }: Props) {
@@ -199,6 +229,7 @@ export function HandoffDialog({ source, incoming, close }: Props) {
               <p>{incoming.origin}</p>
             </>
           )}
+          {source && !prompt && !sending && <Related source={source} close={close} />}
           {links?.links.length ? (
             <div className="omfp-handoff__links">
               {links.links.map((link) => (
@@ -235,7 +266,13 @@ export function HandoffDialog({ source, incoming, close }: Props) {
               <p>{text.destinationScope}</p>
             </>
           ) : (
-            <p>{incoming ? text.project(workspace?.name ?? text.untitled) : text.scope}</p>
+            <p>
+              {incoming
+                ? text.project(workspace?.name ?? text.untitled)
+                : !selected && links?.targets.length
+                  ? text.action
+                  : text.scope}
+            </p>
           )}
           {!prompt && conversation?.state.transcript.length ? (
             <>

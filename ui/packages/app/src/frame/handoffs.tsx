@@ -70,8 +70,13 @@ function Inbox({ close, online, open }: { close: () => void; online: boolean; op
       ) : (
         inbox.pending.map((d) => (
           <Button key={d.id} variant="quiet" onPress={() => open(d.id)} data-testid="handoff-pending">
-            {text.peer(d.node, d.project)} · {workspaces.get(d.workspaceId)?.name ?? d.workspaceId} ·{" "}
-            {new Date(d.at).toLocaleString()}
+            {text.inboxRow(d.node, d.project, workspaces.get(d.workspaceId)?.name)} ·{" "}
+            {new Date(d.at).toLocaleString(undefined, {
+              month: "short",
+              day: "numeric",
+              hour: "2-digit",
+              minute: "2-digit",
+            })}
           </Button>
         ))
       )}

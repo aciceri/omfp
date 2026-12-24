@@ -28,7 +28,7 @@ async function project(c: ReturnType<typeof client>) {
   return { workspaceId: first.id, other: other.id, profiles };
 }
 
-// spec: PRT-654, DMN-1799, DMN-1800, DMN-1801
+// spec: PRT-654, DMN-1799, DMN-1800, DMN-1801, DMN-1802
 test("a reviewed draft crosses machines, opens exactly once in the chosen harness and links back after restart", async () => {
   const a = configured(),
     b = configured();
@@ -114,6 +114,7 @@ test("a reviewed draft crosses machines, opens exactly once in the chosen harnes
     const [created] = (await right.call("threads.list", {})).threads;
     if (!created) throw new Error("No resulting thread");
     expect(created.harness).toEqual(to.identity);
+    expect(created.title).toBe(start.prompt);
     right.subscribe(threadTopic(created.id));
     await until(
       right,

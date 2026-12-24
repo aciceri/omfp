@@ -480,6 +480,7 @@ test("a linked handoff starts a fresh session with chosen text only, and the ori
     expect(fresh.id).not.toBe(original.id);
     expect(fresh.provenance.createdBy).toEqual({ kind: "user", handoffFrom: original.id });
     expect(fresh.harness).toEqual(to.identity);
+    expect(fresh.title).toBe(request.prompt);
     expect(fresh.forkedFrom).toBeUndefined();
     expect(fresh.parentThreadId).toBeUndefined();
     c.subscribe(threadTopic(fresh.id));

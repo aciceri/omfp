@@ -154,6 +154,11 @@ export const shell = {
     retryDraft: "Delivery is unconfirmed. Check the other inbox or retry this draft.",
     review: "Review handoff",
     inbox: "Handoff inbox",
+    copy: "Copy chat link",
+    openLocal: (name: string) => `Open ${name}`,
+    action: "Choose another account here or send a draft to a paired machine.",
+    inboxRow: (node: string, project: string, local: string | undefined) =>
+      local && local !== project ? `${node} · ${project} → ${local}` : `${node} · ${project}`,
     emptyInbox: "No pending handoffs.",
     retry: "Refresh",
     waiting: "Waiting for a connection…",

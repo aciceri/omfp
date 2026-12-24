@@ -122,3 +122,67 @@ test("Git names, abbreviations, null IDs and mixed object formats are not public
     expect(() => Publication({ kind: "confirmed", from: base, commit })).toThrow();
   expect(() => Publication({ kind: "confirmed", from: base, commit: first, secret: "extra" })).toThrow();
 });
+
+// spec: DMN-1745, DMN-1779
+test("a missing merge and an unchanged destination produce no candidate or push", async () => {
+  for (const result of [undefined, base]) {
+    const d = delivery();
+    d.repo.prepare = async () => result;
+    expect(await d.send()).toEqual({ kind: "failed", reason: "conflict" });
+    expect(d.log).toEqual([]);
+    expect(d.receipt()).toBeUndefined();
+  }
+});
+
+// spec: DMN-1745, DMN-1779
+test("only an actual conflict or failed check returns evidence for one repair", async () => {
+  for (const result of ["empty", "conflict", "checks", "success"] as const) {
+    const d = delivery();
+    const claim = { current: () => true, record: () => d.log.push("intent"), repair: true };
+    d.repo.prepare = async () => (result === "conflict" ? undefined : result === "empty" ? base : first);
+    d.repo.check = async () => result !== "checks";
+    const receipt = await publish(d.repo, [writer], claim);
+    if (result === "conflict") expect(receipt).toEqual({ kind: "conflict", from: base, patches: [writer] });
+    if (result === "checks")
+      expect(receipt).toEqual({ kind: "checks", from: base, candidate: first, patches: [writer] });
+    if (result === "empty") expect(receipt).toEqual({ kind: "failed", reason: "conflict" });
+    if (result === "success") expect(receipt).toEqual({ kind: "confirmed", from: base, commit: first });
+    expect(d.log).toEqual(result === "success" ? ["intent", "push 4"] : []);
+  }
+  expect(
+    await publish(delivery().repo, [], {
+      current: () => true,
+      record: () => {
+        throw new Error("Unreviewed push");
+      },
+    }),
+  ).toEqual({ kind: "failed", reason: "review" });
+});
+
+// spec: DMN-1745
+test("losing the grant at each boundary prevents the next effect", async () => {
+  for (const stop of ["read", "merge", "test", "recheck"] as const) {
+    const d = delivery();
+    const log: string[] = [];
+    const step = (name: string) => {
+      log.push(name);
+      if (name === stop) d.revoke();
+    };
+    d.repo.tip = async () => {
+      step(log.length ? "recheck" : "read");
+      return base;
+    };
+    d.repo.prepare = async () => {
+      step("merge");
+      return first;
+    };
+    d.repo.check = async () => {
+      step("test");
+      return true;
+    };
+    expect(await d.send()).toEqual({ kind: "failed", reason: "stopped" });
+    expect(log.at(-1)).toBe(stop);
+    expect(d.log).toEqual([]);
+    expect(d.receipt()).toBeUndefined();
+  }
+});

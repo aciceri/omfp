@@ -102,10 +102,11 @@ function children(run: SwarmView, id: string) {
 }
 export function inbox(run: SwarmView, id: string) {
   const job = run.jobs.find((j) => j.task.id === id);
+  if (!job) return Object.freeze([]);
   const items = children(run, id);
-  const through = job?.step.kind === "working" ? job.step.through : batch(items, job?.seen ?? 0);
+  const through = job.step.kind === "working" ? job.step.through : batch(items, job.seen);
   return Object.freeze(
-    items.slice(job?.seen ?? 0, through).map(({ task, step, commit }) =>
+    items.slice(job.seen, through).map(({ task, step, commit }) =>
       Object.freeze({
         id: task.id,
         result: step.kind,
@@ -156,7 +157,10 @@ export function decide(
   const remaining = run.budget ? run.budget.limit - swarmSpend(run) : Infinity;
   const ready = seats
     .filter((s) => s.slots > 0 && s.nodeSlots > 0)
-    .map((s) => ({ seat: s, used: (s.retryAt ?? 0) > clock.now ? 1 : pressure(s, load) }))
+    .map((seat) => {
+      const busy = (seat.retryAt ?? 0) > clock.now;
+      return { seat, busy, used: busy ? 1 : pressure(seat, load) };
+    })
     .sort((a, b) => a.used - b.used);
   for (const job of run.jobs) {
     const { task, step } = job;
@@ -172,7 +176,7 @@ export function decide(
     const unstarted =
       step.kind === "queued" &&
       job.attempt === job.refusals &&
-      ready.some(({ seat }) => seat.name === step.at?.member && (seat.retryAt ?? 0) > clock.now);
+      ready.some(({ seat, busy }) => seat.name === step.at?.member && busy);
     const pinned = task.on ?? (unstarted ? undefined : step.at?.member);
     const choices = ready.filter(
       ({ seat }) => (!pinned || pinned === seat.name) && run.pool.some((p) => p.name === seat.name),

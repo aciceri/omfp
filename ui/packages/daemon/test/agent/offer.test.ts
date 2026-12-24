@@ -1,7 +1,7 @@
 // The operations of one agent generation (DMN-1726).
 import { expect, test } from "bun:test";
 import { complete, offer, offered, readyWithOperations } from "../../src/agent/offer.ts";
-import { Queue, Sessions } from "../../src/agent/operations.ts";
+import { Operations, Queue, Sessions } from "../../src/agent/operations.ts";
 import { Endpoint } from "../../src/rpc.ts";
 
 // spec: DMN-1726
@@ -40,4 +40,20 @@ test("a worker may narrow its adapter's offer but cannot add controls or imperso
     expect(() => offered(reply, complete)).toThrow("invalid");
   for (const reply of [ready, { ...subset, takesDuringTurn: true }, { ...ready, operations: [Sessions.tree.name] }])
     expect(() => offered(reply, limited)).toThrow("invalid");
+});
+
+// spec: DMN-1778
+test("a complete install can report every handler and steering, but even one malformed session field stops startup", () => {
+  const ready = {
+    sessionId: "s",
+    sessionFile: "f",
+    resumed: true,
+    operations: Object.values(Operations).map((op) => op.name),
+    takesDuringTurn: true,
+  };
+  const all = offered(ready, complete);
+  expect(all.methods).toContain("thread.steer");
+  expect(all.methods).toEqual(complete.methods);
+  for (const key of ["sessionId", "sessionFile", "resumed"])
+    expect(() => offered({ ...ready, [key]: null }, complete)).toThrow("invalid");
 });

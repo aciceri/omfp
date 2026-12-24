@@ -2,7 +2,16 @@
 import { expect, test } from "bun:test";
 import { SwarmControl, SwarmDelegation, SwarmPlan, SwarmView, swarmStatus as status, swarmSpend } from "@omfp/protocol";
 import { acknowledgeStop, control, delegate, recover } from "../../src/swarm/control.ts";
-import { begin, type Capacity, decide, finish, inbox, occupancy, type Ticket } from "../../src/swarm/schedule.ts";
+import {
+  begin,
+  type Capacity,
+  decide,
+  finish,
+  inbox,
+  occupancy,
+  pressure,
+  type Ticket,
+} from "../../src/swarm/schedule.ts";
 
 const work = { name: "work", node: "desk", account: "company", slots: 1, nodeSlots: 2 };
 const home = { name: "home", node: "book", account: "private", slots: 1, nodeSlots: 1 };
@@ -339,4 +348,99 @@ test("confirmed refusals release the estimate, cheaper eligible work fits and a 
   expect(swarmSpend(recovered)).toBe(14);
   expect(swarmSpend(control(recovered, { action: "stop", runId: "run" }))).toBe(14);
   expect(pick(recovered)?.run.jobs[2]?.step.kind).toBe("blocked");
+});
+
+// spec: AGT-531, AGT-532
+test("capacity is fractional and both the slot and the lease must exist at dispatch", () => {
+  const seat = { ...work, slots: 3, nodeSlots: 4 };
+  expect(pressure(seat, [seat])).toBe(1 / 3);
+  expect(pressure(seat, [seat, { ...seat, account: "another" }])).toBe(1 / 2);
+  const initial = start(1);
+  for (const unavailable of [
+    { ...work, slots: 0 },
+    { ...work, nodeSlots: 0 },
+  ]) {
+    const next = pick(initial, [unavailable, home]);
+    expect(next?.ticket).toBeUndefined();
+    expect(next?.run.jobs[0]?.step).toEqual({ kind: "blocked", reason: "grant" });
+  }
+  expect(decide(initial, seats, [], { threadId: "late", now: 10, until: 10 })).toBeUndefined();
+  const first = active(initial);
+  const result = finish(first.run, first.ticket, { kind: "done", text: "late" }, first.ticket.until);
+  expect(result.jobs[0]?.step).toMatchObject({ kind: "uncertain", reason: "expired" });
+  expect(pick(result)).toBeUndefined();
+});
+
+// spec: AGT-540
+test("only the chosen account's unexpired busy period may redirect an unaccepted task", () => {
+  const root = active(start(1));
+  const child = active(done(root.run, root.ticket));
+  expect(child.ticket.at.member).toBe("work");
+  const waiting = finish(child.run, child.ticket, { kind: "refused", reason: "busy" }, 2);
+  const backoff = [home, { ...work, retryAt: 8 }];
+  const retry = (now: number) => decide(waiting, backoff, [], { threadId: "again", now, until: 20 });
+  expect(retry(7)?.ticket).toMatchObject({
+    id: child.ticket.id,
+    attempt: 2,
+    at: { threadId: "again", member: "home" },
+  });
+  expect(retry(8)?.ticket?.at).toEqual(child.ticket.at);
+  expect(pick(waiting, [home, work])?.ticket?.at).toEqual(child.ticket.at);
+});
+
+// spec: AGT-537, AGT-530
+test("a question consumes only the delivered batch and leaves concurrent guidance on the same thread", () => {
+  const initial = start(1);
+  const first = active(SwarmView({ ...initial, jobs: initial.jobs.slice(0, 2) }));
+  const child = active(done(first.run, first.ticket));
+  const report = finish(child.run, child.ticket, { kind: "failed", reason: "unavailable" }, 2);
+  const parent = active(report);
+  expect(inbox(parent.run, "lead")).toEqual([{ id: "queue", result: "failed", reason: "unavailable" }]);
+  const steer = {
+    action: "steer",
+    taskId: "lead",
+    runId: "run",
+    revision: parent.run.revision,
+    text: "Continue with the log.",
+  } as const;
+  const question = { kind: "blocked", reason: "question" } as const;
+  const paused = finish(parent.run, parent.ticket, question, 3);
+  expect(paused.jobs[0]).toMatchObject({ step: question, seen: 1 });
+  const issued = control(parent.run, steer);
+  const queued = finish(issued, parent.ticket, question, 3);
+  expect(queued.jobs[0]).toMatchObject({ step: { kind: "queued", at: first.ticket.at }, seen: 1, note: steer.text });
+  expect(inbox(queued, "lead")).toEqual([]);
+  const skip = finish(issued, parent.ticket, { kind: "blocked", reason: "grant" }, 3);
+  expect(skip.jobs[0]?.step).toMatchObject({ kind: "blocked", reason: "grant" });
+});
+
+// spec: AGT-543
+test("a full batch of sixteen maximum reports fits, and the next delivery starts at the seventeenth", () => {
+  const base = start(1);
+  const first = active(
+    SwarmView({
+      ...base,
+      jobs: [
+        base.jobs[0],
+        ...Array.from({ length: 17 }, (_, index) => ({
+          task: { id: `part-${index}`, goal: "Check", parent: "lead" },
+          attempt: 0,
+          refusals: 0,
+          seen: 0,
+          step: { kind: "queued" },
+        })),
+      ],
+    }),
+  );
+  let run = done(first.run, first.ticket);
+  for (let i = 0; i < 17; i++) {
+    const child = active(run);
+    run = finish(child.run, child.ticket, { kind: "done", text: "x".repeat(8192) }, 2);
+  }
+  const batch = active(run);
+  expect(inbox(batch.run, "lead")).toHaveLength(16);
+  expect(inbox(batch.run, "unknown")).toEqual([]);
+  const next = active(done(batch.run, batch.ticket));
+  expect(inbox(next.run, "lead").map((item) => item.id)).toEqual(["part-16"]);
+  expect(status(done(next.run, next.ticket))).toBe("done");
 });

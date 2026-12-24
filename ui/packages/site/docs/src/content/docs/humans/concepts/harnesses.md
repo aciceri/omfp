@@ -15,6 +15,8 @@ A reply to the work thread still goes to Work.
 
 ## Start with one local account
 
+Use `omfp daemon --help` to check the options without opening or migrating the store.
+
 1. Install the agent on the machine that will run it. For Claude Code, install the Claude Agent SDK
    (`@anthropic-ai/claude-agent-sdk`) there too. Use the absolute path to the SDK's JavaScript entry file.
    For Codex use an executable that supports `app-server`. omfp supplies the app-server arguments.

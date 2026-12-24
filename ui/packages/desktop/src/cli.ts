@@ -23,6 +23,7 @@ import { resolveTarget, setTheme } from "./remote.ts";
 import { version } from "./version.ts";
 
 const USAGE = `usage: omfp daemon [--tray] [<daemon args>]
+       omfp daemon --help
        omfp desktop [--connect <url>] [--token <token>] [--data-dir <dir>] [--thread <id> | --workspace <ws>
                     [--prompt <text>]] [--view <id>] [-- <daemon args>]
        omfp desktop [--connect <url>] [--token <token>] [--data-dir <dir>]
@@ -107,7 +108,7 @@ export async function main(argv: string[]): Promise<number> {
     case "daemon": {
       const tray = args.includes("--tray");
       const daemonArgs = args.filter((arg) => arg !== "--tray");
-      if (!tray) return run(currentProgram(), daemonArgs);
+      if (!tray || daemonArgs.includes("--help") || daemonArgs.includes("-h")) return run(currentProgram(), daemonArgs);
       const [electron, shellArgs] = shellCommand("tray", daemonArgs);
       return run(electron, shellArgs, { ...process.env, OMFP_DAEMON_BIN: currentProgram() });
     }

@@ -1,6 +1,6 @@
 /** DMN-1757, PRT-646. Two independent daemons with separate profiles and workspaces. */
 import { expect, test } from "bun:test";
-import { existsSync, mkdirSync, watch, writeFileSync } from "node:fs";
+import { mkdirSync, statSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Commit, SwarmPlan, swarmStatus } from "@omfp/protocol";
 import { commit, git, initialize, repository } from "../swarm/repository.ts";
@@ -248,6 +248,26 @@ test("a busy peer can yield an unstarted task but never a pinned conversation", 
   expect(f.link.actions().filter((a) => a === "send")).toHaveLength(1);
 }, 30000);
 
+/** Wait on Git even when there is no client. Polling the daemon through a whole repair starves its hosts under load. */
+async function published<T>(destination: string, link: ReturnType<typeof wire>, start: () => T) {
+  git(destination, "config", "core.logAllRefUpdates", "always");
+  const history = join(destination, "logs", "refs", "heads");
+  mkdirSync(history, { recursive: true });
+  const size = () => statSync(join(history, "main"), { throwIfNoEntry: false })?.size ?? 0;
+  const before = size();
+  const update = Promise.withResolvers<void>();
+  const watcher = watch(history, () => {
+    if (size() > before) update.resolve();
+  });
+  try {
+    const reply = await start();
+    await within("one Git branch update", update.promise, () => link.actions().join(","), 30_000);
+    return reply;
+  } finally {
+    watcher.close();
+  }
+}
+
 // spec: DMN-1762, AGT-541, AGT-546
 test("two writers and two reviewers exchange commits in both directions, only the origin publishes", async () => {
   using repo = repository();
@@ -255,9 +275,6 @@ test("two writers and two reviewers exchange commits in both directions, only th
   await using f = await pair(repo);
   const { ui, plan, outgoing } = f;
   const { destination } = repo.target;
-  git(destination, "config", "core.logAllRefUpdates", "always");
-  const history = join(destination, "logs", "refs", "heads");
-  mkdirSync(history, { recursive: true });
   const [target] = await ui.call("swarms.targets", { workspaceId: plan.workspaceId });
   if (!target || !outgoing.staging) throw new Error("The project must allow delivery and staging");
   const request = SwarmPlan({
@@ -276,21 +293,7 @@ test("two writers and two reviewers exchange commits in both directions, only th
   const { runId } = await ui.call("swarms.start", request);
   await f.withoutWindows(async () => {
     await f.link.delivered();
-    const update = Promise.withResolvers<void>();
-    const watcher = watch(history, () => {
-      if (existsSync(join(history, "main"))) update.resolve();
-    });
-    try {
-      f.link.release();
-      await within(
-        "one branch update with all windows closed",
-        update.promise,
-        () => f.link.actions().join(","),
-        30_000,
-      );
-    } finally {
-      watcher.close();
-    }
+    await published(destination, f.link, () => f.link.release());
   });
   const result = await waitFor(f.ui, runId, (v) => swarmStatus(v) !== "running");
   expect(result.jobs.map((j) => j.step.kind)).toEqual(["done", "done", "done", "done", "done"]);
@@ -387,7 +390,7 @@ test.each(["conflict", "checks"] as const)(
       repo.advance();
     }
     const from = Commit(git(repo.target.destination, "rev-parse", "HEAD"));
-    const { runId } = await ui.call("swarms.start", input);
+    const { runId } = await published(repo.target.destination, f.link, () => ui.call("swarms.start", input));
     const result = await waitFor(ui, runId, (v) => swarmStatus(v) !== "running");
     const repair = result.jobs[3];
     expect(repair?.repair).toMatchObject({ kind: reason, from, patches: [result.jobs[1]?.commit] });

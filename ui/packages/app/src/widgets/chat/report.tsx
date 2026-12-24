@@ -5,7 +5,17 @@ import { strings, swarmSpend, swarmStatus } from "omfp/sdk";
 import { useState } from "react";
 
 const text = strings.swarm;
+
+/** Run-local aliases can turn a second profile called Home into seat-1. Always use the recorded identity (UI-1751). */
+export function accountNames({ pool }: SwarmView) {
+  const names = new Map(
+    pool.map((p) => [p.name, p.kind === "pi" ? text.local : strings.shell.header.profileName(p.identity)]),
+  );
+  return (key: string | undefined) => (key === undefined ? text.auto : (names.get(key) ?? text.unreadable));
+}
+
 function describe(run: SwarmView) {
+  const account = accountNames(run);
   const { runId, revision, access, budget, target, publication, jobs } = run;
   const lines = [
     text.revision(runId, revision),
@@ -17,7 +27,7 @@ function describe(run: SwarmView) {
     );
   if (target) {
     lines.push("", text.targetLabel(target.name, target.branch, target.suite), `${text.base} · ${target.base}`);
-    if (run.repairOn) lines.push(`${text.repairOn} · ${run.repairOn}`);
+    if (run.repairOn) lines.push(`${text.repairOn} · ${account(run.repairOn)}`);
     if (publication) {
       lines.push(publication.kind === "failed" ? text.failure[publication.reason] : text.phase[publication.kind]);
       if ("commit" in publication)
@@ -25,7 +35,6 @@ function describe(run: SwarmView) {
     }
   }
   for (const { task, step, attempt, commit, repair } of jobs) {
-    const who = run.pool.find((member) => member.name === step.at?.member);
     lines.push(
       "",
       [task.id, ...(task.role ? [text[task.role]] : []), text.state[step.kind], text.turn(attempt)].join(" · "),
@@ -37,7 +46,8 @@ function describe(run: SwarmView) {
         `${text.expected} · ${repair.from}`,
         `${text.repairInputs} · ${repair.patches.join(" ")}`,
       );
-    if (who) lines.push(who.kind === "pi" ? text.local : strings.shell.header.profileName(who.identity));
+    if (step.at) lines.push(account(step.at.member));
+    else if (task.on) lines.push(`${text.destination} · ${account(task.on)}`);
     if (commit) lines.push(`${text.observed} · ${commit}`);
     if ("reason" in step) lines.push(text.reason[step.reason]);
     if (step.kind === "done") lines.push(step.text.replace(/^/gm, "> "));

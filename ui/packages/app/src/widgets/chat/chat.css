@@ -1458,6 +1458,16 @@
     min-inline-size: 0;
     max-inline-size: 100%;
   }
+  /* Account, machine and access must also fit after the menu closes (UI-1745, UI-1751). */
+  .omfp-swarm .omfp-select__button,
+  .omfp-handoff .omfp-select__button,
+  .omfp-swarm__recent .omfp-button {
+    block-size: auto;
+    min-block-size: var(--omfp-ctl-h-sm);
+    padding-block: var(--omfp-s1);
+    white-space: normal;
+    text-align: start;
+  }
   .omfp-handoff,
   .omfp-swarm {
     overflow-wrap: anywhere;
@@ -1466,13 +1476,13 @@
   .omfp-swarm__recent {
     display: grid;
     gap: var(--omfp-s1);
-    max-block-size: calc(16 * var(--omfp-s2));
+    max-block-size: calc(18 * var(--omfp-s2));
     overflow: auto;
   }
   .omfp-swarm__recent .omfp-button {
+    min-block-size: var(--omfp-ctl-h);
+    line-height: var(--omfp-lh-ui);
     justify-content: flex-start;
-    white-space: normal;
-    text-align: start;
   }
   .omfp-swarm__report textarea {
     max-block-size: min(40dvh, calc(48 * var(--omfp-s2)));

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { Send } from "../../src/peer/enrollment.ts";
 import type { TestDaemon } from "./support.ts";
 
-export function enroll(t: TestDaemon, imports: readonly Send[], exports: readonly unknown[]) {
+export function enroll(t: Pick<TestDaemon, "dir">, imports: readonly Send[], exports: readonly unknown[]) {
   writeFileSync(join(t.dir, "peers.json"), JSON.stringify({ version: 1, imports, exports }), { mode: 0o600 });
 }
 export function permitWorker(

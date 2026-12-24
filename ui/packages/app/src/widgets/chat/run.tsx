@@ -1,4 +1,4 @@
-/** Inspect a recent run or the one that owns the current thread (UI-1733). */
+/** Inspect a recent run or the one that owns the current thread (UI-1733, UI-1751). */
 import type { SwarmControl, SwarmView } from "@omfp/protocol";
 import { Button, Dialog, TextArea, TextField } from "omfp/kit";
 import {
@@ -15,7 +15,7 @@ import {
   useThreadActions,
 } from "omfp/sdk";
 import { useEffect, useMemo, useState } from "react";
-import { Report } from "./report.tsx";
+import { accountNames, Report } from "./report.tsx";
 
 const text = strings.swarm;
 export function Recent({ workspaceId, open }: { workspaceId: string; open: (id: string) => void }) {
@@ -143,6 +143,7 @@ export function Run({ runId, threadId, workspaceId, close, initial }: Props) {
     );
   const { task, step } = job;
   const { target, publication } = run;
+  const account = accountNames(run);
   const destination = run.pool.find((p) => p.name === (step.at?.member ?? task.on));
   const editable =
     !run.received && !ended && !["done", "failed", "stopped", "uncertain", "stopping"].includes(step.kind);
@@ -195,7 +196,7 @@ export function Run({ runId, threadId, workspaceId, close, initial }: Props) {
         <section className="omfp-swarm__task">
           <strong>{text.reason.budget}</strong>
           {budget.unit === "estimatedUsdCents" &&
-            budget.prices.map((p) => <small key={p.member}>{text.perTurn(p.member, p.perTurn)}</small>)}
+            budget.prices.map((p) => <small key={p.member}>{text.perTurn(account(p.member), p.perTurn)}</small>)}
           <TextField
             label={budget.unit === "turns" ? text.laterTurns : text.laterCents}
             value={increase}
@@ -264,20 +265,14 @@ export function Run({ runId, threadId, workspaceId, close, initial }: Props) {
               }
             }}
           >
-            {j.task.id} · {text.state[j.step.kind]} · {j.step.at?.member ?? j.task.on ?? text.auto}
+            {j.task.id} · {text.state[j.step.kind]} · {account(j.step.at?.member ?? j.task.on)}
           </Button>
         ))}
       </div>
       <section aria-label={task.id} className="omfp-swarm__task">
         <strong>{task.id}</strong>
         <p>{task.goal}</p>
-        <span>
-          {!destination
-            ? text.waiting
-            : destination.kind === "pi"
-              ? text.local
-              : strings.shell.header.profileName(destination.identity)}
-        </span>
+        <span>{destination ? account(destination.name) : text.waiting}</span>
         {destination?.kind === "native" && <small>{strings.shell.header.profileInfo(destination.identity)}</small>}
         <div className="omfp-swarm__row">
           <small>{text.turn(job.attempt)}</small>

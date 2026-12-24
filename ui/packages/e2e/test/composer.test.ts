@@ -390,7 +390,7 @@ test(
   JOURNEY_MS,
 );
 
-// spec: UI-1745
+// spec: UI-1745, UI-1751
 test(
   "320 CSS px: read the account, node, tools and access before sending",
   async () => {
@@ -402,7 +402,8 @@ test(
          if (!elements.length) return ["no matching element"];
          return elements.filter(el => {
           const box = el.getBoundingClientRect();
-          return !box.width || box.left < 0 || box.right > innerWidth || el.scrollWidth > el.clientWidth + 1;
+          return !box.width || box.left < 0 || box.right > innerWidth
+            || el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1;
         }).map(el => el.className);`,
         [selector],
       );
@@ -429,6 +430,29 @@ test(
       await j.element("[data-testid=header-more-dialog]", "business · local · Full YOLO");
       await fits("[data-testid=header-more-dialog] [data-testid=harness-account]");
       await j.screenshot("thread");
+      await j.keys(Keys.escape);
+      await j.gone("[data-testid=header-more-dialog]");
+      await j.click("[data-testid=area-button][data-area=threads]");
+      await j.click("[data-testid=add-thread]");
+      await j.type(FIELD, "Check the result");
+      await j.click("[data-testid=swarm-launch]");
+      await j.click(".omfp-swarm label", "Full YOLO");
+      await j.click(".omfp-swarm label", "Work · Claude Code");
+      await j.click(".omfp-swarm label", "Home · Codex");
+      await j.click(".omfp-swarm button", "Add task");
+      await j.type(".omfp-swarm__task textarea", "Run the checks");
+      await j.click(".omfp-swarm__task .omfp-select button");
+      await j.click("[role=option]", "Home · Codex");
+      await j.gone("[role=option]");
+      await j.element(".omfp-swarm__task .omfp-select__value", "Home · Codex · personal · local · Full YOLO");
+      await j.screenshot("pins");
+      await fits(".omfp-swarm :is(.omfp-select__value,.omfp-select__button)");
+      await j.click(".omfp-swarm button", "Start swarm");
+      await j.element(".omfp-swarm", "2 of 2 tasks complete");
+      await j.screenshot("tasks");
+      await fits(".omfp-swarm__recent button");
+      await j.click(".omfp-swarm__recent button", "personal");
+      await j.element(".omfp-swarm__task", "Home · Codex · personal · local");
     } finally {
       cdp.close();
     }

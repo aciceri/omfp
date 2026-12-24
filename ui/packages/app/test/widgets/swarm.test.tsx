@@ -542,7 +542,7 @@ test.each(["local", "remote"])(
     expect(report()).not.toContain("Push confirmed");
     expect(report()).toContain("fast passed");
     if (peer) {
-      expect(report()).toContain("Repair on · Work");
+      expect(report()).toContain("Repair on · Work · Claude Code · office · desk");
       expect(report()).toContain(`Failed checks · ${failed}`);
       expect(report()).toContain(`Reviewed commits · ${commit}`);
       expect(report()).toContain(`APPROVE ${fixed}`);
@@ -709,6 +709,7 @@ test("the window requires all owner estimates and raises only the total at the o
   };
   act(() => started?.resolve(receipt));
   await panel.findByText(/14 of 15 US cents/);
+  expect(panel.getByText(/Home · Claude Code · personal · book.*6¢ per turn/)).toBeTruthy();
   const input = panel.getByRole("textbox", { name: "New total in US cents" });
   const raise = panel.getByRole("button", { name: "Raise allowance" }) as HTMLButtonElement;
   await user.type(input, "15");

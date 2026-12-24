@@ -42,12 +42,14 @@ knows threads, workspaces, jobs, approvals and windows, but runs no agent and no
 
 ## Supervised hosts
 
-Hosts are Bun workers the kernel can kill and restart in milliseconds. It pings each one on a heartbeat and gives
-every call a deadline; a host that hangs, throws or exits is restarted with the same init data and rebuilds itself.
+Hosts are Bun workers. The kernel checks their heartbeat and gives every call a deadline. After a
+failure the supervisor can replace a worker within its restart budget. A fresh worker checks its
+assignment again before resuming the saved session.
 
 - **Thread host**. For each running thread a worker holds the connection to its
   [harness](../concepts/harnesses/). Pi runs inside that worker. Codex uses app-server and Claude
   Code uses the Agent SDK. Each harness resumes its own session and reports activity in a common form.
+  See [Adding a harness](../concepts/adapters/) for the contract and tests.
 - **Workspace host**, one per workspace: loads the user's init file, then the workspace's `.omfp/init.ts`, as cordis
   plugins; runs the agents' live evals, the declared jobs' code, the tools and methods the init files declare. A
   restart runs the init files again.

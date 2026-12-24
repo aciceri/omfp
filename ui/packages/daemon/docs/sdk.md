@@ -42,7 +42,7 @@ For a button that compacts a thread, call `useSupports("thread.compact", threadI
 | `handoffThreadId(value, request, expected)` | Returns the new thread ID only when the handoff reply matches the source, workspace and destination. Pass the selected profile identity, or `undefined` for Pi. An unconfirmed reply can still mean a thread started. Check the thread list before trying again. |
 | `readTargets(value)` | Reads the branches returned by `swarms.targets`. A target authorises a checked push when the user explicitly includes it in the plan. |
 | `swarmRequestId()` | A fresh ID for a new plan. Keep it with that plan if the acknowledgement gets lost. |
-| `readPlan(value)` | Parses a proposed run, including its access, pool, task graph and limits. |
+| `readPlan(value)` | Parses a proposed run, including access, pool, task graph and limits. For checked delivery, optional `repairOn` names a selected local account for one repair attempt. Omit it to stop on a merge conflict or failed check. |
 | `readSwarmList(value)` | Reads the recent summaries in a page of `swarms.list`. |
 | `readSwarm(value)` | Reads one run from `swarms.get`, `swarms.start` or `swarms.control`. |
 | `readSwarmAmount(input)` | Reads a positive whole number of turns or estimated US cents. Returns `undefined` for invalid input. |

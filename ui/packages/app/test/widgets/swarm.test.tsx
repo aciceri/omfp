@@ -154,6 +154,75 @@ test("older daemons with no managed launch do not show the control", () => {
   expect(screen.queryByRole("button", { name: "Swarm" })).toBeNull();
 });
 
+// spec: UI-1750
+test("closing the launcher cannot turn a lost reply into a second paid swarm", async () => {
+  const { client, user } = setup();
+  const open = async () => {
+    await user.click(await screen.findByRole("button", { name: "Swarm" }));
+    const panel = within(await screen.findByRole("dialog"));
+    act(() => client.callsTo("harnesses.list").at(-1)?.resolve({ profiles: offers }));
+    await panel.findByRole("checkbox", { name: /Work.*office/ });
+    return panel;
+  };
+  const launch = () => screen.getByRole("button", { name: "Start swarm" }) as HTMLButtonElement;
+  const close = () => user.click(screen.getByRole("button", { name: "Close" }));
+  const first = await open();
+  await user.click(first.getByRole("checkbox", { name: /Pi · local/ }));
+  await user.click(launch());
+  const sent = client.callsTo("swarms.start")[0];
+  const original = SwarmPlan(sent?.params);
+  await close();
+  const waiting = await open();
+  await user.click(waiting.getByRole("checkbox", { name: /Pi · local/ }));
+  expect(launch().disabled).toBe(true);
+  await act(async () => sent?.reject(new CallError({ kind: "connection_lost" })));
+  await waiting.findByText(/run may have started/i);
+  await close();
+  const again = await open();
+  await again.findByText(/run may have started/i);
+  expect(launch().disabled).toBe(true);
+  expect(client.callsTo("swarms.start")).toHaveLength(1);
+  await user.click(again.getByRole("checkbox", { name: /Pi · local/ }));
+  await user.click(launch());
+  expect(client.callsTo("swarms.start")[1]?.params).toEqual(original);
+
+  // The retry failed before sending. The first call can still have run.
+  await act(async () => client.callsTo("swarms.start")[1]?.reject(new CallError({ kind: "closed" })));
+  await user.type(again.getByRole("textbox", { name: "Goal" }), " in full");
+  expect(launch().disabled).toBe(true);
+  await user.click(again.getByRole("button", { name: "Allow a separate run" }));
+  expect(client.callsTo("swarms.start")).toHaveLength(2);
+  await user.click(launch());
+  const separate = SwarmPlan(client.callsTo("swarms.start")[2]?.params);
+  expect(separate.requestId).not.toBe(original.requestId);
+  expect(separate.tasks[0]?.goal).toBe("Fix both files in full");
+});
+
+// spec: UI-1750
+test("a confirmed refusal allows edits while an uncertain admission still needs reconciliation", async () => {
+  const { client, user } = setup();
+  await user.click(await screen.findByRole("button", { name: "Swarm" }));
+  const panel = within(await screen.findByRole("dialog"));
+  await user.click(await panel.findByRole("checkbox", { name: /Pi · local/ }));
+  const launch = panel.getByRole("button", { name: "Start swarm" }) as HTMLButtonElement;
+  const goal = panel.getByRole("textbox", { name: "Goal" });
+  await user.click(launch);
+  const first = client.callsTo("swarms.start")[0];
+  const refusal = { code: "limit_reached", message: "No available slots." } as const;
+  await act(async () => first?.reject(new CallError({ kind: "daemon", error: refusal })));
+  await panel.findByText(/No available slots/);
+  expect(panel.queryByText(/run may have started/i)).toBeNull();
+  await user.type(goal, " today");
+  await user.click(launch);
+  const next = client.callsTo("swarms.start")[1];
+  expect(SwarmPlan(next?.params).requestId).not.toBe(SwarmPlan(first?.params).requestId);
+  const error = { ...refusal, details: { effect: "unknown" } };
+  await act(async () => next?.reject(new CallError({ kind: "daemon", error })));
+  await panel.findByText(/run may have started/i);
+  await user.type(goal, " please");
+  expect(launch.disabled).toBe(true);
+});
+
 // spec: UI-1748
 test("a well-formed reply for another account, goal or limit cannot take over a launch", async () => {
   const { client, user } = setup();
@@ -188,6 +257,9 @@ test("a well-formed reply for another account, goal or limit cannot take over a 
   }
   act(() => client.callsTo("swarms.start").at(-1)?.resolve(view));
   await panel.findByRole("button", { name: "Pause" });
+  await user.click(panel.getByRole("button", { name: "New swarm" }));
+  await user.click(panel.getByRole("button", { name: "Start swarm" }));
+  expect(SwarmPlan(client.callsTo("swarms.start").at(-1)?.params).requestId).not.toBe(requestId);
 });
 
 test("reopening a swarm rejects another workspace and never regresses a displayed revision", async () => {

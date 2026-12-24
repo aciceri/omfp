@@ -117,7 +117,10 @@ export const swarm = {
   missing: "This task’s account is no longer selected. Choose where it should run.",
   invalid: "Check the task text and limits. Each message needs 1–8,192 characters.",
   stale: "The selected accounts changed. Review the current profiles before starting.",
-  failed: "The run may have started. Try again with the same settings or check recent runs.",
+  sending: "Waiting for a run ID. Closing this dialog leaves the request in progress.",
+  failed:
+    "The run may have started. Check recent runs. Retrying the same settings in this window keeps the original request ID. A separate run could do the work twice.",
+  separate: "Allow a separate run",
   images: "Swarm tasks use text only. Images stay in this draft.",
   board: "Swarm activity",
   recent: "Recent swarms",

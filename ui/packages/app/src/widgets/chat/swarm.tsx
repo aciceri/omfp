@@ -13,17 +13,22 @@ import {
   readTargets,
   strings,
   swarmRequestId,
+  swarmStartRefused,
   useCall,
+  useHost,
   useSupports,
   useWindowState,
+  windowKey,
 } from "omfp/sdk";
-import { useRef, useState } from "react";
+import { useMemo, useState } from "react";
 
 import { Recent, Run } from "./run.tsx";
 
 const text = strings.swarm;
 const head = strings.shell.header;
 type Work = Readonly<{ goal: string; pin?: string; reviewer?: string }>;
+
+type Launch = Readonly<{ plan: string; requestId: string; phase: "sending" | "uncertain" | "refused" }>;
 
 function choices(
   profiles: readonly HarnessOption[],
@@ -80,10 +85,17 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
   const [estimated, setEstimated] = useState(false);
   const [limit, setLimit] = useState("");
   const [prices, setPrices] = useState<Readonly<Record<string, string>>>({});
-  const [sending, setSending] = useState(false);
+  // One launch per workspace in this window. Never persist the plan or restore account selections from it.
+  const key = useMemo(
+    () => windowKey<Launch | undefined>(`swarm/launch/${draft.workspaceId}`, undefined),
+    [draft.workspaceId],
+  );
+  const { window } = useHost();
+  const [last, remember] = useWindowState(key);
+  const sending = last?.phase === "sending";
+  const uncertain = last?.phase === "uncertain";
   const [error, setError] = useState<string>();
   const [run, setRun] = useState<{ runId: string; initial?: SwarmView }>();
-  const last = useRef<{ readonly plan: string; readonly requestId: string } | undefined>(undefined);
   const call = useCall();
   const canPush = useSupports("swarms.targets");
   const [delivery, setDelivery] = useState(false);
@@ -165,22 +177,30 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
         })
       : undefined;
 
+  const blocked = sending || (uncertain && last.plan !== JSON.stringify(candidate));
+
   async function submit(plan: SwarmPlan) {
-    if (sending) return;
+    if (blocked || window.get(key) !== last) return;
     const encoded = JSON.stringify(plan);
-    if (last.current?.plan !== encoded) last.current = { plan: encoded, requestId: swarmRequestId() };
-    const request = Object.freeze({ ...plan, requestId: last.current.requestId });
-    setSending(true);
+    const requestId = last?.plan === encoded ? last.requestId : swarmRequestId();
+    const launch = { plan: encoded, requestId };
+    const request = Object.freeze({ ...plan, requestId });
+    remember(Object.freeze({ ...launch, phase: "sending" }));
     setError(undefined);
     try {
       const offered = [...(profiles?.profiles ?? []), ...(peers?.profiles ?? [])];
       const response = readStartedSwarm(await call("swarms.start", request), request, offered);
-      if (!response) throw new Error(text.failed);
+      if (!response) {
+        remember(Object.freeze({ ...launch, phase: "uncertain" }));
+        return;
+      }
+      remember(undefined);
       setRun({ runId: response.runId, initial: response });
     } catch (cause) {
+      // A refused retry says nothing about an earlier unanswered attempt.
+      const phase = !uncertain && swarmStartRefused(cause) ? "refused" : "uncertain";
+      remember(Object.freeze({ ...launch, phase }));
       setError(errorMessage(cause));
-    } finally {
-      setSending(false);
     }
   }
   return (
@@ -197,7 +217,31 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
         <Run key={run.runId} workspaceId={draft.workspaceId} {...run} close={close} />
       ) : (
         <>
-          <Recent workspaceId={draft.workspaceId} open={(runId) => setRun({ runId })} />
+          {sending ? (
+            <p role="status">{text.sending}</p>
+          ) : (
+            <Recent workspaceId={draft.workspaceId} open={(runId) => setRun({ runId })} />
+          )}
+          {(uncertain || error) && (
+            <div role="alert">
+              {error && <p>{error}</p>}
+              {uncertain && (
+                <>
+                  <p>{text.failed}</p>
+                  <Button
+                    size="sm"
+                    onPress={() => {
+                      if (window.get(key) !== last) return;
+                      remember(undefined);
+                      setError(undefined);
+                    }}
+                  >
+                    {text.separate}
+                  </Button>
+                </>
+              )}
+            </div>
+          )}
           <TextArea label={text.goal} rows={3} value={goal} onChange={setGoal} isReadOnly={sending} />
           {message.images.length > 0 && <p>{text.images}</p>}
           <RadioGroup
@@ -465,7 +509,6 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
             </div>
           </section>
           {lead && !candidate && ready && !stale && !tasks.some(missing) && <p>{text.invalid}</p>}
-          {error && <p role="alert">{error}</p>}
         </>
       )}
       <div className="omfp-dialog__actions">
@@ -480,7 +523,7 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
         {!run && (
           <Button
             variant={access === "full" ? "danger" : "primary"}
-            isDisabled={sending || !candidate}
+            isDisabled={blocked || !candidate}
             onPress={() => candidate && void submit(candidate)}
           >
             {delivery ? text.confirm : text.start}

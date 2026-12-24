@@ -262,6 +262,7 @@ export {
   readTargets,
   swarmRequestId,
   swarmSpend,
+  swarmStartRefused,
   swarmStatus,
 } from "../vm/swarm.ts";
 export type { SystemRow } from "../vm/system.ts";

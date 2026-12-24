@@ -1,5 +1,5 @@
 /** The swarm controls read snapshots and limits through the same decoders as the daemon (UI-1732, UI-1738). */
-import { CallError } from "@omfp/client";
+import { CallError, effectUnknown } from "@omfp/client";
 import { decode } from "@omfp/core";
 import {
   HarnessIdentity,
@@ -64,6 +64,12 @@ export function readStartedSwarm(value: unknown, request: SwarmPlan, options: re
   return view;
 }
 export const readPlan = (value: unknown) => decode.decodeOrUndefined(SwarmPlan, value);
+/** A missing or malformed answer, or a store error after a possible write, leaves the run unconfirmed. */
+export function swarmStartRefused(error: unknown): boolean {
+  if (!(error instanceof CallError) || effectUnknown(error.failure)) return false;
+  const f = error.failure;
+  return f.kind === "daemon" ? f.error.code !== "internal" : f.kind !== "codec";
+}
 export function swarmRequestId() {
   return [...crypto.getRandomValues(new Uint32Array(4))].map((n) => n.toString(16).padStart(8, "0")).join("");
 }

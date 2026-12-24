@@ -30,6 +30,12 @@ run commands as the local OS user on each machine. It can affect files outside t
 only trusted accounts, machines, code and plugins. Explicit denials still stand. An unanswered
 question can block its task while other tasks continue. Closing the window leaves the daemon running.
 
+If the connection drops during launch, check **Recent swarms**. In the same window, reopening the
+dialog and choosing the same settings, accounts and tasks lets you retry with the original request ID.
+The daemon returns the existing run if it already started. **Allow a separate run** forgets this
+request without stopping it. Starting again can then run the work twice. Reloading or closing the
+whole window also forgets the request. The launcher keeps this information in memory only.
+
 ### Start with Full YOLO on one project
 
 By default the launcher starts in **Supervised**. To preselect **Full YOLO** for a trusted

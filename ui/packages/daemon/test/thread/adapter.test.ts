@@ -4,8 +4,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 import { replay, type ThreadEvent } from "@omfp/core";
-import { readNotice } from "../../src/capability.ts";
-import { type EvalParams, KernelMethodsForThreads } from "../../src/contracts.ts";
+import { readNotice, readRequest } from "../../src/capability.ts";
+import { type EvalParams, KernelRequests } from "../../src/contracts.ts";
 import { extensionErrorEvent, historyEvent, piEvent } from "../../src/pi/adapter.ts";
 import type { ThreadHostContext } from "../../src/pi/feature.ts";
 import { evalFeature } from "../../src/pi/features/eval.ts";
@@ -39,8 +39,8 @@ test("a prompt with a tool call folds into the transcript and the thread settles
   // The kernel side of the host's port: it answers `omfp_eval`.
   const kernel: Endpoint = new Endpoint({ postMessage: (message) => queueMicrotask(() => endpoint.receive(message)) });
   const endpoint: Endpoint = new Endpoint({ postMessage: (message) => queueMicrotask(() => kernel.receive(message)) });
-  kernel.handle(KernelMethodsForThreads.eval, async (params) => {
-    evals.push(params as EvalParams);
+  kernel.handle(KernelRequests.eval.name, async (params) => {
+    evals.push(readRequest(KernelRequests.eval, structuredClone(params)));
     return { output: "2" };
   });
   const events: ThreadEvent[] = [];
@@ -73,6 +73,7 @@ test("a prompt with a tool call folds into the transcript and the thread settles
   session.dispose();
 
   expect(evals).toEqual([EVAL_CALL]);
+  expect(Object.isFrozen(evals[0])).toBe(true);
 
   const state = replay(events);
   expect(transcript(state)).toEqual(EXPECTED);

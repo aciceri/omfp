@@ -3,15 +3,13 @@
 
 import { expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
-import type { ThreadEvent } from "@omfp/core";
-import { type ApprovalDecision, DECIDE_METHOD } from "../../src/agent/approval.ts";
+import { replay, type ThreadEvent } from "@omfp/core";
 import type { Conversation } from "../../src/agent/conversation.ts";
 import { type Does, readNotice } from "../../src/capability.ts";
-import { type KernelCall, KernelMethodsForThreads, ThreadNotices } from "../../src/contracts.ts";
-import { AgentMethods } from "../../src/features/agents/contract.ts";
+import type { EvalResult } from "../../src/contracts.ts";
 import { NativeConversation } from "../../src/native/conversation.ts";
 import { RpcFailure } from "../../src/rpc.ts";
-import { conversationWith, useThreadHosts } from "../thread/support.ts";
+import { conversationWith, transcript, useThreadHosts } from "../thread/support.ts";
 import { Signals } from "../workspace/harness.ts";
 
 /** One agent in conversation, and how to bring it to a turn that stays open. */
@@ -29,39 +27,18 @@ interface Agent {
 const sandbox = useThreadHosts(fileURLToPath(new URL("../fixtures/faux-eval.ts", import.meta.url)));
 
 /** A host of `entry` for a new thread; `evaluate` answers its agent's `omfp_eval`. */
-async function hosted(entry: string, evaluate: () => Promise<unknown>): Promise<Omit<Agent, "opening" | "release">> {
+async function hosted(entry: string, evaluate: () => Promise<EvalResult>): Promise<Omit<Agent, "opening" | "release">> {
   const init = sandbox.init();
   const events: ThreadEvent[] = [];
   const arrived = new Signals<ThreadEvent>();
-  const host = sandbox.host(
-    {
-      name: "thread/conversation",
-      entry: new URL(entry, import.meta.url),
-      init,
-      deadlineMs: 20_000,
-      heartbeatMs: 20_000,
-      maxRestarts: 0,
-      restartWindowMs: 60_000,
+  const host = sandbox.host(init, {
+    entry: new URL(entry, import.meta.url),
+    eval: evaluate,
+    event(event) {
+      events.push(event);
+      arrived.push(event);
     },
-    {
-      attach(endpoint) {
-        endpoint.handle(KernelMethodsForThreads.eval, evaluate);
-        endpoint.handle(KernelMethodsForThreads.call, (params) => {
-          const { method } = params as KernelCall;
-          if (method === AgentMethods.context) {
-            const workspace = { id: init.workspaceId, name: "workspace", path: init.cwd };
-            return { threadId: init.threadId, workspace, agentsFiles: [] };
-          }
-          return method === DECIDE_METHOD ? ({ mode: "yolo", decision: "allow" } satisfies ApprovalDecision) : null;
-        });
-        endpoint.onNotice(ThreadNotices.event, (payload) => {
-          const event = readNotice(payload);
-          events.push(event);
-          arrived.push(event);
-        });
-      },
-    },
-  );
+  });
   await host.start();
   return { conversation: conversationWith(host), events, next: () => arrived.next() };
 }
@@ -108,7 +85,7 @@ const said = (events: ThreadEvent[]) =>
   });
 
 /** Waits for the event that makes `holds` of the thread's events true. */
-async function until(agent: Agent, holds: (events: ThreadEvent[]) => boolean): Promise<void> {
+async function until(agent: Pick<Agent, "events" | "next">, holds: (events: ThreadEvent[]) => boolean): Promise<void> {
   while (!holds(agent.events)) await agent.next();
 }
 
@@ -140,6 +117,20 @@ async function withNative(): Promise<Agent> {
   );
   return { conversation, events, next: () => arrived.next(), opening: "hang", release: gate.resolve };
 }
+
+// spec: DMN-1777
+test("the test kernel also rejects a worker-supplied activation before evaluation", async () => {
+  let calls = 0;
+  const agent = await hosted("../fixtures/fake-thread-host.ts", async () => {
+    calls++;
+    return { output: "evaluated" };
+  });
+  const text = 'raw kernel.workspace_eval {"code":"return 1","activation":"old"}';
+  await agent.conversation.say({ text, when: "alone" });
+  await until(agent, (events) => settlements(events) === 1);
+  expect(calls).toBe(0);
+  expect(transcript(replay(agent.events)).at(-1)).toStartWith("assistant: error bad_request:");
+});
 
 /** Run exactly the same conversation contract against each implementation. */
 const AGENTS = [

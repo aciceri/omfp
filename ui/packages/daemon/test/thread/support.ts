@@ -4,16 +4,65 @@ import { afterEach, beforeEach } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type AgentMessage, isObject, type ThreadState } from "@omfp/core";
+import { type AgentMessage, isObject, type ThreadEvent, type ThreadState } from "@omfp/core";
+import { type ApprovalDecision, DECIDE_METHOD } from "../../src/agent/approval.ts";
 import { Conversation } from "../../src/agent/conversation.ts";
-import { asking } from "../../src/capability.ts";
-import type { ThreadInit } from "../../src/contracts.ts";
-import { Host, type HostHooks, type HostSpec } from "../../src/supervisor.ts";
+import { asking, type Does, readNotice, serve } from "../../src/capability.ts";
+import { KernelRequests, type ThreadInit, ThreadNotices } from "../../src/contracts.ts";
+import { type AgentContext, AgentMethods } from "../../src/features/agents/contract.ts";
+import { Host } from "../../src/supervisor.ts";
 import { DEFAULT_MAX_DEPTH } from "../../src/workspace/settings.ts";
 
 /** The conversation with the agent of the thread host `host`, as the kernel has it. */
 export const conversationWith = (host: Host) =>
   asking(Conversation, (name, asked, deadlineMs) => host.call(name, asked, deadlineMs));
+
+interface TestKernel {
+  readonly entry?: URL;
+  readonly eval: Does<typeof KernelRequests, true>["eval"];
+  readonly call?: (method: string, params: unknown) => unknown;
+  readonly decide?: (args: unknown) => unknown;
+  readonly event: (event: ThreadEvent) => void;
+  readonly started?: (reply: unknown) => void;
+}
+
+/** Give every test worker the same port as a Pi thread. Only the answers come from the test. */
+function worker(init: ThreadInit, kernel: TestKernel) {
+  return new Host(
+    {
+      name: "thread/test",
+      entry: kernel.entry ?? new URL("../../src/hosts/thread.ts", import.meta.url),
+      init,
+      deadlineMs: 20_000,
+      heartbeatMs: 1_000,
+      maxRestarts: 0,
+      restartWindowMs: 60_000,
+    },
+    {
+      attach(endpoint) {
+        serve(endpoint, KernelRequests, {
+          eval: kernel.eval,
+          call({ method, params }) {
+            if (method === AgentMethods.context) {
+              return {
+                threadId: init.threadId,
+                workspace: { id: init.workspaceId, name: "workspace", path: init.cwd },
+                agentsFiles: [],
+              } satisfies AgentContext;
+            }
+            if (method === DECIDE_METHOD) {
+              if (kernel.decide) return kernel.decide(isObject(params) ? params.args : undefined);
+              return { mode: "yolo", decision: "allow" } satisfies ApprovalDecision;
+            }
+            return kernel.call?.(method, params) ?? null;
+          },
+        });
+        endpoint.onNotice(ThreadNotices.event, (raw) => kernel.event(readNotice(raw)));
+      },
+      started: (reply) => kernel.started?.(reply),
+    },
+  );
+}
 
 /** Share one home across restarts in a test. Drain even a partially started host before removing its files. */
 export function useThreadHosts(script: string) {
@@ -39,9 +88,9 @@ export function useThreadHosts(script: string) {
 
   return Object.freeze({
     init: (override = script) => current().sandbox.init(override),
-    host(spec: HostSpec, hooks: HostHooks) {
+    host(init: ThreadInit, kernel: TestKernel) {
       const { hosts } = current();
-      const host = new Host(spec, hooks);
+      const host = worker(init, kernel);
       hosts.push(host);
       return host;
     },

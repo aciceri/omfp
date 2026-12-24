@@ -8,18 +8,8 @@ import { fileURLToPath } from "node:url";
 import { createEditToolDefinition, type ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { isObject, replay, type ThreadEvent } from "@omfp/core";
 import { toolCard } from "../../../app/src/vm/tool.ts";
-import { type ApprovalDecision, DECIDE_METHOD } from "../../src/agent/approval.ts";
-import { readNotice } from "../../src/capability.ts";
-import {
-  type EvalParams,
-  type EvalResult,
-  type KernelCall,
-  KernelMethodsForThreads,
-  type ThreadInit,
-  ThreadNotices,
-  type ThreadReady,
-} from "../../src/contracts.ts";
-import { type AgentContext, AgentMethods } from "../../src/features/agents/contract.ts";
+import type { ApprovalDecision } from "../../src/agent/approval.ts";
+import type { EvalParams, EvalResult, ThreadInit } from "../../src/contracts.ts";
 import { previewingEdit } from "../../src/pi/features/edit-preview.ts";
 import { EVAL_CALL } from "../fixtures/faux-eval.ts";
 import { conversationWith, summary, transcript, useThreadHosts } from "./support.ts";
@@ -28,56 +18,20 @@ const SCRIPT = fileURLToPath(new URL("../fixtures/faux-eval.ts", import.meta.url
 
 const sandbox = useThreadHosts(SCRIPT);
 
-/** The workspace facts the kernel gives the thread of `init`: its folder, no extra `AGENTS.md`. */
-function context(init: ThreadInit): AgentContext {
-  return {
-    threadId: init.threadId,
-    workspace: { id: init.workspaceId, name: "workspace", path: init.cwd },
-    agentsFiles: [],
-  };
-}
-
 /** A thread host whose notices are collected; `settled` resolves at the first `agent_settled`. */
-function thread(
-  init: ThreadInit,
-  evaluate: (params: EvalParams) => EvalResult,
-  decide: (args: unknown) => unknown = () => ({ mode: "yolo", decision: "allow" }) satisfies ApprovalDecision,
-) {
+function thread(init: ThreadInit, evaluate: (params: EvalParams) => EvalResult, decide?: (args: unknown) => unknown) {
   const events: ThreadEvent[] = [];
   const settled = Promise.withResolvers<void>();
-  const ready = Promise.withResolvers<ThreadReady>();
-  const host = sandbox.host(
-    {
-      name: "thread/test",
-      entry: new URL("../../src/hosts/thread.ts", import.meta.url),
-      init,
-      deadlineMs: 10_000,
-      heartbeatMs: 1_000,
-      maxRestarts: 0,
-      restartWindowMs: 60_000,
+  const ready = Promise.withResolvers<unknown>();
+  const host = sandbox.host(init, {
+    eval: evaluate,
+    ...(decide && { decide }),
+    event(event) {
+      events.push(event);
+      if (event.kind === "pi" && event.event.type === "agent_settled") settled.resolve();
     },
-    {
-      attach(endpoint) {
-        endpoint.handle(KernelMethodsForThreads.eval, (params) => evaluate(params as EvalParams));
-        // The features' kernel calls: the workspace's facts for the conventions, every tool call allowed as the
-        // kernel's approvals answer without hooks, nothing stored for the rest.
-        endpoint.handle(KernelMethodsForThreads.call, (params) => {
-          const { method, params: input } = params as KernelCall;
-          if (method === AgentMethods.context) return context(init);
-          if (method === DECIDE_METHOD) {
-            return decide(isObject(input) ? input.args : undefined);
-          }
-          return null;
-        });
-        endpoint.onNotice(ThreadNotices.event, (payload) => {
-          const event = readNotice(payload);
-          events.push(event);
-          if (event.kind === "pi" && event.event.type === "agent_settled") settled.resolve();
-        });
-      },
-      started: (value) => ready.resolve(value as ThreadReady),
-    },
-  );
+    started: ready.resolve,
+  });
   return { host, events, settled: settled.promise, ready: ready.promise };
 }
 
@@ -98,6 +52,9 @@ test("a prompt runs in the host, its eval reaches the kernel, and a new host res
   });
   await first.host.start();
   const ready = await first.ready;
+  if (!isObject(ready) || typeof ready.sessionId !== "string" || typeof ready.sessionFile !== "string") {
+    throw new Error("The new host did not report both a session ID and file. Cannot compare the resumed history.");
+  }
   expect(ready.resumed).toBe(false);
   // The history comes first; the features may add events of their own before `init` answers.
   expect(first.events[0]).toEqual({
@@ -111,6 +68,7 @@ test("a prompt runs in the host, its eval reaches the kernel, and a new host res
   expect(typeof accepted.promptId).toBe("string");
   await first.settled;
   expect(evals).toEqual([EVAL_CALL]);
+  expect(Object.isFrozen(evals[0])).toBe(true);
   const state = replay(first.events);
   expect(transcript(state)).toEqual(EXPECTED);
   expect(state.settled).toBe(true);

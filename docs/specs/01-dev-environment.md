@@ -1,5 +1,7 @@
 # 01 — Development environment and versions
 
+AI-assisted macOS package notes by OpenAI Codex (GPT-6). Reasoning effort unavailable.
+
 The dev shell of the flake provides Bun and the tools the daemon and its tests use, plus Electron for the
 desktop shell (D-25), at least the version `ui/packages/desktop/package.json` pins even while nixpkgs trails it
 (`nix/electron.nix`). JavaScript dependencies come from `ui/bun.lock` through `bun2nix` (`ui/bun.nix`), so builds and
@@ -33,6 +35,7 @@ Electron (the desktop shell).
 | ENV-082 | On macOS the desktop package's `Applications/omfp.app` MUST be Electron's bundle renamed: its executable, `CFBundleName` and `CFBundleDisplayName` are `omfp`, and `bin/omfp desktop` runs the same bundle, so that the Dock, the menu bar and permission dialogs name omfp and not Electron. |
 | ENV-083 | A copy of the desktop package's `Applications/omfp.app` outside the Nix store MUST work like the original: its `Resources/omfp/bin/omfp` runs that package's omfp. |
 | ENV-084 | On macOS the home-manager module MUST put a copy of the package's `omfp.app` in `~/Applications`, where Spotlight lists it, and replace that copy whole when the package changes. It MUST leave an `omfp.app` alone that it did not put there, with a warning, and copy nothing when `targets.darwin.copyApps` is on, which copies every app already. |
+| ENV-086 | On macOS the Nix desktop package MUST seal the assembled `omfp.app` with an ad-hoc signature under `dev.omfp.desktop`. The Home Manager copy MUST keep the sealed contents intact and keep the installation receipt outside the bundle. |
 
 ## Release packages
 

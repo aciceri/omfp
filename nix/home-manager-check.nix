@@ -5,6 +5,7 @@
 {
   lib,
   runCommand,
+  writers,
   module,
   package,
 }:
@@ -38,7 +39,10 @@ let
           };
           config = {
             # All the module reads of it when `package` is given.
-            _module.args.pkgs.stdenv.hostPlatform = lib.systems.elaborate system;
+            _module.args.pkgs = {
+              inherit writers;
+              stdenv.hostPlatform = lib.systems.elaborate system;
+            };
             services.omfp = {
               enable = true;
               inherit package;
@@ -84,21 +88,10 @@ let
     systemd.user.enable = true;
     targets.darwin.copyApps.enable = true;
   };
-  # The activation step for a package whose app holds just a version, in a home of its own.
-  appStep =
-    appVersion:
-    let
-      app = runCommand "omfp-app-${appVersion}" { meta.mainProgram = "omfp"; } ''
-        mkdir -p "$out/Applications/omfp.app/Contents/Resources"
-        echo ${appVersion} > "$out/Applications/omfp.app/Contents/version"
-      '';
-    in
-    (evaluateOn "aarch64-darwin" { package = app; } {
-      systemd.user.enable = true;
-      home.homeDirectory = "/build-home";
-    }).home.activation.omfpApp.data;
-  first = appStep "1";
-  second = appStep "2";
+  macApp = import ./mac-app.nix { inherit writers; };
+  checkApp = writers.writeRust "omfp-mac-check" { rustcArgs = [ "--edition=2021" ]; } (
+    builtins.readFile ./mac-app-check.rs
+  );
 in
 assert headless.Service.ExecStart == "${omfp} daemon";
 assert headless.Service.Restart == "on-failure";
@@ -130,6 +123,8 @@ assert lib.hasInfix "SystemL" (lib.head (failures macosWithoutSystemL));
 assert lib.length (failures macosTray) == 1;
 assert (evaluate { } { }).home.activation == { };
 assert copyingApps.home.activation == { };
+assert
+  macos.home.activation.omfpApp.data == "run ${macApp} install ${package} /home/me/Applications";
 assert lib.hasInfix "services.omfp.tray" (lib.head (failures macosTray));
 runCommand "omfp-home-manager-unit.json"
   {
@@ -142,38 +137,9 @@ runCommand "omfp-home-manager-unit.json"
         ;
       macos = macos.systemd.user.services.omfp;
     };
-    inherit first second;
-    passAsFile = [
-      "units"
-      "first"
-      "second"
-    ];
+    passAsFile = [ "units" ];
   }
   ''
-    # home-manager's own helpers, and a home the sandbox lets this write to.
-    run() { "$@"; }
-    warnEcho() { echo "$*" >> warnings; }
-    verboseEcho() { :; }
-    export HOME_UNDER_TEST=$PWD/home
-    activate() { source <(sed "s#/build-home#$HOME_UNDER_TEST#g" "$1"); }
-    apps=$HOME_UNDER_TEST/Applications
-    version() { cat "$apps/omfp.app/Contents/version"; }
-    touch warnings
-
-    activate "$firstPath"
-    [ "$(version)" = 1 ] && [ -w "$apps/omfp.app/Contents/version" ]
-    # The same package again changes nothing; another replaces the copy whole, also over an interrupted update.
-    touch "$apps/omfp.app/untouched"
-    activate "$firstPath"
-    [ -e "$apps/omfp.app/untouched" ]
-    mkdir "$apps/.omfp-new.app" "$apps/.omfp-old.app"
-    activate "$secondPath"
-    [ "$(version)" = 2 ] && [ ! -e "$apps/omfp.app/untouched" ] && [ "$(ls -A "$apps")" = omfp.app ]
-    [ ! -s warnings ]
-    # An omfp.app from elsewhere stays, with a warning.
-    rm "$apps/omfp.app/Contents/Resources/copied-from"
-    activate "$firstPath"
-    [ "$(version)" = 2 ] && grep -q "leaving it as it is" warnings
-
+    ${checkApp} ${macApp}
     cp "$unitsPath" "$out"
   ''

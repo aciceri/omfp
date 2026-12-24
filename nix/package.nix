@@ -10,6 +10,8 @@
   makeDesktopItem,
   libicns,
   xcbuild,
+  writers,
+  rcodesign,
   electron,
   daemon,
   version,
@@ -17,6 +19,7 @@
 let
   linux = stdenvNoCC.hostPlatform.isLinux;
   darwin = stdenvNoCC.hostPlatform.isDarwin;
+  macApp = import ./mac-app.nix { inherit writers; };
 in
 stdenvNoCC.mkDerivation {
   pname = "omfp";
@@ -39,12 +42,11 @@ stdenvNoCC.mkDerivation {
   ++ lib.optionals darwin [
     libicns
     xcbuild
+    rcodesign
   ];
 
   dontConfigure = true;
   dontBuild = true;
-  # ENV-083: the links of `omfp.app` into the store stay absolute, or a copy of it elsewhere would not find omfp.
-  dontRewriteSymlinks = darwin;
 
   desktopItems = lib.optionals linux [
     (makeDesktopItem {
@@ -106,13 +108,16 @@ stdenvNoCC.mkDerivation {
     cp contrib/release/electron-app/main.mjs "$app/Resources/app/"
     substitute contrib/release/electron-app/package.json "$app/Resources/app/package.json" \
       --replace-fail @VERSION@ ${version}
-    ln -s "$out/bin" "$app/Resources/omfp/bin"
-    ln -s ${daemon}/lib/omfp/ui "$app/Resources/omfp/ui"
     makeWrapper ${daemon}/bin/omfp "$out/bin/omfp" \
       --set OMFP_ELECTRON "$app/MacOS/omfp" --set OMFP_ELECTRON_PACKAGED 1
   ''
   + ''
     runHook postInstall
+  '';
+
+  # The last fixup seals the final executable, metadata, frameworks and the two launchers (ENV-086).
+  postFixup = lib.optionalString darwin ''
+    ${macApp} seal "$out" ${daemon}
   '';
 
   doInstallCheck = darwin;

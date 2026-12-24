@@ -981,6 +981,55 @@ describe("the composer's bar by pointer and width", () => {
     ]);
   });
 
+  // spec: UI-1762
+  test("a phone keeps the native destination next to its draft and clears it on a Pi thread", async () => {
+    const { client, flush, host } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+    const work = {
+      id: "Work",
+      kind: "claude",
+      account: "office",
+      node: "desk",
+      access: "full",
+      tools: "native",
+      checksLogin: true,
+    } as const;
+    const home = { ...work, kind: "codex", account: "personal", node: "laptop", access: "supervised" } as const;
+    client.index({
+      threads: [
+        { ...summary(THREAD), harness: work, agentMethods: [] },
+        { ...summary("02T"), harness: home, agentMethods: [] },
+        summary("03T"),
+      ],
+    });
+    flush();
+    expect(client.model.index.threads.get(THREAD)?.harness?.account).toBe("office");
+    const destination = () => screen.queryByTestId("composer-account")?.textContent;
+    expect(destination()).toBeUndefined();
+    act(() => host.window.set(FRAME_LAYOUT, "mobile"));
+    await userEvent.click(input());
+    await userEvent.keyboard("for Work");
+    expect(screen.getByTestId("composer").dataset.phone).toBe("true");
+    expect(destination()).toBe("Work · Claude Code office on desk Full YOLO");
+    const tone = () =>
+      screen.queryByTestId("composer-account")?.querySelector(".omfp-badge")?.getAttribute("data-tone");
+    expect(tone()).toBe("warning");
+    const open = (id: string) => {
+      act(() => host.window.set(SELECTED_THREAD, id));
+      client.thread(id, fixtureEvents("text_reply"));
+      flush();
+    };
+    open("02T");
+    expect(destination()).toBe("Work · Codex personal on laptop Supervised");
+    expect(tone()).toBe("default");
+    expect(input().value).toBe("");
+    open("03T");
+    expect(destination()).toBeUndefined();
+    open(THREAD);
+    expect(destination()).toBe("Work · Claude Code office on desk Full YOLO");
+    expect(input().value).toBe("for Work");
+    expect(client.callsTo("thread.prompt")).toHaveLength(0);
+  });
+
   // spec: UI-1273, UI-421
   test("on a phone with a keyboard the bar shows no keys either, and Enter still sends", async () => {
     pointer = new PointerMedia(false);

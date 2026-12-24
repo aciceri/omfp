@@ -7,12 +7,14 @@ const harnessNames = { claude: "Claude Code", codex: "Codex", antigravity: "Anti
   string
 >;
 
-/** What a command of a scope says where it does not run (UI-352, UI-407). */
+const profileTitle = (p: HarnessIdentity) => `${p.id} · ${harnessNames[p.kind]}`;
+const profileAccess = (p: HarnessIdentity) => (p.access === "full" ? "Full YOLO" : "Supervised");
 const profileScope = (p: HarnessIdentity) =>
   [
     p.tools === "omfp" ? "OMFP tools" : "Native tools only",
     p.checksLogin ? "Login check required" : "Login unchecked",
   ].join(" · ");
+/** What a command of a scope says where it does not run (UI-352, UI-407). */
 const scopedCommand = (name: string, scope: string) => `${name} runs only with the focus in the ${scope} scope`;
 
 /** The rows a thread's toggle hides and shows (UI-1064, UI-1073): `2 subagents and 1 background command`. */
@@ -217,8 +219,10 @@ export const shell = {
     chooseAccount: "Select account",
     noProfiles: "No accounts for this workspace",
     pi: "Pi",
-    profileName: (p: HarnessIdentity) =>
-      [p.id, harnessNames[p.kind], p.account, p.node, p.access === "full" ? "Full YOLO" : "Supervised"].join(" · "),
+    profileTitle,
+    profileLocation: (p: HarnessIdentity) => `${p.account} on ${p.node}`,
+    profileAccess,
+    profileName: (p: HarnessIdentity) => [profileTitle(p), p.account, p.node, profileAccess(p)].join(" · "),
     profileScope,
     profileInfo: (p: HarnessIdentity) =>
       [profileScope(p), p.access === "full" ? "Unattended access as the local user" : "Harness permissions"].join(

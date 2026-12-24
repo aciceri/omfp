@@ -20,6 +20,10 @@ your phone can reach. In the chat header, open **⋯** and choose **Copy chat li
 on your phone and sign in to that daemon if asked. You can also open omfp on your phone and pick
 the chat in **Threads**. The browser can install the web app on your home screen.
 
+Before you send a follow-up to Claude, Codex or Antigravity, check the line above the
+message box. It shows the saved profile, harness, account, machine and access. Open **⋯**
+for the tool scope and login policy. The label alone cannot verify who is signed in.
+
 The link contains the server address and thread ID. It omits the login token, page settings and
 conversation. Treat it as private. A link starting with `http://127.0.0.1:7420` points at the device
 that opens it. On a phone that means the phone itself.

@@ -1,8 +1,10 @@
-/** Narrow-phone journeys for the thread and draft composers (UI-1270, UI-1271, UI-1272). */
+/** Narrow-phone journeys for the thread and draft composers (UI-1270, UI-1271, UI-1272, UI-1762). */
 
 import { afterEach, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { HarnessCatalog, ThreadSummary } from "@omfp/protocol";
+import { installProfiles } from "../../daemon/test/kernel/profiles.ts";
 import type { Journey } from "../src/journey.ts";
 import { Keys } from "../src/webdriver.ts";
 import { phone } from "./phone.ts";
@@ -357,7 +359,63 @@ test(
   JOURNEY_MS,
 );
 
-// spec: UI-1745, UI-1751, UI-1754
+// spec: UI-1271, UI-1762
+test(
+  "a short phone can send with the longest account, profile and node labels",
+  async () => {
+    const j = await start("phone-labels", { folders: ["atlas"], model: { native: "atlas" } });
+    const dir = mkdtempSync(join(j.dir, "profiles-"));
+    const profiles = installProfiles(dir, join(j.home, "atlas"));
+    const id = "P".repeat(63),
+      account = "A".repeat(63),
+      node = "N".repeat(63);
+    profiles.write([{ ...profiles.claude, id, account }], node);
+    copyFileSync(join(dir, "harnesses.json"), join(j.dir, "config", "harnesses.json"));
+    const workspaceId = await j.workspaceId("atlas");
+    const {
+      profiles: [work],
+    } = await j.call<HarnessCatalog>("harnesses.list", { workspaceId });
+    if (!work) throw new Error("The daemon did not offer the long profile for this workspace.");
+    const thread = await j.call<ThreadSummary>("harnesses.create", {
+      workspaceId,
+      offer: work.offer,
+      access: "full",
+      prompt: "Start here",
+    });
+    await j.click(`[data-thread-id="${thread.id}"][data-testid=thread-row]`);
+    await j.element("[data-testid=message]", "started");
+    // Match the space left above a software keyboard.
+    const screen = await phone(j, 320, { mobile: true, height: 320 });
+    try {
+      const recipient = "[data-testid=composer-account]";
+      await j.element(recipient, node);
+      expect(await j.texts(recipient)).toEqual([`${id} · Claude Code ${account} on ${node} Full YOLO`]);
+      // Scrolling to the end of the names must leave access visible and the actions usable.
+      expect(
+        await j.session.execute(
+          `
+          const box = document.querySelector(arguments[0]), names = box.firstElementChild;
+          names.scrollTop=names.scrollHeight;
+          const access=box.querySelector("[data-tone]").getBoundingClientRect();
+          return [innerHeight, names.scrollTop>0 && names.scrollTop + names.clientHeight >= names.scrollHeight - 1,
+            access.top>=0 && access.bottom<=innerHeight && access.right<=innerWidth];
+      `,
+          [recipient],
+        ),
+      ).toEqual([320, true, true]);
+      await j.type(FIELD, "Follow up");
+      await expectLayout(j, 320);
+      await screen.tap(SEND);
+      await j.element("[data-testid=message]", "Follow up");
+      await j.until("an answer to the follow-up", "document.querySelectorAll('[data-testid=message]').length===4");
+    } finally {
+      screen.close();
+    }
+  },
+  JOURNEY_MS,
+);
+
+// spec: UI-1745, UI-1751, UI-1754, UI-1762
 test(
   "320 CSS px: read the account, node, tools and access before sending",
   async () => {
@@ -393,6 +451,7 @@ test(
       await j.type(FIELD, "First message");
       await j.click(SEND);
       await j.element("[data-testid=message]", "started");
+      await fits("[data-testid=composer-account]");
       await j.click("[data-testid=header-more]");
       await j.element("[data-testid=header-more-dialog]", "business · local · Full YOLO");
       await fits("[data-testid=header-more-dialog] [data-testid=harness-account]");

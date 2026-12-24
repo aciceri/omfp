@@ -1,8 +1,8 @@
 /**
  * `omfp:composer`: queue chips (UI-062) and the composer (UI-060..064) of the selected thread. Multi-line input with
- * image picker, paste and drop (UI-1270), a compact phone layout (UI-1271, UI-1272), large pastes as chips
- * (UI-357..UI-360), `/` command and `@` file completion (React Aria `Autocomplete` + `TextArea` + `Menu` in a non-modal
- * `Popover`, S-11, UI-732), omp's word completion as ghost text
+ * image picker, paste and drop (UI-1270), a phone layout with the saved account (UI-1271, UI-1272, UI-1762),
+ * large pastes as chips (UI-357..UI-360), `/` command and `@` file completion (React Aria `Autocomplete` +
+ * `TextArea` + `Menu` in a non-modal `Popover`, S-11, UI-732), omp's word completion as ghost text
  * (UI-175..UI-179), the send mode on the send button, Esc leaving the composer (never aborting), `Ctrl-C` clearing the
  * draft (restored by `u`) then aborting without restoring the queue (UI-063), `thread.abort` restoring it (the Abort
  * button, `Ctrl-C` in normal mode, UI-368), and drafts per thread. With no thread selected, the composer of the draft
@@ -12,6 +12,7 @@
 import type { AvailableSlashCommand } from "@omfp/core";
 import {
   Autocomplete,
+  Badge,
   Button,
   ComposerBar,
   ComposerHint,
@@ -1021,12 +1022,14 @@ export const Composer = memo(function Composer({
   const commands = useThreadCommands(threadId, known, routes && draft.text.startsWith("/"));
   const history = usePromptHistory(threadId, draft, setDraft, inputRef);
   useSlashLineCommands(threadId, commands, setDraft, inputRef);
+  const summary = useThreadSummary(threadId);
+  const destination = layout === "mobile" ? summary?.harness : undefined;
   const { insert, pastes, word, onSelect, keyDown, field } = useComposerInput({
     draft,
     setDraft,
     inputRef,
     commands: routes ? slashSuggestions(draft.text, commands) : [],
-    workspaceId: useThreadSummary(threadId)?.workspaceId,
+    workspaceId: summary?.workspaceId,
     threadId,
     onCommand: (suggestion) => setDraft((previous) => ({ ...previous, text: complete(suggestion) })),
     touch,
@@ -1218,6 +1221,17 @@ export const Composer = memo(function Composer({
       onKeyDownCapture={(event) => keyDown(event, { busy, send, leave })}
       onKeyUpCapture={(event) => setQueueHeld(queueModifier(modifiersOf(event)))}
     >
+      {destination && (
+        <div className="omfp-account omfp-composer__destination" data-testid="composer-account">
+          <div>
+            <strong>{strings.shell.header.profileTitle(destination)}</strong>{" "}
+            {strings.shell.header.profileLocation(destination)}
+          </div>{" "}
+          <Badge tone={destination.access === "full" ? "warning" : "default"}>
+            {strings.shell.header.profileAccess(destination)}
+          </Badge>
+        </div>
+      )}
       {row !== undefined && (
         <ActivityRow
           threadId={threadId}

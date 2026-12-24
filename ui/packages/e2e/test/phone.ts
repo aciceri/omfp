@@ -1,4 +1,4 @@
-/** UI-1754, UI-1756. Run touch journeys and capture the phone viewport after the dialog settles. */
+/** UI-1754, UI-1756, UI-1762. Run touch journeys and capture the phone viewport after the dialog settles. */
 import { expect } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -6,7 +6,11 @@ import { Cdp } from "../../browser/src/cdp.ts";
 import type { Journey } from "../src/journey.ts";
 
 /** Emulate a touch pointer at the exact CSS width; an outer window resize can hit Chromium's minimum width. */
-export async function phone(journey: Journey, width: number, mobile = false) {
+export async function phone(
+  journey: Journey,
+  width: number,
+  { mobile = false, height = 800 }: { readonly mobile?: boolean; readonly height?: number } = {},
+) {
   const [port, path] = readFileSync(join(journey.dir, "profile", "DevToolsActivePort"), "utf8").split("\n");
   if (!port || !path) throw new Error("Chromium did not publish its DevTools endpoint");
   const cdp = await Cdp.connect(`ws://127.0.0.1:${port}${path}`);
@@ -21,7 +25,6 @@ export async function phone(journey: Journey, width: number, mobile = false) {
       targetId: target.targetId,
       flatten: true,
     });
-    const height = 800;
     await cdp.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile }, sessionId);
     await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true }, sessionId);
     await journey.element("[data-testid=app][data-layout=mobile], [data-testid=token-screen]");

@@ -19,7 +19,7 @@ const threads = "[data-testid=area-button][data-area=threads]";
 const input = ".omfp-handoff textarea";
 const send = "[data-testid=handoff-send]:not([disabled])";
 
-// spec: UI-1754, UI-1755, UI-1756, UI-1759, UI-1760, UI-1761, DMN-1801
+// spec: UI-1754, UI-1755, UI-1756, UI-1759, UI-1760, UI-1761, UI-1762, DMN-1801
 test(
   "continue on a phone, change computers and harness, then reopen the original chat",
   async () => {
@@ -91,7 +91,7 @@ test(
       await session.navigate("about:blank");
       await session.navigate(`${j.origin}/#thread=${first.id}`);
       await j.connected();
-      screen = await phone(j, 320, true);
+      screen = await phone(j, 320, { mobile: true });
       await j.element(message, "Keep this first note here.");
       await j.type("[data-testid=composer-input]", "Check that our offline draft survives a restart.");
       await screen.tap("[data-testid=send]:not([disabled])");
@@ -125,7 +125,7 @@ test(
           "return document.querySelector('[data-testid=handoff-dialog]')===null && !document.body.innerText.includes('offline draft')",
         ),
       ).toBe(true);
-      const second = await phone(j, 390, true);
+      const second = await phone(j, 390, { mobile: true });
       screen = second;
       await j.type("[data-testid=token-input]", other.token);
       await second.tap("[data-testid=token-submit]");
@@ -150,6 +150,7 @@ test(
       await j.gone(".omfp-handoff");
       await j.element(message, "reply");
       expect((await j.texts(message)).join(" ")).not.toContain("Keep this first note here.");
+      expect(await j.texts("[data-testid=composer-account]")).toEqual(["Studio · Codex personal on Home Supervised"]);
       await capture("continued");
       await second.tap(menu);
       await j.element(link, "Return to Work");
@@ -171,7 +172,7 @@ test(
       screen = undefined;
       await j.connected();
       await j.element(input);
-      screen = await phone(j, 320, true);
+      screen = await phone(j, 320, { mobile: true });
       await screen.tap("[data-testid=handoff-existing]");
       await screen.tap(choices);
       await j.element("[role=option]", "Keep this first note");
@@ -195,6 +196,9 @@ test(
       );
       expect((await j.texts(message)).join(" ")).not.toContain("From another chat");
       expect(await native()).toBe(before);
+      expect(await j.texts("[data-testid=composer-account]")).toEqual([
+        "Work · Claude Code business on local Full YOLO",
+      ]);
       await capture("composer");
       await screen.tap("[data-testid=send]:not([disabled])");
       await j.element(message, "From another chat");

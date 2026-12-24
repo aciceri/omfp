@@ -7,7 +7,24 @@ The version's section is also the source of the GitHub release notes.
 
 ## Unreleased
 
+**Before upgrading**, stop the daemon and back up the entire data directory. Opening it migrates the
+store even if you only use Pi. To try the new version separately, start it with a fresh `--data` directory.
+To roll back, reconcile outstanding runs and Git updates, stop the new daemon and point the old one at
+the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a backup cannot undo a push.
+
+*AI-assisted migration and harness notes by OpenAI Codex (GPT-6). Reasoning effort unavailable.*
+
 ### Added
+
+- Choose Pi, Codex or Claude Code for a new conversation. A reply stays with the original session and
+  account. To switch, hand off selected text to a new linked thread.
+- Start the daemon with `--no-pi` to use only native profiles. Keep the agent's own tools or also give it
+  access to omfp workspace tools and live plugin changes.
+- Start a swarm with selected accounts on one or more machines. New tasks can use free slots elsewhere.
+  Choose supervised access or explicitly enable Full YOLO for the run. Full access can affect anything
+  the operating system user can change.
+- Optionally require review and a combined test before a swarm pushes to a configured branch. See the
+  tested commit, any blockers and whether the push was confirmed. You can allow one repair attempt.
 
 - `:login` and the provider picker also take API keys, for providers without a browser login: `:login google` asks for a
   Gemini API key.
@@ -19,11 +36,10 @@ The version's section is also the source of the GitHub release notes.
   closes such a page at once.
 - Open a workspace view without a thread or draft with `:app-standalone` or `omfp desktop --standalone`.
 - Set subagent thinking effort to `minimal`, `xhigh` or `max` with `task.effort`, subject to the model's supported levels.
-
 - The home-manager module runs the daemon on macOS too, under [SystemL](https://github.com/cognivore/systeml). Without
   SystemL, `services.omfp.enable` on macOS now fails with an explanation instead of silently installing no service.
 - On macOS the home-manager module also copies `omfp.app` to `~/Applications`, so that Spotlight lists it. An
-  `omfp.app` you put there yourself stays.
+  `omfp.app` you put there yourself stays. The Nix package seals the app with an ad-hoc signature before copying it.
 
 ### Changed
 
@@ -52,8 +68,8 @@ The version's section is also the source of the GitHub release notes.
   browser.
 - A message whose answer was lost (a dropped connection, a thread that did not answer in time) is no longer reported
   as `Message not sent`: the window says it may have been sent and to look at the thread first.
-- An older omfp no longer runs on data a newer one has migrated: it refuses to start and says so, leaving the data
-  as it is.
+- The daemon refuses to open a store with newer migrations. Older builds can report a missing `threads`
+  table on an upgraded directory. Use the pre-upgrade backup to roll back.
 - Outside `yolo`, an agent is now asked before `mcp.test`, `mcp.tools` and `workspaces.check` (they start MCP servers
   or load init files) and before a card that brings its own code; a question for a protocol call shows its params.
 - A session whose saved messages hold content in a shape omfp does not know no longer breaks the thread's state: the

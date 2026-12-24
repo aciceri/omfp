@@ -2,8 +2,8 @@
 
 AI-assisted updates to harness decisions by OpenAI Codex (GPT-6). Reasoning effort unavailable.
 
-The specifications of **omfp**: omfp on a TypeScript daemon (Bun) that runs [pi](https://pi.dev)
-(`@earendil-works/pi-coding-agent`) in process, one supervised worker per thread. Workspace customizations are code
+The TypeScript daemon (Bun) supervises one worker per running thread. Each worker uses [Pi](https://pi.dev)
+(`@earendil-works/pi-coding-agent`), Codex app-server or the Claude Agent SDK. Workspace customizations are code
 in `.omfp/init.ts` (issue #396). These specs replace the Rust-era specs of omfp on the Rust daemon and omp (D-37),
 which remain in git history; a row kept its old ID when the behavior stayed the same and got a new ID when it changed.
 

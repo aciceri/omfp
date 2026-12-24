@@ -93,6 +93,53 @@ test("an SDK request can be answered once, and unattended work never overrides a
   }
 });
 
+// spec: DMN-1781
+test("a partial Claude implementation still releases its opening session", async () => {
+  const failure = await setup("full", undefined, "partial").catch((error: unknown) => error);
+  expect(failure).toMatchObject({
+    code: "unsupported",
+    details: { cleanup: [{ resource: "Claude", code: "unavailable" }] },
+  });
+  expect(String(failure)).not.toContain("private");
+});
+
+// spec: DMN-1732, DMN-1781
+test("a failed Claude interrupt leaves the turn uncertain even when closing also fails", async () => {
+  const { agent, session, events, settled } = await setup("full", undefined, "closeOnly");
+  await agent.say({ when: "alone", text: "wait" });
+  await expect(agent.stop(null)).rejects.toMatchObject({ code: "thread_failed", details: { effect: "unknown" } });
+  expect(await settled.next()).toBe(true);
+  await expect(session.close()).rejects.toMatchObject({
+    details: { cleanup: [{ resource: "Claude", code: "unavailable" }] },
+  });
+  expect(JSON.stringify(events)).not.toContain("private");
+});
+
+// spec: DMN-1732, DMN-1781
+test("an SDK close failure keeps the original startup refusal without exposing vendor diagnostics", async () => {
+  const error: unknown = await setup("full", undefined, "paired").catch((error: unknown) => error);
+  expect(error).toMatchObject({
+    code: "unsupported",
+    message: expect.stringContaining("No prompt was sent"),
+    details: { cleanup: [{ resource: "Claude", code: "unavailable" }] },
+  });
+  expect(String(error) + JSON.stringify(error)).not.toContain("private");
+});
+
+// spec: DMN-1781
+test("successful Claude work keeps its receipt if the SDK later fails to close", async () => {
+  const { agent, session, events, settled } = await setup("full", undefined, "closeOnly");
+  await agent.say({ when: "alone", text: "open" });
+  expect(await settled.next()).toBe(false);
+  const close = session.close();
+  await expect(close).rejects.toMatchObject({
+    code: "thread_failed",
+    details: { cleanup: [{ resource: "Claude", code: "unavailable" }] },
+  });
+  await expect(close).rejects.not.toThrow("private");
+  expect(JSON.stringify(events)).toContain("started");
+});
+
 // spec: DMN-1767
 test("Stop during a withheld identity answer withdraws queued messages and starts no turn", async () => {
   const f = await setup("full", undefined, "checking");

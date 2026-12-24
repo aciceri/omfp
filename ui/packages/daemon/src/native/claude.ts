@@ -11,6 +11,7 @@ import { Cards } from "./cards.ts";
 import type { Session, Turn } from "./conversation.ts";
 import { requireTools } from "./readiness.ts";
 import { lost } from "./requests.ts";
+import { NativeResources } from "./resources.ts";
 
 type Message = Parameters<Session["run"]>[0];
 type Publish = (event: ThreadEvent) => void;
@@ -22,14 +23,11 @@ interface Query {
   setPermissionMode(mode: string): Promise<void>;
   interrupt(): Promise<unknown>;
   next(): Promise<IteratorResult<unknown>>;
-  close(): void;
 }
 function isQuery(value: unknown): value is Query {
   return (
     isObject(value) &&
-    ["initializationResult", "setPermissionMode", "interrupt", "next", "close"].every(
-      (key) => typeof value[key] === "function",
-    )
+    ["initializationResult", "setPermissionMode", "interrupt", "next"].every((key) => typeof value[key] === "function")
   );
 }
 
@@ -192,11 +190,11 @@ export async function openClaude(
   let active: Turn | undefined;
   let query: Query;
   const check = admission("claude", options, async () => query.accountInfo?.());
-  let candidate: unknown;
+  const resources = new NativeResources();
   try {
     const sdk: unknown = await import(pathToFileURL(options.sdk).href);
     if (!isObject(sdk) || typeof sdk.query !== "function") throw lost("SDK export");
-    candidate = sdk.query({
+    const candidate: unknown = sdk.query({
       prompt: prompts.stream(),
       options: {
         cwd: options.cwd,
@@ -213,6 +211,9 @@ export async function openClaude(
           full || !active || active.signal.aborted ? deny() : questions.ask(name, input, context),
       },
     });
+    const close = isObject(candidate) ? candidate.close : undefined;
+    if (typeof close !== "function") throw lost("SDK close");
+    resources.defer("Claude", () => close.call(candidate));
     if (!isQuery(candidate)) throw lost("SDK query");
     query = candidate;
     const init = await query.initializationResult();
@@ -222,11 +223,13 @@ export async function openClaude(
     await check(() => undefined);
   } catch (error) {
     prompts.put();
-    if (isQuery(candidate)) candidate.close();
-    if (error instanceof RpcFailure && (error.code === "unauthorized" || error.code === "conflict")) throw error;
-    throw new RpcFailure(
-      "unsupported",
-      "Claude Code could not prepare this session and its access mode. No prompt was sent. Check the installed Agent SDK, CLI and profile settings.",
+    if (error instanceof RpcFailure && (error.code === "unauthorized" || error.code === "conflict"))
+      return resources.failed(error);
+    return resources.failed(
+      new RpcFailure(
+        "unsupported",
+        "Claude Code could not prepare this session and its access mode. No prompt was sent. Check the installed Agent SDK, CLI and profile settings.",
+      ),
     );
   }
   return {
@@ -234,7 +237,7 @@ export async function openClaude(
     async close() {
       questions.clear();
       prompts.put();
-      query.close();
+      await resources.close();
     },
     async answer(request: InteractionAnswer) {
       questions.answer(request);
@@ -249,7 +252,8 @@ export async function openClaude(
         const fail = () => {
           if (active !== turn) return;
           interrupted.reject(lost("Claude interrupt"));
-          query.close();
+          // Session drainage observes this same attempt, including any failure, after the interrupted turn.
+          void resources.close().catch(() => {});
         };
         deadline = setTimeout(fail, 12_000);
         void query.interrupt().then((receipt) => {

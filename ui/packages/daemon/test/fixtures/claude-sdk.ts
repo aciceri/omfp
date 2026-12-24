@@ -20,6 +20,12 @@ export function query({ prompt, options }: { prompt: AsyncIterable<unknown>; opt
   const session_id = options.sessionId ?? options.resume;
   if (!session_id || Boolean(options.sessionId) === Boolean(options.resume))
     throw new Error("Missing session identity");
+  if (options.model === "partial")
+    return {
+      close: () => {
+        throw new Error("private partial SDK");
+      },
+    };
   let tools: Awaited<ReturnType<typeof connectTools>>;
   let logins = 0;
   let probes = 0;
@@ -101,15 +107,18 @@ export function query({ prompt, options }: { prompt: AsyncIterable<unknown>; opt
       if (
         mode !== options.permissionMode ||
         options.model === "managed" ||
+        options.model === "paired" ||
         (mode === "bypassPermissions" && !options.allowDangerouslySkipPermissions)
       )
         throw new Error("private diagnostic");
     },
     interrupt: async () => {
+      if (options.model === "closeOnly") throw new Error("private SDK interrupt");
       interrupted.resolve();
       return { still_queued: [] };
     },
     close: () => {
+      if (options.model === "paired" || options.model === "closeOnly") throw new Error("private SDK cleanup");
       void tools?.close();
       interrupted.resolve();
     },

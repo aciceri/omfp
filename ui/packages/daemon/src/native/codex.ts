@@ -10,6 +10,7 @@ import { Cards } from "./cards.ts";
 import type { Session, Turn } from "./conversation.ts";
 import { requireTools } from "./readiness.ts";
 import { type Incoming, lost, requests } from "./requests.ts";
+import { NativeResources } from "./resources.ts";
 
 type Message = Parameters<Session["run"]>[0];
 type Publish = (event: ThreadEvent) => void;
@@ -286,8 +287,9 @@ export async function openCodex(options: NativeOptions, resume: string | undefin
       );
     id = thread.id;
   } catch (error) {
-    await rpc.close();
-    throw error;
+    const resources = new NativeResources();
+    resources.defer("Codex", rpc.close);
+    return resources.failed(error);
   }
 
   async function send<T>(signal: AbortSignal, dispatch: () => T) {

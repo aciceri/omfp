@@ -12,9 +12,9 @@ import { openCodex } from "../native/codex.ts";
 import { NativeConversation, type Session } from "../native/conversation.ts";
 import { openJournal } from "../native/journal.ts";
 import type { NativeInit } from "../native/launch.ts";
-import type { Exit } from "../native/pipe.ts";
 import { connectBridge } from "../native/port.ts";
 import { resolveProfile } from "../native/profiles.ts";
+import { NativeResources } from "../native/resources.ts";
 import { workerGrant } from "../peer/enrollment.ts";
 import { RpcFailure } from "../rpc.ts";
 import { onDrain, serveHost } from "../supervisor.ts";
@@ -33,15 +33,18 @@ serveHost<NativeInit>(async (endpoint, init) => {
   };
   const profile = authorize();
   const { kind, access, tools } = binding.identity;
-  const journal = openJournal({ threadId, sessionDir, revision: binding.revision });
-  const bridge = tools === "omfp" ? connectBridge(endpoint) : undefined;
-  const publish = (event: ThreadEvent) => {
-    journal.note(event);
-    endpoint.notify(ThreadNotices.event, event);
-  };
+  const resources = new NativeResources();
   try {
+    const journal = openJournal({ threadId, sessionDir, revision: binding.revision });
+    resources.defer("journal", () => journal[Symbol.dispose]());
+    const publish = (event: ThreadEvent) => {
+      journal.note(event);
+      endpoint.notify(ThreadNotices.event, event);
+    };
     const resume = journal.resume();
     const history = journal.history();
+    const bridge = tools === "omfp" ? connectBridge(endpoint) : undefined;
+    if (bridge) resources.defer("bridge", () => bridge.close());
     const options = {
       cwd,
       access,
@@ -53,7 +56,7 @@ serveHost<NativeInit>(async (endpoint, init) => {
       ...(profile.login && { login: profile.login }),
       ...(profile.organization && { organization: profile.organization }),
     };
-    type Open = () => Promise<Session & { readonly id: string; close(): Promise<void | Exit> }>;
+    type Open = () => Promise<Session & { readonly id: string; close(): Promise<unknown> }>;
     const open = {
       codex: () => openCodex(options, resume, publish),
       claude: () => {
@@ -66,12 +69,8 @@ serveHost<NativeInit>(async (endpoint, init) => {
       },
     } satisfies Record<HarnessIdentity["kind"], Open>;
     const session = await open[kind]();
-    try {
-      await bridge?.ready();
-    } catch (error) {
-      await session.close();
-      throw error;
-    }
+    resources.defer("session", () => session.close());
+    await bridge?.ready();
     const conversation = new NativeConversation(
       {
         ...session,
@@ -87,18 +86,7 @@ serveHost<NativeInit>(async (endpoint, init) => {
       },
       publish,
     );
-    onDrain(endpoint, async () => {
-      try {
-        await conversation.stop(null);
-      } finally {
-        try {
-          await session.close();
-        } finally {
-          journal[Symbol.dispose]();
-          await bridge?.close();
-        }
-      }
-    });
+    resources.defer("turn", () => conversation.stop(null));
     serve(endpoint, Conversation, conversation);
     serve(endpoint, Queue, conversation.queue);
     const sessionFile = `omfp:thread/${threadId}`;
@@ -109,14 +97,14 @@ serveHost<NativeInit>(async (endpoint, init) => {
         messages: [],
       },
     );
-    return readyWithOperations(
+    const ready = readyWithOperations(
       endpoint,
       { sessionId: session.id, sessionFile, resumed: resume !== undefined },
       "steer" in session && typeof session.steer === "function",
     );
+    onDrain(endpoint, resources.close);
+    return ready;
   } catch (error) {
-    journal[Symbol.dispose]();
-    await bridge?.close();
-    throw error;
+    return resources.failed(error);
   }
 });

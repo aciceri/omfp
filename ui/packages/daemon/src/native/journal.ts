@@ -47,7 +47,6 @@ export function createJournal(owner: Owner) {
 export function openJournal(owner: Owner) {
   const file = sessionFile(owner);
   const db = new Database(file, { readwrite: true, strict: true });
-  db.run("PRAGMA synchronous = FULL");
   const state = () => {
     const row = db
       .query("SELECT session,pending FROM receipt WHERE id=1 AND version=1 AND thread=? AND revision=?")
@@ -61,6 +60,7 @@ export function openJournal(owner: Owner) {
     return receipt;
   };
   try {
+    db.run("PRAGMA synchronous = FULL");
     state();
   } catch (error) {
     db.close();

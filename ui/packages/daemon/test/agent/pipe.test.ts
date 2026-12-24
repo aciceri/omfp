@@ -1,10 +1,11 @@
 // The actual child process and byte stream (DMN-1730).
 import { expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { admission, profileEnvironment } from "../../src/native/account.ts";
+import { readFrames } from "../../src/native/frames.ts";
 import { type Channel, openPipe } from "../../src/native/pipe.ts";
 import { Signals } from "../workspace/harness.ts";
 
@@ -107,4 +108,42 @@ test("a late account answer cannot release work and a current answer rechecks th
   allowed = true;
   expect(await check(() => ++sends)).toBe(1);
   expect(grants).toBe(2);
+});
+
+// spec: DMN-1730, DMN-1790
+test("closing the native pipe retires children that hold its output open after the agent exits", async () => {
+  for (const reason of ["closed", "exit"] as const) {
+    await withPipe(async (channel, inbox, cwd) => {
+      channel.send({ op: "child" });
+      expect(await inbox.next()).toEqual({ child: "ready" });
+      if (reason === "exit") channel.send({ op: "exit" });
+      const outcome = await (reason === "closed" ? channel.close() : channel.closed);
+      expect(outcome.reason).toBe(reason);
+      expect(existsSync(join(cwd, "outlived-session"))).toBe(false);
+    });
+  }
+}, 15000);
+
+// spec: DMN-1790
+test("the output deadline cancels a held read and releases its stream once", async () => {
+  let cancelled = 0;
+  const stream = new ReadableStream<Uint8Array>({
+    cancel: () => {
+      cancelled++;
+    },
+  });
+  const stop = new AbortController();
+  const outcome = readFrames(
+    stream,
+    512,
+    () => {
+      throw new Error("An empty pipe cannot deliver a frame.");
+    },
+    stop.signal,
+  );
+  expect(stream.locked).toBe(true);
+  stop.abort();
+  expect(await outcome).toBe("io");
+  expect(cancelled).toBe(1);
+  expect(stream.locked).toBe(false);
 });

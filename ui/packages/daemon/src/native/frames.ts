@@ -2,15 +2,25 @@
 import { isObject } from "@omfp/core";
 
 export async function readFrames(
-  stream: AsyncIterable<Uint8Array>,
+  stream: ReadableStream<Uint8Array>,
   limit: number,
   receive: (frame: Record<string, unknown>) => boolean | undefined,
+  signal?: AbortSignal,
 ) {
   const decoder = new TextDecoder("utf-8", { fatal: true });
   const chunks: Buffer[] = [];
   let size = 0;
+  const reader = stream.getReader();
+  const cancel = () => {
+    void reader.cancel().catch(() => {});
+  };
+  signal?.addEventListener("abort", cancel, { once: true });
   try {
-    for await (const chunk of stream) {
+    for (;;) {
+      if (signal?.aborted) return "io";
+      const { value: chunk, done } = await reader.read();
+      if (signal?.aborted) return "io";
+      if (done) break;
       let start = 0;
       while (start < chunk.byteLength) {
         const nl = chunk.indexOf(10, start);
@@ -38,5 +48,9 @@ export async function readFrames(
     return;
   } catch {
     return "io";
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+    cancel();
+    reader.releaseLock();
   }
 }

@@ -54,41 +54,74 @@ export function openPipe(
   }
   let closing: Exit["reason"] | undefined;
   let pending = 0;
-  let timer: Timer | undefined;
-  function signal(value: NodeJS.Signals) {
-    if (child.exitCode !== null || child.signalCode !== null) return;
-    try {
-      process.kill(-child.pid, value);
-    } catch {
-      if (child.exitCode === null && child.signalCode === null) child.kill(value);
+  const output = new AbortController();
+  // A helper can still hold stdout after the leader exits. Retire this group once, regardless of which ends first.
+  let retirement: Promise<void> | undefined;
+  function retire() {
+    retirement ??= stopGroup();
+    return retirement;
+  }
+  let group = true;
+  function signal(value: NodeJS.Signals | 0) {
+    // Once the group has disappeared its number can be reused. Do not send it another signal.
+    if (group) {
+      try {
+        process.kill(-child.pid, value);
+        return true;
+      } catch {
+        group = false;
+      }
     }
+    if (child.exitCode !== null || child.signalCode !== null) return false;
+    if (value) child.kill(value);
+    return true;
+  }
+  async function stopGroup() {
+    if (!signal("SIGTERM")) return;
+    const until = performance.now() + GRACE_MS;
+    while (performance.now() < until) {
+      await Bun.sleep(20);
+      if (!signal(0)) return;
+    }
+    signal("SIGKILL");
   }
   function end(reason: Exit["reason"]) {
     if (closing) return;
     closing = reason;
-    signal("SIGTERM");
-    timer = setTimeout(() => signal("SIGKILL"), GRACE_MS);
+    void retire();
   }
 
   async function pump(): Promise<Exit> {
-    const issue = await readFrames(child.stdout, limit, (frame) => {
-      if (closing) return false;
-      receive(frame);
-      return !closing;
+    let outputDeadline: Timer | undefined;
+    let exitDeadline: Timer | undefined;
+    const exited = child.exited.then(async (code) => {
+      clearTimeout(exitDeadline);
+      await retire();
+      // A detached process outside the group can inherit the pipe. Give final frames a bounded drain.
+      outputDeadline = setTimeout(() => output.abort(), GRACE_MS);
+      return code;
     });
+    const issue = await readFrames(
+      child.stdout,
+      limit,
+      (frame) => {
+        if (closing) return false;
+        receive(frame);
+        return !closing;
+      },
+      output.signal,
+    );
     if (issue) end(issue);
-    // A peer can close stdout without exiting. Bound this final wait too.
-    if (!closing && child.exitCode === null) {
-      timer = setTimeout(() => end("io"), GRACE_MS);
-    }
-    const code = await child.exited;
-    clearTimeout(timer);
+    if (!closing && child.exitCode === null && child.signalCode === null)
+      exitDeadline = setTimeout(() => end("io"), GRACE_MS);
+    const code = await exited;
+    clearTimeout(outputDeadline);
     closing ??= "exit";
     return Object.freeze({ reason: closing, code, signal: child.signalCode });
   }
   const closed = pump();
   function send(value: unknown) {
-    if (closing)
+    if (closing || child.exitCode !== null || child.signalCode !== null)
       throw new RpcFailure("thread_failed", "The harness pipe is closed. Check the session before retrying.");
     const text = JSON.stringify(value);
     const length = Buffer.byteLength(text);

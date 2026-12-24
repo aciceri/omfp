@@ -1,10 +1,28 @@
 // Stdio peer for the native transport tests (DMN-1730). Writes deliberately split and malformed records.
 import { isObject } from "@omfp/core";
 
+if (Bun.argv[2] === "hold") {
+  process.on("SIGTERM", () => {});
+  console.log(JSON.stringify({ child: "ready" }));
+  // A bounded escape hatch even if the group cleanup is broken.
+  await Bun.sleep(3000);
+  await Bun.write("outlived-session", "still running");
+  process.exit(0);
+}
+
 for await (const line of console) {
   const input: unknown = JSON.parse(line);
   if (!isObject(input)) throw new Error("Missing test operation");
   switch (input.op) {
+    case "child": {
+      const child = Bun.spawn([process.execPath, import.meta.path, "hold"], {
+        stdin: "ignore",
+        stdout: "inherit",
+        stderr: "ignore",
+      });
+      child.unref();
+      break;
+    }
     case "split": {
       const bytes = new TextEncoder().encode(`${JSON.stringify({ reply: "☀" })}\n`);
       const cut = bytes.indexOf(226) + 1;

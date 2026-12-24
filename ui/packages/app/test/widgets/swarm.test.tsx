@@ -60,6 +60,27 @@ test("a configured Full YOLO default shows its scope, selects no account and all
   });
 });
 
+// spec: UI-1747
+test("a cached preference cannot select full access again while the current catalog is unavailable", async () => {
+  const { client, user } = setup();
+  const open = async () => {
+    await user.click(await screen.findByRole("button", { name: "Swarm" }));
+    return within(await screen.findByRole("dialog"));
+  };
+  const first = await open();
+  act(() => client.callsTo("harnesses.list").at(-1)?.resolve({ profiles: offers, defaultSwarmAccess: "full" }));
+  await first.findByText(/Full YOLO.*harnesses.json/);
+  await user.click(first.getByRole("button", { name: "Close" }));
+  const probes = client.callsTo("swarms.offers").length;
+  const panel = await open();
+  const supervised = () => (panel.getByRole("radio", { name: "Supervised" }) as HTMLInputElement).checked;
+  expect(supervised()).toBe(true);
+  await act(async () => client.callsTo("harnesses.list").at(-1)?.reject(new Error("offline")));
+  expect(supervised()).toBe(true);
+  expect(panel.queryByRole("checkbox", { name: /Work.*office/ })).toBeNull();
+  expect(client.callsTo("swarms.offers")).toHaveLength(probes);
+});
+
 test("a late unattended default cannot upgrade a supervised choice already made", async () => {
   const { client, user } = setup();
   await user.click(await screen.findByRole("button", { name: "Swarm" }));

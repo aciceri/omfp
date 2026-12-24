@@ -68,7 +68,7 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
   const [message] = useWindowState(DRAFT_MESSAGE);
   const [goal, setGoal] = useState(() => expandPastes(message.text, message.pastes));
   const catalog = useCall("harnesses.list", { workspaceId: draft.workspaceId });
-  const profiles = decodeHarnesses(catalog.data);
+  const profiles = catalog.refreshing || catalog.error ? undefined : decodeHarnesses(catalog.data);
   const [selectedAccess, setAccess] = useState<SwarmPlan["access"]>();
   const access = selectedAccess ?? profiles?.defaultSwarmAccess ?? "supervised";
   const preset = profiles?.defaultSwarmAccess === "full" && access === "full";
@@ -258,7 +258,7 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
               </>
             )}
             {!picked.length && <p>{text.noAccounts}</p>}
-            {stale || catalog.error || (catalog.data && !profiles) ? (
+            {stale || catalog.error || (!catalog.refreshing && !profiles) ? (
               <div role="alert">
                 {stale ? text.stale : head.profileError}
                 <Button

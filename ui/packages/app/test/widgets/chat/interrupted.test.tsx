@@ -37,6 +37,13 @@ function setup(thread: ThreadSummary, widget = <ChatWidget />) {
   return { ...rendered, user: userEvent.setup() };
 }
 
+// spec: UI-1741
+test("the run owns resumption of an interrupted managed turn", () => {
+  setup({ ...interrupted(), swarmId: "team" });
+  expect(screen.queryAllByTestId("resume-turn")).toHaveLength(0);
+  expect(screen.queryAllByTestId("swarm-open")).toHaveLength(1);
+});
+
 describe("interrupted turn", () => {
   // spec: UI-932
   test("the chat and the transcript show the notice only while the summary carries interruptedAt", () => {

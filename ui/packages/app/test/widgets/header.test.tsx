@@ -874,6 +874,16 @@ describe("copying and exporting from the header", () => {
   });
 });
 
+// spec: UI-1741
+test("a managed thread keeps conversation actions and leaves process controls with the run", async () => {
+  const { user } = setup(
+    thread("t1", "writer", "w1", { process: { state: "running" }, agentMethods: [], swarmId: "team" }),
+  );
+  const menu = within(await openMore(user));
+  expect(menu.queryByTestId("process-action") === null).toBe(true);
+  expect(menu.queryByTestId("copy-conversation") !== null).toBe(true);
+});
+
 // spec: UI-1730
 test("a conversation-only agent never opens a Pi model picker or requests Pi controls, and a new offer takes effect", async () => {
   const basic = thread("t1", "checkout", "w1", { process: { state: "running" }, agentMethods: [] });

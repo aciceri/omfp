@@ -419,7 +419,7 @@ function More({
               >
                 {text.rename}
               </Button>
-              <ProcessAction threadId={threadId} view={view} onDone={close} />
+              {!summary.swarmId && <ProcessAction threadId={threadId} view={view} onDone={close} />}
             </div>
             <Lifecycle threadId={threadId} archived={view.archived} onDone={close} />
             <ConversationActions threadId={threadId} onDone={close} />

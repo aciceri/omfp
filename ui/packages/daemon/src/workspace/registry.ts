@@ -22,6 +22,7 @@ import type {
 import type { AgentReader } from "./readers.ts";
 import type { SearchProvider } from "./search-providers.ts";
 import type { DeclaredSettings } from "./settings.ts";
+import { registration } from "./staged.ts";
 import type { AgentTool } from "./tools.ts";
 import type { AgentUri } from "./uris.ts";
 import type { VcsProvider } from "./vcs.ts";
@@ -82,6 +83,10 @@ export class Stacks<T> {
 
   /** Declares `key` on top of its earlier declarations; the returned function removes this declaration only. */
   add(key: string, value: T, origin: string): () => void {
+    return registration(() => this.#place(key, value, origin));
+  }
+
+  #place(key: string, value: T, origin: string) {
     const declared: Placed<T> = { value, origin, seq: nextSeq++ };
     const stack = this.stacks.get(key);
     if (stack) stack.push(declared);
@@ -150,12 +155,15 @@ export class Declarations {
     this.#activation = crypto.randomUUID();
     this.changed();
   };
+  activated() {
+    this.activate();
+  }
   get activation() {
     return this.#activation;
   }
   readonly methods = new Stacks<MethodHandler<never>>(this.activate);
-  readonly views = new Stacks<ViewSpec>(this.renew);
-  readonly widgets = new Stacks<string>(this.renew);
+  readonly views = new Stacks<ViewSpec>(this.activate);
+  readonly widgets = new Stacks<string>(this.activate);
   readonly keys = new Stacks<WorkspaceBinding>(this.renew);
   readonly jobs = new Stacks<Job>(this.renew);
   readonly windowModules = new Stacks<string>(this.renew);

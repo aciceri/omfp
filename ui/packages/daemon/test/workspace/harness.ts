@@ -194,6 +194,20 @@ export class Workspace {
     return this.running().call(WorkspaceMethods.jobStop, { runId } satisfies JobStop);
   }
 
+  async stage(name: string, code: string, activation: string) {
+    const reply = await this.running().call(WorkspaceMethods.prepare, { name, code, activation });
+    if (typeof reply !== "object" || !reply || !("id" in reply) || typeof reply.id !== "string")
+      throw new Error("Missing staged proposal");
+    return reply.id;
+  }
+
+  async activate(id: string) {
+    const reply = await this.running().call(WorkspaceMethods.activate, id);
+    if (typeof reply !== "object" || !reply || !("activation" in reply) || typeof reply.activation !== "string")
+      throw new Error("Missing activation");
+    return { activation: reply.activation };
+  }
+
   async toolCatalog(): Promise<ToolCatalog> {
     return (await this.running().call(WorkspaceMethods.toolCatalog, null)) as ToolCatalog;
   }

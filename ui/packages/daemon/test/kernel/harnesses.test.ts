@@ -204,6 +204,17 @@ for (const kind of ["codex", "claude"] as const)
       );
       expect(state()?.session?.session_id).toBe(sessionId);
       expect(JSON.stringify(state()?.transcript.at(-1))).toContain(`tested for ${id}`);
+      await c.call("thread.prompt", {
+        threadId: id,
+        text: 'tool:ctx.methods.define("board",()=> "partial"); throw new Error("not ready");',
+      });
+      await until(
+        c,
+        "a rejected replacement",
+        (m) => m.thread(id)?.state.transcript.length === 6 && m.thread(id)?.state.settled === true,
+      );
+      expect(JSON.stringify(state()?.transcript.at(-1))).toContain("declined");
+      expect(await c.call("workspace.call", { workspaceId, method: "board" })).toBe("ready");
     } finally {
       c.close();
       await t.stop();

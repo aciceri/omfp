@@ -119,8 +119,12 @@ export class Evaluator {
     }
   }
 
+  stage(code: string, origin: string, ctx: unknown) {
+    return this.start(compile(code, origin), origin, ctx);
+  }
+
   /** Runs the synchronous part of `source` under the timeout; the promise is the rest. */
-  private start(source: string, origin: string, ctx: Context): Promise<unknown> {
+  private start(source: string, origin: string, ctx: unknown): Promise<unknown> {
     const scope = globalThis as Record<string, unknown>;
     scope[CONTEXT_KEY] = ctx;
     try {

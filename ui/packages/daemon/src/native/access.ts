@@ -18,6 +18,8 @@ const catalog = struct({
   tools: arrayOf(struct({ name: str, description: str, parameters: object })),
 });
 const answerText = struct({ output: str });
+const proposal = struct({ id: where(str, (s) => /^[a-f0-9-]{36}$/.test(s)) });
+const activated = struct({ activation: str, output: str });
 const reply = struct({
   content: arrayOf(
     decode.tagged("type", {
@@ -114,9 +116,22 @@ export class ToolAccess {
     } else if (!(await this.#confirm(thread, before, signal, ask))) throw denied();
     guard();
     if (tool.name === "omfp_eval") {
-      const result = await ws.callHost(WorkspaceMethods.eval, tool.input, undefined, guard);
-      guard();
-      return answerText(result).output;
+      if (tool.input.mode === "live") {
+        if (this.binding.identity.access !== "full") throw denied();
+        const result = await ws.callHost(WorkspaceMethods.eval, tool.input, undefined, guard);
+        guard();
+        return answerText(result).output;
+      }
+      const { id } = proposal(await ws.callHost(WorkspaceMethods.prepare, tool.input, undefined, guard));
+      try {
+        const result = await ws.callHost(WorkspaceMethods.activate, id, undefined, guard);
+        guard();
+        return JSON.stringify(activated(result));
+      } catch (error) {
+        // A failed worker takes its drafts with it. Unclaimed drafts expire in the worker.
+        if (ws.host.state === "running") void ws.callHost(WorkspaceMethods.discard, id).catch(() => {});
+        throw error;
+      }
     }
     const run: ToolRun = {
       activation,

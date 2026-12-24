@@ -43,6 +43,7 @@ import { Declarations, Origins } from "../workspace/registry.ts";
 import { decideTool, JobRuns } from "../workspace/runs.ts";
 import { SearchProviderRuns } from "../workspace/search-providers.ts";
 import { emitAgentCall, emitLifecycle, emitStopping, provideServices } from "../workspace/services.ts";
+import { StagedPlugins } from "../workspace/staged.ts";
 import { readOnlyCall, ToolRuns } from "../workspace/tools.ts";
 import { DeclaredReads } from "../workspace/uris.ts";
 import { registerVcsHost } from "../workspace/vcs-host.ts";
@@ -67,6 +68,12 @@ serveHost<WorkspaceInit>(async (endpoint, init): Promise<WorkspaceReady> => {
   endpoint.onNotice(HostNotices.lifecycle, (payload) => emitLifecycle(root, payload as HostLifecycle));
   endpoint.onNotice(HostNotices.threadEvent, (payload) => threads.deliver(payload as ThreadEventOf));
   const evaluator = new Evaluator(root, origins, init.evalTimeoutMs ?? DEFAULT_EVAL_TIMEOUT_MS, init.path);
+  const staged = new StagedPlugins(root, origins, init.path, declarations, (code, origin, ctx) =>
+    evaluator.stage(code, origin, ctx),
+  );
+  endpoint.handle(WorkspaceMethods.prepare, (raw) => staged.prepare(raw));
+  endpoint.handle(WorkspaceMethods.activate, (raw) => staged.activate(typeof raw === "string" ? raw : ""));
+  endpoint.handle(WorkspaceMethods.discard, (raw) => staged.discard(typeof raw === "string" ? raw : ""));
   const runs = new JobRuns(
     declarations,
     (output) => endpoint.notify(WorkspaceNotices.jobOutput, output),

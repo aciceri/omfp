@@ -65,6 +65,40 @@ async function declared(ws: Workspace): Promise<void> {
   await ws.registry.when((registry) => registry.tools.length === 5);
 }
 
+// spec: DMN-1739
+test("only a successful staged plugin with the current activation can replace live handlers", async () => {
+  const ws = workspace();
+  await declared(ws);
+  const initial = (await ws.toolCatalog()).activation;
+  const board = (v: number) =>
+    `ctx.methods.define("board",()=>${v});ctx.agents.tool({name:"recheck",description:"Recheck",parameters:{type:"object"},run:()=>({content:[]})});`;
+  const install = await ws.stage("panel", board(1), initial);
+  expect((await rejection(ws.call("board"))).code).toBe("not_found");
+  expect((await ws.toolCatalog()).activation).toBe(initial);
+  const first = await ws.activate(install);
+  expect(first.activation).not.toBe(initial);
+  expect(await ws.call("board")).toBe(1);
+  expect((await rejection(ws.activate(install))).code).toBe("conflict");
+  for (const bad of [
+    `${board(2)}throw new Error("broken");`,
+    `${board(2)}await ctx.call("workspace.call",{});`,
+    `${board(2)}ctx.agents.tool({name:"bad tool"});`,
+  ]) {
+    expect((await rejection(ws.stage("panel", bad, first.activation))).code).toBe("eval_failed");
+    expect(await ws.call("board")).toBe(1);
+    expect((await ws.toolCatalog()).activation).toBe(first.activation);
+  }
+  const left = await ws.stage("panel", board(3), first.activation);
+  const right = await ws.stage("panel", board(4), first.activation);
+  const winner = await ws.activate(right);
+  expect((await rejection(ws.activate(left))).code).toBe("conflict");
+  expect(await ws.call("board")).toBe(4);
+  const empty = await ws.stage("panel", "return 0", winner.activation);
+  await ws.activate(empty);
+  expect((await rejection(ws.call("board"))).code).toBe("not_found");
+  expect((await ws.toolCatalog()).tools.some((t) => t.name === "recheck")).toBe(false);
+});
+
 // spec: DMN-1736
 test("tool discovery, schema and activation survive a live edit, including replacing the same body twice", async () => {
   const ws = workspace();

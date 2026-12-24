@@ -15,7 +15,12 @@ const call = Type.Object(
   { additionalProperties: false },
 );
 const install = Type.Object(
-  { activation, name, code: Type.String({ minLength: 1, maxLength: 65536 }) },
+  {
+    activation,
+    name,
+    mode: Type.Optional(Type.Union([Type.Literal("staged"), Type.Literal("live")])),
+    code: Type.String({ minLength: 1, maxLength: 65536 }),
+  },
   { additionalProperties: false },
 );
 export const tools = [
@@ -32,7 +37,7 @@ export const tools = [
   {
     name: "omfp_eval",
     description:
-      "Run the body of a named TypeScript plugin with ctx in this trusted local workspace. Reusing the name replaces its registrations. Read omfp_catalog again after changes.",
+      "Replace a named local TypeScript plugin. Default staged mode prepares ctx.methods.define, ctx.agents.tool, ctx.widgets.define and ctx.views.define together. Use ctx.call inside published callbacks. For effectful setup on a trusted full profile only, explicit live mode uses an independent name and has no rollback. Read omfp_catalog after activation.",
     inputSchema: install,
   },
 ] as const;

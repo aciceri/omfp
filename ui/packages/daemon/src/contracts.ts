@@ -208,6 +208,9 @@ export const WorkspaceMethods = {
   call: "workspace.call",
   /** `EvalParams` → `EvalResult`. */
   eval: "workspace.eval",
+  prepare: "workspace.plugin_prepare",
+  activate: "workspace.plugin_activate",
+  discard: "workspace.plugin_discard",
   /**
    * `null` → `WorkspaceReady`: disposes the init files' plugins and loads them again with their whole import graph
    * fresh (Emacs' `load-file`); evals stay. Editing an init file does nothing until this is called.

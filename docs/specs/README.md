@@ -93,7 +93,7 @@ which remain in git history; a row kept its old ID when the behavior stayed the 
   blocked all retired built-in choices, before same-family successors were supported. TST-131 checked the pull request
   title inside `required CI`, rerun on every edit; a `PR title` check of its own replaces it. ENV-034 named the
   cache's own key alone as trusted; its replacement names the key of the cache's upstream too. The spec-trace fails on
-  a retired ID defined or cited.
+  a retired ID defined or cited. UI-1065 called the child read-only without distinguishing prompts from file access.
 - One observable behavior per row: ideally ≤300 characters, never over 600. A row states what a user, window, agent,
   widget or script can observe (UI, protocol shapes and errors, files, CLI flags, config keys, user-facing strings,
   limits) and may name public API. It leaves out source paths and internal identifiers (code doc comments hold them),

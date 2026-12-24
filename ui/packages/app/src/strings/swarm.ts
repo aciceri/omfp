@@ -126,6 +126,7 @@ export const swarm = {
   recent: "Recent swarms",
   back: "New swarm",
   inspect: "View swarm",
+  managed: "The swarm sends prompts. Agents may edit files.",
   refreshRun: "Refresh",
   pause: "Pause",
   resume: "Resume",

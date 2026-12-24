@@ -186,7 +186,7 @@ function ThreadAbortCommand({ threadId, abortable }: { threadId: string; abortab
 }
 
 /**
- * In place of the composer of a read-only child (UI-1065, AGT-421): who started it, and Stop for its run; windows send
+ * In place of the composer of a read-only child (UI-1752, AGT-421): who started it, and Stop for its run; windows send
  * it nothing, its parent's agent steers it.
  */
 function ReadOnlyNote({
@@ -204,11 +204,15 @@ function ReadOnlyNote({
   return (
     <div className="omfp-composer omfp-composer--read-only" data-testid="composer-read-only">
       <span className="omfp-composer__note">
-        {text.readOnly}{" "}
+        {text.readOnly}
         {parentId === undefined ? null : (
-          <Button size="sm" variant="quiet" data-testid="read-only-parent" onPress={() => actions.select(parentId)}>
-            {parent === undefined || parent.title.trim() === "" ? parentId : parent.title}
-          </Button>
+          <>
+            {" "}
+            {text.startedBy}{" "}
+            <Button size="sm" variant="quiet" data-testid="read-only-parent" onPress={() => actions.select(parentId)}>
+              {parent === undefined || parent.title.trim() === "" ? parentId : parent.title}
+            </Button>
+          </>
         )}
       </span>
       {abortable && (

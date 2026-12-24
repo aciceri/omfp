@@ -52,6 +52,7 @@ export function RunButton({ runId, threadId, workspaceId }: { runId: string; thr
         {text.inspect}
       </Button>
       <span>{text.id(runId)}</span>
+      <small>{text.managed}</small>
       {open && (
         <Dialog isOpen onOpenChange={setOpen} className="omfp-swarm" title={text.board}>
           <Run runId={runId} threadId={threadId} workspaceId={workspaceId} close={close} />
@@ -154,6 +155,7 @@ export function Run({ runId, threadId, workspaceId, close, initial }: Props) {
       <div className="omfp-swarm__row">
         <strong>{text.state[status]}</strong>
         <span>{run.access === "full" ? text.full : text.supervised}</span>
+        <small>{text.managed}</small>
         <span>{text.count(run.jobs.filter((j) => j.step.kind === "done").length, run.jobs.length, run.slots)}</span>
       </div>
       <div className="omfp-swarm__row">

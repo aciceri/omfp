@@ -201,8 +201,9 @@ export const chat = {
   },
   composer: {
     label: "Message",
-    /** A read-only child's note in place of the composer, before its parent (UI-1065). */
-    readOnly: "read-only: started by",
+    /** A read-only child's note in place of the composer, before its parent (UI-1752). */
+    readOnly: "You can’t send prompts here. The agent may still edit files.",
+    startedBy: "Started by",
     stopReadOnly: "Stop",
     placeholderIdle: "Message (/ for commands)",
     placeholderBusy: "Steer the agent (ctrl+enter queues, ctrl+c interrupts)",

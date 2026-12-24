@@ -1461,7 +1461,7 @@
     min-inline-size: 10rem;
   }
 
-  /* A read-only child's note in place of its composer, with Stop (UI-1065). */
+  /* A read-only child's note in place of its composer, with Stop (UI-1752). */
   .omfp-composer--read-only {
     display: flex;
     align-items: center;

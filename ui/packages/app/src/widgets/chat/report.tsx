@@ -20,6 +20,7 @@ function describe(run: SwarmView) {
   const lines = [
     text.revision(runId, revision),
     [text.state[swarmStatus(run)], access === "full" ? text.full : text.supervised].join(" · "),
+    text.managed,
   ];
   if (budget)
     lines.push(

@@ -305,7 +305,7 @@ test("reopening a swarm rejects another workspace and never regresses a displaye
   expect(panel.queryByRole("button", { name: "Pause" })).toBeNull();
 });
 
-// spec: UI-1733
+// spec: UI-1733, UI-1753
 test("a reopened run shows task placement, sends guidance at the observed revision and distinguishes branch stop", async () => {
   const { client, user } = setup();
   await user.click(await screen.findByRole("button", { name: "Swarm" }));
@@ -350,6 +350,7 @@ test("a reopened run shows task placement, sends guidance at the observed revisi
   await user.click(await panel.findByRole("button", { name: /review.*Blocked/i }));
   expect(screen.getByRole("dialog").textContent).toContain("personal");
   expect(screen.getByRole("dialog").textContent).toContain("book");
+  expect(panel.getByText("The swarm sends prompts. Agents may edit files.")).toBeTruthy();
   await user.type(panel.getByRole("textbox", { name: "Guidance" }), "Skip that action");
   await user.click(panel.getByRole("button", { name: "Send guidance" }));
   const sent = client.callsTo("swarms.control")[0];
@@ -400,7 +401,7 @@ test("changing permission or removing an account cannot put pinned work back int
   });
 });
 
-// spec: UI-1734, UI-1736, UI-1740, UI-1744
+// spec: UI-1734, UI-1736, UI-1740, UI-1744, UI-1753
 test.each(["local", "remote"])(
   "choose a %s reviewer for an explicit branch and inspect a lost reply",
   async (location) => {
@@ -539,6 +540,7 @@ test.each(["local", "remote"])(
     await user.click(show);
     const report = () => (panel.getByRole("textbox", { name: "Run report" }) as HTMLTextAreaElement).value;
     expect(report()).toContain("Push unconfirmed");
+    expect(report()).toContain("The swarm sends prompts. Agents may edit files.");
     expect(report()).not.toContain("Push confirmed");
     expect(report()).toContain("fast passed");
     if (peer) {

@@ -103,7 +103,7 @@ export function enrolled(dir: string | undefined, rule: Receive) {
     binding: p.binding,
   });
 }
-export function accepts(rule: Send, seat: Seat) {
+export function accepts(rule: Send, seat: Pick<Seat, "identity">) {
   const { identity: i } = seat;
   return i.node === rule.node && i.id === rule.profile && i.account === rule.account && i.kind === rule.kind;
 }

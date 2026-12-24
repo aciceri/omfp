@@ -7,6 +7,7 @@ import type { Checkouts } from "../swarm/checkout.ts";
 import type { Fleet } from "../swarm/dispatch.ts";
 import { message } from "../swarm/message.ts";
 import { exchange } from "./channel.ts";
+import { accepts } from "./enrollment.ts";
 import type { Peers } from "./pool.ts";
 import { remoteTurn } from "./turn.ts";
 
@@ -28,13 +29,20 @@ export function withPeers(local: Fleet, peers: Peers, copies: Checkouts, clock: 
       const seats = local.available(entry);
       if (!copies.permitted(entry)) return Object.freeze(seats.map((s) => Object.freeze({ ...s, slots: 0 })));
       if (!entry.bindings.some((b) => b.peer)) return seats;
-      const keys = new Set(routes(entry).map((r) => r.key));
+      const rules = new Map(routes(entry).map(({ key, rule }) => [key, rule]));
       return Object.freeze(
         seats.map((s, i) => {
           const peer = entry.bindings[i]?.peer;
-          return peer && keys.has(peer.key) && (!entry.delivery || peer.staging)
-            ? Object.freeze({ ...s, slots: peer.slots, nodeSlots: peer.nodeSlots, retryAt: peers.retryAt(peer.key) })
-            : s;
+          if (!peer || (entry.delivery && !peer.staging)) return s;
+          const rule = rules.get(peer.key);
+          const member = entry.view.pool[i];
+          if (!rule || member?.kind !== "native" || !accepts(rule, member)) return s;
+          return Object.freeze({
+            ...s,
+            slots: peer.slots,
+            nodeSlots: peer.nodeSlots,
+            retryAt: peers.retryAt(peer.key),
+          });
         }),
       );
     },

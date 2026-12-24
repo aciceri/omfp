@@ -1,4 +1,5 @@
 /** DMN-1757, PRT-646. Two independent daemons with separate profiles and workspaces. */
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { mkdirSync, statSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -95,10 +96,11 @@ async function pair(repo?: ReturnType<typeof repository>) {
         ui = client(work.daemon);
         other = client(home.daemon);
       },
-      async restart() {
+      async restart(whileStopped?: (dir: string) => void) {
         ui.close();
         other.close();
         await Promise.all([home.stop(), work.stop()]);
+        whileStopped?.(work.dataDir);
         home = await destination.launch();
         work = await source.launch(!!repo);
         ui = client(work.daemon);
@@ -140,6 +142,42 @@ test("Work is occupied, Home gets the new task, then a Work child reports to the
   ).toEqual(["business"]);
   expect(JSON.stringify(result)).not.toContain(f.outgoing.token);
 }, 25000);
+
+// spec: DMN-1787
+test("restored Work and Home assignments must still name the enrolled accounts before a turn is sent", async () => {
+  await using f = await pair();
+  const { runId } = await f.ui.call("swarms.start", {
+    ...f.plan,
+    budget: { unit: "turns", limit: 1 },
+    tasks: [
+      { id: "owner", goal: "plan", on: "Work" },
+      { id: "a", goal: "write", on: "Work", parent: "owner" },
+      { id: "b", goal: "check", on: "Home", parent: "owner" },
+    ],
+  });
+  const held = await waitFor(f.ui, runId, (v) =>
+    v.jobs.slice(1).every(({ step }) => step.kind === "blocked" && step.reason === "budget"),
+  );
+  expect(held.pool.map((p) => p.kind === "native" && p.identity.account)).toEqual(["business", "personal"]);
+  await f.restart((dir) => {
+    // The row and its stored grants are intact, but the account labels in the snapshot were transposed.
+    using db = new Database(join(dir, "omfp.sqlite"));
+    const edit = db.query(`UPDATE swarms SET snapshot = json_set(snapshot,
+      '$.view.pool[0].identity.account','personal', '$.view.pool[1].identity.account','business') WHERE id = ?`);
+    expect(edit.run(runId).changes).toBe(1);
+  });
+  await f.ui.call("swarms.control", { action: "extend", runId, revision: held.revision, limit: 4 });
+  const final = await waitFor(f.ui, runId, (v) =>
+    v.jobs.slice(1).every(({ step }) => step.kind !== "queued" && step.kind !== "working"),
+  );
+  expect(final.jobs.slice(1).map(({ step }) => step)).toEqual([
+    { kind: "blocked", reason: "grant" },
+    { kind: "blocked", reason: "grant" },
+  ]);
+  expect(f.link.actions()).not.toContain("send");
+  expect((await f.other.call("threads.list", {})).threads).toHaveLength(0);
+  expect((await f.ui.call("threads.list", {})).threads).toHaveLength(1);
+}, 30000);
 
 // spec: PRT-646, DMN-1757
 test("a remote account cannot be opened as a local thread or used after either end revokes enrollment", async () => {

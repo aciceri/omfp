@@ -2,8 +2,9 @@
 import { createHash } from "node:crypto";
 import { lstatSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { decode } from "@omfp/core";
-import { HarnessAccess, HarnessIdentity, HarnessKind, HarnessTools, ProfileName } from "@omfp/protocol";
+import { HarnessAccess, type HarnessIdentity, HarnessKind, HarnessTools, ProfileName } from "@omfp/protocol";
 import type { Binding } from "../agent/binding.ts";
 import { field, path, reasonOf, settings } from "../operator.ts";
 import { RpcFailure } from "../rpc.ts";
@@ -137,12 +138,18 @@ export function machine(configDir: string | undefined, cwd: string): Machine {
     );
   }
 }
+/** A saved grant must agree with the account shown on the thread or run (DMN-1787). */
+export function boundProfile(
+  profiles: readonly LocalProfile[],
+  revision: string | undefined,
+  identity: HarnessIdentity,
+) {
+  return profiles.find((p) => p.binding.revision === revision && isDeepStrictEqual(p.binding.identity, identity));
+}
+
 export function resolveProfile(configDir: string | undefined, cwd: string, binding: Binding) {
-  const profile = loadProfiles(configDir, cwd).find((p) => p.binding.revision === binding.revision);
-  if (
-    !profile ||
-    JSON.stringify(HarnessIdentity(profile.binding.identity)) !== JSON.stringify(HarnessIdentity(binding.identity))
-  )
+  const profile = boundProfile(loadProfiles(configDir, cwd), binding.revision, binding.identity);
+  if (!profile)
     throw new RpcFailure(
       "conflict",
       "This thread requires its original profile and workspace. No prompt was sent. Restore the grant or create a separate thread.",

@@ -13,7 +13,7 @@ import { hasPendingWork } from "../features/lifecycle.ts";
 import { admitMessage, checkChildDepth, promptAccepted } from "../features/threads.ts";
 import type { KernelContext } from "../kernel/context.ts";
 import type { ThreadRuntime } from "../kernel/threads.ts";
-import { type LocalProfile, machine } from "../native/profiles.ts";
+import { boundProfile, type LocalProfile, machine } from "../native/profiles.ts";
 import { workerGrant } from "../peer/enrollment.ts";
 import { refusal } from "../refusal.ts";
 import { RpcFailure } from "../rpc.ts";
@@ -52,9 +52,9 @@ function available(k: KernelContext, entry: Receipt) {
         return Object.freeze({ name, slots, nodeSlots: slots, ...usage(undefined, host?.node) });
       }
       const { identity } = member;
-      const profile = host?.profiles.find((p) => p.binding.revision === bindings[i]?.revision);
-      const slots = profile && !bindings[i]?.peer ? profile.slots : 0;
-      return Object.freeze({ name, slots, nodeSlots: host?.slots ?? 0, ...usage(identity) });
+      const pin = bindings[i];
+      const profile = host && !pin?.peer ? boundProfile(host.profiles, pin?.revision, identity) : undefined;
+      return Object.freeze({ name, slots: profile?.slots ?? 0, nodeSlots: host?.slots ?? 0, ...usage(identity) });
     }),
   );
 }
@@ -71,9 +71,8 @@ function acquire(k: KernelContext, entry: Receipt, ticket: Ticket): ThreadRuntim
   if (seat.kind === "native") {
     const pin = entry.bindings.find((p) => p.name === seat.name);
     if (!pin || pin.peer) return;
-    profile = machine(k.paths.configDir, workspace.path).profiles.find((p) => p.binding.revision === pin.revision);
-    if (!profile || profile.binding.identity.access !== access || profile.binding.identity.id !== seat.identity.id)
-      return;
+    profile = boundProfile(machine(k.paths.configDir, workspace.path).profiles, pin.revision, seat.identity);
+    if (!profile || profile.binding.identity.access !== access) return;
   }
   const mode = access === "full" ? "yolo" : "always-ask";
   const thread = k.threads.get(at.threadId);

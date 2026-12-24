@@ -110,7 +110,7 @@ session events as the reducer of `@omfp/core` consumes them (D-26). Methods a wo
 
 | ID | Requirement |
 | --- | --- |
-| PRT-020 | `subscribe` with `since` inside the thread's ring buffer (same `epoch`, `seq` ≥ oldest kept) MUST replay the missing events in order; otherwise it MUST return a snapshot. Without `since`, it returns a snapshot. |
+| PRT-020 | `subscribe` MUST replay each event after `since` in order when the epoch matches, the client is no further ahead than the daemon and all missed events are retained. The position immediately before the oldest retained event qualifies. A client already up to date gets an empty replay. Otherwise, including without `since`, it MUST return a snapshot. |
 | PRT-021 | The snapshot MUST be the thread state at exactly `seq`; applying the following events with the shared reducer MUST produce the same state the daemon has (TST-011). |
 | PRT-022 | Events for a topic MUST be delivered in strictly increasing `seq` order without gaps. When a thread's process restarts, the subscription continues in a new `epoch` from `seq` 1 (the state carries over). A client that observes a gap, or a new `epoch` not starting at `seq` 1, MUST resubscribe. |
 | PRT-023 | Each client has a bounded outbound queue. On overflow the daemon MUST drop that client's topic, send `resync_required` for it, and keep the connection open; the client resubscribes and gets a snapshot. |

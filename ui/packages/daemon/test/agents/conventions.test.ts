@@ -1,4 +1,4 @@
-// What a thread's agent is told about omfp (the system prompt the model receives) and the workspace check, through the
+// The system prompt and workspace checks (AGT-041, AGT-342, AGT-485) through the
 // real daemon and hosts with the scripted model of `faux-tools.ts`.
 
 import { afterEach, expect, test } from "bun:test";
@@ -131,8 +131,12 @@ export default function apply(ctx: Context) {
   expect(second.filter((message) => message.sections?.project_context !== undefined)).toHaveLength(1);
 });
 
+// A check starts the TypeScript compiler and a disposable workspace host. Allow time for the
+// model to report both results, then for the test to finish even if the answer times out.
+const CHECK_MS = 20_000;
+
 // spec: AGT-342, AGT-041
-test("workspaces.check reports a type error and a throw of the init file without touching the live host", async () => {
+test("workspaces.check reports type and init errors without changing the live host", async () => {
   const a = await agents({
     ".omfp/init.ts": `import type { Context } from "@omfp/daemon/workspace";
 
@@ -146,7 +150,7 @@ export default function apply(ctx: Context) {
   running.push(a);
   const thread = await newThread(a);
   // Without `workspaceId`: the calling thread's workspace.
-  const result = await callTool(a, thread, "omfp_call", { method: "workspaces.check" });
+  const result = await callTool(a, thread, "omfp_call", { method: "workspaces.check" }, CHECK_MS);
   expect(result.isError).toBe(false);
   const { text } = JSON.parse(result.text) as { text: string };
   expect(text).toContain("## Type-check");
@@ -155,10 +159,10 @@ export default function apply(ctx: Context) {
   expect(text).toContain("FAILED");
   expect(text).toContain("boom at apply");
   expect(text).toContain("## Widgets");
-});
+}, 30_000);
 
 // spec: AGT-485
-test("workspaces.check type-checks the declared widgets, the window modules and the live widgets against omfp/sdk, omfp/kit and react", async () => {
+test("workspaces.check type-checks declared and live widgets and window modules", async () => {
   const a = await agents({
     ".omfp/init.ts": `import type { Context } from "@omfp/daemon/workspace";
 
@@ -180,7 +184,7 @@ export default function Good() {
   return <Button onPress={() => setCount(count + step)}>{label(count)}</Button>;
 }
 `,
-    ".omfp/widgets/good/label.ts": "export const label = (count: number): string => `clicked ${count}`;\n",
+    ".omfp/widgets/good/label.ts": "export const label = (count: number): string => 'clicked ' + count;\n",
     // A wrong type in the entry, a wrong prop of a kit component and an error in a file of its folder.
     ".omfp/widgets/bad/index.tsx": `import { useStored } from "omfp/sdk";
 import { Button } from "omfp/kit";
@@ -222,4 +226,4 @@ export default function load(init: InitApi) {
   expect(typecheck).not.toContain("widgets/good/");
   // Only the workspace's files: none of omfp's own sources.
   expect(typecheck).not.toContain("packages/");
-});
+}, 30_000);

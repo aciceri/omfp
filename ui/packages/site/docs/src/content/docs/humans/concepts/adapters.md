@@ -98,13 +98,15 @@ To include the installed agents, set `OMFP_TEST_CODEX` and `OMFP_TEST_CLAUDE` to
 of the two executables. Set `OMFP_TEST_CLAUDE_SDK` to the SDK's JavaScript entry file. From `ui/`, run
 
 ```console
-bun test --timeout 90000 packages/daemon/test/agent/installed-*.test.ts packages/daemon/test/kernel/installed.test.ts
+bun test --timeout 120000 packages/daemon/test/agent/installed-*.test.ts packages/daemon/test/kernel/installed.test.ts
 ```
 
 These tests use temporary homes and scripted HTTP responses on loopback. They exercise session
 resume and a five-thread run with Pi disabled and one slot. Codex installs a tool. Both agents call
-it, and the test checks which thread received each result. This checks the installed software without
-testing a subscription login, provider availability or model quality.
+it, and the test checks which thread received each result. A second exercise runs Claude with
+two homes and two local endpoints. It makes each account busy in turn, checks where a new task
+starts and verifies that a pinned task waits. These tests cover the installed software. They do
+not check subscription login, provider availability or model quality.
 
 | Tests under `daemon/test/` | Evidence to add |
 | --- | --- |

@@ -7,7 +7,8 @@ const { exact, struct, oneOf, tagged, where, str, int } = decode;
 const positive = where(int, (n) => n > 0 && Number.isSafeInteger(n));
 export const Claim = exact(struct({ run: ProfileName, task: ProfileName, thread: ProfileName, attempt: positive }));
 export type Claim = decode.Of<typeof Claim>;
-const text = where(str, (s) => s.length <= 600_000 && s.trim().length > 0 && !s.includes("\0"));
+// Up to sixteen 8192-unit reports can each expand sixfold inside a prompt. The channel also caps bytes.
+const text = where(str, (s) => s.length <= 860_000 && s.trim().length > 0 && !s.includes("\0"));
 export const Checkout = where(
   exact(struct({ base: Commit, start: Commit, role: oneOf(["coordinator", "writer", "reviewer"]) })),
   ({ role, base, start }) => base.length === start.length && (role === "reviewer") === (start !== base),

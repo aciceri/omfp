@@ -5,7 +5,7 @@ import { RpcFailure } from "../rpc.ts";
 import type { Receipt } from "../swarm/book.ts";
 import type { Checkouts } from "../swarm/checkout.ts";
 import type { Fleet } from "../swarm/dispatch.ts";
-import { message } from "../swarm/local.ts";
+import { message } from "../swarm/message.ts";
 import { exchange } from "./channel.ts";
 import type { Peers } from "./pool.ts";
 import { remoteTurn } from "./turn.ts";

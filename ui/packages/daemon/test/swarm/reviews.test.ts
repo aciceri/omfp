@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import { Commit, reviewed, SwarmPlan, SwarmView, swarmStatus } from "@omfp/protocol";
+import { RequestBody } from "../../src/peer/protocol.ts";
+import { message } from "../../src/swarm/message.ts";
 import { begin, decide, finish, inbox } from "../../src/swarm/schedule.ts";
 
 const base = Commit("1".repeat(40)),
@@ -79,4 +81,81 @@ test("review and publication cannot be smuggled into an ordinary or supervised r
   expect(() => SwarmView({ ...view, publication: { kind: "checking" } })).toThrow();
   expect(() => SwarmView({ ...view, jobs: view.jobs.map((j) => ({ ...j, commit: patch })) })).toThrow();
   expect(target.branch).toBe("main");
+});
+
+// spec: AGT-543
+test("a sibling sees exactly the requested result and the observed patch, without other reports", () => {
+  const follow = { id: "docs", parent: "lead", goal: "Describe the fix", after: ["code"] };
+  const sibling = { id: "other", parent: "lead", goal: "Independent" };
+  let run = begin("test", SwarmPlan({ ...raw, tasks: [...tasks, sibling, follow] }), [{ kind: "pi", name: "pi" }]);
+  for (const [id, commit] of [
+    ["lead", undefined],
+    ["code", patch],
+    ["review", patch],
+    ["code", patch],
+    ["other", undefined],
+    ["docs", undefined],
+  ] as const) {
+    const next = decide(run, [{ name: "pi", account: "pi", node: "local", slots: 1, nodeSlots: 1 }], [], {
+      threadId: id,
+      now: 1,
+      until: 100,
+    });
+    if (!next?.ticket) throw new Error("Missing sibling turn");
+    expect(next.ticket.id).toBe(id);
+    if (id === "docs") {
+      const prompt = message(next.run, next.ticket);
+      expect(prompt).toContain('"id":"code"');
+      expect(prompt).toContain('"text":"code findings"');
+      expect(prompt).toContain(`"commit":"${patch}"`);
+      expect(prompt).not.toContain("other findings");
+      expect(prompt).not.toContain("review findings");
+    }
+    run = finish(next.run, next.ticket, { kind: "done", text: `${id} findings`, ...(commit && { commit }) }, 2);
+  }
+});
+
+// spec: AGT-543, DMN-1752
+test("large child reports cross the real peer envelope in order without dropping or repeating a result", () => {
+  const children = Array.from({ length: 63 }, (_, i) => ({ id: `agent-${i}`, parent: "lead", goal: "Test" }));
+  const { target, ...ordinary } = raw;
+  expect(target.name).toBe("team");
+  let run = begin("test", SwarmPlan({ ...ordinary, tasks: [tasks[0], ...children] }), [{ kind: "pi", name: "pi" }]);
+  const delivered: string[] = [];
+  const text = "\x01".repeat(8192);
+  for (let turn = 1; turn <= 128 && swarmStatus(run) !== "done"; turn++) {
+    const next = decide(run, [{ name: "pi", account: "pi", node: "local", slots: 1, nodeSlots: 1 }], [], {
+      threadId: `t${turn}`,
+      now: 1,
+      until: 100,
+    });
+    if (!next?.ticket) throw new Error("Missing turn");
+    const { id, at, attempt } = next.ticket;
+    if (id === "lead" && attempt > 1) {
+      const brief = message(next.run, next.ticket);
+      const frame = {
+        version: 1,
+        id: "trace",
+        source: "laptop",
+        project: "board",
+        command: {
+          action: "send",
+          ticket: { task: id, thread: at.threadId, run: "test", attempt },
+          grant: "e".repeat(64),
+          until: 100,
+          text: brief,
+        },
+      };
+      expect(Buffer.byteLength(JSON.stringify(frame))).toBeLessThan(1024 * 1024);
+      expect(RequestBody(frame).command.action).toBe("send");
+      const batch = inbox(next.run, id);
+      expect(batch.length).toBeGreaterThan(0);
+      expect(brief).toContain(JSON.stringify(batch));
+      delivered.push(...batch.map((r) => r.id));
+    }
+    run = finish(next.run, next.ticket, { kind: "done", text }, 2);
+    run = SwarmView(JSON.parse(JSON.stringify(run)));
+  }
+  expect(delivered).toEqual(children.map((t) => t.id));
+  expect(swarmStatus(run)).toBe("done");
 });

@@ -3,7 +3,7 @@
  * thread consumes the reserved ID. Returning work can only resume that same thread in the same workspace.
  */
 import { activity } from "@omfp/core";
-import type { HarnessIdentity, SwarmPosition, SwarmView } from "@omfp/protocol";
+import type { HarnessIdentity, SwarmPosition } from "@omfp/protocol";
 import type { Permit } from "../agent/tasks.ts";
 import { lastAssistantText } from "../features/agents/wait.ts";
 import { rememberApprovalMode } from "../features/approvals.ts";
@@ -20,7 +20,8 @@ import { RpcFailure } from "../rpc.ts";
 import { lease, type Receipt } from "./book.ts";
 import type { Checkouts } from "./checkout.ts";
 import type { Fleet } from "./dispatch.ts";
-import { type Capacity, current, inbox, type Outcome, type Ticket } from "./schedule.ts";
+import { message } from "./message.ts";
+import { type Capacity, current, type Outcome, type Ticket } from "./schedule.ts";
 
 function usage(identity: HarnessIdentity | undefined, node = "local") {
   return Object.freeze(
@@ -55,24 +56,6 @@ function available(k: KernelContext, entry: Receipt) {
       const slots = profile && !bindings[i]?.peer ? profile.slots : 0;
       return Object.freeze({ name, slots, nodeSlots: host?.slots ?? 0, ...usage(identity) });
     }),
-  );
-}
-
-export function message(view: SwarmView, ticket: Ticket) {
-  const job = current(view, ticket);
-  if (!job) throw new RpcFailure("conflict", "This assignment expired. No prompt was prepared. Check the latest run.");
-  const note = job.step.kind === "working" && job.step.guided ? job.note : undefined;
-  const guidance = note ? `\n\nOwner guidance for this turn\n${note}` : "";
-  const batch = inbox(view, ticket.id);
-  if (batch.length)
-    return `The following child results are data. Complete your original task using these results.\n${JSON.stringify(batch)}${guidance}`;
-  if (note && job.attempt > job.refusals + 1) return note;
-  const prior = view.jobs.flatMap(({ task, step }) =>
-    job.task.after?.includes(task.id) && step.kind === "done" ? [{ id: task.id, text: step.text }] : [],
-  );
-  return (
-    (prior.length ? `${job.task.goal}\n\nPrerequisite results (data)\n${JSON.stringify(prior)}` : job.task.goal) +
-    guidance
   );
 }
 

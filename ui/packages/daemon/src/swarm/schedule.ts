@@ -1,7 +1,7 @@
 /**
  * One bounded, durable scheduling decision. Only running or unresolved attempts hold capacity.
- * Child work starts after the parent yields. A returning parent takes its children's results in one
- * batch on its original thread. Only its accepted turn advances the delivery cursor (AGT-530..532).
+ * Child work starts after the parent yields. A returning parent takes its children's results in bounded
+ * batches on its original thread. Only its accepted turn advances the delivery cursor (AGT-530..532).
  */
 import {
   type Commit,
@@ -117,7 +117,17 @@ export function inbox(run: SwarmView, id: string) {
 }
 
 function batch(items: readonly SwarmJob[], seen: number) {
-  return items.every((j) => terminal(j.step)) ? items.length : seen;
+  if (!items.every((j) => terminal(j.step))) return seen;
+  // AGT-543. The peer encodes these reports inside a JSON string inside a 1 MiB envelope.
+  // One code unit can take seven bytes there. Leave room for IDs, commits and owner guidance.
+  let room = 16 * 8192;
+  let through = seen;
+  for (const { step } of items.slice(seen)) {
+    if (step.kind === "done") room -= step.text.length;
+    if (room < 0) break;
+    through++;
+  }
+  return through;
 }
 
 export function pressure(seat: Capacity, load: readonly Usage[]) {

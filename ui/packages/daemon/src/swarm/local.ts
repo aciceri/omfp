@@ -4,6 +4,7 @@
  */
 import { activity } from "@omfp/core";
 import type { HarnessIdentity, SwarmPosition, SwarmView } from "@omfp/protocol";
+import type { Permit } from "../agent/tasks.ts";
 import { lastAssistantText } from "../features/agents/wait.ts";
 import { rememberApprovalMode } from "../features/approvals.ts";
 import { agentsNow, rememberWorkspaceChoice } from "../features/auth/models.ts";
@@ -15,7 +16,7 @@ import { refusedBeforeSend } from "../native/conversation.ts";
 import { type LocalProfile, machine } from "../native/profiles.ts";
 import { RpcFailure } from "../rpc.ts";
 import type { Receipt } from "./book.ts";
-import type { Fleet, Permit } from "./dispatch.ts";
+import type { Fleet } from "./dispatch.ts";
 import { type Capacity, current, inbox, type Outcome, type Ticket } from "./schedule.ts";
 
 function usage(identity: HarnessIdentity | undefined, node = "local") {

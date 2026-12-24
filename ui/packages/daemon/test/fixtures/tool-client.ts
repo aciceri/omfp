@@ -24,6 +24,24 @@ export async function connectTools(config: unknown) {
     close: rpc.close,
     async invoke(text: string) {
       const activation = await current();
+      if (text === "delegate" || text === "nested") {
+        const tasks =
+          text === "delegate"
+            ? [
+                { id: "writer", goal: "tool:nested", on: "Work" },
+                { id: "panel", goal: "swarm worker", on: "pi" },
+              ]
+            : [{ id: "writer-review", goal: "review", on: "Home" }];
+        const run = (args: unknown) => call("omfp_call", { activation, name: "task", args });
+        if ((await run({ tasks: [{ id: "cross", goal: "skip", on: "foreign" }] })) !== "declined")
+          throw new Error("An unselected account was used.");
+        const first = await run({ tasks });
+        if (first === "declined" || (await run({ tasks })) !== first)
+          throw new Error("A repeated delegation lost its receipt.");
+        const wait = await call("omfp_call", { activation, name: "task_wait", args: {} });
+        if (!wait.includes("end your turn")) throw new Error("The agent could not yield its slot.");
+        return first;
+      }
       if (text === "review") return call("omfp_call", { activation, name: "review", args: { value: "tested" } });
       if (text === "edit") {
         const code = `ctx.methods.define("board",()=> "ready");

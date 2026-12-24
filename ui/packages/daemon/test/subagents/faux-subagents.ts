@@ -93,6 +93,13 @@ const reply: FauxResponseFactory = (context) => {
   const last = context.messages.at(-1);
   const lastTool = last?.role === "toolResult" ? last.toolName : undefined;
   switch (first) {
+    case "swarm worker":
+      if (last?.role === "toolResult" && last.isError) return fauxAssistantMessage("failed swarm tool");
+      if (lastTool === "task") return call("task_wait", {}, "yield");
+      if (lastTool === "task_wait") return fauxAssistantMessage(text(last));
+      if (last?.role === "user" && text(last).includes("panel-review"))
+        return fauxAssistantMessage("reviewed and ready");
+      return call("task", { tasks: [{ id: "panel-review", goal: "review", on: "Work" }] }, "delegate");
     case "review in parallel":
       return parent(context, {
         tasks: [

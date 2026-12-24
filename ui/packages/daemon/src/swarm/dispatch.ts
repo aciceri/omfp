@@ -3,6 +3,7 @@
  * SQLite comparison. Only then may a port send, interrupt or resume observing an attempt.
  */
 import type { SwarmControl, SwarmDelegation, SwarmPlan, SwarmPosition, SwarmView } from "@omfp/protocol";
+import type { Permit } from "../agent/tasks.ts";
 import type { Clock } from "../features/jobs/clock.ts";
 import { ulid } from "../kernel/ids.ts";
 import { RpcFailure } from "../rpc.ts";
@@ -18,12 +19,6 @@ import {
   type Ticket,
   type Usage,
 } from "./schedule.ts";
-
-export interface Permit {
-  readonly signal: AbortSignal;
-  /** Check again just before an effect, including after any startup or approval wait. */
-  current(): boolean;
-}
 
 export interface Fleet {
   available(receipt: Receipt): readonly Capacity[];
@@ -85,10 +80,10 @@ export class Dispatcher {
     return after.view;
   }
 
-  delegate(threadId: string, input: SwarmDelegation) {
-    const live = this.#live.get(threadId);
+  #delegate(ticket: Ticket, input: SwarmDelegation) {
+    const live = this.#live.get(ticket.at.threadId);
     const entry = live && this.#open.get(live.ticket.runId);
-    if (!live?.permit.current() || !entry)
+    if (live?.ticket !== ticket || !live.permit.current() || !entry)
       throw new RpcFailure(
         "unauthorized",
         "Only a live swarm member may delegate. Nothing was added. Check the current run.",
@@ -96,9 +91,6 @@ export class Dispatcher {
     const after = delegate(entry.view, live.ticket, input, this.clock.now());
     this.#save(entry, after);
     return Object.freeze(input.tasks.map((t) => t.id));
-  }
-  active(threadId: string) {
-    return this.#live.get(threadId)?.permit.current() === true;
   }
 
   #save(previous: Receipt, view: SwarmView) {
@@ -147,6 +139,19 @@ export class Dispatcher {
     const controller = new AbortController();
     const permit = Object.freeze({
       signal: controller.signal,
+      pool: Object.freeze(entry.view.pool.map((p) => p.name)),
+      delegate: (input: SwarmDelegation) => this.#delegate(ticket, input),
+      pending: () => {
+        const run = this.#open.get(runId)?.view;
+        const step = run && current(run, ticket)?.step;
+        if (!run || step?.kind !== "working" || controller.signal.aborted) return Object.freeze([]);
+        return Object.freeze(
+          run.jobs
+            .filter((job) => job.task.parent === ticket.id)
+            .slice(step.through)
+            .map((job) => job.task.id),
+        );
+      },
       current: () => {
         const latest = this.#open.get(runId);
         if (!latest || controller.signal.aborted || this.clock.now() >= until || !current(latest.view, ticket))

@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
 import { SwarmPlan, swarmStatus } from "@omfp/protocol";
+import type { Permit } from "../../src/agent/tasks.ts";
 import { ManualClock } from "../../src/features/jobs/clock.ts";
 import { Store } from "../../src/kernel/store.ts";
 import { RunBook } from "../../src/swarm/book.ts";
-import { Dispatcher, type Fleet, type Permit } from "../../src/swarm/dispatch.ts";
+import { Dispatcher, type Fleet } from "../../src/swarm/dispatch.ts";
 import type { Outcome, Ticket } from "../../src/swarm/schedule.ts";
 
 const plan = SwarmPlan({
@@ -133,4 +134,27 @@ test("after a disconnect the existing stop retries the cancellation, never the t
   expect(swarmStatus(f.book.get(a.runId).view)).toBe("stopped");
   expect(f.calls).toHaveLength(1);
   expect(f.errors).toEqual([]);
+});
+
+// spec: AGT-536
+test("task_wait lists queued work once and excludes the batch already in the current turn", async () => {
+  using f = fixture();
+  f.dispatch.start(plan, grants);
+  await turn();
+  const lead = f.calls[0];
+  if (!lead) throw new Error("Missing first coordinator turn.");
+  const task = { tasks: [{ id: "check", goal: "Check" }] };
+  expect(lead.permit.delegate(task)).toEqual(["check"]);
+  expect(lead.permit.pending()).toEqual(["check"]);
+  lead.reply({ kind: "done", text: "waiting" });
+  await turn();
+  const child = f.calls[1];
+  if (!child) throw new Error("A waiting coordinator did not release its slot.");
+  child.reply({ kind: "done", text: "ok" });
+  await turn();
+  const response = f.calls[2];
+  if (!response) throw new Error("The result did not resume the coordinator.");
+  expect(response.permit.pending()).toEqual([]);
+  expect(lead.permit.current()).toBe(false);
+  expect(() => lead.permit.delegate({ tasks: [{ id: "late", goal: "no" }] })).toThrow(/active|live/);
 });

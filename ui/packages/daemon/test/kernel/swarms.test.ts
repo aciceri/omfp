@@ -166,3 +166,34 @@ test("stop a live native coordinator and its pending descendants, then reopen th
     removeDir(t);
   }
 }, 20000);
+
+// spec: AGT-536, DMN-1743
+test("one slot carries a Codex coordinator, Claude and Pi writers and two dynamically requested reviewers", async () => {
+  const f = configured();
+  f.write([
+    { ...f.claude, tools: "omfp" },
+    { ...f.codex, tools: "omfp" },
+  ]);
+  const t = await f.launch(true);
+  const c = client(t.daemon);
+  try {
+    const plan = await planFor(c, 1);
+    const { runId } = await c.call("swarms.start", {
+      ...plan,
+      pool: [...plan.pool, { name: "pi", offer: "pi" }],
+      tasks: [{ id: "lead", goal: "tool:delegate", on: "Home" }],
+    });
+    const result = await waitFor(c, runId, (v) => swarmStatus(v) !== "running");
+    expect(result.jobs.map((j) => j.task.id)).toEqual(["lead", "writer", "panel", "writer-review", "panel-review"]);
+    expect(result.jobs.map((j) => j.attempt)).toEqual([2, 2, 2, 1, 1]);
+    expect(swarmStatus(result)).toBe("done");
+    expect(result.jobs[0]?.step).toMatchObject({ kind: "done", text: expect.stringContaining("reviewed and ready") });
+    expect(result.jobs[2]?.step).toMatchObject({ kind: "done", at: { member: "pi" } });
+    expect(result.jobs[4]?.task.parent).toBe("panel");
+    expect((await c.call("threads.list", {})).threads).toHaveLength(5);
+  } finally {
+    c.close();
+    await t.stop();
+    removeDir(t);
+  }
+}, 30000);

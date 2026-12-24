@@ -4,6 +4,7 @@
  */
 import { activity, decode, isObject, type ThreadEvent } from "@omfp/core";
 import { type InteractionAnswer, LONG_CALL_DEADLINE_MS } from "../agent/conversation.ts";
+import { callTask, taskTools } from "../agent/tasks.ts";
 import { serve } from "../capability.ts";
 import { type ToolCall, type ToolRun, WorkspaceMethods } from "../contracts.ts";
 import type { ThreadRuntime } from "../kernel/threads.ts";
@@ -100,7 +101,13 @@ export class ToolAccess {
     if (tool.name === "omfp_catalog") {
       const value = await ws.callHost(WorkspaceMethods.toolCatalog, null, undefined, guard);
       guard();
-      return JSON.stringify(catalog(value));
+      const menu = catalog(value);
+      if (!thread.permit) return JSON.stringify(menu);
+      return JSON.stringify({
+        activation: menu.activation,
+        pool: thread.permit.pool,
+        tools: [...taskTools, ...menu.tools.filter((tool) => !taskTools.some((t) => t.name === tool.name))],
+      });
     }
     const { activation } = tool.input;
     const before: ToolCall = {
@@ -133,6 +140,12 @@ export class ToolAccess {
         if (ws.host.state === "running") void ws.callHost(WorkspaceMethods.discard, id).catch(() => {});
         throw error;
       }
+    }
+    if (thread.row.swarmId && taskTools.some((t) => t.name === tool.input.name)) {
+      const menu = catalog(await ws.callHost(WorkspaceMethods.toolCatalog, null, undefined, guard));
+      guard();
+      if (menu.activation !== activation) throw denied();
+      return callTask(thread.permit, tool.input.name, tool.input.args);
     }
     const run: ToolRun = {
       activation,

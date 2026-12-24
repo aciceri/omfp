@@ -340,6 +340,11 @@ class Subagents {
       threadId: caller,
     });
     const parent = this.k.threads.require(caller);
+    if (parent.row.swarmId)
+      throw new RpcFailure(
+        "unauthorized",
+        "This thread belongs to a swarm. No agent started. Use its managed task tool.",
+      );
     checkChildDepth(parent);
     const mode = approvalMode(this.k, parent.id);
     const started = (tasks as StartItem[]).map((item) => {

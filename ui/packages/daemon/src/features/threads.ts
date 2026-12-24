@@ -211,6 +211,11 @@ export function placeholderTitle(message: string): string {
 }
 
 async function createThread(k: KernelContext, raw: unknown, call: CallContext): Promise<ThreadSummary> {
+  if (call.principal.kind === "agent" && k.threads.require(call.principal.threadId).row.swarmId)
+    throw new RpcFailure(
+      "unauthorized",
+      "A swarm uses its selected pool. No thread started. Delegate with task instead.",
+    );
   const params = new Params("threads.create", raw);
   const parent = parentOf(k, params, call);
   const target = params.optionalObject("workspace");

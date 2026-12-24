@@ -12,7 +12,7 @@ import { RpcFailure } from "../rpc.ts";
 import { hostSettings } from "../workspace/settings.ts";
 import { sessionHistory } from "./history.ts";
 
-export type PiOptions = Partial<Pick<ThreadInit, "localDir" | "agent" | "modelProviders">>;
+export type PiOptions = Partial<Pick<ThreadInit, "localDir" | "agent" | "modelProviders" | "swarm">>;
 
 export function piLaunch(
   config: { readonly model: ModelChoice; readonly agentDir: string },
@@ -25,6 +25,7 @@ export function piLaunch(
   return {
     ...scope,
     ...hostSettings(settings),
+    ...(parts.swarm && { swarm: parts.swarm }),
     model: { ...config.model },
     agentDir: config.agentDir,
     localDir: localDir ?? join(scope.sessionDir, "local"),

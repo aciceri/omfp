@@ -1,6 +1,7 @@
 /** A window selects accounts once. All subsequent dispatches consume that run's original grants. */
 import { decode } from "@omfp/core";
 import { ProfileName, SwarmControl, SwarmPlan, SwarmWorkspace } from "@omfp/protocol";
+import { callTask, taskMethod } from "../agent/tasks.ts";
 import type { CallContext, KernelContext } from "../kernel/context.ts";
 import type { Binding } from "../native/profiles.ts";
 import { RpcFailure } from "../rpc.ts";
@@ -39,6 +40,13 @@ export function installSwarms(k: KernelContext, offers: Offers) {
     k.log(`Swarm dispatch failed (${code}). Check the saved run and outstanding receipts before resuming.`);
   });
   k.onStop(() => dispatch.close());
+  k.threads.extendInit((t) => (t.row.swarmId ? { swarm: t.permit?.pool ?? [] } : {}));
+  k.methods.define(taskMethod, (raw, call) => {
+    const permit = call.principal.kind === "agent" ? k.threads.get(call.principal.threadId)?.permit : undefined;
+    const cmd = decode.decodeOrUndefined(decode.exact(decode.struct({ name: decode.str, args: decode.object })), raw);
+    if (!cmd) throw new RpcFailure("bad_request", "This tool needs a name and arguments. Nothing ran. Check the call.");
+    return callTask(permit, cmd.name, cmd.args);
+  });
   k.threads.onEvent((thread, event) => {
     if (!thread.row.swarmId && (event.kind === "process" || thread.state.settled)) dispatch.wake();
   });

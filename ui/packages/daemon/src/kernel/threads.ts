@@ -32,6 +32,7 @@ import { Conversation, type Said } from "../agent/conversation.ts";
 import type { Harness } from "../agent/harness.ts";
 import { complete, offered } from "../agent/offer.ts";
 import { Operations } from "../agent/operations.ts";
+import type { Permit } from "../agent/tasks.ts";
 import { asking, readNotice } from "../capability.ts";
 import { type EvalParams, type KernelCall, KernelMethodsForThreads, ThreadNotices } from "../contracts.ts";
 import { RpcFailure } from "../rpc.ts";
@@ -362,17 +363,27 @@ export class ThreadRuntime {
   /** The conversation with the thread's agent (`agent/conversation.ts`), its host started first when needed. */
   readonly conversation = asking(Conversation, (name, asked, deadlineMs) => this.call(name, asked, deadlineMs));
 
-  #permit: { current(): boolean } | undefined;
+  #permit: Permit | undefined;
+  get permit() {
+    return this.#permit;
+  }
   get authorized() {
     return !this.row.swarmId || this.#permit?.current() === true;
   }
 
   /** Only the holder of a live claim can send to its reserved thread. Recheck after host startup. */
-  async dispatch(runId: string, permit: { current(): boolean }, said: Said) {
+  async dispatch(runId: string, permit: Permit, said: Said) {
     if (runId !== this.row.swarmId || !permit.current()) throw this.#reserved();
+    this.#permit = permit;
+    permit.signal.addEventListener(
+      "abort",
+      () => {
+        if (this.#permit === permit) this.#permit = undefined;
+      },
+      { once: true },
+    );
     const host = await this.start();
     if (!permit.current()) throw this.#reserved();
-    this.#permit = permit;
     return asking(Conversation, (name, value, deadline) => this.#callHost(host, name, value, deadline)).say(said);
   }
   #reserved() {

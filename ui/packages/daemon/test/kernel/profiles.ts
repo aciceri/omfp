@@ -49,12 +49,13 @@ export function configured() {
     claude,
     codex,
     write,
-    launch: () =>
+    launch: (pi = false) =>
       testDaemon(
         {
           configDir: paths.dir,
           workspaceHost: new URL("../../src/hosts/workspace.ts", import.meta.url),
-          threadHost: new URL("../fixtures/missing-host.ts", import.meta.url),
+          threadHost: new URL(pi ? "../../src/hosts/thread.ts" : "../fixtures/missing-host.ts", import.meta.url),
+          ...(pi && { model: { faux: fileURLToPath(new URL("../subagents/faux-subagents.ts", import.meta.url)) } }),
           timing: { deadlineMs: 5000, heartbeatMs: 2000, maxRestarts: 1, restartWindowMs: 30000 },
         },
         paths,

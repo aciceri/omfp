@@ -36,6 +36,8 @@ export interface AgentScope {
 
 /** Pi-specific input for its thread host. */
 export interface ThreadInit extends AgentScope {
+  /** Eligible aliases for managed, asynchronous delegation. */
+  readonly swarm?: readonly string[];
   /** pi's agent directory of this daemon (credentials, settings); never the user's `~/.pi/agent`. */
   agentDir: string;
   model: ModelChoice;

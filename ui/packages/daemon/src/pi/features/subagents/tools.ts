@@ -10,8 +10,9 @@
 
 import type { Model } from "@earendil-works/pi-ai";
 import type { AgentSession, ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import type { JsonObject } from "@omfp/core";
+import { decode, type JsonObject } from "@omfp/core";
 import { Type } from "typebox";
+import { taskMethod, taskTools } from "../../../agent/tasks.ts";
 import type { ThreadHostContext } from "../../feature.ts";
 import { toolAllowlist } from "../../tool-names.ts";
 import { callKernel, textResult } from "../tools/common.ts";
@@ -99,6 +100,19 @@ class Preflight extends Error {}
 
 /** Registers `task` and `task_wait` for the thread of `host`. */
 export function installSubagentTools(pi: ExtensionAPI, host: ThreadHostContext): void {
+  if (host.init.swarm) {
+    for (const tool of taskTools)
+      pi.registerTool({
+        ...tool,
+        label: tool.name,
+        description: `${tool.description} Available pool names: ${host.init.swarm.join(", ")}.`,
+        async execute(_id, params) {
+          const reply = await callKernel<unknown>(host, taskMethod, { name: tool.name, args: params });
+          return textResult(decode.str(reply), {});
+        },
+      });
+    return;
+  }
   const agents = agentKinds(host);
   // Every run lists the kinds found now, so a definition added during the session is offered from the next run.
   // A tool list without `task` is told of no agent kinds (AGT-502).

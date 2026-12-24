@@ -34,7 +34,7 @@ import { complete, managed, offered } from "../agent/offer.ts";
 import { Operations } from "../agent/operations.ts";
 import type { Permit } from "../agent/tasks.ts";
 import { asking, readNotice } from "../capability.ts";
-import { type EvalParams, type KernelCall, KernelMethodsForThreads, ThreadNotices } from "../contracts.ts";
+import { ThreadNotices } from "../contracts.ts";
 import { RpcFailure } from "../rpc.ts";
 import { Host } from "../supervisor.ts";
 import type { TelemetryHub } from "../telemetry/hosts.ts";
@@ -81,8 +81,6 @@ export interface ThreadContext {
   changed(thread: ThreadRuntime): void;
   /** An event was pushed to the thread's topic. */
   event(thread: ThreadRuntime, event: ThreadEvent): void;
-  /** The host's `kernel.call`: a protocol method run with the thread's agent as principal. */
-  callKernel(thread: ThreadRuntime, method: string, params: unknown): Promise<unknown>;
   log(line: string): void;
   /** The kernel's telemetry, handed to the thread's host. */
   telemetry: TelemetryHub;
@@ -322,7 +320,7 @@ export class ThreadRuntime {
 
   /** Applies one event to the thread's topic, its images by reference (DMN-1697); listeners get it as it came. */
   push(event: ThreadEvent): void {
-    this.context.harness.tools?.observe(event);
+    this.context.harness.tools?.observe?.(event);
     this.#log.push(this.#images.externalize(event));
     // A new transcript, or many new images: those nothing refers to any more go (DMN-1697).
     if (event.kind === "history" || this.#images.due) this.#images.retain([this.#log.state, this.#log.tail]);
@@ -398,7 +396,7 @@ export class ThreadRuntime {
   }
 
   answerTool(answer: Parameters<typeof this.conversation.answer>[0]) {
-    return this.context.harness.tools?.answer(answer) ?? false;
+    return this.context.harness.tools?.answer?.(answer) ?? false;
   }
   readonly agent = asking(Operations, (name, value, deadline) => this.call(name, value, deadline));
 
@@ -504,12 +502,7 @@ export class ThreadRuntime {
       {
         attach: (endpoint) => {
           endpoint.onNotice(ThreadNotices.event, (payload) => this.push(readNotice(payload)));
-          if (this.row.harness) return harness.tools?.attach(endpoint, this);
-          endpoint.handle(KernelMethodsForThreads.eval, (params) => this.#workspace.eval(params as EvalParams));
-          endpoint.handle(KernelMethodsForThreads.call, (params) => {
-            const { method, params: callParams } = params as KernelCall;
-            return this.context.callKernel(this, method, callParams);
-          });
+          harness.tools?.attach(endpoint, this);
         },
         accept: (value) => {
           const available = offered(value);

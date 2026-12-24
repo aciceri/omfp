@@ -4,9 +4,10 @@
  * supervised `Worker` (`supervisor.ts`). The protocol windows speak is `@omfp/protocol`; nothing here reaches a window.
  */
 
-import type { ThreadEvent, ThreadState } from "@omfp/core";
+import { decode, type ThreadEvent, type ThreadState } from "@omfp/core";
 import type { AgentQueueMode, JobDefinition, ThreadSummary, WorkspaceBinding } from "@omfp/protocol";
 import type { ChildAgent } from "./agent/subagents.ts";
+import { request } from "./capability.ts";
 import type { DeclaredSettings } from "./workspace/settings.ts";
 
 // ── Thread host: one pi session ──────────────────────────────────────────────────────────────────────────────────
@@ -126,9 +127,24 @@ export const KernelMethodsForThreads = {
 
 /** Params of `kernel.call`. */
 export interface KernelCall {
-  method: string;
-  params: unknown;
+  readonly method: string;
+  readonly params: unknown;
 }
+
+/** Only an installed adapter may grant these calls (DMN-1777). The named method owns its payload and result. */
+const opaque = (value: unknown) => value;
+export const KernelRequests = Object.freeze({
+  call: request(
+    KernelMethodsForThreads.call,
+    decode.exact(decode.record<KernelCall>({ method: decode.str, params: opaque })),
+    opaque,
+  ),
+  eval: request(
+    KernelMethodsForThreads.eval,
+    decode.exact(decode.struct({ code: decode.str, name: decode.optional(decode.str) })),
+    decode.record<EvalResult>({ output: decode.str }),
+  ),
+});
 
 // ── Workspace host: `.omfp/init.ts` and live eval ──────────────────────────────────────────────────────────────
 
@@ -290,7 +306,7 @@ export interface EvalParams {
  * throw, synchronous timeout) answers an `RpcFailure` with code `eval_failed`.
  */
 export interface EvalResult {
-  output: string;
+  readonly output: string;
 }
 
 /** Params of `workspace.tool_before`: a tool call an agent is about to make. */
@@ -529,7 +545,7 @@ export const KernelMethodsForHosts = {
    * `KernelCall` → the method's result: any protocol method, run with the workspace (a workspace host) or the user
    * (the user host) as principal.
    */
-  call: "kernel.call",
+  call: KernelRequests.call.name,
   /** `AuthToken` → `string | null`: the provider's current access token (OAuth refreshed as pi does); user host only. */
   authToken: "kernel.auth_token",
   /**

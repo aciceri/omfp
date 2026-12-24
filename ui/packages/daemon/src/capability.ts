@@ -48,9 +48,17 @@ export function serve<C extends Capability>(
     const operation = capability[key];
     const answer = does[key];
     if (!operation || !answer) throw new Error(`Missing host handler for ${key}. The host cannot serve this contract.`);
-    const { name, input } = operation;
-    endpoint.handle(name, (raw) => answer(receive(input, raw, name, "request")));
+    endpoint.handle(operation.name, (raw) => answer(readRequest(operation, raw)));
   }
+}
+
+/** A registry that also supplies the caller can share the endpoint's request reader. */
+export function readRequest<Ask>(operation: Request<Ask, unknown>, raw: unknown): Ask {
+  return receive(operation.input, raw, operation.name, "request");
+}
+
+export function readReply<Answer>(operation: Request<unknown, Answer>, raw: unknown): Answer {
+  return receive(operation.answer, raw, operation.name, "reply");
 }
 
 /** Structured clones arrive owned by this endpoint. Only bounded data may escape into a handler or caller. */
@@ -126,10 +134,9 @@ export function asking<C extends Capability>(
   call: (name: string, asked: unknown, deadlineMs?: number) => Promise<unknown>,
 ): Does<C> {
   const ask =
-    ({ name, answer, deadlineMs }: Request<unknown, unknown>) =>
-    async (asked: unknown): Promise<unknown> => {
-      return receive(answer, await call(name, asked, deadlineMs), name, "reply");
-    };
+    (operation: Request<unknown, unknown>) =>
+    async (asked: unknown): Promise<unknown> =>
+      readReply(operation, await call(operation.name, asked, operation.deadlineMs));
   // One function for each request of `C`, each answering what its request's decoder made.
   return Object.fromEntries(Object.entries(capability).map(([key, each]) => [key, ask(each)])) as Does<C>;
 }

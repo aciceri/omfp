@@ -13,7 +13,8 @@ import { basename, join } from "node:path";
 import type { ThreadEvent } from "@omfp/core";
 import type { IndexEvent, IndexSnapshot, Settings, Theme, ThreadSummary, Workspace } from "@omfp/protocol";
 import { type Harnesses, narrowTools } from "../agent/harness.ts";
-import { type KernelCall, KernelMethodsForHosts } from "../contracts.ts";
+import { readRequest } from "../capability.ts";
+import { KernelMethodsForHosts, KernelRequests } from "../contracts.ts";
 import { RpcFailure } from "../rpc.ts";
 import { TelemetryHub } from "../telemetry/hosts.ts";
 import type { TelemetryVersions } from "../telemetry/sdk.ts";
@@ -151,7 +152,7 @@ export class Kernel implements KernelContext {
     this.threads = this.#threadRegistry();
     this.workspaces = this.#workspaceRegistry();
     this.hosts.handle(KernelMethodsForHosts.call, (from, params) => {
-      const { method, params: callParams } = params as KernelCall;
+      const { method, params: callParams } = readRequest(KernelRequests.call, params);
       checkWorkspaceCall(method);
       const scope = { pending: true };
       return this.#pluginCall.run(scope, async () => {
@@ -370,14 +371,6 @@ export class Kernel implements KernelContext {
         for (const listener of this.#threadListeners) listener(thread, event);
         const own = this.#threadEventListeners.get(thread.id);
         if (own !== undefined) for (const listener of own) listener(event, thread);
-      },
-      callKernel: (thread, method, params) => {
-        const call: CallContext = {
-          client: `thread/${thread.id}`,
-          connection: null,
-          principal: { kind: "agent", threadId: thread.id },
-        };
-        return this.methods.call(method, params, call);
       },
     });
   }

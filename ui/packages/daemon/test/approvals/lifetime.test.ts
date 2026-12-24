@@ -42,7 +42,7 @@ async function reserved() {
     stop,
     workspace,
     asked: () => asked,
-    start: () => thread.dispatch("swarm", permit, { text: "hello", when: "alone" }),
+    start: (text = "hello") => thread.dispatch("swarm", permit, { text, when: "alone" }),
     decide: async (tool: string, caller = threadId) =>
       ApprovalDecision(
         await k.methods.call(
@@ -57,6 +57,38 @@ async function reserved() {
       ),
   };
 }
+
+// spec: DMN-1777
+test.each(["worker", "task"])("a waiting evaluation belongs to just one %s", async (change) => {
+  const { thread, workspace, start, stop } = await reserved();
+  const waiting = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const finished = Promise.withResolvers<unknown>();
+  const send = workspace.callHost.bind(workspace);
+  workspace.callHost = async (...args) => {
+    if (args[0] !== WorkspaceMethods.eval) return send(...args);
+    waiting.resolve();
+    await release.promise;
+    const answer = send(...args);
+    void answer.then(finished.resolve, finished.resolve);
+    return answer;
+  };
+  const code = 'ctx.methods.define("lost", () => null);';
+  try {
+    await start(`raw kernel.workspace_eval ${JSON.stringify({ code })}`);
+    await within("waiting for workspace startup", waiting.promise);
+    if (change === "worker") {
+      await thread.stop();
+      await thread.start();
+    } else stop.abort();
+  } finally {
+    release.resolve();
+  }
+  expect(await within("the evaluation decision", finished.promise)).toMatchObject({ code: "unauthorized" });
+  expect(workspace.methods()).not.toContain("lost");
+  await workspace.eval({ code });
+  expect(workspace.methods()).toContain("lost");
+});
 
 // spec: DMN-1770, DMN-956
 test("only the holder can ask and only a managed full turn reports a blocking question", async () => {

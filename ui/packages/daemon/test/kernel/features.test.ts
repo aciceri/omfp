@@ -140,6 +140,36 @@ test("a thread's agent and a workspace's code call methods through kernel.call a
   raw.close();
 });
 
+// spec: DMN-1777
+test("only the adapter supplies a principal and a thread cannot ask for a workspace activation", async () => {
+  let effects = 0;
+  const test = await started({ features: [{ install: (k) => k.methods.define("test.write", () => ++effects) }] });
+  const user = client(test);
+  const [workspace] = (await user.call("workspaces.list", {})).workspaces;
+  const workspaceId = workspace?.id ?? "";
+  const thread = await user.call("threads.create", { workspace: { id: workspaceId } });
+  user.subscribe(threadTopic(thread.id));
+  const raw = await RawSocket.ready(test.daemon);
+  const forged = { method: "test.write", params: {}, principal: { kind: "user" } };
+  const invalid = await raw.request("workspace.call", { workspaceId, method: "kernel", params: forged });
+  raw.close();
+  expect(invalid).toMatchObject({ ok: false, error: { code: "bad_request" } });
+  for (const [i, text] of [
+    `raw kernel.call ${JSON.stringify(forged)}`,
+    'raw kernel.call {"method":42}',
+    'raw kernel.workspace_eval {"code":"return 1","activation":"old"}',
+    'raw kernel.workspace_eval {"code":42}',
+    'raw kernel.call {"method":"test.write"}',
+  ].entries()) {
+    await user.call("thread.prompt", { threadId: thread.id, text });
+    const length = (i + 1) * 2;
+    await until(user, "the reply", (model) => model.thread(thread.id)?.state.transcript.length === length);
+    const answer = user.model.thread(thread.id)?.state.transcript.at(-1)?.message;
+    expect(JSON.stringify(answer)).toContain(i === 4 ? '"text":"1"' : "error bad_request");
+  }
+  expect(effects).toBe(1);
+});
+
 test("a feature's topic gives snapshots, numbered events and transient frames to its followers", async () => {
   const test = await started({ features: [probe] });
   const follower = await RawSocket.ready(test.daemon);

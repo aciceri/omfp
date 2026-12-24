@@ -6,7 +6,8 @@ import { join } from "node:path";
 import type { AgentsSettings } from "@omfp/protocol";
 import type { Harness } from "../agent/harness.ts";
 import { complete, offer } from "../agent/offer.ts";
-import type { AgentScope, ModelChoice, ThreadInit } from "../contracts.ts";
+import { serve } from "../capability.ts";
+import { type AgentScope, KernelRequests, type ModelChoice, type ThreadInit } from "../contracts.ts";
 import { childRole } from "../features/subagents.ts";
 import { HostStandby } from "../host-standby.ts";
 import type { KernelContext } from "../kernel/context.ts";
@@ -56,6 +57,42 @@ export function piHarness(k: KernelContext, agentDir: string | undefined, deadli
     ...(agentDir !== undefined && { standby: new HostStandby(entry, deadlineMs) }),
     initial: agentDir === undefined ? offer([]) : complete,
     history: sessionHistory,
+    tools: {
+      attach(endpoint, thread) {
+        const { id, workspace } = thread;
+        const caller = Object.freeze({
+          client: `thread/${id}`,
+          connection: null,
+          principal: Object.freeze({ kind: "agent", threadId: id } as const),
+        });
+        const guard = () => {
+          if (!endpoint.connected || !thread.authorized || workspace !== thread.workspace)
+            throw new RpcFailure(
+              "unauthorized",
+              "The calling agent lost its workspace or task. Nothing was sent. Check the thread before retrying.",
+            );
+        };
+        serve(endpoint, KernelRequests, {
+          call: ({ method, params }) => {
+            guard();
+            return k.methods.call(method, params, caller);
+          },
+          eval: (request) => {
+            const permit = thread.permit;
+            const current = () => {
+              guard();
+              if (thread.hostState !== "running" || thread.permit !== permit)
+                throw new RpcFailure(
+                  "conflict",
+                  "This agent stopped before evaluation. No code ran. Check the active task.",
+                );
+            };
+            current();
+            return workspace.eval(request, current);
+          },
+        });
+      },
+    },
     create: requireRuntime,
     prepare() {
       const dir = requireRuntime();

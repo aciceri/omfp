@@ -88,6 +88,11 @@ export class Endpoint {
 
   constructor(private readonly port: Port) {}
 
+  /** A delayed operation cannot inherit the port of a replacement worker. */
+  get connected(): boolean {
+    return this.closed === undefined;
+  }
+
   /** Whether this endpoint installed a handler before announcing readiness. */
   handles(method: string): boolean {
     return this.handlers.has(method);

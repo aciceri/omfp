@@ -17,8 +17,8 @@ export interface Harness<Init extends AgentScope = AgentScope> {
   readonly standby?: HostStandby;
   readonly tools?: {
     attach(endpoint: Endpoint, thread: ThreadRuntime): void;
-    observe(event: ThreadEvent): void;
-    answer(answer: InteractionAnswer): boolean;
+    observe?(event: ThreadEvent): void;
+    answer?(answer: InteractionAnswer): boolean;
   };
   readonly initial: ReturnType<typeof offer>;
   create?(dir: string): void;

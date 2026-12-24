@@ -11,10 +11,12 @@ import { readdirSync, readlinkSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { isObject } from "@omfp/core";
 import type { Workspace, WorkspaceFolder } from "@omfp/protocol";
+import { readReply } from "../capability.ts";
 import {
   type EvalParams,
   type EvalResult,
   KernelMethodsForHosts,
+  KernelRequests,
   type MethodCall,
   type MethodCaller,
   type Registry,
@@ -255,8 +257,8 @@ export class WorkspaceRuntime {
   }
 
   /** Runs an eval in the workspace's host (a thread's `kernel.workspace_eval`). */
-  async eval(params: EvalParams): Promise<EvalResult> {
-    return (await this.callHost(WorkspaceMethods.eval, params)) as EvalResult;
+  async eval(params: EvalParams, guard?: () => void): Promise<EvalResult> {
+    return readReply(KernelRequests.eval, await this.callHost(WorkspaceMethods.eval, params, undefined, guard));
   }
 
   /**

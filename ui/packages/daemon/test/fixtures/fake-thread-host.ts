@@ -96,10 +96,12 @@ async function reply(text: string): Promise<string> {
     const result = (await endpoint.call(KernelMethodsForThreads.eval, { code: text.slice(5) })) as EvalResult;
     return result.output;
   }
+  const raw = /^raw (kernel\.call|kernel\.workspace_eval) (.*)$/s.exec(text);
   const call = /^call (\S+) (.*)$/s.exec(text);
-  if (call !== null) {
-    const request: KernelCall = { method: call[1] ?? "", params: JSON.parse(call[2] ?? "null") };
+  if (call || raw) {
     try {
+      if (raw) return JSON.stringify(await endpoint.call(raw[1] ?? "", JSON.parse(raw[2] ?? "null")));
+      const request: KernelCall = { method: call?.[1] ?? "", params: JSON.parse(call?.[2] ?? "null") };
       return JSON.stringify(await endpoint.call(KernelMethodsForThreads.call, request));
     } catch (error) {
       if (!(error instanceof RpcFailure)) return String(error);

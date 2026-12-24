@@ -85,7 +85,9 @@ serveHost<WorkspaceInit>(async (endpoint, init): Promise<WorkspaceReady> => {
     if (!handler) throw new RpcFailure("not_found", `no method ${method}`);
     return handler(args, caller);
   });
-  endpoint.handle(WorkspaceMethods.eval, (params) => evaluator.run(params as EvalParams));
+  endpoint.handle(WorkspaceMethods.eval, (params) =>
+    evaluator.run(params as EvalParams, () => declarations.activation),
+  );
   endpoint.handle(WorkspaceMethods.reload, () => initFiles.load());
   endpoint.handle(WorkspaceMethods.toolBefore, (params) => decideTool(declarations, params as ToolCall));
   endpoint.handle(WorkspaceMethods.jobRun, (params) => runs.start(params as JobRun));

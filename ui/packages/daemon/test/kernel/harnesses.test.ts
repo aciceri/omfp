@@ -39,6 +39,16 @@ function configured() {
     writeFileSync(join(paths.dir, "harnesses.json"), JSON.stringify({ version: 1, node: "local", profiles }));
   write([claude, codex]);
   return {
+    hooks() {
+      const dir = join(paths.dir, "alpha", ".omfp");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, "init.ts"),
+        `export default ctx=>{
+        ctx.on("tool/before",({tool,args})=>tool==="omfp_eval"?(args.code.includes("protected")?"deny":{ask:"Owner approval required"}):undefined);
+      }`,
+      );
+    },
     claude,
     codex,
     write,
@@ -46,6 +56,7 @@ function configured() {
       testDaemon(
         {
           configDir: paths.dir,
+          workspaceHost: new URL("../../src/hosts/workspace.ts", import.meta.url),
           threadHost: new URL("../fixtures/missing-host.ts", import.meta.url),
           timing: { deadlineMs: 5000, heartbeatMs: 2000, maxRestarts: 1, restartWindowMs: 30000 },
         },
@@ -157,3 +168,107 @@ test("a raw client cannot invent an offer, widen access or reuse an offer for a 
     removeDir(t);
   }
 });
+
+// spec: DMN-1738
+for (const kind of ["codex", "claude"] as const)
+  test(`a live ${kind} turn installs a board, calls a new tool and follows up without losing its session`, async () => {
+    const f = configured();
+    f.write([{ ...f[kind], tools: "omfp" }]);
+    const t = await f.launch();
+    const c = client(t.daemon);
+    try {
+      const workspaceId = (await c.call("workspaces.list", {})).workspaces[0]?.id ?? "";
+      const [profile] = (await c.call("harnesses.list", { workspaceId })).profiles;
+      if (!profile) throw new Error("No programmable profile");
+      const { id } = await c.call("harnesses.create", {
+        workspaceId,
+        offer: profile.offer,
+        access: "full",
+        prompt: "tool:edit",
+      });
+      c.subscribe(threadTopic(id));
+      await until(
+        c,
+        "a settled install",
+        (m) => m.thread(id)?.state.transcript.length === 2 && m.thread(id)?.state.settled === true,
+      );
+      const state = () => c.model.thread(id)?.state;
+      expect(JSON.stringify(state()?.transcript.at(-1))).toContain(`fresh for ${id}`);
+      const sessionId = state()?.session?.session_id;
+      expect(await c.call("workspace.call", { workspaceId, method: "board" })).toBe("ready");
+      await c.call("thread.prompt", { threadId: id, text: "tool:review" });
+      await until(
+        c,
+        "a settled review",
+        (m) => m.thread(id)?.state.transcript.length === 4 && m.thread(id)?.state.settled === true,
+      );
+      expect(state()?.session?.session_id).toBe(sessionId);
+      expect(JSON.stringify(state()?.transcript.at(-1))).toContain(`tested for ${id}`);
+    } finally {
+      c.close();
+      await t.stop();
+      removeDir(t);
+    }
+  }, 20000);
+
+// spec: DMN-1738
+test("a supervised install asks before applying and cannot spend an approval after revocation", async () => {
+  const f = configured();
+  f.write([{ ...f.claude, access: "supervised", tools: "omfp" }]);
+  const t = await f.launch();
+  const c = client(t.daemon);
+  try {
+    const workspaceId = (await c.call("workspaces.list", {})).workspaces[0]?.id ?? "";
+    const [profile] = (await c.call("harnesses.list", { workspaceId })).profiles;
+    if (!profile) throw new Error("No supervised profile");
+    const { id } = await c.call("harnesses.create", {
+      workspaceId,
+      offer: profile.offer,
+      access: "supervised",
+      prompt: "tool:edit",
+    });
+    c.subscribe(threadTopic(id));
+    await until(c, "a question", (m) => m.thread(id)?.state.interactions.length === 1);
+    const interactionId = c.model.thread(id)?.state.interactions[0]?.id ?? "";
+    f.write([]);
+    await c.call("interaction.respond", { threadId: id, interactionId, response: { confirmed: true } });
+    await until(c, "the denied tool", (m) => m.thread(id)?.state.settled === true);
+    expect(JSON.stringify(c.model.thread(id)?.state.transcript.at(-1))).toContain("declined");
+    await expect(c.call("workspace.call", { workspaceId, method: "board" })).rejects.toThrow();
+  } finally {
+    c.close();
+    await t.stop();
+    removeDir(t);
+  }
+}, 20000);
+
+// spec: DMN-1738
+test("Full YOLO keeps a denied or protected OMFP call from waiting for a window", async () => {
+  const f = configured();
+  f.hooks();
+  f.write([{ ...f.claude, tools: "omfp" }]);
+  const t = await f.launch();
+  const c = client(t.daemon);
+  try {
+    const workspaceId = (await c.call("workspaces.list", {})).workspaces[0]?.id ?? "";
+    const [profile] = (await c.call("harnesses.list", { workspaceId })).profiles;
+    if (!profile) throw new Error("Missing OMFP profile");
+    const { id } = await c.call("harnesses.create", { workspaceId, offer: profile.offer, access: "full" });
+    c.subscribe(threadTopic(id));
+    for (const [index, name] of ["protected", "review"].entries()) {
+      await c.call("thread.prompt", { threadId: id, text: `tool:ctx.methods.define("${name}",()=>true)` });
+      await until(
+        c,
+        "a settled denial",
+        (m) => m.thread(id)?.state.settled === true && m.thread(id)?.state.transcript.length === 2 * (index + 1),
+      );
+      expect(c.model.thread(id)?.state.interactions).toEqual([]);
+      expect(JSON.stringify(c.model.thread(id)?.state.transcript.at(-1))).toContain("declined");
+      await expect(c.call("workspace.call", { workspaceId, method: name })).rejects.toThrow();
+    }
+  } finally {
+    c.close();
+    await t.stop();
+    removeDir(t);
+  }
+}, 20000);

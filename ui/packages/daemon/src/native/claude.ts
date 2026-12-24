@@ -209,6 +209,7 @@ export async function openClaude(
         env: { ...options.env },
         pathToClaudeCodeExecutable: options.command[0],
         permissionMode: mode,
+        ...(options.bridge && { mcpServers: { omfp: { type: "stdio", ...options.bridge } } }),
         ...(full ? { allowDangerouslySkipPermissions: true } : {}),
         ...(resume ? { resume } : { sessionId: id }),
         ...(options.model ? { model: options.model } : {}),

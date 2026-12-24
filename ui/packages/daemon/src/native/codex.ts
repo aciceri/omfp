@@ -238,6 +238,9 @@ export async function openCodex(options: NativeOptions, resume: string | undefin
       cwd: options.cwd,
       approvalPolicy: policy,
       sandbox: full ? "danger-full-access" : "workspace-write",
+      ...(options.bridge && {
+        config: { mcp_servers: { omfp: { ...options.bridge, required: true, enabled: true } } },
+      }),
       ...(options.model ? { model: options.model } : {}),
     });
     const thread = info.thread;

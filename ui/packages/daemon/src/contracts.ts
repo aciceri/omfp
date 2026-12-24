@@ -277,6 +277,7 @@ export interface MethodCall {
 
 /** Params of an eval: TypeScript run as a cordis plugin body with `ctx` in scope. */
 export interface EvalParams {
+  readonly activation?: string;
   code: string;
   /**
    * The eval's name: a later eval with the same name replaces it, and every registration of the earlier one is

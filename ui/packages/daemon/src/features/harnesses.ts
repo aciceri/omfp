@@ -20,13 +20,11 @@ export function installHarnesses(
         "Only a window can choose a local account. No thread was created. Ask the owner to select a profile.",
       );
     const workspace = k.workspaces.require(params.string("workspaceId"));
-    return loadProfiles(k.paths.configDir, workspace.path)
-      .filter((p) => p.binding.identity.tools === "native")
-      .map(({ binding }) => ({
-        binding,
-        // The window can detect a change without receiving paths, email addresses or a stable fingerprint.
-        offer: createHmac("sha256", epoch).update(workspace.id).update(binding.revision).digest("hex"),
-      }));
+    return loadProfiles(k.paths.configDir, workspace.path).map(({ binding }) => ({
+      binding,
+      // The window can detect a change without receiving paths, email addresses or a stable fingerprint.
+      offer: createHmac("sha256", epoch).update(workspace.id).update(binding.revision).digest("hex"),
+    }));
   }
   k.methods.define("harnesses.list", (raw, call): HarnessCatalog => {
     const profiles = eligible(new Params("harnesses.list", raw), call).map(({ offer, binding }) => ({

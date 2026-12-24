@@ -41,7 +41,12 @@ export function install(k: KernelContext): void {
       response,
       resolution: { by: "client", client: call.client },
     };
-    await thread.conversation.answer(answer);
+    if (thread.row.harness && call.principal.kind !== "window")
+      throw new RpcFailure(
+        "unauthorized",
+        "A native approval requires a connected window. No decision was made. Answer from the thread.",
+      );
+    if (!thread.answerTool(answer)) await thread.conversation.answer(answer);
     return {};
   });
 

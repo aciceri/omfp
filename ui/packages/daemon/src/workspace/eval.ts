@@ -56,7 +56,15 @@ export class Evaluator {
     private readonly dir: string,
   ) {}
 
-  async run({ code, name }: EvalParams): Promise<EvalResult> {
+  async run({ code, name, activation }: EvalParams, current?: () => string): Promise<EvalResult> {
+    const guard = () => {
+      if (activation !== undefined && current?.() !== activation)
+        throw new RpcFailure(
+          "conflict",
+          "The workspace changed before this eval. No replacement started. Refresh the tool catalog.",
+        );
+    };
+    guard();
     const origin = name === undefined ? `eval:#${++this.anonymous}` : `eval:${name}`;
     const source = compile(code, origin);
     let outcome: Promise<unknown> = Promise.resolve(undefined);
@@ -71,7 +79,8 @@ export class Evaluator {
       },
     };
     // `replace` hands back the `LiveEval`, not the fiber: a fiber is a thenable, which an async function would await.
-    const fiber = name === undefined ? this.root.use(plugin) : (await this.replace(name, plugin, () => forget())).fiber;
+    const fiber =
+      name === undefined ? this.root.use(plugin) : (await this.replace(name, plugin, () => forget(), guard)).fiber;
     try {
       await fiber;
       return { output: Bun.inspect(await outcome) };
@@ -87,13 +96,14 @@ export class Evaluator {
    * Disposes the live eval of `name` and starts `plugin` in its place, after every earlier replacement of `name`
    * started its own: of two evals of one name sent together, the later one disposes the earlier one.
    */
-  private async replace(name: string, plugin: EvalPlugin, forget: () => void): Promise<LiveEval> {
+  private async replace(name: string, plugin: EvalPlugin, forget: () => void, guard: () => void): Promise<LiveEval> {
     const previous = this.turns.get(name);
     const { promise: installed, resolve: release } = Promise.withResolvers<void>();
     const turn = (previous ?? Promise.resolve()).then(() => installed);
     this.turns.set(name, turn);
     try {
       await previous;
+      guard();
       const earlier = this.named.get(name);
       if (earlier) {
         this.named.delete(name);

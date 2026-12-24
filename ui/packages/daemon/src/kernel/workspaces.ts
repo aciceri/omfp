@@ -218,8 +218,9 @@ export class WorkspaceRuntime {
   }
 
   /** Calls `method` of its host itself (not a workspace method), once it runs; host failures are `internal`. */
-  async callHost(method: string, params: unknown, deadlineMs?: number): Promise<unknown> {
+  async callHost(method: string, params: unknown, deadlineMs?: number, guard?: () => void): Promise<unknown> {
     await this.#running();
+    guard?.();
     try {
       return await this.host.call(method, params, deadlineMs);
     } catch (error) {

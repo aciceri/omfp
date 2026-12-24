@@ -317,6 +317,7 @@ export class ThreadRuntime {
 
   /** Applies one event to the thread's topic, its images by reference (DMN-1697); listeners get it as it came. */
   push(event: ThreadEvent): void {
+    this.context.harness.tools?.observe(event);
     this.#log.push(this.#images.externalize(event));
     // A new transcript, or many new images: those nothing refers to any more go (DMN-1697).
     if (event.kind === "history" || this.#images.due) this.#images.retain([this.#log.state, this.#log.tail]);
@@ -359,6 +360,9 @@ export class ThreadRuntime {
   /** The conversation with the thread's agent (`agent/conversation.ts`), its host started first when needed. */
   readonly conversation = asking(Conversation, (name, asked, deadlineMs) => this.call(name, asked, deadlineMs));
 
+  answerTool(answer: Parameters<typeof this.conversation.answer>[0]) {
+    return this.context.harness.tools?.answer(answer) ?? false;
+  }
   readonly agent = asking(Operations, (name, value, deadline) => this.call(name, value, deadline));
 
   /** Calls `method` of the thread's host, started first when needed; failures of the host are `thread_failed`. */
@@ -467,7 +471,7 @@ export class ThreadRuntime {
       {
         attach: (endpoint) => {
           endpoint.onNotice(ThreadNotices.event, (payload) => this.push(readNotice(payload)));
-          if (this.row.harness) return;
+          if (this.row.harness) return harness.tools?.attach(endpoint, this);
           endpoint.handle(KernelMethodsForThreads.eval, (params) => this.#workspace.eval(params as EvalParams));
           endpoint.handle(KernelMethodsForThreads.call, (params) => {
             const { method, params: callParams } = params as KernelCall;

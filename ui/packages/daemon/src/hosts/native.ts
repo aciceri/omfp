@@ -10,6 +10,7 @@ import { NativeConversation } from "../native/conversation.ts";
 import { openJournal } from "../native/journal.ts";
 import type { NativeInit } from "../native/launch.ts";
 import { profileEnvironment } from "../native/pipe.ts";
+import { connectBridge } from "../native/port.ts";
 import { resolveProfile } from "../native/profiles.ts";
 import { RpcFailure } from "../rpc.ts";
 import { onDrain, serveHost } from "../supervisor.ts";
@@ -19,13 +20,8 @@ serveHost<NativeInit>(async (endpoint, init) => {
   const authorize = () => resolveProfile(configDir, cwd, binding);
   const profile = authorize();
   const { kind, access, tools } = binding.identity;
-  if (tools !== "native")
-    throw new RpcFailure(
-      "unsupported",
-      "This profile requires OMFP tools. No prompt was sent. Check the bridge installation.",
-    );
-
   const journal = openJournal({ threadId, sessionDir, revision: binding.revision });
+  const bridge = tools === "omfp" ? connectBridge(endpoint) : undefined;
   const publish = (event: ThreadEvent) => {
     journal.note(event);
     endpoint.notify(ThreadNotices.event, event);
@@ -36,6 +32,7 @@ serveHost<NativeInit>(async (endpoint, init) => {
     const options = {
       cwd,
       access,
+      ...(bridge && { bridge: bridge.config }),
       command: profile.command,
       env: profileEnvironment(kind, profile.home),
       authorize,
@@ -52,8 +49,25 @@ serveHost<NativeInit>(async (endpoint, init) => {
       return openClaude({ ...options, sdk: profile.sdk }, resume, publish);
     };
     const session = await open();
+    try {
+      await bridge?.ready();
+    } catch (error) {
+      await session.close();
+      throw error;
+    }
     const conversation = new NativeConversation(
-      { ...session, run: (input, turn) => journal.run(session.id, () => session.run(input, turn)) },
+      {
+        ...session,
+        run: (input, turn) =>
+          journal.run(session.id, async () => {
+            const leave = bridge?.enter(turn.signal);
+            try {
+              await session.run(input, turn);
+            } finally {
+              leave?.();
+            }
+          }),
+      },
       publish,
     );
     onDrain(endpoint, async () => {
@@ -64,6 +78,7 @@ serveHost<NativeInit>(async (endpoint, init) => {
           await session.close();
         } finally {
           journal[Symbol.dispose]();
+          await bridge?.close();
         }
       }
     });
@@ -79,6 +94,7 @@ serveHost<NativeInit>(async (endpoint, init) => {
     return readyWithOperations(endpoint, { sessionId: session.id, sessionFile, resumed: resume !== undefined });
   } catch (error) {
     journal[Symbol.dispose]();
+    await bridge?.close();
     throw error;
   }
 });

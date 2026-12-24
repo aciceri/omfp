@@ -1,7 +1,10 @@
 // The narrow Agent SDK surface exercised by the native adapter (DMN-1732).
 import { isObject } from "@omfp/core";
 
+import { connectTools } from "./tool-client.ts";
+
 type Options = {
+  mcpServers?: unknown;
   cwd: string;
   sessionId?: string;
   resume?: string;
@@ -14,6 +17,7 @@ export function query({ prompt, options }: { prompt: AsyncIterable<unknown>; opt
   const session_id = options.sessionId ?? options.resume;
   if (!session_id || Boolean(options.sessionId) === Boolean(options.resume))
     throw new Error("Missing session identity");
+  let tools: Awaited<ReturnType<typeof connectTools>>;
   const interrupted = Promise.withResolvers<void>();
   async function* events() {
     for await (const input of prompt) {
@@ -29,11 +33,13 @@ export function query({ prompt, options }: { prompt: AsyncIterable<unknown>; opt
       if (text === "lost") return;
       if (text === "wait") await interrupted.promise;
       const reply =
-        text === "permission"
-          ? (await options.canUseTool("Bash", { command: "pwd" }, { signal: new AbortController().signal })).behavior
-          : options.resume
-            ? "resumed"
-            : "started";
+        typeof text === "string" && text.startsWith("tool:") && tools
+          ? await tools.invoke(text.slice(5))
+          : text === "permission"
+            ? (await options.canUseTool("Bash", { command: "pwd" }, { signal: new AbortController().signal })).behavior
+            : options.resume
+              ? "resumed"
+              : "started";
       const id = options.model === "wrong" ? "other" : session_id;
       yield {
         type: "assistant",
@@ -46,7 +52,10 @@ export function query({ prompt, options }: { prompt: AsyncIterable<unknown>; opt
   }
   return Object.assign(events(), {
     accountInfo: async () => ({ email: "approved@example.invalid" }),
-    initializationResult: async () => ({ commands: [], models: [] }),
+    initializationResult: async () => {
+      tools = await connectTools(options.mcpServers);
+      return { commands: [], models: [] };
+    },
     setPermissionMode: async (mode: string) => {
       if (
         mode !== options.permissionMode ||
@@ -59,6 +68,9 @@ export function query({ prompt, options }: { prompt: AsyncIterable<unknown>; opt
       interrupted.resolve();
       return { still_queued: [] };
     },
-    close: () => interrupted.resolve(),
+    close: () => {
+      void tools?.close();
+      interrupted.resolve();
+    },
   });
 }

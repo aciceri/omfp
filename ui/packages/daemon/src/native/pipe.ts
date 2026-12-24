@@ -5,6 +5,7 @@
 import { join } from "node:path";
 import { isObject } from "@omfp/core";
 import { RpcFailure } from "../rpc.ts";
+import type { Bridge } from "./bridge.ts";
 import { readFrames } from "./frames.ts";
 
 export interface Invocation {
@@ -17,6 +18,7 @@ export interface NativeOptions extends Invocation {
   readonly access: "supervised" | "full";
   readonly model?: string;
   readonly login?: string;
+  readonly bridge?: Bridge["config"];
   readonly authorize?: () => void;
 }
 

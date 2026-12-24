@@ -2,6 +2,7 @@
 import type { Harness } from "../agent/harness.ts";
 import { offer } from "../agent/offer.ts";
 import type { AgentScope } from "../contracts.ts";
+import { ToolAccess } from "./access.ts";
 import { createJournal, openJournal } from "./journal.ts";
 import { type Binding, resolveProfile } from "./profiles.ts";
 
@@ -15,6 +16,7 @@ export function nativeHarness(threadId: string, binding: Binding, configDir: str
   return {
     entry: new URL("../hosts/native.ts", import.meta.url),
     initial: offer([]),
+    ...(binding.identity.tools === "omfp" && { tools: new ToolAccess(binding, configDir) }),
     create: (dir) => createJournal(owner(dir)),
     async history(dir) {
       using journal = openJournal(owner(dir));

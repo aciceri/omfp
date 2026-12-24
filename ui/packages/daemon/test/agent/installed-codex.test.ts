@@ -4,31 +4,46 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { activity, type ThreadEvent } from "@omfp/core";
+import { openBridge } from "../../src/native/bridge.ts";
 import { openCodex } from "../../src/native/codex.ts";
 import { NativeConversation } from "../../src/native/conversation.ts";
 import { profileEnvironment } from "../../src/native/pipe.ts";
 
 const binary = process.env.OMFP_TEST_CODEX;
-function response(n: number) {
-  const item = {
-    id: `msg_${n}`,
-    type: "message",
-    role: "assistant",
-    phase: "final_answer",
-    status: "completed",
-    content: [{ type: "output_text", text: `local answer ${n}`, annotations: [] }],
-  };
+function response(n: number, tool = false) {
+  const item = tool
+    ? {
+        id: "fc_1",
+        type: "function_call",
+        namespace: "mcp__omfp",
+        name: "omfp_catalog",
+        call_id: "call_1",
+        arguments: "{}",
+        status: "completed",
+      }
+    : {
+        id: `msg_${n}`,
+        type: "message",
+        role: "assistant",
+        phase: "final_answer",
+        status: "completed",
+        content: [{ type: "output_text", text: `local answer ${n}`, annotations: [] }],
+      };
   const envelope = { id: `resp_${n}`, object: "response", model: "gpt-5.4", created_at: 1 };
   const series = [
     { type: "response.created", response: { ...envelope, status: "in_progress", output: [] } },
     { type: "response.output_item.added", output_index: 0, item: { ...item, status: "in_progress", content: [] } },
-    {
-      type: "response.output_text.delta",
-      output_index: 0,
-      content_index: 0,
-      item_id: item.id,
-      delta: `local answer ${n}`,
-    },
+    ...(tool
+      ? []
+      : [
+          {
+            type: "response.output_text.delta",
+            output_index: 0,
+            content_index: 0,
+            item_id: item.id,
+            delta: `local answer ${n}`,
+          },
+        ]),
     { type: "response.output_item.done", output_index: 0, item },
     {
       type: "response.completed",
@@ -57,7 +72,9 @@ test.skipIf(!binary)(
     mkdirSync(cwd);
     mkdirSync(join(home, ".codex"), { recursive: true });
     let calls = 0;
-    let resumed = false;
+    let resumed = false,
+      issued = false,
+      received = false;
     const pending = Promise.withResolvers<void>();
     const provider = Bun.serve({
       hostname: "127.0.0.1",
@@ -65,6 +82,11 @@ test.skipIf(!binary)(
       async fetch(req) {
         if (req.method === "POST" && new URL(req.url).pathname === "/v1/responses") {
           const body = await req.text();
+          if (body.includes("local message 2") && !issued) {
+            issued = true;
+            return response(22, true);
+          }
+          if (issued && body.includes("omfp-live-catalog")) received = true;
           calls++;
           if (calls === 2) resumed = body.includes("local answer 1") && body.includes("local message 1");
           if (calls === 3) {
@@ -104,12 +126,15 @@ trust_level="trusted"
           events.push(e);
           if (activity(e)?.type === "agent_settled") settled.resolve();
         }
+        const bridge = openBridge(async (tool) => (tool.name === "omfp_catalog" ? "omfp-live-catalog" : "unexpected"));
         const session = await openCodex(
-          { cwd, env: profileEnvironment("codex", home), command: [binary], access: "supervised" },
+          { cwd, env: profileEnvironment("codex", home), command: [binary], bridge: bridge.config, access: "full" },
           id,
           emit,
         );
         try {
+          await bridge.ready(3500);
+          bridge.enter(new AbortController().signal);
           if (id !== undefined) expect(session.id).toBe(id);
           id = session.id;
           const conversation = new NativeConversation(session, emit);
@@ -123,14 +148,18 @@ trust_level="trusted"
             continue;
           }
           await settled.promise;
-          if (n === 2) expect(resumed).toBe(true);
+          if (n === 2) {
+            expect(resumed).toBe(true);
+            expect(received).toBe(true);
+          }
           expect(calls).toBe(n);
           const replies = events
             .map(activity)
             .flatMap((e) => (e?.type === "message_end" && e.message.role === "assistant" ? [e.message] : []));
-          expect(replies).toMatchObject([{ content: [{ type: "text", text: `local answer ${n}` }] }]);
+          expect(replies.slice(-1)).toMatchObject([{ content: [{ type: "text", text: `local answer ${n}` }] }]);
         } finally {
           await session.close();
+          await bridge.close();
         }
       }
     } finally {

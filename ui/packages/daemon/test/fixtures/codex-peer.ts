@@ -1,5 +1,8 @@
 // A deterministic app-server peer. Exercise the real child process, not a mocked call method (DMN-1731).
 import { isObject } from "@omfp/core";
+import { connectTools } from "./tool-client.ts";
+
+let tools: Awaited<ReturnType<typeof connectTools>>;
 
 const id = "thread-native";
 let turnId = "",
@@ -43,6 +46,7 @@ for await (const line of console) {
       if (!initialized || (frame.method === "thread/resume" && params.threadId !== id))
         throw new Error("Wrong startup");
       const full = params.sandbox === "danger-full-access";
+      if (isObject(params.config)) tools = await connectTools(params.config.mcp_servers);
       const wrong = process.argv.includes("wrong");
       result({
         thread: { id: wrong ? "other" : id, cwd: params.cwd },
@@ -68,6 +72,10 @@ for await (const line of console) {
         item: { type: "agentMessage", id: "cross", text: "cross-thread" },
       });
       result({ turn: { id: turnId, status: "inProgress" } });
+      if (text.startsWith("tool:") && tools) {
+        finish(await tools.invoke(text.slice(5)));
+        break;
+      }
       if (text === "hang") break;
       if (text === "lost") {
         process.exit(17);
@@ -106,3 +114,4 @@ for await (const line of console) {
       if (frame.id !== undefined) throw new Error("Unexpected request");
   }
 }
+await tools?.close();

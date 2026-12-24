@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { SwarmPlan, SwarmView, swarmStatus as status } from "@omfp/protocol";
+import { SwarmControl, SwarmDelegation, SwarmPlan, SwarmView, swarmStatus as status } from "@omfp/protocol";
+import { acknowledgeStop, control, delegate, recover } from "../../src/swarm/control.ts";
 import { begin, type Capacity, decide, finish, inbox, occupancy, type Ticket } from "../../src/swarm/schedule.ts";
 
 const work = { name: "work", node: "desk", account: "company", slots: 1, nodeSlots: 2 };
@@ -153,4 +154,94 @@ test("only success opens a prerequisite, and a refused handoff leaves the batch 
   const end = done(retry.run, retry.ticket);
   expect(inbox(end, "lead")).toEqual([]);
   expect(status(end)).toBe("incomplete");
+});
+
+// spec: AGT-533
+test("stop one branch before interrupt, accept only its acknowledgement and keep the sibling moving", () => {
+  const parent = active(start(2));
+  const left = active(done(parent.run, parent.ticket));
+  const right = active(left.run);
+  const pause = control(right.run, { runId: "run", action: "pause" });
+  expect(pick(pause)).toBeUndefined();
+  expect(() => SwarmControl({ runId: "run", action: "stop_branch" })).toThrow();
+  expect(() => SwarmControl({ runId: "run", action: "stop", taskId: "panel" })).toThrow();
+  expect(() => control(pause, { runId: "run", action: "stop_branch", taskId: "lead" })).toThrow(/branch/);
+  const branch = control(pause, { runId: "run", action: "stop_branch", taskId: "queue" });
+  expect(branch.jobs.map((j) => j.step.kind)).toEqual(["waiting", "stopping", "working", "stopped", "queued"]);
+  expect(done(branch, left.ticket)).toBe(branch);
+  expect(acknowledgeStop(branch, left.ticket.at.threadId, 7)).toBe(branch);
+  const confirmed = acknowledgeStop(branch, left.ticket.at.threadId, left.ticket.attempt);
+  const paused = done(confirmed, right.ticket);
+  expect(pick(paused)).toBeUndefined();
+  const review = active(control(paused, { runId: "run", action: "resume" }));
+  expect(review.ticket.id).toBe("review-b");
+  const stop = control(review.run, { runId: "run", action: "stop" });
+  expect(status(stop)).toBe("stopping");
+  expect(stop.epoch).toBe(2);
+  const restored = recover(SwarmView(JSON.parse(JSON.stringify(stop))), () => false);
+  expect(done(restored, review.ticket)).toBe(restored);
+  expect(pick(restored)).toBeUndefined();
+  const stopped = acknowledgeStop(restored, review.ticket.at.threadId, review.ticket.attempt);
+  expect(status(stopped)).toBe("stopped");
+  expect(control(stopped, { runId: "run", action: "stop" })).toBe(stopped);
+  expect(() => control(stopped, { runId: "run", action: "resume" })).toThrow(/stopped/);
+});
+
+// spec: AGT-534
+test("a live caller can add children once, but it cannot enlarge the grant or outlive its attempt", () => {
+  const lead = active(start(1));
+  const offer = SwarmDelegation({ tasks: [{ id: "extra", on: "home", goal: "Check" }] });
+  const more = delegate(lead.run, lead.ticket, offer, 2);
+  expect(more.jobs.at(-1)?.task.parent).toBe("lead");
+  expect(delegate(more, lead.ticket, offer, 3)).toBe(more);
+  expect(() => delegate(more, lead.ticket, SwarmDelegation({ tasks: [{ id: "extra", goal: "changed" }] }), 2)).toThrow(
+    /different/,
+  );
+  expect(() => SwarmDelegation({ tasks: [{ id: "bad", goal: "Fix", parent: "other" }] })).toThrow();
+  expect(() =>
+    delegate(lead.run, lead.ticket, SwarmDelegation({ tasks: [{ id: "x", on: "unknown", goal: "Check" }] }), 2),
+  ).toThrow(/pool/);
+  expect(() => delegate(more, lead.ticket, offer, 100)).toThrow(/active/);
+  const lost = recover(more, () => false);
+  expect(status(lost)).toBe("uncertain");
+  expect(recover(lost, () => false)).toBe(lost);
+  expect(() => delegate(lost, lead.ticket, offer, 2)).toThrow(/active/);
+  expect(recover(more, () => true)).toBe(more);
+  expect(done(lost, lead.ticket)).toBe(lost);
+});
+
+// spec: AGT-530, AGT-531, AGT-532, AGT-533
+test("all completion orders and stop points of the two-slot tree preserve capacity and retire every ticket", () => {
+  const frontier: { run: SwarmView; active: readonly Ticket[] }[] = [{ run: start(2), active: [] }];
+  const seen = new Set<string>();
+  let ends = 0;
+  while (frontier.length) {
+    const point = frontier.pop();
+    if (!point) break;
+    const { run, active } = point;
+    const key = JSON.stringify(run);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    expect(active.length).toBeLessThanOrEqual(2);
+    expect(new Set(active.map((t) => t.at.member)).size).toBe(active.length);
+    expect(occupancy(run, seats)).toHaveLength(active.length);
+    let cut = control(run, { runId: "run", action: "stop" });
+    for (const ticket of active) {
+      expect(done(cut, ticket)).toBe(cut);
+      expect(pick(cut)).toBeUndefined();
+      cut = acknowledgeStop(cut, ticket.at.threadId, ticket.attempt);
+    }
+    expect(status(cut)).toBe("stopped");
+    const launch = pick(run);
+    if (launch?.ticket) frontier.push({ run: launch.run, active: [...active, launch.ticket] });
+    for (const ticket of active) frontier.push({ run: done(run, ticket), active: active.filter((t) => t !== ticket) });
+    if (!active.length && !launch) {
+      ends++;
+      expect(run.jobs.map((j) => j.seen)).toEqual([2, 1, 1, 0, 0]);
+      expect(run.jobs.map((j) => j.attempt)).toEqual([2, 2, 2, 1, 1]);
+      expect(status(run)).toBe("done");
+    }
+  }
+  expect(ends).toBeGreaterThan(1);
+  expect(seen.size).toBeGreaterThan(20);
 });

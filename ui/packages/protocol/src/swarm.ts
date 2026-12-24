@@ -9,15 +9,15 @@ export const SwarmSlots = where(int, (n) => n > 0 && n <= 32);
 export const SwarmRetries = where(int, (n) => n >= 0 && n <= 3);
 export const SwarmWorkspace = where(str, (s) => /^[a-f0-9]{26}$/.test(s));
 export const SwarmGoal = where(str, (s) => s.length <= 8192 && s.trim().length > 0 && !s.includes("\0"));
-export const SwarmTask = exact(
-  struct({
-    id: ProfileName,
-    goal: SwarmGoal,
-    on: optional(ProfileName),
-    parent: optional(ProfileName),
-    after: optional(bounded(ProfileName, 16)),
-  }),
-);
+const fields = {
+  id: ProfileName,
+  goal: SwarmGoal,
+  on: optional(ProfileName),
+  after: optional(bounded(ProfileName, 16)),
+};
+export const SwarmTask = exact(struct({ ...fields, parent: optional(ProfileName) }));
+export const SwarmDelegation = exact(struct({ tasks: bounded(exact(struct(fields)), 16, 1) }));
+export type SwarmDelegation = decode.Of<typeof SwarmDelegation>;
 export type SwarmTask = decode.Of<typeof SwarmTask>;
 const seat = exact(struct({ name: ProfileName, offer: (raw: unknown) => (raw === "pi" ? "pi" : Offer(raw)) }));
 
@@ -158,3 +158,11 @@ export function swarmStatus(run: SwarmView) {
     return has("failed") || has("stopped") ? "incomplete" : "done";
   return run.mode;
 }
+
+export const SwarmControl = tagged("action", {
+  pause: exact(struct({ runId: ProfileName, action: oneOf(["pause"]) })),
+  resume: exact(struct({ runId: ProfileName, action: oneOf(["resume"]) })),
+  stop: exact(struct({ runId: ProfileName, action: oneOf(["stop"]) })),
+  stop_branch: exact(struct({ runId: ProfileName, action: oneOf(["stop_branch"]), taskId: ProfileName })),
+});
+export type SwarmControl = decode.Of<typeof SwarmControl>;

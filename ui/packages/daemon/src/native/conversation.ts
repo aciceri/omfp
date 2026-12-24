@@ -7,6 +7,7 @@ import { EFFECT_UNKNOWN } from "@omfp/protocol";
 import type { Conversation, InteractionAnswer, Said, Taken, Withdrawn } from "../agent/conversation.ts";
 import type { Queue, QueueEdit } from "../agent/operations.ts";
 import type { Does } from "../capability.ts";
+import { refusedBeforeSend } from "../refusal.ts";
 import { RpcFailure } from "../rpc.ts";
 
 type Waiting = Withdrawn["soon"][number];
@@ -56,14 +57,6 @@ type Flight = {
   readonly done: Receipt;
   accepted: boolean;
 };
-
-export function refusedBeforeSend(error: unknown): error is RpcFailure {
-  return (
-    error instanceof RpcFailure &&
-    error.details === undefined &&
-    ["bad_request", "conflict", "omp_error", "unsupported", "unauthorized", "limit_reached"].includes(error.code)
-  );
-}
 
 export class NativeConversation implements Does<typeof Conversation> {
   #active: Flight | undefined;

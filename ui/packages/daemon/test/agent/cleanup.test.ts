@@ -75,3 +75,20 @@ test("overlapping drains close the session once and both wait for release", asyn
   await Promise.all([first, second]);
   expect(calls).toBe(2);
 });
+
+// spec: DMN-1782
+test("only the starting caller can attest a setup refusal and uncertainty is never refundable", async () => {
+  const { startFailure, refusal } = await import("../../src/refusal.ts");
+  const cause = new RpcFailure("unauthorized", "The account changed. No input was accepted. Check the profile.");
+  const stopped = startFailure(cause);
+  expect(refusal(stopped)).toBe("unauthorized");
+  const reply = structuredClone(toRpcError(stopped));
+  expect(refusal(new RpcFailure(reply.code, reply.message, reply.details))).toBeUndefined();
+  expect(
+    refusal(
+      startFailure(new RpcFailure("conflict", "An earlier turn may have run. Inspect it.", { effect: "unknown" })),
+    ),
+  ).toBeUndefined();
+  expect(refusal(startFailure(new RpcFailure("deadline", "No reply arrived. Inspect the session.")))).toBeUndefined();
+  expect(refusal(new RpcFailure("unsupported", "This command is unavailable. Use another agent."))).toBe("unsupported");
+});

@@ -280,6 +280,37 @@ test("a supervised install asks before applying and cannot spend an approval aft
   }
 }, 20000);
 
+// spec: DMN-1781, DMN-1782, DMN-211
+test("a refused first native prompt returns the refusal and cleanup evidence and leaves no thread", async () => {
+  const f = configured();
+  f.write([{ ...f.claude, model: "paired" }]);
+  const t = await f.launch();
+  const c = client(t.daemon);
+  try {
+    const workspaceId = (await c.call("workspaces.list", {})).workspaces[0]?.id ?? "";
+    const offer = (await c.call("harnesses.list", { workspaceId })).profiles[0]?.offer ?? "";
+    const failure: unknown = await c
+      .call("harnesses.create", { workspaceId, offer, access: "full", prompt: "never accepted" })
+      .catch((e: unknown) => e);
+    expect(failure).toMatchObject({
+      failure: {
+        kind: "daemon",
+        error: {
+          code: "thread_failed",
+          message: expect.stringContaining("No prompt was sent"),
+          details: { refusal: "unsupported", cleanup: [{ resource: "Claude", code: "unavailable" }] },
+        },
+      },
+    });
+    expect(JSON.stringify(failure)).not.toContain("private");
+    expect((await c.call("threads.list", {})).threads).toEqual([]);
+  } finally {
+    c.close();
+    await t.stop();
+    removeDir(t);
+  }
+});
+
 // spec: PRT-648, DMN-1769
 test("a linked handoff starts a fresh session with chosen text only, and the original stays on its account", async () => {
   const f = configured();

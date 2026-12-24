@@ -35,6 +35,7 @@ import { Operations } from "../agent/operations.ts";
 import type { Permit } from "../agent/tasks.ts";
 import { asking, readNotice } from "../capability.ts";
 import { ThreadNotices } from "../contracts.ts";
+import { startFailure } from "../refusal.ts";
 import { RpcFailure } from "../rpc.ts";
 import { Host } from "../supervisor.ts";
 import type { TelemetryHub } from "../telemetry/hosts.ts";
@@ -357,7 +358,7 @@ export class ThreadRuntime {
     try {
       await starting;
     } catch (error) {
-      throw new RpcFailure("thread_failed", error instanceof Error ? error.message : String(error));
+      throw startFailure(error);
     }
     return host;
   }

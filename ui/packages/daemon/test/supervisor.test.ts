@@ -442,6 +442,37 @@ test("with telemetry, a host's start, failure, restart and stop are spans, and i
   }
 });
 
+// spec: DMN-1782, DMN-1717
+test("refused initialization waits for a new request and every retry uses the restart budget", async () => {
+  let time = 0;
+  let attempts = 0;
+  const { host, starts, exits } = supervised({
+    deadlineMs: 10_000,
+    heartbeatMs: 10_000,
+    maxRestarts: 1,
+    restartWindowMs: 1_000,
+    now: () => time,
+    init() {
+      attempts++;
+      if (attempts <= 2)
+        throw new RpcFailure("conflict", "The account changed. No session started. Check the profile.");
+      return { tag: "restored" };
+    },
+  });
+  expect((await rejection(host.start())).code).toBe("conflict");
+  expect(await exits.next()).toMatchObject({ exit: { reason: "refused" }, willRestart: false });
+  expect(host.state).toBe("failed");
+  expect(attempts).toBe(1);
+  expect((await rejection(host.start())).code).toBe("conflict");
+  expect((await exits.next()).willRestart).toBe(false);
+  expect((await rejection(host.start())).code).toBe(HOST_RESTARTED);
+  expect(attempts).toBe(2);
+  time = 1_000;
+  await host.start();
+  expect(await starts.next()).toMatchObject({ tag: "restored" });
+  expect(attempts).toBe(3);
+});
+
 // spec: DMN-1264
 test("without telemetry a stopped host goes at once and nothing waits for it", async () => {
   const hub = new TelemetryHub(TEST_VERSIONS, () => {});

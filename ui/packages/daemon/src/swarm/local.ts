@@ -13,9 +13,9 @@ import { hasPendingWork } from "../features/lifecycle.ts";
 import { admitMessage, checkChildDepth, promptAccepted } from "../features/threads.ts";
 import type { KernelContext } from "../kernel/context.ts";
 import type { ThreadRuntime } from "../kernel/threads.ts";
-import { refusedBeforeSend } from "../native/conversation.ts";
 import { type LocalProfile, machine } from "../native/profiles.ts";
 import { workerGrant } from "../peer/enrollment.ts";
+import { refusal } from "../refusal.ts";
 import { RpcFailure } from "../rpc.ts";
 import { lease, type Receipt } from "./book.ts";
 import type { Checkouts } from "./checkout.ts";
@@ -169,8 +169,10 @@ async function turn(
     if (result.kind === "blocked" || result.kind === "uncertain") await thread.stop();
     return result;
   } catch (error) {
-    if (!started && refusedBeforeSend(error))
-      return { kind: "refused", reason: error.code === "conflict" ? "grant" : "unavailable" };
+    const reason = !started && refusal(error);
+    if (reason) {
+      return { kind: "refused", reason: reason === "conflict" || reason === "unauthorized" ? "grant" : "unavailable" };
+    }
     throw error;
   } finally {
     signal.removeEventListener("abort", interrupted);

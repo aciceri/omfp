@@ -212,6 +212,37 @@ test("one slot carries a Codex coordinator, Claude and Pi writers and two dynami
   }
 }, 30000);
 
+// spec: DMN-1782, PRT-647
+test.each([
+  ["managed", "unavailable"],
+  ["personal", "grant"],
+] as const)("a %s startup refusal never spends a turn or switches accounts", async (model, reason) => {
+  const f = configured();
+  f.write([{ ...f.claude, model }, f.codex]);
+  const t = await f.launch();
+  const c = client(t.daemon);
+  try {
+    const plan = await planFor(c, 1);
+    const { runId } = await c.call("swarms.start", {
+      ...plan,
+      budget: { unit: "turns", limit: 1 },
+      tasks: [{ id: "lead", goal: "do not send", on: "Work" }],
+    });
+    const view = await waitFor(c, runId, (v) => swarmStatus(v) !== "running");
+    expect(view.jobs[0]).toMatchObject({
+      attempt: 1,
+      refusals: 1,
+      step: { kind: "blocked", reason, at: { member: "Work" } },
+    });
+    expect(swarmSpend(view)).toBe(0);
+    expect((await c.call("threads.list", {})).threads).toHaveLength(1);
+  } finally {
+    c.close();
+    await t.stop();
+    removeDir(t);
+  }
+});
+
 // spec: DMN-1776, AGT-547
 test("a native tool without a final agent answer cannot complete its assigned task", async () => {
   const f = configured();

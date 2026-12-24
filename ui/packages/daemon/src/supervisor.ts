@@ -23,6 +23,7 @@
 import { isObject } from "@omfp/core";
 import { context, type Link, ROOT_CONTEXT, type Span, trace } from "@opentelemetry/api";
 import type { HostStandby } from "./host-standby.ts";
+import { startupRefusal } from "./refusal.ts";
 import { CLOSED, DEADLINE, Endpoint, RpcFailure } from "./rpc.ts";
 import { serveTelemetry, type TelemetryHub } from "./telemetry/hosts.ts";
 import { flushTelemetry } from "./telemetry/sdk.ts";
@@ -71,7 +72,7 @@ export type HostState = "stopped" | "starting" | "running" | "failed";
 
 /** Why a host was restarted or left failed. */
 export interface HostExit {
-  reason: "deadline" | "error" | "exit";
+  reason: "deadline" | "error" | "exit" | "refused";
   message: string;
 }
 
@@ -128,6 +129,7 @@ export class Host {
       const why = `${this.spec.name} keeps failing and is not started again yet: ${this.exit?.message}`;
       return Promise.reject(new RpcFailure(HOST_RESTARTED, why));
     }
+    if (this.current === "failed" && this.exit?.reason === "refused") this.restarts.push(this.now());
     this.current = "starting";
     const generation = this.generation;
     return this.track(
@@ -281,7 +283,10 @@ export class Host {
     } catch (error) {
       endSpan(span, failureOf(error));
       if (generation === this.generation) {
-        this.fail({ reason: "error", message: error instanceof Error ? error.message : String(error) });
+        this.fail({
+          reason: startupRefusal(error) ? "refused" : "error",
+          message: error instanceof Error ? error.message : String(error),
+        });
       }
       throw error;
     }
@@ -309,7 +314,7 @@ export class Host {
     this.generation++;
     this.teardown({ code: HOST_RESTARTED, message: `${this.spec.name}: ${exit.message}` });
     this.exit = exit;
-    const willRestart = this.room();
+    const willRestart = exit.reason !== "refused" && this.room();
     this.current = willRestart ? "starting" : "failed";
     const span = tracer().startSpan(
       "host.exit",

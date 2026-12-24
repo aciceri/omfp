@@ -8,8 +8,8 @@ import { join } from "node:path";
 import { activity, decode, type ThreadEvent } from "@omfp/core";
 import { EFFECT_UNKNOWN } from "@omfp/protocol";
 import { readNotice } from "../capability.ts";
+import { refusedBeforeSend } from "../refusal.ts";
 import { RpcFailure } from "../rpc.ts";
-import { refusedBeforeSend } from "./conversation.ts";
 
 export interface Owner {
   readonly sessionDir: string;

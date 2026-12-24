@@ -414,6 +414,35 @@ test("a question consumes only the delivered batch and leaves concurrent guidanc
   expect(skip.jobs[0]?.step).toMatchObject({ kind: "blocked", reason: "grant" });
 });
 
+// spec: AGT-533, AGT-537, AGT-542
+test("more money, a restored grant and guidance each address a different blocker", () => {
+  const parent = active(start(2, { unit: "turns", limit: 3 }));
+  const left = active(done(parent.run, parent.ticket));
+  const right = active(left.run);
+  const question = finish(right.run, left.ticket, { kind: "blocked", reason: "question" }, 2);
+  const held = finish(question, right.ticket, { kind: "refused", reason: "grant" }, 3);
+  const more = control(held, { action: "extend", runId: "run", revision: held.revision, limit: 4 });
+  expect(more.jobs).toEqual(held.jobs);
+  const resumed = control(more, { action: "resume", runId: "run" });
+  expect(resumed.jobs[1]?.step).toEqual({ kind: "blocked", reason: "question", at: left.ticket.at });
+  expect(resumed.jobs[2]?.step).toEqual({ kind: "queued", at: right.ticket.at });
+  const guide = (run: SwarmView, taskId: string) =>
+    control(run, { runId: "run", action: "steer", revision: run.revision, taskId, text: "Use a mock." });
+  expect(guide(held, right.ticket.id).jobs[2]?.step).toEqual(held.jobs[2]?.step);
+  expect(guide(held, left.ticket.id).jobs[1]).toMatchObject({
+    note: "Use a mock.",
+    step: { kind: "queued", at: left.ticket.at },
+  });
+  const stop = { action: "stop_branch", runId: "run", taskId: left.ticket.id } as const;
+  const stopping = control(left.run, stop);
+  expect(control(stopping, stop)).toBe(stopping);
+  const lost = recover(left.run, () => false);
+  for (const run of [lost, stopping, acknowledgeStop(stopping, left.ticket.at.threadId, left.ticket.attempt)]) {
+    expect(() => guide(run, left.ticket.id)).toThrow(/Only an open task/);
+  }
+  expect(() => guide(left.run, "missing")).toThrow(/Only an open task/);
+});
+
 // spec: AGT-543
 test("a full batch of sixteen maximum reports fits, and the next delivery starts at the seventeenth", () => {
   const base = start(1);

@@ -75,6 +75,10 @@ test("only one start can claim a request and only one dispatcher can claim a rev
     { threadId: "first", now: 1, until: 10 },
   );
   if (!dispatch?.ticket) throw new Error("The new run did not get its first dispatch.");
+  for (const changed of [{ runId: "other" }, { workspaceId: "b".repeat(26) }, { revision: 2 }]) {
+    expect(() => a.book.save(first, { ...dispatch.run, ...changed })).toThrow(/same swarm and the next revision/);
+  }
+  expect(a.book.get(runId)).toEqual(first);
   a.book.save(first, dispatch.run);
   expect(() => b.book.save(first, dispatch.run)).toThrow(/changed/);
   const lost = restart(f.path, runId);
@@ -89,6 +93,20 @@ test("only one start can claim a request and only one dispatcher can claim a rev
   expect(a.book.start(plan, enroll)).toEqual(final);
   expect(b.book.list(plan.workspaceId)).toEqual([{ runId, status: "stopped", coordinator: "lead" }]);
   expect(b.book.list("a".repeat(26))).toEqual([]);
+});
+
+// spec: DMN-1740, DMN-1741
+test("a full run book still admits a retry, but a new request must wait for a stop", () => {
+  using a = open(":memory:");
+  const first = a.book.start(plan, enroll);
+  const next = { ...plan, requestId: "waiting" };
+  for (let i = 1; i < 32; i++) a.book.start({ ...plan, requestId: `run-${i}` }, enroll);
+  expect(a.book.active()).toHaveLength(32);
+  expect(() => a.book.start(next, enroll)).toThrow(/32 open/);
+  expect(a.book.start(plan, enroll)).toEqual(first);
+  a.book.save(first, control(first.view, { action: "stop", runId: first.view.runId }));
+  expect(a.book.start(next, enroll).view.runId).not.toBe(first.view.runId);
+  expect(a.book.active()).toHaveLength(32);
 });
 
 // spec: DMN-1740

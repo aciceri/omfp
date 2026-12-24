@@ -21,7 +21,7 @@ const plan = SwarmPlan({
 });
 const grants = () => [{ member: { name: "work", kind: "pi" } }] as const;
 const work = { name: "work", node: "local", account: "office", slots: 1, nodeSlots: 2 };
-function fixture(offline = false) {
+function fixture(missedStops = 0) {
   const store = new Store(":memory:");
   const book = new RunBook(store);
   const clock = new ManualClock(1);
@@ -43,7 +43,7 @@ function fixture(offline = false) {
     halt: async (receipt, at) => {
       interrupted.push(swarmStatus(book.get(receipt.view.runId).view));
       expect(calls[0]?.ticket.at.threadId).toBe(at.threadId);
-      if (offline && interrupted.length === 1) return false;
+      if (interrupted.length <= missedStops) return false;
       return confirmed.promise;
     },
   };
@@ -56,8 +56,8 @@ function fixture(offline = false) {
     errors,
     interrupted,
     dispatch,
-    revoke() {
-      current = [];
+    offer(seats: typeof current) {
+      current = seats;
     },
     [Symbol.dispose]() {
       dispatch.close();
@@ -104,7 +104,7 @@ test("revoked work cannot start and expiry withdraws an in-flight grant even wit
   await turn();
   const first = f.calls[0];
   if (!first) throw new Error("The dispatcher never reached its agent.");
-  f.revoke();
+  f.offer([]);
   const b = f.dispatch.start({ ...plan, requestId: "two" }, grants);
   await turn();
   expect(swarmStatus(f.book.get(b.runId).view)).toBe("blocked");
@@ -121,7 +121,7 @@ test("revoked work cannot start and expiry withdraws an in-flight grant even wit
 
 // spec: DMN-1741
 test("after a disconnect the existing stop retries the cancellation, never the task", async () => {
-  using f = fixture(true);
+  using f = fixture(2);
   const a = f.dispatch.start(plan, grants);
   await turn();
   f.dispatch.control({ runId: a.runId, action: "stop" });
@@ -129,10 +129,44 @@ test("after a disconnect the existing stop retries the cancellation, never the t
   expect(f.interrupted).toHaveLength(1);
   expect(swarmStatus(f.book.get(a.runId).view)).toBe("stopping");
   f.confirmed.resolve(true);
-  f.clock.advance(5000);
-  await turn();
-  expect(f.interrupted).toHaveLength(2);
+  for (const [prior, delay] of [
+    [1, 2000],
+    [2, 4000],
+  ] as const) {
+    f.clock.advance(delay - 1);
+    await turn();
+    expect(f.interrupted).toHaveLength(prior);
+    f.clock.advance(1);
+    await turn();
+    expect(f.interrupted).toHaveLength(prior + 1);
+  }
   expect(swarmStatus(f.book.get(a.runId).view)).toBe("stopped");
+  expect(f.calls).toHaveLength(1);
+  expect(f.errors).toEqual([]);
+});
+
+// spec: DMN-1741, AGT-532
+test("revoking a running seat invalidates its tools and result even if another account is available", async () => {
+  using f = fixture();
+  const { runId } = f.dispatch.start(plan, grants);
+  await turn();
+  const active = f.calls[0];
+  if (!active) throw new Error("Missing first coordinator turn.");
+  const task = { tasks: [{ id: "check", goal: "Review" }] };
+  for (const seat of [
+    { ...work, slots: 0 },
+    { ...work, nodeSlots: 0 },
+    { ...work, name: "home" },
+  ]) {
+    f.offer([seat]);
+    expect(active.permit.current()).toBe(false);
+    expect(() => active.permit.delegate(task)).toThrow(/live swarm/);
+  }
+  active.reply({ kind: "done", text: "late" });
+  await turn();
+  expect(f.dispatch.read(runId).jobs.map((j) => j.step)).toEqual([
+    { kind: "uncertain", reason: "grant", at: active.ticket.at },
+  ]);
   expect(f.calls).toHaveLength(1);
   expect(f.errors).toEqual([]);
 });

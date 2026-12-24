@@ -56,6 +56,7 @@ export function begin(runId: string, plan: SwarmPlan, pool: readonly SwarmMember
     access,
     pool,
     ...(plan.target && { target: plan.target }),
+    ...(plan.repairOn && { repairOn: plan.repairOn }),
     ...(plan.budget && { budget: plan.budget }),
     mode: "running",
     revision: 0,

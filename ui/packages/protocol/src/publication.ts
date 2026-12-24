@@ -9,6 +9,19 @@ export const Commit: decode.Decoder<Commit> = (raw) => {
   const id = decode.str(raw);
   return /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(id) && !/^0+$/.test(id) ? (id as Commit) : decode.fail();
 };
+/** PRT-651. A failed candidate is evidence for one correction, never an approved push. */
+const inputs = { from: Commit, patches: decode.bounded(Commit, 32, 1) };
+export const SwarmRepair = where(
+  tagged("kind", {
+    conflict: exact(struct({ kind: oneOf(["conflict"]), ...inputs })),
+    checks: exact(struct({ kind: oneOf(["checks"]), ...inputs, candidate: Commit })),
+  }),
+  (fault) =>
+    fault.patches.every((p) => p.length === fault.from.length) &&
+    (fault.kind === "conflict" || (fault.candidate !== fault.from && fault.candidate.length === fault.from.length)),
+);
+export type SwarmRepair = decode.Of<typeof SwarmRepair>;
+
 const pair = { from: Commit, commit: Commit };
 function distinct({ from, commit }: { readonly from: Commit; readonly commit: Commit }) {
   return from !== commit && from.length === commit.length;

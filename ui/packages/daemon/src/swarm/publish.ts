@@ -1,5 +1,5 @@
 /** DMN-1745. Check the actual merge, checkpoint the exact lease, then send once. */
-import { type Commit, Publication, Tested } from "@omfp/protocol";
+import { type Commit, Publication, SwarmRepair, Tested } from "@omfp/protocol";
 
 export interface Integration {
   tip(): Promise<Commit>;
@@ -20,10 +20,11 @@ export async function publish(
   patches: readonly Commit[],
   claim: {
     current(): boolean;
+    readonly repair?: boolean;
     /** Persist before sending. Throw if the grant or the durable revision changed. */
     record(tested: Tested): void;
   },
-): Promise<Publication> {
+): Promise<Publication | SwarmRepair> {
   const stopped = Publication({ kind: "failed", reason: "stopped" });
   if (!patches.length) return Publication({ kind: "failed", reason: "review" });
   const inputs = Object.freeze([...patches]);
@@ -33,10 +34,12 @@ export async function publish(
     if (!claim.current()) return stopped;
     const commit = await repo.prepare(from, inputs);
     if (!claim.current()) return stopped;
-    if (!commit) return Publication({ kind: "failed", reason: "conflict" });
+    if (!commit && claim.repair) return SwarmRepair({ kind: "conflict", from, patches: inputs });
+    if (!commit || commit === from) return Publication({ kind: "failed", reason: "conflict" });
     const tested = Tested({ from, commit });
     const passed = await repo.check(commit);
     if (!claim.current()) return stopped;
+    if (!passed && claim.repair) return SwarmRepair({ kind: "checks", from, candidate: commit, patches: inputs });
     if (!passed) return Publication({ kind: "failed", reason: "checks" });
     if ((await repo.tip()) !== from) continue;
     if (!claim.current()) return stopped;

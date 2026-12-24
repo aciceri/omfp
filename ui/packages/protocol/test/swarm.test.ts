@@ -1,7 +1,7 @@
 /** Check plans and allowances at the protocol boundary (PRT-640, PRT-647). */
 import { expect, test } from "bun:test";
 import { decode } from "@omfp/core";
-import { SwarmPlan, SwarmTask } from "@omfp/protocol";
+import { Commit, SwarmPlan, SwarmRepair, SwarmTask } from "@omfp/protocol";
 
 const lead = { id: "lead", goal: "Compare the fixes", on: "desk" };
 const fix = { id: "fix", goal: "Fix the queue", parent: "lead" };
@@ -106,4 +106,32 @@ test("a budget names its unit and prices every approved account exactly once", (
   ]) {
     expect(decode.decodeOrUndefined(SwarmPlan, { ...input, budget: invalid })).toBeUndefined();
   }
+});
+
+// spec: PRT-651
+test("only the launcher can choose a repair worker and only the daemon supplies reviewed inputs", () => {
+  const base = "1".repeat(40);
+  const target = { name: "t", suite: "fast", branch: "main", base, offer: "a".repeat(64) };
+  const plan = { ...input, target, repairOn: "desk" };
+  expect(SwarmPlan(plan).repairOn).toBe("desk");
+  expect(SwarmPlan({ ...input, target })).not.toHaveProperty("repairOn");
+  const repair = { kind: "conflict", from: base, patches: ["2".repeat(40)] };
+  for (const raw of [
+    { ...input, repairOn: "desk" },
+    { ...plan, repairOn: "elsewhere" },
+    { ...plan, repairOn: null },
+    { ...plan, tasks: [{ ...lead, repair }] },
+  ])
+    expect(() => SwarmPlan(raw)).toThrow(decode.Invalid);
+  const saved = SwarmRepair(repair);
+  repair.patches[0] = "4".repeat(40);
+  expect(saved.patches).toEqual([Commit("2".repeat(40))]);
+  expect(Object.isFrozen(saved.patches)).toBe(true);
+  for (const bad of [
+    { ...repair, patches: [] },
+    { ...repair, kind: "checks" },
+    { ...repair, kind: "checks", candidate: base },
+    { ...repair, patches: ["c".repeat(64)] },
+  ])
+    expect(() => SwarmRepair(bad)).toThrow(decode.Invalid);
 });

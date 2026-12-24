@@ -72,9 +72,9 @@ export class Worktrees {
       throw gitProblem("checkout", "the saved branch or repository changed");
     return dir;
   }
-  async head(dir: string, from: Commit) {
+  async head(dir: string, from: Commit, inputs: readonly Commit[] = []) {
     const head = object(await this.git(dir, ["rev-parse", "--verify", "HEAD^{commit}"], true));
-    await this.git(dir, ["merge-base", "--is-ancestor", from, head]);
+    for (const commit of new Set([from, ...inputs])) await this.git(dir, ["merge-base", "--is-ancestor", commit, head]);
     if (await this.git(dir, ["status", "--porcelain"], true))
       throw gitProblem("commit inspection", "uncommitted changes");
     return head;
@@ -152,23 +152,30 @@ export class Git extends Worktrees implements Integration {
           ["git", "merge", "--no-edit", "--no-ff", "-m", `Merge reviewed change ${patch}`, "--", patch],
           "merge",
         );
-        if (merge.exit === 1) return;
+        if (merge.exit === 1) {
+          const unmerged = await execute(
+            dir,
+            this.signal,
+            ["git", "diff", "--quiet", "--diff-filter=U"],
+            "inspect conflict",
+          );
+          if (unmerged.exit === 1) return;
+        }
         if (merge.exit !== 0) throw gitProblem("merge", "exit", merge.exit);
       }
-      const merged = await this.head(dir, from);
-      for (const p of patches) await this.git(dir, ["merge-base", "--is-ancestor", p, merged]);
-      return merged === from ? undefined : merged;
+      return this.head(dir, from, patches);
     });
   }
   async check(commit: Commit) {
     return this.#temporary(commit, async (dir) => {
       this.authorize?.();
       const result = await execute(dir, this.signal, this.#target.check, "checks");
+      if ((await this.head(dir, commit)) !== commit) throw gitProblem("checks", "checked commit changed");
       if (result.exit !== 0) {
         this.problem("checks", gitProblem("checks", "exit", result.exit));
         return false;
       }
-      return (await this.head(dir, commit)) === commit;
+      return true;
     });
   }
   push({ from, commit }: Tested) {

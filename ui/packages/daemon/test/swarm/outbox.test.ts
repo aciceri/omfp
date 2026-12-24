@@ -1,6 +1,6 @@
 /** Check exclusive publication and recovery without resending (DMN-1748, PRT-645, DMN-1773). */
 import { expect, test } from "bun:test";
-import { Commit, SwarmPlan, swarmStatus } from "@omfp/protocol";
+import { Commit, SwarmPlan, SwarmView, swarmSpend, swarmStatus } from "@omfp/protocol";
 import { ManualClock } from "../../src/features/jobs/clock.ts";
 import { Store } from "../../src/kernel/store.ts";
 import { RunBook } from "../../src/swarm/book.ts";
@@ -10,7 +10,9 @@ import type { Integration } from "../../src/swarm/publish.ts";
 const base = Commit("a".repeat(40)),
   patch = Commit("b".repeat(40)),
   combined = Commit("c".repeat(40));
-function fixture() {
+const fixed = Commit("e".repeat(40));
+function fixture(repair?: "checks" | "conflict") {
+  const inputs: (readonly Commit[])[] = [];
   const store = new Store(":memory:");
   const book = new RunBook(store);
   const clock = new ManualClock(1);
@@ -24,13 +26,15 @@ function fixture() {
   const errors: unknown[] = [];
   function integration(id: string): Integration {
     return {
-      async prepare() {
+      async prepare(_from, patches) {
+        inputs.push(patches);
+        if (repair === "conflict" && inputs.length === 1) return;
         return combined;
       },
       async check() {
         checks++;
         checking.resolve();
-        return checked.promise;
+        return repair === "checks" && inputs.length === 1 ? false : checked.promise;
       },
       async tip() {
         return head;
@@ -50,9 +54,12 @@ function fixture() {
     async halt() {
       return true;
     },
-    async run(_r, ticket) {
+    async run(entry, ticket) {
       if (ticket.id === "worker") return { kind: "done", commit: patch, text: "Ready" };
       if (ticket.id === "review") return { kind: "done", commit: patch, text: `APPROVE ${patch}` };
+      const task = entry.view.jobs.find((j) => j.task.id === ticket.id)?.task;
+      if (task?.role === "writer") return { kind: "done", commit: fixed, text: "Repaired" };
+      if (task?.role === "reviewer") return { kind: "done", commit: fixed, text: `APPROVE ${fixed}` };
       return { kind: "done", text: "finished" };
     },
     integration: (entry) => integration(entry.view.runId),
@@ -69,6 +76,7 @@ function fixture() {
         slots: 1,
         retries: 1,
         requestId,
+        ...(repair && { repairOn: "p", budget: { unit: "turns", limit: 5 } }),
         pool: [{ name: "p", offer: "pi" }],
         target: { name: "team", suite: "fast", branch: "main", base, offer: "e".repeat(64) },
         tasks: [
@@ -82,6 +90,7 @@ function fixture() {
     ).runId;
   return {
     start,
+    inputs,
     checking,
     checked,
     sent,
@@ -251,4 +260,62 @@ test("losing the send checkpoint acknowledgement prevents the push even if stora
   expect(f.status(id)).toBe("uncertain");
   expect(f.pushes).toBe(0);
   expect(f.checks).toBe(1);
+});
+
+// spec: DMN-1779, AGT-548, PRT-651
+test.each(["checks", "conflict"] as const)(
+  "a repair after %s shares the allowance across restart and requires a fresh review",
+  async (reason) => {
+    using f = fixture(reason);
+    const id = f.start("repair");
+    await turn();
+    const waiting = f.owner.read(id);
+    expect(f.status(id)).toBe("blocked");
+    expect(waiting.jobs).toHaveLength(5);
+    const worker = waiting.jobs[3];
+    const inputs = { from: base, patches: [patch] };
+    expect(worker?.repair).toEqual(
+      reason === "checks" ? { ...inputs, kind: "checks", candidate: combined } : { ...inputs, kind: "conflict" },
+    );
+    expect(worker?.step).toMatchObject({ kind: "blocked", reason: "budget" });
+    expect(waiting.jobs[0]?.step.kind).toBe("waiting");
+    expect(f.pushes).toBe(0);
+    expect(() => SwarmView({ ...waiting, repairOn: "another" })).toThrow();
+    expect(() =>
+      SwarmView({
+        ...waiting,
+        jobs: waiting.jobs.map((j) => (j.repair ? { ...j, repair: { ...j.repair, patches: [combined] } } : j)),
+      }),
+    ).toThrow();
+    f.restart();
+    const current = f.owner.read(id);
+    f.owner.control({ action: "extend", runId: id, revision: current.revision, limit: 9 });
+    f.checked.resolve(true);
+    await f.reached.promise;
+    f.accept();
+    f.sent.resolve();
+    await turn();
+    const final = f.owner.read(id);
+    expect(f.inputs).toEqual([[patch], [fixed, patch]]);
+    expect(f.status(id)).toBe("done");
+    expect(swarmSpend(final)).toBe(9);
+    expect(final.jobs[4]?.step).toMatchObject({ kind: "done", text: `APPROVE ${fixed}` });
+    expect(f.pushes).toBe(1);
+    expect(f.errors).toEqual([]);
+  },
+);
+
+// spec: DMN-1779, AGT-548
+test("a second failed check exhausts repair even when there is capacity and budget", async () => {
+  using f = fixture("checks");
+  const id = f.start("bounded");
+  await turn();
+  f.owner.control({ action: "extend", runId: id, revision: f.owner.read(id).revision, limit: 100 });
+  f.checked.resolve(false);
+  await turn();
+  const final = f.owner.read(id);
+  expect(final.publication).toEqual({ kind: "failed", reason: "checks" });
+  expect(final.jobs).toHaveLength(5);
+  expect(f.inputs).toHaveLength(2);
+  expect(f.pushes).toBe(0);
 });

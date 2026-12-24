@@ -101,6 +101,11 @@ export function installSwarms(k: KernelContext, offers: Offers) {
           const profile = allowed.find((p) => p.offer === offer)?.binding;
           if (!profile && plan.access === "full") {
             const remote = peers.enroll(workspace.path, name, offer);
+            if (remote && name === plan.repairOn)
+              throw new RpcFailure(
+                "bad_request",
+                "Repairs need the reviewed commits on the originating machine. Nothing started. Select a local repair account.",
+              );
             if (remote && choice && !remote.peer.staging)
               throw new RpcFailure(
                 "conflict",

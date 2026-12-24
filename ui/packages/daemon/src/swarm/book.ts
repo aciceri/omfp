@@ -42,6 +42,7 @@ const Receipt = where(
         incoming.request.ticket.task === view.jobs[0]?.task.id &&
         (view.jobs[0].step.kind !== "done" || matches(incoming.request.checkout, view.jobs[0].commit)))) &&
     !!view.target === !!delivery &&
+    !bindings.some((b) => b.peer && b.name === view.repairOn) &&
     bindings.length === view.pool.length &&
     bindings.every(({ name, revision, peer }, i) => {
       const member = view.pool[i];

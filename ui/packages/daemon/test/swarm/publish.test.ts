@@ -100,7 +100,7 @@ test("a lost acknowledgement only permits a read, even after restart", async () 
     const result = await d.send();
     expect(result).toEqual({ kind: received ? "confirmed" : "unconfirmed", from: base, commit: first });
     const saved = d.receipt();
-    if (!saved) throw new Error("No saved intent survived dispatch");
+    if (!saved || "patches" in result) throw new Error("No saved intent survived dispatch");
     d.repo.push = async () => {
       throw new Error("recovery cannot send");
     };

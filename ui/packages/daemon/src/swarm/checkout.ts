@@ -15,6 +15,8 @@ import type { Targets } from "./targets.ts";
 export type Checkouts = ReturnType<typeof checkouts>;
 function assignment({ view, incoming }: Receipt, task: SwarmTask) {
   if (!view.target) return incoming?.request.checkout;
+  const repair = view.jobs.find((j) => j.task.id === task.id)?.repair;
+  if (repair) return Checkout({ role: "writer", base: repair.from, start: repair.from });
   const { base } = view.target;
   const role = task.role ?? "coordinator";
   const start = role === "reviewer" ? view.jobs.find((j) => j.task.id === task.parent)?.commit : base;
@@ -130,7 +132,7 @@ export function checkouts(k: KernelContext, targets: Targets) {
     const result = await turn(Object.freeze({ ...permit, directory }), brief);
     if (result.kind !== "done" || role === "coordinator" || !permit.current()) return result;
     await repo.checkout(threadId, start, true);
-    const commit = await repo.head(directory, start);
+    const commit = await repo.head(directory, start, job.repair?.patches);
     if (!matches(spec, commit)) return { kind: "failed", reason: "failed" };
     if (repo instanceof Staging && role === "writer") await repo.share(base, commit);
     return { ...result, commit };

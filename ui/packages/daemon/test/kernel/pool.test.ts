@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Commit, SwarmPlan, swarmStatus } from "@omfp/protocol";
-import { git, initialize, repository } from "../swarm/repository.ts";
+import { commit, git, initialize, repository } from "../swarm/repository.ts";
 import { enroll, permitWorker } from "./enrolled.ts";
 import { configured, waitFor } from "./profiles.ts";
 import { client, removeDir, within } from "./support.ts";
@@ -358,3 +358,53 @@ test("a successful but disconnected review cannot publish after stop and restart
   expect(await f.ui.call("swarms.start", checked)).toEqual(stopped);
   expect(git(repo.target.destination, "rev-parse", "HEAD")).toBe(repo.base);
 }, 40000);
+
+// spec: DMN-1779, DMN-1780, AGT-548
+test.each(["conflict", "checks"] as const)(
+  "repair after %s locally, review a new commit and check the whole result again",
+  async (reason) => {
+    using repo = repository();
+    repo.target.check = ["git", "ls-files", "--error-unmatch", "--", "queue", "resolved"];
+    await using f = await pair(repo);
+    const { ui, plan } = f;
+    const [target] = await ui.call("swarms.targets", { workspaceId: plan.workspaceId });
+    if (!target) throw new Error("No target for the repair.");
+    const input = SwarmPlan({
+      ...plan,
+      slots: 1,
+      repairOn: "Work",
+      target,
+      tasks: [
+        { id: "lead", goal: "report", on: "Work" },
+        { id: "queue", goal: "write queue", parent: "lead", role: "writer", on: "Home" },
+        { id: "review", goal: "review queue", role: "reviewer", parent: "queue", on: "Work" },
+      ],
+    });
+    await expect(ui.call("swarms.start", { ...input, repairOn: "Home" })).rejects.toThrow(/local/);
+    expect(f.link.actions().filter((a) => a === "send")).toHaveLength(0);
+    if (reason === "conflict") {
+      commit(repo.cwd, "queue", "other");
+      repo.advance();
+    }
+    const from = Commit(git(repo.target.destination, "rev-parse", "HEAD"));
+    const { runId } = await ui.call("swarms.start", input);
+    const result = await waitFor(ui, runId, (v) => swarmStatus(v) !== "running");
+    const repair = result.jobs[3];
+    expect(repair?.repair).toMatchObject({ kind: reason, from, patches: [result.jobs[1]?.commit] });
+    expect(repair?.step.at?.member).toBe("Work");
+    expect(result.jobs[4]?.commit).toBe(repair?.commit);
+    expect(result.jobs[4]?.step).toMatchObject({ kind: "done", text: `APPROVE ${repair?.commit}` });
+    expect(result.jobs[0]?.attempt).toBe(3);
+    const destination = repo.target.destination;
+    expect(result.publication).toEqual({
+      kind: "confirmed",
+      from,
+      commit: Commit(git(destination, "rev-parse", "HEAD")),
+    });
+    expect(git(destination, "show", "HEAD:queue")).toBe("queue");
+    expect(git(destination, "show", "HEAD:resolved")).toBe("repaired");
+    expect(git(destination, "merge-base", "--is-ancestor", result.jobs[1]?.commit ?? "missing", "HEAD")).toBe("");
+    expect((await ui.call("swarms.start", input)).runId).toBe(runId);
+  },
+  45000,
+);

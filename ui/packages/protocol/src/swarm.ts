@@ -1,7 +1,7 @@
 /** A task can wait for an earlier sibling, never an ancestor that is waiting for it (PRT-640). */
 import { decode } from "@omfp/core";
 import { Destination, HarnessAccess, HarnessIdentity, ProfileName } from "./harness.ts";
-import { Commit, Publication, SwarmTarget } from "./publication.ts";
+import { Commit, Publication, SwarmRepair, SwarmTarget } from "./publication.ts";
 
 const { bounded, exact, int, optional, str, struct, where } = decode;
 export const SwarmVersion: decode.Decoder<1> = (raw) => (raw === 1 ? 1 : decode.fail());
@@ -90,9 +90,11 @@ export const SwarmPlan = where(
       pool: bounded(seat, 32, 1),
       tasks: bounded(SwarmTask, 64, 1),
       target: optional(SwarmTarget),
+      repairOn: optional(ProfileName),
     }),
   ),
-  ({ tasks, depth, pool, access, target, budget }) =>
+  ({ tasks, depth, pool, access, target, budget, repairOn }) =>
+    (!repairOn || (!!target && tasks.length <= 62 && pool.some((p) => p.name === repairOn))) &&
     priced(pool, budget) &&
     (!target || (access === "full" && depth >= 2)) &&
     new Set(pool.map((p) => p.offer)).size === pool.length &&
@@ -145,6 +147,7 @@ const job = exact(
     step,
     note: optional(SwarmGoal),
     commit: optional(Commit),
+    repair: optional(SwarmRepair),
   }),
 );
 export type SwarmJob = decode.Of<typeof job>;
@@ -168,10 +171,13 @@ export function reviewed({ jobs, target }: { readonly jobs: readonly SwarmJob[];
     if (step.kind !== "done" || step.text.split(/\r?\n/, 1)[0] !== `APPROVE ${commit}`) return;
     accepted.add(task.parent);
   }
+  const repair = jobs.find((j) => j.repair);
   const patches: Commit[] = [];
   for (const [id, commit] of writers) {
     if (!commit || commit === target.base || !accepted.has(id)) return;
-    patches.push(commit);
+    // A repair already joins its reviewed inputs. Applying them first would repeat the original conflict.
+    if (id === repair?.task.id) patches.unshift(commit);
+    else patches.push(commit);
   }
   return patches.length ? Object.freeze(patches) : undefined;
 }
@@ -192,6 +198,7 @@ export const SwarmView = where(
       pool: bounded(SwarmMember, 32, 1),
       jobs: bounded(job, 64, 1),
       target: optional(SwarmTarget),
+      repairOn: optional(ProfileName),
       publication: optional(Publication),
       received: optional(ProfileName),
     }),
@@ -219,6 +226,31 @@ export const SwarmView = where(
       return false;
     if (!priced(run.pool, run.budget) || (run.received && run.budget)) return false;
     if (run.target && (run.access !== "full" || run.depth < 2)) return false;
+    if (run.repairOn && (!run.target || !run.pool.some((p) => p.name === run.repairOn))) return false;
+    const correction = run.jobs.findIndex((j) => j.repair);
+    if (correction >= 0) {
+      const fix = run.jobs[correction];
+      const reviewer = run.jobs[correction + 1]?.task;
+      if (
+        !run.target ||
+        !run.repairOn ||
+        !fix?.repair ||
+        fix.task.role !== "writer" ||
+        fix.task.on !== run.repairOn ||
+        fix.task.parent !== run.jobs[0]?.task.id ||
+        reviewer?.role !== "reviewer" ||
+        reviewer.parent !== fix.task.id ||
+        run.jobs.some((j, i) => i !== correction && j.repair)
+      )
+        return false;
+      const previous = reviewed({ jobs: run.jobs.slice(1, correction), target: run.target });
+      if (
+        !previous ||
+        previous.length !== fix.repair.patches.length ||
+        fix.repair.patches.some((p, i) => p !== previous[i])
+      )
+        return false;
+    }
     if (run.publication) {
       if (!run.target || run.jobs.some((j) => j.step.kind !== "done")) return false;
       if (run.publication.kind !== "failed" && !reviewed(run)) return false;

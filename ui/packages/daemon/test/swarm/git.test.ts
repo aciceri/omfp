@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Tested } from "@omfp/protocol";
+import { Commit, type Tested } from "@omfp/protocol";
 import { ulid } from "../../src/kernel/ids.ts";
 import { Git, Staging } from "../../src/swarm/git.ts";
 import { publish } from "../../src/swarm/publish.ts";
@@ -149,3 +149,40 @@ test("withdrawal after local staging checks prevents the outbound upload", async
   await expect(repo.share(a.base, staged)).rejects.toThrow(/withdrew/);
   expect(git(a.target.destination, "for-each-ref", "refs/omfp/")).toBe("");
 });
+
+// spec: DMN-1780
+test("a clean repair omitting an approved input cannot be sent for review", async () => {
+  using r = repository();
+  const t = check();
+  const repo = new Git(r.cwd, r.scratch, r.target, t.controller.signal, t.problem);
+  const a = await repo.checkout(ulid(), r.base, false);
+  const b = await repo.checkout(ulid(), r.base, false);
+  const first = commit(a, "a", "a");
+  const second = commit(b, "b", "b");
+  const c = await repo.checkout(ulid(), r.base, false);
+  git(c, "merge", "--no-ff", "--no-edit", "--", first);
+  await expect(repo.head(c, r.base, [first, second])).rejects.toThrow(/merge-base/);
+  git(c, "merge", "--no-ff", "--no-edit", "--", second);
+  expect(await repo.head(c, r.base, [first, second])).toBe(Commit(git(c, "rev-parse", "HEAD")));
+  expect(await repo.tip()).toBe(r.base);
+}, 45000);
+
+// spec: DMN-1779
+test("the test command changing the commit is an integrity failure and cannot recruit another writer", async () => {
+  using r = repository();
+  const t = check();
+  const repo = new Git(
+    r.cwd,
+    r.scratch,
+    { ...r.target, check: ["git", "commit", "--allow-empty", "-m", "unexpected"] },
+    t.controller.signal,
+    t.problem,
+  );
+  const dir = await repo.checkout(ulid(), r.base, false);
+  const patch = commit(dir, "patch", "patch");
+  await expect(publish(repo, [patch], { ...t.claim, repair: true })).rejects.toMatchObject({
+    details: { operation: "checks", reason: "checked commit changed" },
+  });
+  expect(t.saved).toEqual([]);
+  expect(await repo.tip()).toBe(r.base);
+}, 45000);

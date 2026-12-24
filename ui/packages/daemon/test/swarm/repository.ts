@@ -53,10 +53,25 @@ export function repository() {
 /** A deterministic native harness response. Only fixtures with an allocated Git branch execute it. */
 export function patchResponse(cwd: string, text: string) {
   const input = /^(write|review) (panel|queue)\n/.exec(text);
-  if (!input?.[2]) return;
+  const merging = text.startsWith("Repair the integration.");
+  const reviewing = text.startsWith("Review the repair.");
+  if (!input?.[2] && !merging && !reviewing) return;
   const branch = git(cwd, "branch", "--show-current");
   if (!branch.startsWith("omfp/")) throw new Error("The agent didn't receive a task checkout.");
-  const file = input[2];
+  if (merging) {
+    const patches = /^Reviewed commits: ([a-f0-9 ]+)$/m.exec(text)?.[1]?.split(" ").map(Commit);
+    if (!patches?.length) throw new Error("Missing the reviewed commits to repair.");
+    for (const patch of patches) git(cwd, "merge", "--no-ff", "--no-edit", "-X", "theirs", "--", patch);
+    return commit(cwd, "resolved", "repaired");
+  }
+  if (reviewing) {
+    const current = git(cwd, "rev-parse", "HEAD");
+    return text.includes(current) && git(cwd, "show", "HEAD:resolved") === "repaired"
+      ? `APPROVE ${current}`
+      : "Repair mismatch";
+  }
+  const file = input?.[2];
+  if (!file) return;
   if (input[1] === "write") return commit(cwd, file, file);
   const head = git(cwd, "rev-parse", "HEAD");
   if (!text.includes(head) || git(cwd, "show", `HEAD:${file}`) !== file) return "Review mismatch";

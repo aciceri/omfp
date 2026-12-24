@@ -3,10 +3,10 @@ import { expect, test } from "bun:test";
 import { Commit } from "@omfp/protocol";
 import { ManualClock } from "../../src/features/jobs/clock.ts";
 import { Store } from "../../src/kernel/store.ts";
-import { acceptSeat, authorise } from "../../src/peer/enrollment.ts";
+import { acceptSeat, authorise, workerGrant } from "../../src/peer/enrollment.ts";
 import { Inbox } from "../../src/peer/inbox.ts";
 import { Command } from "../../src/peer/protocol.ts";
-import { RunBook } from "../../src/swarm/book.ts";
+import { lease, RunBook } from "../../src/swarm/book.ts";
 import { Dispatcher, type Fleet } from "../../src/swarm/dispatch.ts";
 import type { Outcome, Ticket } from "../../src/swarm/schedule.ts";
 import { fixture, token } from "./fixture.ts";
@@ -44,6 +44,7 @@ function setup() {
     f,
     clock,
     book,
+    store,
     turn,
     ticket,
     errors,
@@ -151,9 +152,61 @@ test("an unexpected Git result cannot leave a receiving daemon with an unreadabl
   r.restart();
   expect(r.ask(r.turn).kind).toBe("uncertain");
   expect(r.errors).toHaveLength(1);
-  expect(r.errors[0]).toMatchObject({ code: "internal", message: expect.stringContaining("assignment") });
+  expect(r.errors[0]).toMatchObject({
+    code: "internal",
+    message: expect.stringContaining("assignment"),
+    details: { expected: "no checkout", hasCommit: true },
+  });
   expect(r.ask({ action: "stop", ticket: r.ticket }).kind).toBe("stopping");
   await tick();
   expect(r.ask(r.turn).kind).toBe("stopped");
   expect(r.calls).toHaveLength(1);
+});
+
+// spec: DMN-1753, DMN-1787
+test("restored peer work must match the original project and conversation before launch or disclosure", async () => {
+  using r = setup();
+  expect(r.ask(r.turn).kind).toBe("working");
+  const [entry] = r.book.active();
+  const worker = entry && lease(entry);
+  const revision = entry?.bindings[0]?.revision;
+  if (!worker || !revision) throw new Error("Missing the test assignment and its account.");
+  const approved = (assignment: typeof worker) => workerGrant(r.f.root, r.f.project, revision, assignment);
+  expect(approved(worker)).toBeDefined();
+  expect(approved({ ...worker, project: "other" })).toBeUndefined();
+  expect(approved({ ...worker, source: "other" })).toBeUndefined();
+  await tick();
+  r.calls[0]?.finish({ kind: "done", text: "A project result" });
+  await tick();
+  const read = { action: "read", ticket: r.ticket };
+  expect(r.ask(read).kind).toBe("done");
+  for (const path of ["$.incoming.project", "$.incoming.request.ticket.run", "$.incoming.request.ticket.thread"]) {
+    r.store.db.exec("SAVEPOINT transposed");
+    r.store.db.query("UPDATE swarms SET snapshot=json_set(snapshot,?, 'other')").run(path);
+    expect(r.ask(read).kind).toBe("declined");
+    expect(r.ask({ ...r.turn, ticket: { ...r.ticket, attempt: 2 } }).kind).toBe("declined");
+    r.store.db.exec("ROLLBACK TO transposed; RELEASE transposed");
+  }
+  expect(r.ask(read).kind).toBe("done");
+  expect(r.calls).toHaveLength(1);
+});
+
+// spec: DMN-1753, DMN-1787
+test("the originating peer can still stop a restored assignment whose project label changed", async () => {
+  using r = setup();
+  expect(r.ask(r.turn).kind).toBe("working");
+  await tick();
+  r.store.db.exec("UPDATE swarms SET snapshot=json_set(snapshot,'$.incoming.project','other')");
+  r.restart();
+  await tick();
+  expect(r.ask({ action: "read", ticket: r.ticket }).kind).toBe("declined");
+  const stop = { action: "stop", ticket: r.ticket };
+  expect(r.ask(stop).kind).toBe("stopping");
+  await tick();
+  expect(r.ask(stop).kind).toBe("stopped");
+  r.calls[0]?.finish({ kind: "done", text: "late" });
+  await tick();
+  expect(r.calls).toHaveLength(1);
+  expect(r.book.active()).toHaveLength(0);
+  expect(r.errors).toEqual([]);
 });

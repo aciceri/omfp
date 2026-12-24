@@ -115,14 +115,22 @@ function issue(rule: Receive, revision: string) {
 export function channelId(rule: Receive) {
   return createHash("sha256").update(JSON.stringify(rule)).digest("hex");
 }
-export interface WorkerLease {
+type Project = Pick<Receive, "source" | "project">;
+export function sameProject(rule: Receive, assignment: Project) {
+  return rule.source === assignment.source && rule.project === assignment.project;
+}
+export interface WorkerLease extends Project {
   readonly channel: string;
   readonly grant: string;
   readonly until: number;
 }
 export function workerGrant(dir: string | undefined, workspace: string, revision: string, lease: WorkerLease) {
   const rule = read(dir)?.exports.find(
-    (r) => r.workspace === workspace && channelId(r) === lease.channel && issue(r, revision) === lease.grant,
+    (r) =>
+      r.workspace === workspace &&
+      sameProject(r, lease) &&
+      channelId(r) === lease.channel &&
+      issue(r, revision) === lease.grant,
   );
   return rule && Object.freeze({ staging: rule.staging });
 }

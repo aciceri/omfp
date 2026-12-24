@@ -67,10 +67,12 @@ const Receipt = where(contents, consistent);
 export function lease({ incoming }: Receipt): WorkerLease | undefined {
   if (!incoming) return;
   const {
+    source,
+    project,
     channel,
     request: { grant, until },
   } = incoming;
-  return Object.freeze({ channel, grant, until });
+  return Object.freeze({ source, project, channel, grant, until });
 }
 export type Enrollment =
   | { readonly member: Extract<SwarmMember, { kind: "pi" }> }

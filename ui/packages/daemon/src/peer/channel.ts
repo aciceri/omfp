@@ -4,7 +4,7 @@ import type { HttpHandler } from "../kernel/context.ts";
 import { ulid } from "../kernel/ids.ts";
 import { reasonOf } from "../operator.ts";
 import { RpcFailure } from "../rpc.ts";
-import { authorise, type Receive, type Send } from "./enrollment.ts";
+import { authorise, type Receive, type Send, sameProject } from "./enrollment.ts";
 import { type Command, type Reply, RequestBody, ResponseBody } from "./protocol.ts";
 
 export const route = "/api/swarm/v1";
@@ -51,15 +51,11 @@ export function channel(configDir: string | undefined, handle: (rule: Receive, c
       const sender = authorise(configDir, header);
       if (!sender) return refused(403);
       const signal = AbortSignal.any([req.signal, AbortSignal.timeout(timeout)]);
-      const { id, source, project, command } = await body(req, RequestBody, signal);
-      if (
-        sender.source !== source ||
-        sender.project !== project ||
-        JSON.stringify(sender) !== JSON.stringify(authorise(configDir, header))
-      )
+      const request = await body(req, RequestBody, signal);
+      if (!sameProject(sender, request) || JSON.stringify(sender) !== JSON.stringify(authorise(configDir, header)))
         return refused(403);
-      const reply = handle(sender, command);
-      return Response.json(ResponseBody({ version: 1, id, reply }), { headers });
+      const reply = handle(sender, request.command);
+      return Response.json(ResponseBody({ version: 1, id: request.id, reply }), { headers });
     } catch (error) {
       return refused(error instanceof decode.Invalid || error instanceof SyntaxError ? 400 : 503);
     } finally {

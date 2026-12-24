@@ -6,7 +6,7 @@ import type { Clock } from "../features/jobs/clock.ts";
 import { RpcFailure } from "../rpc.ts";
 import type { RunBook } from "../swarm/book.ts";
 import { type Dispatcher, lease } from "../swarm/dispatch.ts";
-import { channelId, enrolled, type Receive } from "./enrollment.ts";
+import { channelId, enrolled, type Receive, sameProject } from "./enrollment.ts";
 import { type Command, Incoming, type Reply } from "./protocol.ts";
 
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -75,7 +75,14 @@ export class Inbox {
       this.owner.busy({ name: i.id, node: i.node, account: `${i.kind}:${i.account}`, slots, nodeSlots });
     if (cmd.action === "offer") return { kind: "seat", seat, busy: busy() };
     if (entry && prior) {
-      if (prior.request.grant !== revision) return { kind: "declined" };
+      const saved = prior.request.ticket;
+      if (
+        !sameProject(rule, prior) ||
+        saved.run !== cmd.ticket.run ||
+        saved.thread !== cmd.ticket.thread ||
+        prior.request.grant !== revision
+      )
+        return { kind: "declined" };
       if (cmd.action === "read") return result(entry.view);
       if (cmd.ticket.attempt === prior.request.ticket.attempt)
         return digest(prior.request) === digest(cmd) ? result(entry.view) : { kind: "declined" };

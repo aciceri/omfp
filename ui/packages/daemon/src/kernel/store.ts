@@ -9,9 +9,11 @@
  */
 
 import { Database } from "bun:sqlite";
-import { CreatedBy, type ForkOrigin, ProfileName, type TitleSource } from "@omfp/protocol";
+import { decode } from "@omfp/core";
+import { CreatedBy, ForkOrigin, isThreadToolName, ProfileName, type TitleSource } from "@omfp/protocol";
 
 import { type Binding, readBinding } from "../agent/binding.ts";
+import { RpcFailure } from "../rpc.ts";
 
 /** A stored workspace. */
 export interface WorkspaceRow {
@@ -36,7 +38,7 @@ export interface ThreadRow {
   titleSource: TitleSource;
   /** The `system.hello` client name of the connection that created it, or the agent's or job's name. */
   client: string | null;
-  createdBy: CreatedBy;
+  readonly createdBy: Readonly<CreatedBy>;
   createdAt: number;
   updatedAt: number;
   /** Its place among the threads of its workspace, from 0. */
@@ -46,7 +48,7 @@ export interface ThreadRow {
   /** When a daemon stop, exit or crash interrupted its turn (PRT-229); `null` otherwise. */
   interruptedAt: number | null;
   /** The thread it was forked from (`threads.fork`); `null` for a thread that is no fork. */
-  forkedFrom: ForkOrigin | null;
+  readonly forkedFrom: ForkOrigin | null;
   /** The thread whose agent started it as its child (AGT-420); `null` for a thread without a parent. */
   parentThreadId: string | null;
   /** A child windows may show but not send anything (AGT-421); always `false` without a parent. */
@@ -54,7 +56,7 @@ export interface ThreadRow {
   /** Its parents up to a thread without one: 0 without a parent (AGT-420). */
   depth: number;
   /** Its tool list (AGT-500): the only tools its agent has; `null` for every tool. Fixed when it is created. */
-  tools: string[] | null;
+  readonly tools: readonly string[] | null;
   /** A disposable thread (DMN-1400): deleted once its run settled and nothing waits for it. Fixed when created. */
   ephemeral: boolean;
 }
@@ -116,6 +118,40 @@ type StoredThread = Omit<
   tools: string | null;
   ephemeral: number;
 };
+
+// DMN-1775. Only an SQL NULL represents all tools. Never log the JSON or a parser's input excerpt.
+const ToolList = decode.arrayOf(decode.where(decode.str, isThreadToolName));
+const maxCharacters = 16 * 1024 * 1024;
+type Field = "creator" | "fork origin" | "tool list";
+function encoded(field: Field, value: object) {
+  const text = JSON.stringify(value);
+  if (text.length > maxCharacters)
+    throw new RpcFailure(
+      "limit_reached",
+      `The thread's ${field} is too large to reopen. No thread was saved. Shorten it before retrying.`,
+      Object.freeze({ field, maxCharacters, characters: text.length }),
+    );
+  return text;
+}
+function stored<T extends object>(field: Field, text: string, parse: decode.Decoder<T>): Readonly<T> {
+  const characters = typeof text === "string" ? text.length : undefined;
+  let reason = characters === undefined ? "expected text" : "outside the size limit";
+  if (characters !== undefined && characters <= maxCharacters) {
+    try {
+      const value: unknown = JSON.parse(text);
+      reason = "wrong shape";
+      return Object.freeze(parse(value));
+    } catch (error) {
+      if (error instanceof SyntaxError) reason = "invalid JSON";
+      else if (!(error instanceof decode.Invalid)) throw error;
+    }
+  }
+  throw new RpcFailure(
+    "internal",
+    `A saved thread's ${field} has an unreadable value (${reason}). Thread restoration stopped to preserve its access rules. Restore a compatible backup.`,
+    Object.freeze({ field, reason, maxCharacters, characters }),
+  );
+}
 
 /** The store of one daemon. */
 export class Store {
@@ -194,10 +230,10 @@ export class Store {
         ...(swarmId === null ? {} : { swarmId: ProfileName(swarmId) }),
         ...row,
         ...(harness === null ? {} : { harness: readBinding(harness) }),
-        createdBy: Object.freeze(CreatedBy(JSON.parse(row.createdBy))),
-        forkedFrom: row.forkedFrom === null ? null : (JSON.parse(row.forkedFrom) as ForkOrigin),
+        createdBy: stored("creator", row.createdBy, CreatedBy),
+        forkedFrom: row.forkedFrom === null ? null : stored("fork origin", row.forkedFrom, ForkOrigin),
         readOnly: row.readOnly !== 0,
-        tools: row.tools === null ? null : (JSON.parse(row.tools) as string[]),
+        tools: row.tools === null ? null : stored("tool list", row.tools, ToolList),
         ephemeral: row.ephemeral !== 0,
       }));
   }
@@ -214,10 +250,10 @@ export class Store {
         ...row,
         swarmId: row.swarmId ?? null,
         harness: row.harness === undefined ? null : JSON.stringify(row.harness),
-        createdBy: JSON.stringify(row.createdBy),
-        forkedFrom: row.forkedFrom === null ? null : JSON.stringify(row.forkedFrom),
+        createdBy: encoded("creator", row.createdBy),
+        forkedFrom: row.forkedFrom === null ? null : encoded("fork origin", row.forkedFrom),
         readOnly: row.readOnly ? 1 : 0,
-        tools: row.tools === null ? null : JSON.stringify(row.tools),
+        tools: row.tools === null ? null : encoded("tool list", row.tools),
         ephemeral: row.ephemeral ? 1 : 0,
       });
   }

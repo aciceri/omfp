@@ -209,7 +209,7 @@ export interface NewThread {
    * Its tool list (AGT-500), checked by the caller; absent for every tool. A child gets the tools of this list its
    * parent has, or its parent's list without one (AGT-504).
    */
-  tools?: string[];
+  tools?: readonly string[];
   /** A disposable thread (DMN-1400), deleted once its run settled and nothing waits for it. */
   ephemeral?: boolean;
 }

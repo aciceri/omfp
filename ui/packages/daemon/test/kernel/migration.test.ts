@@ -49,3 +49,58 @@ test("old Pi rows keep their provenance and an older reader cannot treat indepen
     removeDir(paths);
   }
 });
+
+// spec: DMN-1775, AGT-503
+test("a damaged restriction never becomes an unrestricted thread or leaks its contents", () => {
+  const store = new Store(":memory:");
+  try {
+    const row = {
+      id: "source",
+      workspaceId: "project",
+      title: "",
+      titleSource: "set",
+      client: null,
+      createdBy: { kind: "user" },
+      createdAt: 1,
+      updatedAt: 2,
+      position: 0,
+      archivedAt: null,
+      interruptedAt: null,
+      forkedFrom: { title: "", threadId: "earlier", entryId: null },
+      parentThreadId: null,
+      readOnly: false,
+      depth: 0,
+      tools: ["read"],
+      ephemeral: false,
+    } as const;
+    expect(() =>
+      store.insertThread({ ...row, forkedFrom: { ...row.forkedFrom, title: "x".repeat(16 * 1024 * 1024) } }),
+    ).toThrow(/too large/);
+    expect(store.threads()).toEqual([]);
+    store.insertThread(row);
+    const [saved] = store.threads();
+    expect(saved).toEqual(row);
+    expect(Object.isFrozen(saved?.tools)).toBe(true);
+    expect(Object.isFrozen(saved?.forkedFrom)).toBe(true);
+    for (const tools of ["null", "{}", '["*"]', '["read",3]', '["sensitive-value"]{']) {
+      store.db.query("UPDATE agent_threads SET tools=?").run(tools);
+      try {
+        store.threads();
+        throw new Error("An invalid restriction was accepted.");
+      } catch (error) {
+        expect(error).toMatchObject({ code: "internal", details: { field: "tool list" } });
+        expect(String(error)).not.toContain("sensitive-value");
+        expect(JSON.stringify(error)).not.toContain("sensitive-value");
+      }
+    }
+    store.db.run("UPDATE agent_threads SET tools=NULL");
+    expect(store.threads()[0]?.tools).toBeNull();
+    store.db.query("UPDATE agent_threads SET forked_from=?").run('{"threadId":"sensitive-value","title":4}');
+    expect(() => store.threads()).toThrow(/fork origin/);
+    store.db.run("UPDATE agent_threads SET forked_from=NULL");
+    store.db.query("UPDATE agent_threads SET created_by=?").run('{"kind":"sensitive-value"}');
+    expect(() => store.threads()).toThrow(/creator/);
+  } finally {
+    store.close();
+  }
+});

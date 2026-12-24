@@ -3,6 +3,15 @@ import { decode } from "@omfp/core";
 
 const { str, bool, oneOf, where, struct } = decode;
 export const ProfileName = where(str, (value) => /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$/.test(value));
+/** A thread tool list admits exact names only. It never interprets Pi patterns or modifiers (AGT-500). */
+export function isThreadToolName(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/.test(value);
+}
+
+/** PRT-401. A deleted source can still have a title in the saved origin of a fork. */
+export const ForkOrigin = struct({ threadId: str, title: str, entryId: decode.maybe(str), message: decode.maybe(str) });
+export type ForkOrigin = Readonly<decode.Of<typeof ForkOrigin>>;
+
 export const HarnessKind = oneOf(["claude", "codex"]);
 export const HarnessAccess = oneOf(["supervised", "full"]);
 export const HarnessTools = oneOf(["native", "omfp"]);

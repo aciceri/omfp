@@ -206,6 +206,14 @@ test("a task child's session gets its agent kind's tools that its thread's list 
   expect(narrowTools(null, ["read"])).toEqual(["read"]);
   expect(narrowTools(["bash"], null)).toEqual(["bash"]);
   expect(narrowTools(null, null)).toBeNull();
+  const inputs = ["read", "bash"];
+  const child = narrowTools(inputs, ["read"]);
+  const copy = narrowTools(null, inputs);
+  inputs.splice(0, 2);
+  expect(copy).toEqual(["read", "bash"]);
+  expect(child).toEqual(["read"]);
+  expect(Object.isFrozen(copy)).toBe(true);
+  expect(Object.isFrozen(child)).toBe(true);
 });
 
 // spec: AGT-505

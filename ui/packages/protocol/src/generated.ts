@@ -3,7 +3,7 @@
 // method or type it describes. Biome leaves its formatting alone (ui/biome.json), as the generator wrote it.
 
 import type { ProcessState } from "@omfp/core";
-import type { Handoff, HarnessCatalog, HarnessIdentity } from "./harness.ts";
+import type { ForkOrigin, Handoff, HarnessCatalog, HarnessIdentity } from "./harness.ts";
 import type {
   CreatedBy,
   JobInfo,
@@ -684,18 +684,6 @@ export type FontSettings = {
   code?: string | null;
   prose?: string | null;
   ui?: string | null;
-};
-
-/** Where a forked thread comes from (PRT-401): the source thread and the message it was forked at. */
-export type ForkOrigin = {
-  /** The pi session entry the fork ends at; absent when the whole session was copied. */
-  entryId?: string | null;
-  /** The first line of that entry's message text (at most 120 characters). */
-  message?: string | null;
-  /** The source thread; it may have been deleted since. */
-  threadId: string;
-  /** The source's title when it was forked. */
-  title: string;
 };
 
 /** `threads.fork` params. */
@@ -1892,7 +1880,7 @@ export type ThreadSummary = {
   title: string;
   titleSource: TitleSource;
   /** The thread's only tools (`threads.create`'s `tools`, AGT-500, PRT-490); absent for a thread with every tool. */
-  tools?: string[];
+  tools?: readonly string[];
   updatedAt: number;
   /** The workspace the thread lives in: its session's working directory is the workspace folder. */
   workspaceId: string;

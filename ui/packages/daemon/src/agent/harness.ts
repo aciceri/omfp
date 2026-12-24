@@ -35,8 +35,12 @@ export interface Harnesses {
 }
 
 /** The tools of a thread limited to `limit` too (a parent's list for its child): those of `tools` also in `limit`. */
-export function narrowTools(tools: readonly string[] | null, limit: readonly string[] | null): string[] | null {
-  if (limit === null) return tools === null ? null : [...tools];
-  if (tools === null) return [...limit];
-  return tools.filter((name) => limit.includes(name));
+export function narrowTools(
+  tools: readonly string[] | null,
+  limit: readonly string[] | null,
+): readonly string[] | null {
+  if (limit === null) return tools === null ? null : Object.freeze([...tools]);
+  if (tools === null) return Object.freeze([...limit]);
+  const allowed = new Set(limit);
+  return Object.freeze(tools.filter((name) => allowed.has(name)));
 }

@@ -4,12 +4,13 @@ import { isObject } from "@omfp/core";
 import type { HarnessIdentity } from "@omfp/protocol";
 import { RpcFailure } from "../rpc.ts";
 import type { Bridge } from "./bridge.ts";
+import { installations } from "./installations.ts";
 import type { Invocation } from "./pipe.ts";
 import { observe } from "./readiness.ts";
 
 type HarnessKind = HarnessIdentity["kind"];
 export function profileStore(kind: HarnessKind, home: string) {
-  return join(home, kind === "claude" ? ".claude" : ".codex");
+  return join(home, installations[kind].directory);
 }
 
 export interface NativeOptions extends Invocation {
@@ -34,8 +35,7 @@ export function admission(kind: HarnessKind, options: NativeOptions, account: ()
       options.login !== undefined &&
       (!isObject(active) ||
         active.email !== options.login ||
-        (options.organization !== undefined &&
-          (kind === "claude" ? active.organization : active.workspaceName) !== options.organization))
+        (options.organization !== undefined && active[installations[kind].organization] !== options.organization))
     )
       throw new RpcFailure(
         "unauthorized",
@@ -69,7 +69,6 @@ export function profileEnvironment(
     const value = source[key];
     if (value !== undefined) env[key] = value;
   }
-  if (kind === "claude") env.CLAUDE_CONFIG_DIR = store;
-  else env.CODEX_HOME = store;
+  env[installations[kind].variable] = store;
   return Object.freeze(env);
 }

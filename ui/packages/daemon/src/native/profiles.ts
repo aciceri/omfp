@@ -8,6 +8,7 @@ import type { Binding } from "../agent/binding.ts";
 import { field, path, reasonOf, settings } from "../operator.ts";
 import { RpcFailure } from "../rpc.ts";
 import { profileStore } from "./account.ts";
+import { installations } from "./installations.ts";
 
 const { arrayOf, exact, fail, int, optional, struct, where } = decode;
 const version = where(int, (n) => n === 1);
@@ -78,7 +79,11 @@ export function machine(configDir: string | undefined, cwd: string): Machine {
     for (const entry of config.profiles) {
       const { id, kind, account, access, tools, home, command, sdk, model, login, organization, slots, workspaces } =
         entry;
-      if (names.has(id) || (kind === "claude" ? sdk === undefined || command.length !== 1 : sdk !== undefined)) fail();
+      if (
+        names.has(id) ||
+        (installations[kind].launch === "sdk" ? sdk === undefined || command.length !== 1 : sdk !== undefined)
+      )
+        fail();
       names.add(id);
       const folder = realpathSync(home);
       if (!statSync(folder).isDirectory()) fail();

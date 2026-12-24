@@ -1,5 +1,6 @@
 /** Native worker for an enrolled profile. The kernel supplies the binding and the workspace (DMN-1735). */
 import type { ThreadEvent } from "@omfp/core";
+import type { HarnessIdentity } from "@omfp/protocol";
 import { Conversation } from "../agent/conversation.ts";
 import { readyWithOperations } from "../agent/offer.ts";
 import { Queue } from "../agent/operations.ts";
@@ -8,9 +9,10 @@ import { ThreadNotices } from "../contracts.ts";
 import { profileEnvironment } from "../native/account.ts";
 import { openClaude } from "../native/claude.ts";
 import { openCodex } from "../native/codex.ts";
-import { NativeConversation } from "../native/conversation.ts";
+import { NativeConversation, type Session } from "../native/conversation.ts";
 import { openJournal } from "../native/journal.ts";
 import type { NativeInit } from "../native/launch.ts";
+import type { Exit } from "../native/pipe.ts";
 import { connectBridge } from "../native/port.ts";
 import { resolveProfile } from "../native/profiles.ts";
 import { workerGrant } from "../peer/enrollment.ts";
@@ -51,16 +53,19 @@ serveHost<NativeInit>(async (endpoint, init) => {
       ...(profile.login && { login: profile.login }),
       ...(profile.organization && { organization: profile.organization }),
     };
-    const open = () => {
-      if (kind === "codex") return openCodex(options, resume, publish);
-      if (!profile.sdk)
-        throw new RpcFailure(
-          "conflict",
-          "The Claude profile needs its SDK path. No session was opened. Restore the original configuration.",
-        );
-      return openClaude({ ...options, sdk: profile.sdk }, resume, publish);
-    };
-    const session = await open();
+    type Open = () => Promise<Session & { readonly id: string; close(): Promise<void | Exit> }>;
+    const open = {
+      codex: () => openCodex(options, resume, publish),
+      claude: () => {
+        if (!profile.sdk)
+          throw new RpcFailure(
+            "conflict",
+            "The Claude profile needs its SDK path. No session was opened. Restore the original configuration.",
+          );
+        return openClaude({ ...options, sdk: profile.sdk }, resume, publish);
+      },
+    } satisfies Record<HarnessIdentity["kind"], Open>;
+    const session = await open[kind]();
     try {
       await bridge?.ready();
     } catch (error) {

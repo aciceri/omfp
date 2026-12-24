@@ -5,6 +5,7 @@
  */
 import type { HarnessIdentity } from "@omfp/protocol";
 import type { Turn } from "./conversation.ts";
+import { installations } from "./installations.ts";
 import { lost } from "./requests.ts";
 
 type Call = Readonly<{ id: string; name: string; type: "toolCall" }>;
@@ -39,12 +40,12 @@ export class Cards {
     this.#seen.set(key, null);
     const common = { toolName: call.name, toolCallId: call.id, isError: status !== "completed" };
     const text = status === "unknown" ? "No final tool result was received. Inspect the native session." : status;
-    const privateResult = call.name === "claude.Agent" || call.name === "claude.Task";
+    const show = status !== "unknown" && installations[this.provider].showResult(call.name);
     this.turn.emit({
       type: "tool_execution_end",
       ...common,
       result: {
-        content: [{ type: "text", text: privateResult || status === "unknown" ? text : (liveOutput ?? text) }],
+        content: [{ type: "text", text: show ? (liveOutput ?? text) : text }],
       },
     });
     this.turn.emit({

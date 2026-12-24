@@ -4,6 +4,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readBinding } from "../../src/agent/binding.ts";
+import { profileEnvironment } from "../../src/native/account.ts";
+import { installations } from "../../src/native/installations.ts";
 import { loadProfiles, resolveProfile } from "../../src/native/profiles.ts";
 
 function fixture() {
@@ -96,6 +98,8 @@ test("ambiguous grants, shared account homes, unsafe commands and unknown config
     [{ ...f.a, root: "*" }],
     [{ ...f.a, workspaces: [] }],
     [{ ...f.a, sdk: undefined }],
+    [{ ...f.a, kind: "codex" }],
+    [{ ...f.a, kind: "not-installed" }],
   ]) {
     f.write(profiles);
     expect(() => loadProfiles(f.root, f.project)).toThrow(/harnesses.json/);
@@ -154,4 +158,24 @@ test("aliases cannot hide different identities or share an SDK store across acco
   expect(() => loadProfiles(f.root, f.project)).toThrow(/harnesses.json/);
   f.write([f.a]);
   expect(() => resolveProfile(f.root, f.project, original.binding)).toThrow(/original/);
+});
+
+// spec: ARC-014, DMN-1730, DMN-1733
+test("each installation owns its home and rejects the other harness's tool declarations", () => {
+  using f = fixture();
+  const home = f.a.home;
+  const names = ["omfp_call", "omfp_catalog", "omfp_eval"];
+  const list = names.map((name) => ({ name }));
+  const map = Object.fromEntries(names.map((name) => [name, {}]));
+  const claude = { status: "connected", tools: list };
+  const codex = { runtimeStatus: "connected", tools: map };
+  const env = { CLAUDE_CONFIG_DIR: "unselected", CODEX_HOME: "unselected" };
+  expect(profileEnvironment("claude", { home }, env)).toEqual({ HOME: home, CLAUDE_CONFIG_DIR: join(home, ".claude") });
+  expect(profileEnvironment("codex", { home }, env)).toEqual({ HOME: home, CODEX_HOME: join(home, ".codex") });
+  expect(installations.claude.state(claude, names)).toBe("ready");
+  expect(installations.codex.state(codex, names)).toBe("ready");
+  expect(installations.claude.state(codex, names)).toBe("unavailable");
+  expect(installations.codex.state(claude, names)).toBe("unavailable");
+  expect(Object.isFrozen(installations.codex)).toBe(true);
+  expect(Object.isFrozen(installations)).toBe(true);
 });

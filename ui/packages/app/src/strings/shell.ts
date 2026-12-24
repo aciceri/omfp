@@ -2,6 +2,8 @@
 
 import type { HarnessIdentity } from "@omfp/protocol";
 
+const harnessNames = { claude: "Claude Code", codex: "Codex" } satisfies Record<HarnessIdentity["kind"], string>;
+
 /** What a command of a scope says where it does not run (UI-352, UI-407). */
 const scopedCommand = (name: string, scope: string) => `${name} runs only with the focus in the ${scope} scope`;
 
@@ -163,13 +165,7 @@ export const shell = {
     noProfiles: "No accounts for this workspace",
     pi: "Pi",
     profileName: (p: HarnessIdentity) =>
-      [
-        p.id,
-        p.kind === "claude" ? "Claude Code" : "Codex",
-        p.account,
-        p.node,
-        p.access === "full" ? "Full YOLO" : "Supervised",
-      ].join(" · "),
+      [p.id, harnessNames[p.kind], p.account, p.node, p.access === "full" ? "Full YOLO" : "Supervised"].join(" · "),
     profileInfo: (p: HarnessIdentity) =>
       [
         p.tools === "omfp" ? "OMFP tools" : "Native tools only",

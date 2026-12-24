@@ -30,7 +30,7 @@ for (const [kind, answer] of [
         prompt: "start",
       });
       expect(saved.harness).toEqual(profile.identity);
-      expect(saved.agentMethods).toEqual([]);
+      expect(saved.agentMethods).toEqual(["thread.queue.remove", "thread.queue.promote"]);
       const threadId = saved.id;
       c.subscribe(threadTopic(threadId));
       await until(
@@ -54,6 +54,9 @@ for (const [kind, answer] of [
       expect(c.model.index.threads.get(threadId)?.harness).toEqual(profile.identity);
       expect(c.model.thread(threadId)?.state.session?.session_id).toBe(id);
       await expect(c.call("thread.models", { threadId })).rejects.toThrow(/does not offer/);
+      await expect(c.call("thread.queue.promote", { threadId, message: "stale" })).rejects.toMatchObject({
+        failure: { error: { code: "conflict" } },
+      });
       expect(c.model.index.threads.get(threadId)?.process.state).toBe("stopped");
       await expect(c.call("threads.fork", { threadId })).rejects.toThrow(/native/);
       await expect(c.call("threads.update", { threadId, approvalMode: "write" })).rejects.toThrow(/profile/);
@@ -75,6 +78,55 @@ for (const [kind, answer] of [
     }
   }, 20000);
 }
+
+// spec: DMN-1068, DMN-1251, DMN-1772
+test.each(["claude", "codex"])(
+  "a %s turn keeps queued images with the first matching draft across promotion and removal",
+  async (kind) => {
+    const f = configured();
+    const t = await f.launch();
+    const c = client(t.daemon);
+    try {
+      const workspaceId = (await c.call("workspaces.list", {})).workspaces[0]?.id;
+      if (!workspaceId) throw new Error("Missing test workspace");
+      const profile = (await c.call("harnesses.list", { workspaceId })).profiles.find((p) => p.identity.kind === kind);
+      if (!profile) throw new Error("Missing native profile");
+      const { id: threadId } = await c.call("harnesses.create", {
+        workspaceId,
+        offer: profile.offer,
+        access: "full",
+        prompt: kind === "codex" ? "hang" : "wait",
+      });
+      c.subscribe(threadTopic(threadId));
+      await until(c, "a running native turn", (m) => m.thread(threadId)?.state.settled === false);
+      const image = { type: "image", mimeType: "image/png", data: "AAA=" } as const;
+      const duplicate = { threadId, text: "same" };
+      await c.call("thread.follow_up", { ...duplicate, images: [image] });
+      await c.call("thread.follow_up", duplicate);
+      await c.call("thread.steer", { threadId, text: "early" });
+      await c.call("thread.follow_up", { threadId, text: "last" });
+      expect(await c.call("thread.queue.promote", { threadId, message: "same" })).toEqual({ promoted: true });
+      expect(await c.call("thread.queue.remove", { threadId, message: "same" })).toEqual({ removed: true });
+      await expect(c.call("thread.queue.remove", { threadId, message: "same" })).rejects.toMatchObject({
+        failure: { kind: "daemon", error: { code: "not_found" } },
+      });
+      await until(c, "the edited queue", (m) => {
+        const queue = m.thread(threadId)?.state.queue;
+        return queue?.steering.join(",") === "early,same" && queue.follow_up.join(",") === "last";
+      });
+      expect(await c.call("thread.abort", { threadId })).toEqual({
+        steering: [{ text: "early" }, { text: "same", images: [image] }],
+        followUp: [{ text: "last" }],
+      });
+      expect(await c.call("thread.abort", { threadId })).toEqual({ steering: [], followUp: [] });
+    } finally {
+      c.close();
+      await t.stop();
+      removeDir(t);
+    }
+  },
+  20000,
+);
 
 // spec: PRT-639, DMN-1735
 test("a raw client cannot invent an offer, widen access or reuse an offer for a replacement profile", async () => {

@@ -63,6 +63,8 @@ test("Stop waits for the matching terminal event, rejects new work and returns i
   image.data = "changed";
   const stopped = agent.stop(null);
   const also = agent.stop(null);
+  expect(() => agent.queue.queueRemove({ queue: "followUp", message: "later" })).toThrow(/stopping/);
+  expect(() => agent.queue.queuePromote({ queue: "followUp", message: "later" })).toThrow(/stopping/);
   expect(active.turn.signal.aborted).toBe(true);
   await expect(agent.say({ text: "too early", when: "soon" })).rejects.toMatchObject({ code: "conflict" });
   expect(settled.pending).toBe(0);
@@ -121,5 +123,6 @@ test("a lost acknowledgement blocks automatic retries, preserves waiting drafts 
   waiting.resolve();
   await expect(stopping).rejects.toMatchObject({ code: "thread_failed", details: { effect: "unknown", waiting: 1 } });
   await expect(agent.say({ text: "third", when: "alone" })).rejects.toMatchObject({ code: "thread_failed" });
+  expect(() => agent.queue.queueRemove({ queue: "followUp", message: "two" })).toThrow(/lost contact/);
   expect(calls).toBe(1);
 });

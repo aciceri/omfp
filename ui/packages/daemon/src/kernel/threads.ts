@@ -58,6 +58,8 @@ const THREAD_CAPACITY = 4096;
 
 // These replies and notices belong to a live agent. Never wake a replacement to accept them.
 const liveOnly = new Set([
+  Operations.queueRemove.name,
+  Operations.queuePromote.name,
   Operations.recordVoiceLog.name,
   Operations.ended.name,
   Operations.notice.name,

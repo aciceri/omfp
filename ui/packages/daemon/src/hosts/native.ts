@@ -2,6 +2,7 @@
 import type { ThreadEvent } from "@omfp/core";
 import { Conversation } from "../agent/conversation.ts";
 import { readyWithOperations } from "../agent/offer.ts";
+import { Queue } from "../agent/operations.ts";
 import { serve } from "../capability.ts";
 import { ThreadNotices } from "../contracts.ts";
 import { profileEnvironment } from "../native/account.ts";
@@ -94,6 +95,7 @@ serveHost<NativeInit>(async (endpoint, init) => {
       }
     });
     serve(endpoint, Conversation, conversation);
+    serve(endpoint, Queue, conversation.queue);
     const sessionFile = `omfp:thread/${threadId}`;
     publish(
       history ?? {

@@ -104,13 +104,17 @@ const bashResult = struct({
 });
 export const TITLE_TIMEOUT_MS = 120_000;
 
-export const Sessions = {
+export const Queue = {
   queueRemove: request("session.queue_remove", queueEdit, struct({ removed: yes })),
   queuePromote: request(
     "session.queue_promote",
     struct({ message: str, queue: oneOf(["followUp"]) }),
     struct({ promoted: yes }),
   ),
+};
+
+export const Sessions = {
+  ...Queue,
   compact: request("session.compact", struct({ instructions: optional(str) }), compactionResult, long),
   tree: request("session.tree", nothing, struct({ tree: forest, leafId: nullable(str) })),
   navigate: request(

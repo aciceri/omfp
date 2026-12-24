@@ -3,6 +3,7 @@
 import type { Binding } from "../agent/binding.ts";
 import type { Harness } from "../agent/harness.ts";
 import { offer } from "../agent/offer.ts";
+import { Queue } from "../agent/operations.ts";
 import type { AgentScope } from "../contracts.ts";
 import type { WorkerLease } from "../peer/enrollment.ts";
 import { ToolAccess } from "./access.ts";
@@ -20,7 +21,7 @@ export function nativeHarness(threadId: string, binding: Binding, configDir: str
   const owner = (sessionDir: string) => ({ threadId, sessionDir, revision: binding.revision });
   return {
     entry: new URL("../hosts/native.ts", import.meta.url),
-    initial: offer([]),
+    initial: offer(Object.values(Queue).map((operation) => operation.name)),
     ...(binding.identity.tools === "omfp" && { tools: new ToolAccess(binding, configDir) }),
     create: (dir) => createJournal(owner(dir)),
     async history(dir) {

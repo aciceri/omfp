@@ -5,6 +5,7 @@
 import { type AgentEvent, type ThreadEvent, wireEvent } from "@omfp/core";
 import { EFFECT_UNKNOWN } from "@omfp/protocol";
 import type { Conversation, InteractionAnswer, Said, Taken, Withdrawn } from "../agent/conversation.ts";
+import type { Queue, QueueEdit } from "../agent/operations.ts";
 import type { Does } from "../capability.ts";
 import { RpcFailure } from "../rpc.ts";
 
@@ -111,6 +112,33 @@ export class NativeConversation implements Does<typeof Conversation> {
     }
     return taken;
   };
+
+  /** Edit the first matching draft in place, keeping images with their message (DMN-1772). */
+  readonly queue: Does<typeof Queue, true> = {
+    queueRemove: (edit) => {
+      this.#take(edit);
+      this.#queue();
+      return { removed: true };
+    },
+    queuePromote: (edit) => {
+      this.#waiting.soon.push(this.#take(edit));
+      this.#queue();
+      return { promoted: true };
+    },
+  };
+
+  #take({ message, queue }: QueueEdit) {
+    if (this.#lost) throw this.#lost;
+    if (this.#stopping)
+      throw new RpcFailure("conflict", "The turn is stopping. The queue stays with the drafts returned by Stop.");
+    const group = queue === "steering" ? this.#waiting.soon : this.#waiting.after;
+    const at = group.findIndex((item) => item.text === message);
+    const draft = group[at];
+    if (!draft)
+      throw new RpcFailure("not_found", "That message is not queued. The queue is unchanged. Check the latest drafts.");
+    group.splice(at, 1);
+    return draft;
+  }
 
   readonly stop = async (_input: null): Promise<Withdrawn> => {
     if (this.#stopping) {

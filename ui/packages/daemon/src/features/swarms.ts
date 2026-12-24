@@ -5,7 +5,9 @@ import { callTask, taskMethod } from "../agent/tasks.ts";
 import type { CallContext, KernelContext } from "../kernel/context.ts";
 import type { Binding } from "../native/profiles.ts";
 import { channel, route } from "../peer/channel.ts";
+import { withPeers } from "../peer/fleet.ts";
 import { Inbox } from "../peer/inbox.ts";
+import { Peers } from "../peer/pool.ts";
 import { RpcFailure } from "../rpc.ts";
 import { type Enrollment, RunBook } from "../swarm/book.ts";
 import { Dispatcher } from "../swarm/dispatch.ts";
@@ -39,12 +41,16 @@ type Offers = (
 export function installSwarms(k: KernelContext, offers: Offers) {
   const book = new RunBook(k.store);
   const targets = new Targets(k.paths.configDir);
-  k.methods.define("swarms.targets", (raw, call) => {
+  const peers = new Peers(k.paths.configDir);
+  const project = (raw: unknown, call: CallContext) => {
     const { workspaceId } = input(call, decode.exact(decode.struct({ workspaceId: SwarmWorkspace })), raw);
-    return targets.list(k.workspaces.require(workspaceId).path);
-  });
+    return k.workspaces.require(workspaceId).path;
+  };
+  k.methods.define("swarms.targets", (raw, call) => targets.list(project(raw, call)));
+  k.methods.define("swarms.offers", (raw, call) => peers.list(project(raw, call)));
   const clock = k.options.clock ?? systemClock;
-  const dispatch = new Dispatcher(book, localFleet(k, targets), clock, (cause) => {
+  const fleet = withPeers(localFleet(k, targets), peers, (id) => k.workspaces.get(id)?.path, clock);
+  const dispatch = new Dispatcher(book, fleet, clock, (cause) => {
     const code = cause instanceof RpcFailure ? cause.code : "internal";
     k.log(`Swarm dispatch failed (${code}). Check the saved run and outstanding receipts before resuming.`);
   });
@@ -88,6 +94,15 @@ export function installSwarms(k: KernelContext, offers: Offers) {
         return plan.pool.map(({ name, offer }): Enrollment => {
           if (offer === "pi") return { member: { name, kind: "pi" } };
           const profile = allowed.find((p) => p.offer === offer)?.binding;
+          if (!profile && plan.access === "full") {
+            const remote = peers.enroll(workspace.path, name, offer);
+            if (remote && choice)
+              throw new RpcFailure(
+                "conflict",
+                "This branch needs a local checkout. Nothing started. Select local accounts for integration.",
+              );
+            if (remote) return remote;
+          }
           if (!profile || profile.identity.access !== plan.access)
             throw new RpcFailure(
               "conflict",

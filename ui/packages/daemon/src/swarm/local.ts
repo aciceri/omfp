@@ -114,9 +114,11 @@ function acquire(k: KernelContext, entry: Receipt, ticket: Ticket): ThreadRuntim
   }
   // An absent returning session is never recreated from the user's latest login.
   if (job.attempt > 1 && job.attempt > job.refusals + 1) return;
-  const parentId = jobs.find((j) => j.task.id === job.task.parent)?.step.at?.threadId;
-  const parent = parentId && k.threads.get(parentId);
-  if (job.task.parent && !parent) return;
+  const position = jobs.find((j) => j.task.id === job.task.parent)?.step.at;
+  const remoteParent = position && entry.bindings.some((b) => b.name === position.member && b.peer);
+  const parent = position && !remoteParent ? k.threads.get(position.threadId) : undefined;
+  if (job.task.parent && !parent && !remoteParent) return;
+  if (parent && parent.row.swarmId !== runId) return;
   if (parent) checkChildDepth(parent);
   const created = k.threads.create({
     workspaceId,

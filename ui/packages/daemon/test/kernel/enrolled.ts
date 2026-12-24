@@ -8,12 +8,18 @@ import type { TestDaemon } from "./support.ts";
 export function enroll(t: TestDaemon, imports: readonly Send[], exports: readonly unknown[]) {
   writeFileSync(join(t.dir, "peers.json"), JSON.stringify({ version: 1, imports, exports }), { mode: 0o600 });
 }
-export function permitWorker(worker: TestDaemon, source = "work", node = "local") {
+export function permitWorker(
+  worker: TestDaemon,
+  source = "work",
+  node = "local",
+  profile = "Work",
+  account = "business",
+) {
   const grant = {
     project: "editor",
-    profile: "Work",
+    profile,
     kind: "claude",
-    account: "business",
+    account,
     token: randomBytes(32).toString("hex"),
   } as const;
   const incoming = { ...grant, workspace: worker.workspaces[0], source };

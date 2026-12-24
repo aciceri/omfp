@@ -31,6 +31,7 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<MethodName, string>> = {
   "swarms.list": "Lists up to fifty recent runs in a workspace, newest first.",
   "swarms.get": "Reads a run and its outstanding and completed work.",
   "swarms.control": "Pauses dispatch, steers a task, resumes work, or stops a child branch or a whole swarm.",
+  "swarms.offers": "Check imported remote accounts for this workspace. They can only join a full swarm.",
   "swarms.targets":
     "List configured branches and their current commits. Only a window can choose an integration target.",
   "threads.create":

@@ -2535,6 +2535,7 @@ export interface Methods {
   "swarms.list": { params: { workspaceId: string; before?: string }; result: { runs: readonly SwarmSummary[] } };
   "swarms.get": { params: { runId: string }; result: SwarmView };
   "swarms.control": { params: SwarmControl; result: SwarmView };
+  "swarms.offers": { params: { workspaceId: string }; result: HarnessCatalog };
   "swarms.targets": { params: { workspaceId: string }; result: readonly SwarmTarget[] };
   "threads.create": { params: CreateThreadParams; result: ThreadSummary };
   "threads.update": { params: UpdateThreadParams; result: ThreadSummary };

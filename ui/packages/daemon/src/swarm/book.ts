@@ -41,7 +41,17 @@ const Receipt = where(
     bindings.length === view.pool.length &&
     bindings.every(({ name, revision, peer }, i) => {
       const member = view.pool[i];
-      return member?.name === name && (member.kind === "pi" ? !revision && !peer : !!revision);
+      return (
+        member?.name === name &&
+        (member.kind === "pi"
+          ? !revision && !peer
+          : !!revision &&
+            (!peer ||
+              (!delivery &&
+                member.identity.access === "full" &&
+                member.identity.tools === "native" &&
+                member.identity.checksLogin)))
+      );
     }),
 );
 export type Receipt = decode.Of<typeof Receipt>;

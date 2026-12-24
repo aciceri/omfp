@@ -1,4 +1,4 @@
-/** PRT-654, DMN-1803. Only a local window can read the inbox, send a draft or choose an account to start one. */
+/** PRT-654, DMN-1803, DMN-1806. Only a local window can read the inbox, send a draft or choose an account to start one. */
 import { lstatSync, realpathSync } from "node:fs";
 import { decode } from "@omfp/core";
 import {
@@ -12,7 +12,7 @@ import {
   StartDraft,
   type ThreadSummary,
 } from "@omfp/protocol";
-import { type Draft, expires, Mailbox, unavailable } from "../handoff/mailbox.ts";
+import { type Draft, deliveredWithoutLink, expires, Mailbox, unavailable } from "../handoff/mailbox.ts";
 import { deliver, type Pairing, paired, pathName, receive, stamp } from "../handoff/pairing.ts";
 import type { CallContext, KernelContext } from "../kernel/context.ts";
 import { secret } from "../kernel/ids.ts";
@@ -108,19 +108,17 @@ export function installHandoffs(
       );
     if (active >= 16)
       throw new RpcFailure("limit_reached", "Too many handoffs are in flight. Nothing was sent. Try again shortly.");
-    if (!box.record(link, workspaceId, id, prompt, threadId)) {
+    const record = (state: "sending" | "sent") => box.record(link, workspaceId, id, prompt, { threadId, state });
+    if (!record("sending")) {
       active++;
       try {
         await deliver(link, id, prompt);
       } finally {
         active--;
       }
-      box.confirmed(id, link.revision);
+      record("sent");
       if (!connection(workspaceId, link.revision) || k.threads.get(threadId)?.row.workspaceId !== workspaceId)
-        throw new RpcFailure(
-          "conflict",
-          "The other machine received the draft, but the link changed. Open the other machine’s inbox to review it.",
-        );
+        deliveredWithoutLink();
     }
     return HandoffRef({ id });
   });

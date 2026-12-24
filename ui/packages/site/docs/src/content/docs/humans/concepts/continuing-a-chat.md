@@ -92,8 +92,10 @@ conversation before trying again. A lost reply can mean that the first turn alre
 A pending draft expires 24 hours after delivery. Closing a review leaves the received
 text in the inbox. Edits made while reviewing stay in the window until you start a thread or copy them into a chat.
 Each pairing can hold eight pending drafts and each daemon can hold 64 in total. Each machine keeps
-the latest 256 records of past transfers and shows up to 32 shortcuts per chat. An older link may
-stop working. You can still open the conversation from **Threads**.
+the latest 256 records of past transfers and shows up to 32 shortcuts per chat. Accepting a draft,
+dismissing it or confirming delivery makes that record recent, even if the draft arrived hours ago.
+If a failed start puts the draft back in your inbox, its original expiry still applies. Older links
+can stop working. You can still open the conversation from **Threads**.
 
 ## Pair the projects
 

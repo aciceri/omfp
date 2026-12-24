@@ -1,4 +1,4 @@
-/** DMN-1800. Only unopened incoming drafts hold text. Both machines store their own end of a link. */
+/** DMN-1800, DMN-1806. Only unopened incoming drafts hold text. Both machines store their own end of a link. */
 import { randomBytes } from "node:crypto";
 import { decode } from "@omfp/core";
 import { HandoffId, HandoffText, Offer, ProfileName } from "@omfp/protocol";
@@ -8,6 +8,9 @@ import { RpcFailure } from "../rpc.ts";
 import { type Pairing, stamp } from "./pairing.ts";
 
 const day = 24 * 60 * 60 * 1000;
+// Receipt order follows the decision. Keep 'at' intact for a draft restored by a pre-send rollback.
+const newest = "rowid=(SELECT max(rowid)+1 FROM chat_handoffs)";
+type Delivery = Readonly<{ threadId: string; state: "sending" | "sent" }>;
 const migrations = [
   `CREATE TABLE chat_handoffs (
  id TEXT PRIMARY KEY, workspaceId TEXT NOT NULL, revision TEXT NOT NULL,
@@ -33,6 +36,12 @@ const Row = decode.tagged("state", {
 });
 export type Draft = Readonly<decode.Of<typeof Draft>>;
 export const expires = (draft: Draft) => draft.at + day;
+export function deliveredWithoutLink(): never {
+  throw new RpcFailure(
+    "conflict",
+    "The other machine received the draft, but the link changed. Open the other machine’s inbox to review it.",
+  );
+}
 export function unavailable(): never {
   throw new RpcFailure(
     "conflict",
@@ -79,36 +88,53 @@ export class Mailbox {
     return Object.freeze(entry);
   }
   pending() {
-    return this.#db
+    const rows = this.#db
       .query(
         "SELECT id,workspaceId,revision,at FROM chat_handoffs WHERE state='draft' AND at>? ORDER BY rowid DESC LIMIT 64",
       )
-      .all(this.#clock.now() - day)
-      .map((r) => Object.freeze(Heading(r)));
+      .all(this.#clock.now() - day);
+    return Object.freeze(rows.map((r) => Object.freeze(Heading(r))));
   }
   links(workspace: string, thread: string) {
-    return this.#db
+    const rows = this.#db
       .query(
         "SELECT * FROM chat_handoffs WHERE workspaceId=? AND threadId=? AND state!='sending' ORDER BY rowid DESC LIMIT 32",
       )
-      .all(workspace, thread)
-      .map((r) => Object.freeze(Link(r)));
+      .all(workspace, thread);
+    return Object.freeze(rows.map((r) => Object.freeze(Link(r))));
   }
-  /** Record a local thread before the network call so a missing reply cannot strand the return link. */
-  record(pair: Pairing, workspace: string, id: string, prompt: string, thread?: string) {
+  /** Reserve the sender's link before delivery. Recheck the whole transfer on reply because a busy inbox
+   * can evict the reservation meanwhile. Only an already confirmed send can skip the network call. */
+  record(pair: Pairing, workspace: string, id: string, prompt: string, delivery?: Delivery) {
     const { revision } = pair;
     const digest = stamp(revision, id, prompt);
     const old = this.get(id);
     if (old) {
       const source = old.state === "sending" || old.state === "sent" ? old.threadId : undefined;
-      if (old.revision !== revision || old.workspaceId !== workspace || old.digest !== digest || source !== thread)
+      if (
+        old.revision !== revision ||
+        old.workspaceId !== workspace ||
+        old.digest !== digest ||
+        source !== delivery?.threadId
+      ) {
+        if (delivery?.state === "sent") deliveredWithoutLink();
         throw new RpcFailure(
           "conflict",
           "This handoff already has different contents. Review the text and start a new handoff.",
         );
+      }
+      if (old.state === "sending" && delivery?.state === "sent") {
+        const updated = this.#db
+          .query(
+            `UPDATE chat_handoffs SET state='sent',${newest}
+             WHERE id=? AND state='sending' AND revision=? AND workspaceId=? AND digest=? AND threadId=?`,
+          )
+          .run(id, revision, workspace, digest, delivery.threadId);
+        if (updated.changes !== 1) deliveredWithoutLink();
+      }
       return old.state === "sent";
     }
-    if (!thread && !this.#room(revision))
+    if (!delivery && !this.#room(revision))
       throw new RpcFailure("limit_reached", "The inbox is full. Review pending drafts before sending more.");
     this.#db
       .query(
@@ -120,18 +146,13 @@ export class Mailbox {
         revision,
         digest,
         this.#clock.now(),
-        thread ? "sending" : "draft",
-        thread ?? null,
-        thread ? null : prompt,
-        thread ? null : randomBytes(32).toString("hex"),
+        delivery?.state ?? "draft",
+        delivery?.threadId ?? null,
+        delivery ? null : prompt,
+        delivery ? null : randomBytes(32).toString("hex"),
       );
     this.#expire();
     return false;
-  }
-  confirmed(id: string, revision: string) {
-    this.#db
-      .query("UPDATE chat_handoffs SET state='sent' WHERE id=? AND revision=? AND state='sending'")
-      .run(id, revision);
   }
   #room(revision: string) {
     const waiting = this.pending();
@@ -150,7 +171,7 @@ export class Mailbox {
   finish(draft: Draft, threadId: string | null) {
     const change = this.#db
       .query(
-        "UPDATE chat_handoffs SET state=?,prompt=NULL,grantKey=NULL,threadId=? WHERE id=? AND state='draft' AND grantKey=? AND at>?",
+        `UPDATE chat_handoffs SET ${newest},state=?,prompt=NULL,grantKey=NULL,threadId=? WHERE id=? AND state='draft' AND grantKey=? AND at>?`,
       )
       .run(threadId ? "received" : "closed", threadId, draft.id, draft.grantKey, this.#clock.now() - day);
     if (change.changes !== 1) unavailable();

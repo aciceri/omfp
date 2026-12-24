@@ -31,6 +31,7 @@ export const READS_OWN_THREAD: readonly string[] = [
 
 /** Methods that only read one workspace: a missing `workspaceId` means the calling thread's workspace (AGT-041). */
 export const READS_OWN_WORKSPACE: readonly string[] = [
+  "palette.list",
   "workspaces.read_file",
   "workspaces.find_file",
   "workspaces.mcp_servers",
@@ -46,6 +47,7 @@ export const READS_OWN_WORKSPACE: readonly string[] = [
  * approvals ask before them like before any other call (DMN-1718).
  */
 export const ACTS_ON_OWN_WORKSPACE: readonly string[] = [
+  "palette.edit",
   "workspaces.check",
   "mcp.test",
   "mcp.tools",

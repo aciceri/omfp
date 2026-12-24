@@ -15,7 +15,7 @@ export function applyViews(state: ViewsState, event: ViewsEvent): ViewsState {
     case "views_methods":
       return { ...state, methods: event.methods };
     case "views_keymap":
-      return { ...state, keymap: event.keymap };
+      return { ...state, keymap: event.keymap, ...(event.palette && { palette: event.palette }) };
     case "views_init":
       return { ...state, init: event.init ?? null };
     case "widget_stored": {

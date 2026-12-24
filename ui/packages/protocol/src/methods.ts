@@ -93,6 +93,10 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<MethodName, string>> = {
     "The effective daemon-wide settings: what the user's init.ts declares (`ctx.settings`, `ctx.keys.bind`) with the runtime changes over it (DMN-1206, UI-097).",
   "settings.set":
     "Applies settings at once until the daemon restarts or the next `workspaces.reload_init`; nothing is written: to keep a value, declare it with `ctx.settings` in the user's init.ts (DMN-1206).",
+  "palette.list":
+    "Read saved workspace command presets, their revision and the most recently focused window's commands and shortcuts. Filter by query or page with offset.",
+  "palette.edit":
+    "Put or remove one preset, reset or undo workspace palette changes. Pass the latest revision as expected. Edits take effect live and never execute a command.",
   "views.set":
     "Replaces the workspace's live views manifest, shown instead of the declared views until `workspaces.reload_init`, `views.reset` or a change of the declared views; never writes a file (DMN-977).",
   "views.reset":

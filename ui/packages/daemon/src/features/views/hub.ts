@@ -68,6 +68,7 @@ import {
 import { ModuleFiles } from "../widgets/graph.ts";
 
 import { defaultManifest, sameViewOrder } from "./manifest.ts";
+import { Palettes } from "./palette.ts";
 /** The scope of what the user's init file declares for windows. */
 export const USER_SCOPE = "user";
 /** The URL name of window-side modules. */
@@ -139,6 +140,7 @@ export function hubOf(k: KernelContext): ViewsHub {
 
 /** The views and widgets of every workspace. */
 export class ViewsHub {
+  readonly #palettes: Palettes;
   readonly files: ModuleFiles;
   readonly #logs = new Map<string, EventLog<ViewsEvent, ViewsState>>();
   readonly #overlays = new Map<string, Overlay>();
@@ -150,6 +152,10 @@ export class ViewsHub {
   constructor(private readonly k: KernelContext) {
     this.files = new ModuleFiles(() => this.exports());
     k.store.migrate("views", STORE_MIGRATIONS);
+    this.#palettes = new Palettes(k, (id, palette) => {
+      const log = this.#logs.get(id);
+      if (log) log.push({ kind: "views_keymap", keymap: log.state.keymap ?? [], palette });
+    });
     this.#restore();
     k.workspaces.onNotice((workspace, name) => {
       if (name === WorkspaceNotices.registry) this.refresh(workspace.id);
@@ -190,7 +196,12 @@ export class ViewsHub {
     const existing = this.#logs.get(workspaceId);
     if (existing !== undefined) return existing;
     const workspace = this.k.workspaces.require(workspaceId);
-    const state: ViewsState = { ...this.#compute(workspace), stored: this.#stored(workspaceId) };
+    const palette = this.#palettes.view(workspaceId);
+    const state: ViewsState = {
+      ...this.#compute(workspace),
+      stored: this.#stored(workspaceId),
+      ...(palette && { palette }),
+    };
     const log = this.k.topics.log<ViewsEvent, ViewsState>(`views/${workspaceId}`, state, applyViews, VIEWS_CAPACITY);
     this.#logs.set(workspaceId, log);
     this.#watch(workspace);

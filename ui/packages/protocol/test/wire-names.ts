@@ -75,6 +75,8 @@ export const WIRE_NAMES: Readonly<
       "theme.set",
       "settings.get",
       "settings.set",
+      "palette.list",
+      "palette.edit",
       "views.set",
       "views.reset",
       "widgets.copy",

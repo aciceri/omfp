@@ -901,6 +901,65 @@ export type JobRunsParams = {
   workspaceId: string;
 };
 
+/** A workspace shortcut. Use canonical OMFP tokens. Replacing an existing chord requires its exact command ID. */
+export type PaletteShortcut = {
+  readonly mode: "normal" | "view" | "threads" | "insert";
+  readonly keys: string;
+  readonly replaces?: string;
+};
+
+/** A named preset for one registered command. Its full name in the command line is quick.<id>. */
+export type PaletteItem = {
+  readonly id: string;
+  readonly title: string;
+  readonly command: string;
+  readonly args?: readonly string[];
+  readonly keywords?: readonly string[];
+  readonly pinned?: boolean;
+  readonly shortcuts?: readonly PaletteShortcut[];
+};
+
+/** A revision belongs to one workspace. Undo swaps the last two configurations under a fresh revision. */
+export type PaletteData = {
+  readonly revision: string;
+  readonly actions: readonly PaletteItem[];
+  readonly canUndo: boolean;
+};
+
+/** Query available commands by name or binding. Results show at most 40 at a time. */
+export type PaletteListParams = {
+  readonly workspaceId: string;
+  readonly query?: string;
+  readonly offset?: number;
+};
+
+/** Command metadata from one window. Excludes preset arguments, drafts and implementation code. */
+export type PaletteCommand = {
+  readonly id: string;
+  readonly title: string;
+  readonly aliases: readonly string[];
+  readonly keys: readonly { readonly keys: string; readonly mode: KeymapMode }[];
+};
+
+/** The current actions plus the last focused compatible window, if one is reporting. */
+export type PaletteList = PaletteData & {
+  readonly window: { readonly windowId: number; readonly commands: readonly PaletteCommand[]; readonly total: number } | null;
+};
+
+/** Put replaces one entire action by id. Remove, reset and undo are explicit operations. */
+export type PaletteOperation =
+  | { readonly kind: "put"; readonly action: PaletteItem }
+  | { readonly kind: "remove"; readonly id: string }
+  | { readonly kind: "reset" }
+  | { readonly kind: "undo" };
+
+/** Supply the workspace's most recent palette.list revision as expected. No command runs during an edit. */
+export type PaletteEditParams = {
+  readonly workspaceId: string;
+  readonly expected: string;
+  readonly change: PaletteOperation;
+};
+
 /** One key binding over the defaults (UI-097): the user's `ctx.keys.bind` (DMN-1272) or a `settings.set` one. */
 export type KeymapEntry = {
   /** Arguments passed to the command. */
@@ -2074,6 +2133,8 @@ export type ViewsEvent =
   | {
     keymap: WorkspaceBinding[];
     kind: "views_keymap";
+    /** PRT-655. Older daemons omit this field. */
+    palette?: PaletteData;
   }
   /** The workspace's window modules (`ctx.window.load`) or their files changed: replaces `init`. */
   | {
@@ -2093,6 +2154,8 @@ export type ViewsFile = null | unknown;
 
 /** State of a `views/<workspaceId>` topic (PRT-040, DMN-970). */
 export type ViewsState = {
+  /** Workspace command presets and shortcuts (PRT-655). Absent until the first edit. */
+  palette?: PaletteData;
   /**
    * What the workspace's init files declare (PRT-510), while live changes (`views.set`, `views.mount`, …) make
    * `manifest` something else; `null` or absent when `manifest` is what they declare. A window tells the nodes the
@@ -2280,6 +2343,8 @@ export type WindowContext = "thread" | "draft" | "workspace";
 
 /** What a window shows besides its widgets (PRT-122): sent as `widgets.report`'s `window`. */
 export type WindowReport = {
+  /** PRT-655. A bounded catalog for agents editing this workspace's palette. */
+  palette?: readonly PaletteCommand[];
   /** The view the window shows; `null` without a workspace. */
   activeView?: string | null;
   /** The commands registered beyond the built-ins: by an init file or a workspace or user widget. */
@@ -2568,6 +2633,8 @@ export interface Methods {
   "theme.set": { params: Theme; result: Empty };
   "settings.get": { params: Empty; result: Settings };
   "settings.set": { params: SetSettingsParams; result: Settings };
+  "palette.list": { params: PaletteListParams; result: PaletteList };
+  "palette.edit": { params: PaletteEditParams; result: PaletteData };
   "views.set": { params: SetViewsParams; result: Empty };
   "views.reset": { params: WorkspaceRef; result: Empty };
   "widgets.copy": { params: CopyWidgetParams; result: WidgetCopied };

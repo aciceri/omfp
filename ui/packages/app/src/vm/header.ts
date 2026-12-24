@@ -35,38 +35,45 @@ export function decodeHarnesses(value: unknown) {
   return Object.freeze(catalog);
 }
 
-/** Only change selection on a reply for this exact destination and source (UI-1739). */
-export function handoffThreadId(value: unknown, request: Handoff, expected: HarnessIdentity | undefined) {
+/** A new writable thread on the selected account. A source exists only for a handoff (UI-1739, UI-1749). */
+export function createdThreadId(
+  value: unknown,
+  workspaceId: string,
+  expected: HarnessIdentity | undefined,
+  source?: string,
+) {
   if (
     !isObject(value) ||
-    value.workspaceId !== request.workspaceId ||
+    value.workspaceId !== workspaceId ||
     !isObject(value.provenance) ||
-    value.id === request.sourceThreadId ||
+    value.id === source ||
     value.parentThreadId != null ||
     value.forkedFrom != null ||
-    value.swarmId !== undefined
+    value.swarmId !== undefined ||
+    value.archivedAt != null ||
+    (value.readOnly !== undefined && value.readOnly !== false) ||
+    (value.ephemeral !== undefined && value.ephemeral !== false)
   )
     return;
   const by = decode.decodeOrUndefined(CreatedBy, value.provenance.createdBy);
-  if (by?.kind !== "user" || by.handoffFrom !== request.sourceThreadId) return;
+  if (by?.kind !== "user" || by.handoffFrom !== source) return;
+  if (expected) {
+    const received = decode.decodeOrUndefined(HarnessIdentity, value.harness);
+    if (!received || JSON.stringify(received) !== JSON.stringify(HarnessIdentity(expected))) return;
+  } else if (value.harness !== undefined) return;
+  return decode.decodeOrUndefined(ProfileName, value.id);
+}
+
+export function handoffThreadId(value: unknown, request: Handoff, expected: HarnessIdentity | undefined) {
   if (request.offer === "pi") {
     if (
       expected ||
-      value.harness !== undefined ||
+      !isObject(value) ||
       (value.approvalMode ?? "yolo") !== (request.access === "full" ? "yolo" : "always-ask")
     )
       return;
-  } else {
-    const received = decode.decodeOrUndefined(HarnessIdentity, value.harness);
-    if (
-      !received ||
-      received.access !== request.access ||
-      !expected ||
-      JSON.stringify(received) !== JSON.stringify(HarnessIdentity(expected))
-    )
-      return;
-  }
-  return decode.decodeOrUndefined(ProfileName, value.id);
+  } else if (expected?.access !== request.access) return;
+  return createdThreadId(value, request.workspaceId, expected, request.sourceThreadId);
 }
 
 /** A model as `thread.models` and `thread.state` describe it (the fields the header uses). */

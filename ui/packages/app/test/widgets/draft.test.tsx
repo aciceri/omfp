@@ -119,6 +119,103 @@ describe("draft thread", () => {
     expect(client.callsTo("threads.create")).toHaveLength(0);
   });
 
+  function workDraft() {
+    const test = setup();
+    const { host } = test;
+    const harness = {
+      offer: "e".repeat(64),
+      identity: {
+        id: "Work",
+        account: "office",
+        kind: "claude",
+        node: "desk",
+        access: "full",
+        tools: "native",
+        checksLogin: true,
+      },
+    } as const;
+    const draft = { workspaceId: "w1", harness };
+    act(() => {
+      host.window.set(DRAFT_THREAD, draft);
+      host.window.set(DRAFT_MESSAGE, { text: "work", images: [], pastes: [] });
+    });
+    return { ...test, draft, harness };
+  }
+
+  // spec: UI-1749
+  test("a native draft only transfers to a new thread on the selected account", async () => {
+    const { client, host, draft, harness } = workDraft();
+    const good = thread("created", "", "w1", { harness: harness.identity });
+    for (const reply of [
+      { ...good, id: "t1" },
+      { ...good, workspaceId: "w2" },
+      { ...good, harness: { ...harness.identity, account: "personal" } },
+      { ...good, swarmId: "batch" },
+      { ...good, readOnly: true },
+      { ...good, provenance: { createdBy: { kind: "user", handoffFrom: "t1" } } },
+    ]) {
+      await act(async () => {
+        const sent = threadActions(host).sendDraft();
+        client.callsTo("harnesses.create").at(-1)?.resolve(reply);
+        expect(await sent).toBe(false);
+      });
+      expect(host.window.get(ERRORS).at(-1)?.text).toContain("may have started");
+      expect(host.window.get(DRAFT_THREAD)).toEqual(draft);
+      expect(host.window.get(DRAFT_MESSAGE).text).toBe("work");
+      expect(host.window.get(SELECTED_THREAD)).toBeUndefined();
+    }
+    await act(async () => {
+      const sent = threadActions(host).sendDraft();
+      const before = client.callsTo("harnesses.create").length;
+      const duplicate = threadActions(host).createDraft();
+      expect(client.callsTo("harnesses.create")).toHaveLength(before);
+      client.callsTo("harnesses.create").at(-1)?.resolve(good);
+      expect(await sent).toBe(true);
+      expect(await duplicate).toBeUndefined();
+    });
+    expect(host.window.get(SELECTED_THREAD)).toBe(good.id);
+    expect(host.window.get(DRAFT_THREAD)).toBeUndefined();
+    expect(host.window.get(DRAFT_MESSAGE).text).toBe("");
+  });
+
+  // spec: UI-1749
+  test("a failed native first prompt can move only to a matching survivor in the index", async () => {
+    const { client, host, harness, flush } = workDraft();
+    for (const account of ["personal", "office"]) {
+      await act(async () => {
+        const sent = threadActions(host).sendDraft();
+        client.indexEvents({
+          kind: "thread_upserted",
+          thread: thread(account, "", "w1", { harness: { ...harness.identity, account } }),
+        });
+        flush();
+        expect(client.model.index.threads.get(account)?.harness?.account).toBe(account);
+        client
+          .callsTo("harnesses.create")
+          .at(-1)
+          ?.reject(
+            new CallError({
+              kind: "daemon",
+              error: { code: "omp_error", message: "prompt rejected", details: { threadId: account } },
+            }),
+          );
+        expect(await sent).toBe(false);
+      });
+      if (account === "personal") {
+        expect(host.window.get(DRAFT_MESSAGE).text).toBe("work");
+        expect(host.window.get(draftKey(account)).text).toBe("");
+        expect(host.window.get(SELECTED_THREAD)).toBeUndefined();
+      }
+    }
+    expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual([
+      expect.stringContaining("may have started"),
+      expect.not.stringContaining("may have started"),
+    ]);
+    expect(host.window.get(draftKey("office")).text).toBe("work");
+    expect(host.window.get(SELECTED_THREAD)).toBe("office");
+    expect(host.window.get(DRAFT_THREAD)).toBeUndefined();
+  });
+
   // spec: UI-1731
   test("a saved thread shows the node, account, agent and access without Pi controls", async () => {
     const { client, host, flush } = setup();

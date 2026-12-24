@@ -9,6 +9,7 @@ import { type CloseJobs, INDEX_TOPIC, type RunInfo } from "@omfp/protocol";
 import { useMemo } from "react";
 import { strings } from "../strings/index.ts";
 import { isSkippedCompaction, tokensBefore } from "../vm/compaction.ts";
+import { createdThreadId } from "../vm/header.ts";
 import { expandPastes } from "../vm/paste.ts";
 import { adoptDraft, dropDraft } from "../vm/tab-choices.ts";
 import { displayTitle, selectionAfterClosing } from "../vm/threads.ts";
@@ -330,12 +331,15 @@ async function createFromDraft(
   // A first message may be images only, as in a thread (UI-060).
   if (
     draft === undefined ||
+    window.get(DRAFT_CREATING) ||
     !client.model.supports(draft.harness ? "harnesses.create" : "threads.create") ||
     !canSendPrompt(host, draft.workspaceId) ||
     (!empty && prompt === "" && images.length === 0)
   ) {
     return undefined;
   }
+  const before = client.model.index.threads;
+  const identify = (value: unknown) => createdThreadId(value, draft.workspaceId, draft.harness?.identity);
   window.set(DRAFT_CREATING, true);
   try {
     const input = {
@@ -355,20 +359,29 @@ async function createFromDraft(
             access: draft.harness.identity.access,
             ...input,
           });
-    created?.(thread.id);
+    const id = identify(thread);
+    const indexed = id && client.model.index.threads.get(id);
+    if (!id || before.has(id) || (indexed && identify(indexed) !== id))
+      throw new Error(strings.shell.handoff.uncertain);
+    created?.(id);
     // The thread keeps the tabs its draft selected (UI-372) and the view chosen on it (UI-367).
-    window.set(TAB_CHOICES, (choices) => adoptDraft(choices, draft.workspaceId, thread.id));
-    adoptView(host, draft, thread.id);
+    window.set(TAB_CHOICES, (choices) => adoptDraft(choices, draft.workspaceId, id));
+    adoptView(host, draft, id);
     if (window.get(DRAFT_THREAD)?.workspaceId === draft.workspaceId) {
       discardDraft(host);
     }
-    window.set(SELECTED_THREAD, thread.id);
-    return thread.id;
+    window.set(SELECTED_THREAD, id);
+    return id;
   } catch (error) {
     if (error instanceof CallError && error.failure.kind === "daemon") {
       const details = error.failure.error.details;
       const threadId = isObject(details) ? details.threadId : undefined;
       if (typeof threadId === "string" && threadId.trim() !== "") {
+        // A failure only supplies an id. Use the independent index before attaching any unsent text or images.
+        if (before.has(threadId) || identify(client.model.index.threads.get(threadId)) !== threadId) {
+          reportError(host, `${strings.shell.handoff.uncertain} ${daemonMessage(error)}`);
+          return;
+        }
         window.set(draftKey(threadId), message);
         window.set(TAB_CHOICES, (choices) => adoptDraft(choices, draft.workspaceId, threadId));
         adoptView(host, draft, threadId);

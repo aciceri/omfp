@@ -43,6 +43,8 @@ stdenvNoCC.mkDerivation {
 
   dontConfigure = true;
   dontBuild = true;
+  # ENV-083: the links of `omfp.app` into the store stay absolute, or a copy of it elsewhere would not find omfp.
+  dontRewriteSymlinks = darwin;
 
   desktopItems = lib.optionals linux [
     (makeDesktopItem {
@@ -121,6 +123,9 @@ stdenvNoCC.mkDerivation {
     done
     [ -x "$app/MacOS/omfp" ] && [ -e "$app/Resources/omfp/ui/packages/desktop/src/shell/main.ts" ]
     [ "$("$app/Resources/omfp/bin/omfp" --version)" = "omfp ${version}" ]
+    # ENV-083: a copy elsewhere finds omfp too.
+    cp -R "$out/Applications/omfp.app" "$TMPDIR/copy.app"
+    [ "$("$TMPDIR/copy.app/Contents/Resources/omfp/bin/omfp" --version)" = "omfp ${version}" ]
     runHook postInstallCheck
   '';
 

@@ -22,6 +22,8 @@ The version's section is also the source of the GitHub release notes.
 
 - The home-manager module runs the daemon on macOS too, under [SystemL](https://github.com/cognivore/systeml). Without
   SystemL, `services.omfp.enable` on macOS now fails with an explanation instead of silently installing no service.
+- On macOS the home-manager module also copies `omfp.app` to `~/Applications`, so that Spotlight lists it. An
+  `omfp.app` you put there yourself stays.
 
 ### Changed
 

@@ -187,10 +187,10 @@ check-workflow: ui-install
     bun .github/check-workflow.ts {{ quote(just_executable()) }}
     JUST={{ quote(just_executable()) }} bun test ./.github
 
-# spec: ENV-068, ENV-069, ENV-066, ENV-067, ENV-080, ENV-081, ENV-082 — the Nix packages: `omfp` (the `omfp` command,
+# spec: ENV-068, ENV-069, ENV-066, ENV-067, ENV-080, ENV-081, ENV-082, ENV-083, ENV-084 — the Nix packages: `omfp` (the `omfp` command,
 # the TypeScript daemon `omfp-daemon` and the web bundle, with Electron for the desktop shell, on macOS as
 # `Applications/omfp.app`; on Linux the systemd user unit) and `omfp-headless` (the command and the daemon without
-# Electron), and the units the home-manager module asks for
+# Electron), and the units and the app copy the home-manager module asks for
 package:
     nix build --no-link .#omfp .#omfp-headless \
         ".#checks.$(nix eval --impure --raw --expr builtins.currentSystem).home-manager-module"

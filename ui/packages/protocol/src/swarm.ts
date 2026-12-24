@@ -154,6 +154,7 @@ export const SwarmView = where(
       jobs: bounded(job, 64, 1),
       target: optional(SwarmTarget),
       publication: optional(Publication),
+      received: optional(ProfileName),
     }),
   ),
   (run) => {
@@ -164,6 +165,17 @@ export const SwarmView = where(
         run.pool,
         run.target,
       )
+    )
+      return false;
+    if (
+      run.received &&
+      (run.target ||
+        run.jobs.length !== 1 ||
+        run.pool.length !== 1 ||
+        run.depth !== 0 ||
+        run.slots !== 1 ||
+        run.access !== "full" ||
+        run.pool[0]?.kind !== "native")
     )
       return false;
     if (run.target && (run.access !== "full" || run.depth < 2)) return false;

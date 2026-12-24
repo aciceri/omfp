@@ -6,17 +6,20 @@ import type { SwarmControl, SwarmDelegation, SwarmPlan, SwarmPosition, SwarmView
 import type { Permit } from "../agent/tasks.ts";
 import type { Clock } from "../features/jobs/clock.ts";
 import { ulid } from "../kernel/ids.ts";
+import type { Incoming } from "../peer/protocol.ts";
 import { RpcFailure } from "../rpc.ts";
-import { type Delivery, type Enrollment, open, type Receipt, type RunBook } from "./book.ts";
+import { type Delivery, type Enrollment, open, type Receipt, type RunBook, runLimit } from "./book.ts";
 import { acknowledgeStop, control, delegate, recover } from "./control.ts";
 import { type OpenIntegration, Outbox } from "./outbox.ts";
 import {
   type Capacity,
+  change,
   current,
   decide,
   finish,
   type Outcome,
   occupancy,
+  pressure,
   type Ticket,
   type Usage,
 } from "./schedule.ts";
@@ -28,7 +31,7 @@ export interface Fleet {
   run(receipt: Receipt, ticket: Ticket, permit: Permit, observe: boolean): Promise<Outcome>;
   halt(receipt: Receipt, at: SwarmPosition, attempt: number): Promise<boolean>;
 }
-const lease = 30 * 60_000;
+export const lease = 30 * 60_000;
 const remote = (receipt: Receipt, member: string) =>
   receipt.bindings.some((p) => p.name === member && p.peer !== undefined);
 
@@ -75,8 +78,31 @@ export class Dispatcher {
     });
   }
 
-  start(plan: SwarmPlan, enroll: () => readonly Enrollment[], grant?: () => Delivery) {
-    const receipt = this.book.start(plan, enroll, grant);
+  busy(seat: Capacity) {
+    const used = [...this.fleet.otherUsage()];
+    for (const entry of this.#open.values()) used.push(...occupancy(entry.view, this.fleet.available(entry)));
+    return this.#closed || this.#open.size >= runLimit || pressure(seat, used) >= 1;
+  }
+  follow(entry: Receipt, incoming: Incoming) {
+    const job = entry.view.jobs[0];
+    if (
+      !entry.incoming ||
+      job?.step.kind !== "done" ||
+      entry.view.mode !== "running" ||
+      this.#open.size >= runLimit ||
+      this.#closed
+    )
+      throw new RpcFailure(
+        "conflict",
+        "Only a completed remote turn can continue. No new turn was queued. Inspect the original assignment.",
+      );
+    const view = change(entry.view, [{ ...job, step: { kind: "queued", at: job.step.at } }]);
+    this.#save(entry, view, incoming);
+    this.wake();
+    return view;
+  }
+  start(plan: SwarmPlan, enroll: () => readonly Enrollment[], grant?: () => Delivery, incoming?: Incoming) {
+    const receipt = this.book.start(plan, enroll, grant, incoming);
     if (open(receipt.view)) this.#open.set(receipt.view.runId, receipt);
     this.wake();
     return receipt.view;
@@ -104,8 +130,8 @@ export class Dispatcher {
     return Object.freeze(input.tasks.map((t) => t.id));
   }
 
-  #save(previous: Receipt, view: SwarmView) {
-    const next = this.book.save(previous, view);
+  #save(previous: Receipt, view: SwarmView, incoming = previous.incoming) {
+    const next = this.book.save(previous, view, incoming);
     // Rotate after progress. Every runnable swarm gets a turn before this one takes another slot.
     this.#open.delete(view.runId);
     if (open(view)) this.#open.set(view.runId, next);
@@ -126,7 +152,11 @@ export class Dispatcher {
     });
   }
 
+  #expiry: (() => void) | undefined;
   #dispatch() {
+    this.#expiry?.();
+    this.#expiry = undefined;
+    let earliest = Infinity;
     const pool = new Map<Receipt, readonly Capacity[]>();
     const load = [...this.fleet.otherUsage()];
     for (const entry of this.#open.values()) {
@@ -137,13 +167,22 @@ export class Dispatcher {
     }
     for (const [entry, seats] of pool) {
       const now = this.clock.now();
-      const next = decide(entry.view, seats, load, { threadId: ulid(), now, until: now + lease });
+      const until = Math.min(entry.incoming?.request.until ?? Infinity, now + lease);
+      if (entry.incoming && entry.view.jobs[0]?.step.kind === "queued") {
+        if (until <= now) {
+          this.control({ action: "stop", runId: entry.view.runId });
+          return;
+        }
+        earliest = Math.min(earliest, until);
+      }
+      const next = decide(entry.view, seats, load, { threadId: ulid(), now, until });
       if (!next) continue;
       const issued = this.#save(entry, next.run);
       if (next.ticket) this.#launch(issued, next.ticket, false);
       this.wake();
       return;
     }
+    if (Number.isFinite(earliest)) this.#expiry = this.clock.at(earliest, () => this.wake());
   }
 
   #launch(entry: Receipt, ticket: Ticket, observe: boolean) {
@@ -240,6 +279,7 @@ export class Dispatcher {
 
   close() {
     this.#closed = true;
+    this.#expiry?.();
     this.#outbox.close();
     this.#recheck?.();
     for (const live of this.#live.values()) live.withdraw();

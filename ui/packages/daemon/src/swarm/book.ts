@@ -15,6 +15,7 @@ import {
 } from "@omfp/protocol";
 import type { FeatureStore } from "../kernel/context.ts";
 import { ulid } from "../kernel/ids.ts";
+import { Incoming } from "../peer/protocol.ts";
 import { RpcFailure } from "../rpc.ts";
 import { begin } from "./schedule.ts";
 
@@ -23,8 +24,17 @@ const pin = exact(struct({ name: ProfileName, revision: optional(Offer), peer: o
 const Delivery = exact(struct({ revision: Offer, lock: Offer }));
 export type Delivery = decode.Of<typeof Delivery>;
 const Receipt = where(
-  exact(struct({ view: SwarmView, bindings: bounded(pin, 32, 1), delivery: optional(Delivery) })),
-  ({ view, bindings, delivery }) =>
+  exact(
+    struct({
+      view: SwarmView,
+      bindings: bounded(pin, 32, 1),
+      delivery: optional(Delivery),
+      incoming: optional(Incoming),
+    }),
+  ),
+  ({ view, bindings, delivery, incoming }) =>
+    view.received === incoming?.source &&
+    (!incoming || (!bindings[0]?.peer && incoming.request.ticket.task === view.jobs[0]?.task.id)) &&
     !!view.target === !!delivery &&
     bindings.length === view.pool.length &&
     bindings.every(({ name, revision, peer }, i) => {
@@ -81,7 +91,8 @@ function columns(receipt: Receipt) {
     snapshot: JSON.stringify(receipt),
   };
 }
-const limit = 32;
+export const runLimit = 32;
+const limit = runLimit;
 
 export class RunBook {
   constructor(private readonly store: FeatureStore) {
@@ -91,7 +102,25 @@ export class RunBook {
         active INTEGER NOT NULL, snapshot TEXT NOT NULL, UNIQUE(workspace,request)) STRICT`,
       "CREATE INDEX swarms_active ON swarms(active,id)",
       "CREATE INDEX swarms_recent ON swarms(workspace,id)",
+      "CREATE TABLE swarm_withdrawals(id TEXT PRIMARY KEY, expires INTEGER NOT NULL) STRICT",
     ]);
+  }
+  find(workspace: string, request: string) {
+    const row = this.store.db
+      .query<Row, [string, string]>("SELECT * FROM swarms WHERE workspace=? AND request=?")
+      .get(workspace, request);
+    return row ? read(row) : undefined;
+  }
+  withdrawn(key: string, now: number, until?: number) {
+    const db = this.store.db;
+    if (until !== undefined) {
+      db.query("DELETE FROM swarm_withdrawals WHERE expires<=?").run(now);
+      db.query(`INSERT INTO swarm_withdrawals(id,expires)
+      SELECT ?1,?2 WHERE (SELECT COUNT(*) FROM swarm_withdrawals)<4096
+      ON CONFLICT(id) DO UPDATE SET expires=max(expires,excluded.expires)`).run(key, until);
+    }
+    const row = db.query<{ expires: number }, [string]>("SELECT expires FROM swarm_withdrawals WHERE id=?").get(key);
+    return !!row && row.expires >= (until ?? now);
   }
   get(id: string) {
     const row = this.store.db.query<Row, [string]>("SELECT * FROM swarms WHERE id=?").get(id);
@@ -119,7 +148,7 @@ export class RunBook {
         .map(SwarmSummary),
     );
   }
-  start(plan: SwarmPlan, enroll: () => readonly Enrollment[], grant?: () => Delivery): Receipt {
+  start(plan: SwarmPlan, enroll: () => readonly Enrollment[], grant?: () => Delivery, incoming?: Incoming): Receipt {
     const db = this.store.db;
     const digest = createHash("sha256").update(JSON.stringify(plan)).digest("hex");
     const { workspaceId: workspace, requestId: request } = plan;
@@ -145,7 +174,12 @@ export class RunBook {
       plan,
       seats.map((s) => s.member),
     );
-    const receipt = Receipt({ view, bindings, ...(plan.target && { delivery: grant?.() }) });
+    const receipt = Receipt({
+      view: incoming ? SwarmView({ ...view, received: incoming.source }) : view,
+      bindings,
+      ...(plan.target && { delivery: grant?.() }),
+      ...(incoming && { incoming }),
+    });
     const coordinator = plan.tasks[0]?.id ?? fail();
     const values = { id, workspace, request, digest, coordinator, ...columns(receipt) };
     return db
@@ -164,10 +198,13 @@ export class RunBook {
       })
       .immediate();
   }
-  save(previous: Receipt, view: SwarmView): Receipt {
+  save(previous: Receipt, view: SwarmView, incoming = previous.incoming): Receipt {
     if (previous.view === view) return previous;
     const { runId: id, revision: before, workspaceId: workspace } = previous.view;
-    const next = Object.freeze({ ...previous, view });
+    const next =
+      incoming && incoming !== previous.incoming
+        ? Receipt({ ...previous, view, incoming })
+        : Object.freeze({ ...previous, view });
     if (view.runId !== id || view.workspaceId !== workspace || view.revision !== before + 1)
       throw new RpcFailure(
         "internal",

@@ -8,9 +8,12 @@ const positive = where(int, (n) => n > 0 && Number.isSafeInteger(n));
 export const Claim = exact(struct({ run: ProfileName, task: ProfileName, thread: ProfileName, attempt: positive }));
 export type Claim = decode.Of<typeof Claim>;
 const text = where(str, (s) => s.length <= 600_000 && s.trim().length > 0 && !s.includes("\0"));
+const SendTurn = exact(struct({ action: oneOf(["send"]), ticket: Claim, grant: Offer, until: positive, text }));
+export const Incoming = exact(struct({ source: ProfileName, project: ProfileName, channel: Offer, request: SendTurn }));
+export type Incoming = decode.Of<typeof Incoming>;
 export const Command = tagged("action", {
   offer: exact(struct({ action: oneOf(["offer"]) })),
-  send: exact(struct({ action: oneOf(["send"]), ticket: Claim, grant: Offer, until: positive, text })),
+  send: SendTurn,
   read: exact(struct({ action: oneOf(["read"]), ticket: Claim })),
   stop: exact(struct({ action: oneOf(["stop"]), ticket: Claim })),
 });

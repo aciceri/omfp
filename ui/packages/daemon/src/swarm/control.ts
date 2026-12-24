@@ -13,6 +13,11 @@ import { change, current, holds, pending, type Ticket, terminal } from "./schedu
 export function control(run: SwarmView, request: SwarmControl) {
   if (request.runId !== run.runId)
     throw new RpcFailure("not_found", "This run is unavailable. Nothing changed. Refresh the list.");
+  if (run.received && request.action !== "stop")
+    throw new RpcFailure(
+      "unauthorized",
+      "A peer owns the conversation. Only stop is available here. Send guidance from the originating run.",
+    );
   if (request.action === "inspect") {
     const entry = run.publication;
     if (entry?.kind !== "unconfirmed")

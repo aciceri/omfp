@@ -69,6 +69,9 @@ export const Seat = where(
 );
 export type Seat = decode.Of<typeof Seat>;
 export function acceptSeat(dir: string | undefined, rule: Receive): Seat {
+  return enrolled(dir, rule).seat;
+}
+export function enrolled(dir: string | undefined, rule: Receive) {
   const host = machine(dir, rule.workspace);
   const p = host.profiles.find((p) => p.binding.identity.id === rule.profile);
   const identity = p?.binding.identity;
@@ -88,7 +91,10 @@ export function acceptSeat(dir: string | undefined, rule: Receive): Seat {
   const revision = createHmac("sha256", rule.token)
     .update(JSON.stringify([rule, p.binding.revision]))
     .digest("hex");
-  return Seat({ identity, revision, slots: p.slots, nodeSlots: host.slots });
+  return Object.freeze({
+    seat: Seat({ identity, revision, slots: p.slots, nodeSlots: host.slots }),
+    binding: p.binding,
+  });
 }
 export function accepts(rule: Send, seat: Seat) {
   const { identity: i } = seat;

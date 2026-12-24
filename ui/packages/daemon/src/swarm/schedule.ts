@@ -116,7 +116,7 @@ function batch(items: readonly SwarmJob[], seen: number) {
   return items.every((j) => terminal(j.step)) ? items.length : seen;
 }
 
-function pressure(seat: Capacity, load: readonly Usage[]) {
+export function pressure(seat: Capacity, load: readonly Usage[]) {
   let account = 0,
     node = 0;
   for (const entry of load) {

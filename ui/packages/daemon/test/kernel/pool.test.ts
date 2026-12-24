@@ -1,24 +1,25 @@
-/** DMN-1757, PRT-646. Two independent daemons, two different Claude logins. */
+/** DMN-1757, PRT-646. Two independent daemons with separate profiles and workspaces. */
 import { expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Commit, SwarmPlan, swarmStatus } from "@omfp/protocol";
 import { git, initialize, repository } from "../swarm/repository.ts";
 import { enroll, permitWorker } from "./enrolled.ts";
 import { configured, waitFor } from "./profiles.ts";
-import { client, removeDir } from "./support.ts";
+import { client, removeDir, within } from "./support.ts";
 import { wire } from "./wire.ts";
 
 async function pair(repo?: ReturnType<typeof repository>) {
   const source = configured(),
     destination = configured();
-  source.write([source.claude], "work");
+  const localProfile = repo ? { ...source.codex, id: "Work", account: "company" } : source.claude;
+  source.write([localProfile], "work");
   destination.write(
     [{ ...destination.claude, id: "Home", account: "personal", model: "personal", login: "personal@example.invalid" }],
     "home",
   );
   let home = await destination.launch();
-  let work = await source.launch();
+  let work = await source.launch(!!repo);
   const link = wire(() => home.daemon.port);
   const grant = permitWorker(home, "work", "home", "Home", "personal");
   const staging = repo && join(repo.root, "staging.git");
@@ -87,12 +88,19 @@ async function pair(repo?: ReturnType<typeof repository>) {
       outgoing,
       plan,
       link,
+      async withoutWindows(until: () => Promise<void>) {
+        ui.close();
+        other.close();
+        await until();
+        ui = client(work.daemon);
+        other = client(home.daemon);
+      },
       async restart() {
         ui.close();
         other.close();
         await Promise.all([home.stop(), work.stop()]);
         home = await destination.launch();
-        work = await source.launch();
+        work = await source.launch(!!repo);
         ui = client(work.daemon);
         other = client(home.daemon);
       },
@@ -240,26 +248,51 @@ test("a busy peer can yield an unstarted task but never a pinned conversation", 
   expect(f.link.actions().filter((a) => a === "send")).toHaveLength(1);
 }, 30000);
 
-// spec: DMN-1762, AGT-541
+// spec: DMN-1762, AGT-541, AGT-546
 test("two writers and two reviewers exchange commits in both directions, only the origin publishes", async () => {
   using repo = repository();
+  repo.target.check = ["git", "ls-files", "--error-unmatch", "--", "queue", "panel"];
   await using f = await pair(repo);
-  const { ui, plan, other, outgoing } = f;
+  const { ui, plan, outgoing } = f;
+  const { destination } = repo.target;
+  git(destination, "config", "core.logAllRefUpdates", "always");
+  const history = join(destination, "logs", "refs", "heads");
+  mkdirSync(history, { recursive: true });
   const [target] = await ui.call("swarms.targets", { workspaceId: plan.workspaceId });
   if (!target || !outgoing.staging) throw new Error("The project must allow delivery and staging");
   const request = SwarmPlan({
     ...plan,
+    pool: [...plan.pool, { name: "Pi", offer: "pi" }],
     target,
     tasks: [
       { id: "lead", goal: "report", on: "Work" },
       { id: "queue", goal: "write queue", parent: "lead", role: "writer", on: "Work" },
       { id: "panel", goal: "write panel", parent: "lead", role: "writer", on: "Home" },
       { id: "review-queue", goal: "review queue", role: "reviewer", parent: "queue", on: "Home" },
-      { id: "review-panel", goal: "review panel", role: "reviewer", parent: "panel", on: "Work" },
+      { id: "review-panel", goal: "review panel", role: "reviewer", parent: "panel", on: "Pi" },
     ],
   });
+  f.link.hold();
   const { runId } = await ui.call("swarms.start", request);
-  const result = await waitFor(ui, runId, (v) => swarmStatus(v) !== "running", 40_000);
+  await f.withoutWindows(async () => {
+    await f.link.delivered();
+    const update = Promise.withResolvers<void>();
+    const watcher = watch(history, () => {
+      if (existsSync(join(history, "main"))) update.resolve();
+    });
+    try {
+      f.link.release();
+      await within(
+        "one branch update with all windows closed",
+        update.promise,
+        () => f.link.actions().join(","),
+        30_000,
+      );
+    } finally {
+      watcher.close();
+    }
+  });
+  const result = await waitFor(f.ui, runId, (v) => swarmStatus(v) !== "running");
   expect(result.jobs.map((j) => j.step.kind)).toEqual(["done", "done", "done", "done", "done"]);
   expect(result.jobs.map((j) => j.attempt)).toEqual([2, 2, 2, 1, 1]);
   expect(result.jobs[1]?.commit).toBe(result.jobs[3]?.commit);
@@ -272,12 +305,25 @@ test("two writers and two reviewers exchange commits in both directions, only th
   });
   expect(git(repo.target.destination, "ls-tree", "--name-only", "HEAD")).toBe("base\npanel\nqueue");
   expect(git(outgoing.staging, "for-each-ref", "refs/heads/")).toBe("");
-  expect((await ui.call("threads.list", {})).threads).toHaveLength(3);
-  expect((await other.call("threads.list", {})).threads).toHaveLength(2);
+  const local = (await f.ui.call("threads.list", {})).threads;
+  const remote = (await f.other.call("threads.list", {})).threads;
+  expect(local.map((t) => t.harness?.kind ?? "pi").sort()).toEqual(["codex", "codex", "pi"]);
+  expect(remote.map((t) => t.harness?.kind)).toEqual(["claude", "claude"]);
+  expect(result.jobs[4]?.step).toMatchObject({
+    kind: "done",
+    text: `APPROVE ${result.jobs[2]?.commit}\nChecked the panel file.`,
+  });
+  for (const thread of [...local, ...remote]) {
+    expect(thread.settled).toBe(true);
+    expect(thread.agentJobs?.filter((j) => j.state === "running") ?? []).toEqual([]);
+  }
   expect(JSON.stringify(result)).not.toContain(outgoing.staging);
   await f.restart();
   expect(await f.ui.call("swarms.start", request)).toEqual(result);
   expect(f.link.actions().filter((a) => a === "send")).toHaveLength(3);
+  expect(git(destination, "reflog", "show", "--format=%H", "refs/heads/main")).toBe(
+    git(destination, "rev-parse", "HEAD"),
+  );
 }, 55000);
 
 // spec: DMN-1758, DMN-1762, AGT-541

@@ -92,6 +92,13 @@ const reply: FauxResponseFactory = (context) => {
   const first = text(context.messages.find((message) => message.role === "user"));
   const last = context.messages.at(-1);
   const lastTool = last?.role === "toolResult" ? last.toolName : undefined;
+  const panel = /^review panel\n\nReview commit ([a-f0-9]{40,64}) in this checkout\./.exec(first);
+  if (panel) {
+    if (last?.role !== "toolResult") return call("read", { path: "panel" }, "inspect-patch");
+    if (last.isError || text(last).trim() !== "panel")
+      return fauxAssistantMessage("The panel file is missing or incorrect.");
+    return fauxAssistantMessage(`APPROVE ${panel[1]}\nChecked the panel file.`);
+  }
   switch (first) {
     case "swarm worker":
       if (last?.role === "toolResult" && last.isError) return fauxAssistantMessage("failed swarm tool");

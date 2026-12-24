@@ -34,6 +34,14 @@ export const swarm = {
   deliveryHint:
     "Each task gets a private branch and a reviewer. OMFP pushes the combined commit only after every final patch is approved and the checks pass. Working copies start from the selected commit. Uncommitted edits stay behind.",
   reviewOn: "Review on",
+  repairOn: "Repair on",
+  noRepair: "No automatic repair",
+  repairHint:
+    "Choose a local account for one repair and a fresh review after a merge conflict or failed check. They share the run’s limits. A rejected review still blocks the push.",
+  repairLimit: "Use at most 30 tasks to leave room for a repair and review.",
+  failedCandidate: "Failed checks",
+  mergeConflict: "Merge conflict",
+  repairInputs: "Reviewed commits",
   targetLabel: (name: string, branch: string, suite: string) => `${name} · ${branch} · ${suite}`,
   readBranches: "Reading branches…",
   noBranches: "No branches are registered for this project. Check integrations.json on the daemon.",

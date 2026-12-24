@@ -177,12 +177,20 @@ appropriate retention policy. The final destination and check command stay on Wo
 2. Set depth to at least 2. Add 1–31 tasks and select the writer and reviewer accounts for each.
    Each writer works in a separate Git worktree. A reviewer gets its own thread and the specific
    commit. Two tasks make five threads including the coordinator.
-3. **Start and push** authorizes one conditional update. A reviewer must approve the exact final
+3. Leave **Repair on** at **No automatic repair**, or select a local account for one attempt.
+   With repair enabled, add at most 30 tasks. Leave room in the shared allowance for the repair,
+   a new review, the writer’s response and a coordinator follow-up.
+4. **Start and push** authorizes one conditional update. A reviewer must approve the exact final
    commit with `APPROVE` followed by a space and its full ID on the first line. A new edit needs a
    fresh review. A rejection of that commit prevents publication.
-4. Work merges reviewed commits in a clean worktree and runs the named check on the combined result.
+5. Work merges reviewed commits in a clean worktree and runs the named check on the combined result.
    If the branch moves before sending, Work rebuilds and tests again, up to three attempts.
-   A conflict, failed check or missing approval leaves the target alone.
+   A missing approval always blocks the update.
+6. If you enabled repair, a merge conflict or failed test can start a writer on Work. It gets the
+   branch head, the reviewed commit IDs and the failed candidate ID when available. It must keep all
+   those reviewed changes in the history. A new reviewer checks its commit, then Work merges and
+   tests again. A second failure ends delivery. An interrupted check or an uncertain push never
+   starts a repair.
 
 The publication checks govern omfp's own update. A Full YOLO agent or check can use whatever
 credentials its OS user can access. Restrict write access to shared branches separately if that

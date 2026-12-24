@@ -192,7 +192,7 @@ test("changing permission or removing an account cannot put pinned work back int
   });
 });
 
-// spec: UI-1734, UI-1736, UI-1740
+// spec: UI-1734, UI-1736, UI-1740, UI-1744
 test.each(["local", "remote"])(
   "choose a %s reviewer for an explicit branch and inspect a lost reply",
   async (location) => {
@@ -242,6 +242,17 @@ test.each(["local", "remote"])(
     expect(start.disabled).toBe(true);
     await user.click(panel.getByRole("button", { name: "Add task" }));
     await user.type(panel.getByRole("textbox", { name: "Task 1" }), "Test dispatch");
+    const chooseRepair = () => panel.getByRole("button", { name: /Repair on/ });
+    expect(chooseRepair().textContent).toContain("No automatic repair");
+    if (peer) {
+      await user.click(chooseRepair());
+      expect(screen.queryByRole("option", { name: /Home.*personal/ })).toBeNull();
+      await user.click(await screen.findByRole("option", { name: /Work.*office/ }));
+      expect(panel.getByText(/one repair and a fresh review/)).toBeTruthy();
+      await user.click(panel.getByRole("checkbox", { name: /Work.*office/ }));
+      expect(start.disabled).toBe(true);
+      await user.click(panel.getByRole("checkbox", { name: /Work.*office/ }));
+    }
     await user.click(panel.getByRole("button", { name: /Review on/ }));
     await user.click(await screen.findByRole("option", { name: /Home.*personal/ }));
     await user.click(start);
@@ -257,6 +268,7 @@ test.each(["local", "remote"])(
     const commit = "b".repeat(40),
       candidate = "c".repeat(40);
     const plan = SwarmPlan(call?.params);
+    expect(plan.repairOn).toBe(peer ? "Work" : undefined);
     const receipt = {
       ...plan,
       runId: "batch",
@@ -282,7 +294,34 @@ test.each(["local", "remote"])(
       })),
       publication: { kind: "unconfirmed", from: target.base, commit: candidate },
     };
-    const { tasks, requestId, ...view } = receipt;
+    const { tasks, requestId, ...initial } = receipt;
+    const failed = "f".repeat(40);
+    const fixed = "d".repeat(40);
+    const view = peer
+      ? {
+          ...initial,
+          jobs: [
+            ...initial.jobs.map((j, i) => (i === 0 ? { ...j, seen: 2 } : j)),
+            {
+              task: { id: "fix", on: "Work", parent: "lead", role: "writer", goal: "Repair" },
+              attempt: 2,
+              refusals: 0,
+              seen: 1,
+              repair: { kind: "checks", from: target.base, candidate: failed, patches: [commit] },
+              commit: fixed,
+              step: { kind: "done", at: { threadId: "id3", member: "Work" }, text: "Fixed" },
+            },
+            {
+              task: { id: "review-fix", parent: "fix", role: "reviewer", goal: "Review" },
+              attempt: 1,
+              refusals: 0,
+              seen: 0,
+              commit: fixed,
+              step: { kind: "done", at: { threadId: "id4", member: "Home" }, text: `APPROVE ${fixed}` },
+            },
+          ],
+        }
+      : initial;
     expect(tasks).toHaveLength(3);
     expect(requestId).toBeTruthy();
     act(() => call?.resolve(view));
@@ -294,6 +333,12 @@ test.each(["local", "remote"])(
     expect(report()).toContain("Push unconfirmed");
     expect(report()).not.toContain("Push confirmed");
     expect(report()).toContain("fast passed");
+    if (peer) {
+      expect(report()).toContain("Repair on · Work");
+      expect(report()).toContain(`Failed checks · ${failed}`);
+      expect(report()).toContain(`Reviewed commits · ${commit}`);
+      expect(report()).toContain(`APPROVE ${fixed}`);
+    } else expect(report()).not.toContain("Repair on");
     expect(report()).toContain(candidate);
     expect(report()).toContain("review-1");
     expect(report()).toContain("personal");

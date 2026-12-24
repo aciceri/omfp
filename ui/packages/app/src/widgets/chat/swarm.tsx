@@ -36,7 +36,7 @@ function choices(
   const imported = new Set(peers);
   let alias = 0;
   const accounts = pi
-    ? [{ offer: "pi", name: "pi", label: text.local, meta: text.localInfo, enabled: true, pure: false }]
+    ? [{ offer: "pi", name: "pi", label: text.local, meta: text.localInfo, enabled: true, pure: false, remote: false }]
     : [];
   for (const profile of [...profiles, ...peers]) {
     const { identity, offer } = profile;
@@ -58,6 +58,7 @@ function choices(
         : head.profileInfo(identity),
       enabled: access === identity.access && (!remote || !delivery || profile.staging === true),
       pure: identity.tools === "native",
+      remote,
     });
   }
   return accounts;
@@ -83,6 +84,7 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
   const canPush = useSupports("swarms.targets");
   const [delivery, setDelivery] = useState(false);
   const [branch, setBranch] = useState("");
+  const [repair, setRepair] = useState("");
   const branches = useCall(
     "swarms.targets",
     delivery && canPush && access === "full" ? { workspaceId: draft.workspaceId } : null,
@@ -109,11 +111,14 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
   const menu = [{ id: "", label: text.auto }, ...pool.map((p) => ({ id: p.name, label: p.label }))];
   const automatic = coordinator === "";
   const lead = coordinator ? pool.find((p) => p.offer === coordinator) : pool[0];
-  const stale = pool.length !== picked.length || (!!coordinator && !lead);
+  const local = pool.filter((p) => !p.remote);
+  const writer = local.find((p) => p.offer === repair);
+  const stale = pool.length !== picked.length || (!!coordinator && !lead) || (!!repair && !writer);
   const destination = (pin?: string) => pool.find((p) => p.offer === pin)?.name;
   const missing = (t: Work) =>
     (t.pin !== undefined && !destination(t.pin)) || (delivery && t.reviewer !== undefined && !destination(t.reviewer));
-  const ready = !delivery || (!!target && tasks.length > 0 && tasks.length <= 31 && Number(limits.depth) >= 2);
+  const ready =
+    !delivery || (!!target && tasks.length > 0 && tasks.length <= (repair ? 30 : 31) && Number(limits.depth) >= 2);
   const valid = Object.values(limits).every((v) => /^\d{1,2}$/.test(v));
   const budget = estimated
     ? {
@@ -135,6 +140,7 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
           retries: Number(limits.retries),
           pool: pool.map(({ name, offer }) => ({ name, offer })),
           ...(target && { target }),
+          ...(target && writer && { repairOn: writer.name }),
           tasks: [
             { id: "lead", ...(!automatic && { on: lead.name }), goal },
             ...tasks.flatMap((item, i) => {
@@ -171,6 +177,7 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
         response.workspaceId !== draft.workspaceId ||
         response.access !== request.access ||
         JSON.stringify(response.budget) !== JSON.stringify(request.budget) ||
+        response.repairOn !== request.repairOn ||
         response.target?.offer !== request.target?.offer
       )
         throw new Error(text.failed);
@@ -206,6 +213,7 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
             onChange={(mode) => {
               setAccess(mode);
               setCoordinator(undefined);
+              setRepair("");
               setPicked([]);
             }}
           >
@@ -251,6 +259,7 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
                   onPress={() => {
                     setPicked([]);
                     setCoordinator(undefined);
+                    setRepair("");
                     catalog.refresh();
                     if (checkPeers) remote.refresh();
                   }}
@@ -341,6 +350,7 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
                 onChange={(on) => {
                   setDelivery(on);
                   setBranch("");
+                  setRepair("");
                 }}
               >
                 {text.ship}
@@ -359,7 +369,15 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
                         </Button>
                       </div>
                     ) : (
-                      <RadioGroup label={text.finish} value={branch} isDisabled={sending} onChange={setBranch}>
+                      <RadioGroup
+                        label={text.finish}
+                        value={branch}
+                        isDisabled={sending}
+                        onChange={(next) => {
+                          setRepair("");
+                          setBranch(next);
+                        }}
+                      >
                         {targets.map((t) => (
                           <Radio key={t.offer} value={t.offer}>
                             {text.targetLabel(t.name, t.branch, t.suite)}
@@ -373,7 +391,25 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
                       <small>{target.base}</small>
                     </div>
                   )}
-                  {!ready && <p>{text.deliveryPlan}</p>}
+                  {target && (local.length > 0 || !!repair) && (
+                    <>
+                      <Select
+                        label={text.repairOn}
+                        items={[
+                          { id: "", label: text.noRepair },
+                          ...local.map((p) => ({ id: p.name, label: p.label })),
+                        ]}
+                        selectedKey={repair ? (writer?.name ?? null) : ""}
+                        isDisabled={sending}
+                        onSelectionChange={(key) => {
+                          const account = local.find((p) => p.name === key);
+                          if (key === "" || account) setRepair(account?.offer ?? "");
+                        }}
+                      />
+                      <p>{text.repairHint}</p>
+                    </>
+                  )}
+                  {!ready && <p>{repair && tasks.length > 30 ? text.repairLimit : text.deliveryPlan}</p>}
                 </>
               )}
             </section>

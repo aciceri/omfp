@@ -17,19 +17,26 @@ function describe(run: SwarmView) {
     );
   if (target) {
     lines.push("", text.targetLabel(target.name, target.branch, target.suite), `${text.base} · ${target.base}`);
+    if (run.repairOn) lines.push(`${text.repairOn} · ${run.repairOn}`);
     if (publication) {
       lines.push(publication.kind === "failed" ? text.failure[publication.reason] : text.phase[publication.kind]);
       if ("commit" in publication)
         lines.push(`${text.expected} · ${publication.from}`, text.passed(target.suite, publication.commit));
     }
   }
-  for (const { task, step, attempt, commit } of jobs) {
+  for (const { task, step, attempt, commit, repair } of jobs) {
     const who = run.pool.find((member) => member.name === step.at?.member);
     lines.push(
       "",
       [task.id, ...(task.role ? [text[task.role]] : []), text.state[step.kind], text.turn(attempt)].join(" · "),
     );
     if (task.parent) lines.push(text.parent(task.parent));
+    if (repair)
+      lines.push(
+        repair.kind === "checks" ? `${text.failedCandidate} · ${repair.candidate}` : text.mergeConflict,
+        `${text.expected} · ${repair.from}`,
+        `${text.repairInputs} · ${repair.patches.join(" ")}`,
+      );
     if (who) lines.push(who.kind === "pi" ? text.local : strings.shell.header.profileName(who.identity));
     if (commit) lines.push(`${text.observed} · ${commit}`);
     if ("reason" in step) lines.push(text.reason[step.reason]);

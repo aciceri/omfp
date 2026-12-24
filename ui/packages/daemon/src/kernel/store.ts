@@ -93,6 +93,8 @@ const KERNEL_MIGRATIONS = [
   // NULL identifies every pre-profile thread as Pi. Never replace an unknown binding with that default.
   "ALTER TABLE threads ADD COLUMN harness TEXT",
   "ALTER TABLE threads ADD COLUMN swarm_id TEXT",
+  // Before DMN-1720 a daemon ignored later steps and resumed *every* row in threads with Pi (DMN-1774).
+  "ALTER TABLE threads RENAME TO agent_threads",
 ];
 
 const THREAD_COLUMNS = `id, workspace_id AS workspaceId, title, title_source AS titleSource, client,
@@ -186,7 +188,7 @@ export class Store {
   /** Every thread, oldest first. */
   threads(): ThreadRow[] {
     return this.#db
-      .query<StoredThread, []>(`SELECT ${THREAD_COLUMNS} FROM threads ORDER BY created_at, id`)
+      .query<StoredThread, []>(`SELECT ${THREAD_COLUMNS} FROM agent_threads ORDER BY created_at, id`)
       .all()
       .map(({ harness, swarmId, ...row }) => ({
         ...(swarmId === null ? {} : { swarmId: ProfileName(swarmId) }),
@@ -203,7 +205,7 @@ export class Store {
   insertThread(row: ThreadRow): void {
     this.#db
       .query(
-        `INSERT INTO threads (id, workspace_id, title, title_source, client, created_by, created_at, updated_at,
+        `INSERT INTO agent_threads (id, workspace_id, title, title_source, client, created_by, created_at, updated_at,
            position, archived_at, interrupted_at, forked_from, parent_thread_id, read_only, depth, tools, ephemeral, harness, swarm_id)
          VALUES ($id, $workspaceId, $title, $titleSource, $client, $createdBy, $createdAt, $updatedAt, $position,
            $archivedAt, $interruptedAt, $forkedFrom, $parentThreadId, $readOnly, $depth, $tools, $ephemeral, $harness, $swarmId)`,
@@ -224,7 +226,7 @@ export class Store {
   updateThread(row: ThreadRow): void {
     this.#db
       .query(
-        `UPDATE threads SET workspace_id = $workspaceId, title = $title, title_source = $titleSource,
+        `UPDATE agent_threads SET workspace_id = $workspaceId, title = $title, title_source = $titleSource,
            updated_at = $updatedAt, position = $position, archived_at = $archivedAt, interrupted_at = $interruptedAt
          WHERE id = $id`,
       )
@@ -241,7 +243,7 @@ export class Store {
   }
 
   deleteThread(id: string): void {
-    this.#db.query("DELETE FROM threads WHERE id = $id").run({ id });
+    this.#db.query("DELETE FROM agent_threads WHERE id = $id").run({ id });
   }
 
   close(): void {

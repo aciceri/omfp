@@ -139,4 +139,22 @@ for the next turn. A command that requires immediate steering can return `unsupp
 If a turn ends without a reliable result, inspect the transcript, files and native session before
 continuing. A daemon restart will not automatically send an uncertain native prompt again.
 
+## Upgrade or roll back
+
+Try this version with a separate data directory first, for example
+`omfp daemon --data /srv/work/omfp-pilot --workspace /srv/work/atlas`. This separates the daemon's
+database and transcripts. Use a disposable workspace and separate profiles to keep project and SDK
+writes separate too.
+
+Before an in-place upgrade, stop all daemons using the data directory and back up the entire directory.
+Start one current daemon. It migrates old threads as Pi, preserving their IDs. Opening a store upgrades
+it even if you have yet to create a native thread. Older builds cannot safely run a mixed store.
+Some refuse the newer migration level. Others may report `no such table: threads`.
+
+To roll back, stop the runs on the current version. Reconnect any offline workers, confirm outstanding
+stops, and inspect uncertain sends and Git updates first. Shut down the current daemon. Keep the
+upgraded directory for its receipts. Start the older binary with `--data` pointing to the untouched
+pre-upgrade copy. Restoring a database cannot reverse filesystem changes, remote pushes or provider
+activity.
+
 *AI-assisted guide by OpenAI Codex (GPT-6). Reasoning effort unavailable.*

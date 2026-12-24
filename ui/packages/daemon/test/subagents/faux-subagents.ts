@@ -93,6 +93,32 @@ const reply: FauxResponseFactory = (context) => {
   const last = context.messages.at(-1);
   const lastTool = last?.role === "toolResult" ? last.toolName : undefined;
   switch (first) {
+    case "review in parallel":
+      return parent(context, {
+        tasks: [
+          { name: "Left", task: "build left" },
+          { name: "Right", task: "build right" },
+        ],
+      });
+    case "build left":
+    case "build right": {
+      const side = first === "build left" ? "left" : "right";
+      if (last?.role === "toolResult" && last.isError) return fauxAssistantMessage(`failed: ${text(last)}`);
+      if (lastTool === "write") {
+        return call("task", { tasks: [{ name: "Review", task: `review ${side}` }] }, "call_delegate");
+      }
+      if (lastTool === "task") return call("task_wait", {}, "call_wait");
+      if (lastTool === "task_wait") return fauxAssistantMessage(`finished ${side} ${text(last)}`);
+      return call("write", { path: `${side}.txt`, content: `proof-${side}` }, "call_write");
+    }
+    case "review left":
+    case "review right": {
+      const side = first === "review left" ? "left" : "right";
+      if (last?.role === "toolResult") {
+        return fauxAssistantMessage(last.isError ? "review failed" : `verified ${text(last)}`);
+      }
+      return call("read", { path: `${side}.txt` }, "call_read");
+    }
     case "spawn two":
       return parent(context, {
         context: "SHARED-CONTEXT",

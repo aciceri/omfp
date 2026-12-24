@@ -93,6 +93,26 @@ test("an SDK request can be answered once, and unattended work never overrides a
   }
 });
 
+// spec: DMN-1767
+test("Stop during a withheld identity answer withdraws queued messages and starts no turn", async () => {
+  const f = await setup("full", undefined, "checking");
+  try {
+    const pending = f.agent.say({ when: "alone", text: "never accepted" }).catch((error: unknown) => error);
+    await f.agent.say({ when: "after", text: "return me" });
+    const stopped = await f.agent.stop(null);
+    expect(await pending).toMatchObject({
+      code: "conflict",
+      message: expect.stringMatching(/stopped before dispatch/),
+    });
+    expect(stopped.after.map((m) => m.text)).toEqual(["return me"]);
+    expect(f.events.map(activity).some((a) => a?.type === "agent_start")).toBe(false);
+    await f.agent.say({ when: "alone", text: "after stop" });
+    expect(await f.settled.next()).toBe(false);
+  } finally {
+    await f.session.close();
+  }
+}, 2500);
+
 // spec: DMN-1765
 test("the SDK must still offer every tool before a follow-up enters the conversation", async () => {
   const bridge = openBridge(async () => "unused");

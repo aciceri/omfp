@@ -5,6 +5,7 @@ import type { HarnessIdentity } from "@omfp/protocol";
 import { RpcFailure } from "../rpc.ts";
 import type { Bridge } from "./bridge.ts";
 import type { Invocation } from "./pipe.ts";
+import { observe } from "./readiness.ts";
 
 type HarnessKind = HarnessIdentity["kind"];
 export function profileStore(kind: HarnessKind, home: string) {
@@ -22,31 +23,27 @@ export interface NativeOptions extends Invocation {
 
 /** A local label selects a profile. Only the installed agent can report its active sign-in (DMN-1733). */
 export function admission(kind: HarnessKind, options: NativeOptions, account: () => Promise<unknown>) {
-  return async (signal?: AbortSignal) => {
-    if (options.login !== undefined) {
-      let active: unknown;
-      try {
-        active = await account();
-      } catch {
-        active = undefined;
-      }
-      if (
-        !isObject(active) ||
-        active.email !== options.login ||
-        (options.organization !== undefined &&
-          (kind === "claude" ? active.organization : active.workspaceName) !== options.organization)
-      )
-        throw new RpcFailure(
-          "unauthorized",
-          "The native agent could not confirm the configured sign-in and account. No prompt was sent. Sign in with the expected account in this profile.",
-        );
-    }
+  return async <T>(send: () => T, signal?: AbortSignal) => {
+    const active = options.login === undefined ? undefined : await observe(signal, account);
     if (signal?.aborted)
       throw new RpcFailure(
         "conflict",
         "The turn stopped before dispatch. Nothing was sent. Send a new message when ready.",
       );
+    if (
+      options.login !== undefined &&
+      (!isObject(active) ||
+        active.email !== options.login ||
+        (options.organization !== undefined &&
+          (kind === "claude" ? active.organization : active.workspaceName) !== options.organization))
+    )
+      throw new RpcFailure(
+        "unauthorized",
+        "The native agent could not confirm the configured sign-in and account. No prompt was sent. Sign in with the expected account in this profile.",
+      );
+    // No yield between rereading the grant and handing the input to the SDK.
     options.authorize?.();
+    return send();
   };
 }
 

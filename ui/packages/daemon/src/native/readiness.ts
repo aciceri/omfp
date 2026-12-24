@@ -24,7 +24,12 @@ function state(kind: "claude" | "codex", raw: unknown): State {
     : "unavailable";
 }
 
-export async function requireTools(kind: "claude" | "codex", signal: AbortSignal, inspect: () => Promise<unknown>) {
+/** A cancelled read can finish after its caller. Ignore its answer and never let it release a prompt (DMN-1767). */
+export async function observe<T>(
+  signal: AbortSignal | undefined,
+  inspect: () => Promise<T>,
+  pending?: (value: T) => boolean,
+): Promise<T | undefined> {
   const stopped = Promise.withResolvers<undefined>();
   let expired = false;
   let delay: Timer | undefined;
@@ -33,16 +38,18 @@ export async function requireTools(kind: "claude" | "codex", signal: AbortSignal
     stopped.resolve(undefined);
   };
   const timer = setTimeout(stop, 6000);
-  signal.addEventListener("abort", stop, { once: true });
+  signal?.addEventListener("abort", stop, { once: true });
   try {
-    // The helper may answer tools/list before the SDK has applied the list. Only a pending
-    // connection can recover here. Never retry a denial, a missing tool or a malformed status.
-    for (let ms = 20; !expired && !signal.aborted; ms *= 2) {
-      const value = await Promise.race([Promise.resolve().then(inspect), stopped.promise]).catch(() => undefined);
-      if (expired) break;
-      const status = state(kind, value);
-      if (status === "ready") return;
-      if (status !== "pending") break;
+    for (let ms = 20; !expired && !signal?.aborted; ms *= 2) {
+      // Invoke now so that no probe starts after a synchronous stop.
+      let value: T | undefined;
+      try {
+        value = await Promise.race([inspect(), stopped.promise]);
+      } catch {
+        return;
+      }
+      if (expired || value === undefined) return;
+      if (!pending?.(value)) return value;
       await Promise.race([
         stopped.promise,
         new Promise<void>((done) => {
@@ -50,13 +57,26 @@ export async function requireTools(kind: "claude" | "codex", signal: AbortSignal
         }),
       ]);
     }
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+    clearTimeout(delay);
+    signal?.removeEventListener("abort", stop);
+  }
+}
+
+export async function requireTools(kind: "claude" | "codex", signal: AbortSignal, inspect: () => Promise<unknown>) {
+  // The helper may answer tools/list before the SDK has applied the list. Only a pending
+  // connection can recover here. Never retry a denial, a missing tool or a malformed status.
+  if (
+    (await observe(
+      signal,
+      async () => state(kind, await inspect()),
+      (status) => status === "pending",
+    )) !== "ready"
+  )
     throw new RpcFailure(
       "unsupported",
       "The harness could not confirm the OMFP tools for this thread. No prompt was sent. Check the MCP connection and profile before retrying.",
     );
-  } finally {
-    clearTimeout(timer);
-    clearTimeout(delay);
-    signal.removeEventListener("abort", stop);
-  }
 }

@@ -19,7 +19,7 @@ export interface Turn {
 export interface Session {
   /** Resolves on terminal evidence, including after cancellation. A lost receipt or terminal signal rejects. */
   run(input: Readonly<Waiting>, turn: Turn): Promise<void>;
-  steer?(input: Readonly<Waiting>): Promise<void>;
+  steer?(input: Readonly<Waiting>, signal: AbortSignal): Promise<void>;
   answer?(answer: InteractionAnswer): Promise<void>;
 }
 
@@ -86,7 +86,7 @@ export class NativeConversation implements Does<typeof Conversation> {
         throw new RpcFailure("conflict", "No active turn took this message. Send it as a new prompt.");
       if (!this.session.steer)
         throw new RpcFailure("unsupported", "This agent cannot take input mid-turn. Queue the message instead.");
-      await this.session.steer(message);
+      await this.session.steer(message, active.controller.signal);
       if (this.#active !== active)
         throw new RpcFailure(
           "conflict",

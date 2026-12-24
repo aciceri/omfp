@@ -4,7 +4,7 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { profileEnvironment } from "../../src/native/account.ts";
+import { admission, profileEnvironment } from "../../src/native/account.ts";
 import { type Channel, openPipe } from "../../src/native/pipe.ts";
 import { Signals } from "../workspace/harness.ts";
 
@@ -71,4 +71,40 @@ test("oversize input never writes, and malformed, oversized or truncated output 
       expect(JSON.stringify(outcome)).not.toContain("private");
     });
   }
+});
+
+// spec: DMN-1767
+test("a late account answer cannot release work and a current answer rechecks the local grant", async () => {
+  const controller = new AbortController();
+  const identity = Promise.withResolvers<unknown>();
+  const login = "local@example.invalid";
+  let grants = 0,
+    sends = 0;
+  let allowed = false;
+  const check = admission(
+    "codex",
+    {
+      login,
+      command: ["unused"],
+      cwd: "/test",
+      env: {},
+      access: "full",
+      authorize() {
+        grants++;
+        if (!allowed) throw new Error("The local grant was withdrawn.");
+      },
+    },
+    () => identity.promise,
+  );
+  const started = check(() => ++sends, controller.signal).catch((error: unknown) => error);
+  controller.abort();
+  expect(await started).toMatchObject({ code: "conflict" });
+  identity.resolve({ email: login });
+  await identity.promise;
+  expect(grants).toBe(0);
+  await expect(check(() => ++sends)).rejects.toThrow(/withdrawn/);
+  expect(sends).toBe(0);
+  allowed = true;
+  expect(await check(() => ++sends)).toBe(1);
+  expect(grants).toBe(2);
 });

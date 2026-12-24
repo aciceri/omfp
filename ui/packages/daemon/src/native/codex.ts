@@ -237,17 +237,18 @@ export async function openCodex(options: NativeOptions, resume: string | undefin
       capabilities: { experimentalApi: false, requestAttestation: false },
     });
     rpc.send({ method: "initialized" });
-    await check();
-    const info = await rpc.ask(resume ? "thread/resume" : "thread/start", {
-      ...(resume ? { threadId: resume, excludeTurns: true } : {}),
-      cwd: options.cwd,
-      approvalPolicy: policy,
-      sandbox: full ? "danger-full-access" : "workspace-write",
-      ...(options.bridge && {
-        config: { mcp_servers: { omfp: { ...options.bridge, required: true, enabled: true } } },
+    const info = await check(() =>
+      rpc.ask(resume ? "thread/resume" : "thread/start", {
+        ...(resume ? { threadId: resume, excludeTurns: true } : {}),
+        cwd: options.cwd,
+        approvalPolicy: policy,
+        sandbox: full ? "danger-full-access" : "workspace-write",
+        ...(options.bridge && {
+          config: { mcp_servers: { omfp: { ...options.bridge, required: true, enabled: true } } },
+        }),
+        ...(options.model ? { model: options.model } : {}),
       }),
-      ...(options.model ? { model: options.model } : {}),
-    });
+    );
     const thread = info.thread;
     if (
       !isObject(thread) ||
@@ -277,22 +278,27 @@ export async function openCodex(options: NativeOptions, resume: string | undefin
     throw error;
   }
 
+  async function send<T>(signal: AbortSignal, dispatch: () => T) {
+    if (options.bridge)
+      await requireTools(
+        "codex",
+        signal,
+        async () => (await rpc.ask("mcpServerStatus/list", { threadId: id, serverName: "omfp", limit: 2 })).data,
+      );
+    return check(dispatch, signal);
+  }
+
   return {
     id,
     close: rpc.close,
     async run(input: Message, turn: Turn) {
-      if (options.bridge)
-        await requireTools(
-          "codex",
-          turn.signal,
-          async () => (await rpc.ask("mcpServerStatus/list", { threadId: id, serverName: "omfp", limit: 2 })).data,
-        );
-      await check(turn.signal);
       const running = new Running(rpc, id, full, turn, publish);
-      active = running;
       const interrupt = () => running.interrupt();
       try {
-        const accepted = await rpc.ask("turn/start", { threadId: id, input: inputs(input) });
+        const accepted = await send(turn.signal, () => {
+          active = running;
+          return rpc.ask("turn/start", { threadId: id, input: inputs(input) });
+        });
         if (!isObject(accepted.turn) || typeof accepted.turn.id !== "string" || !accepted.turn.id)
           throw lost("turn receipt");
         running.start(accepted.turn.id);
@@ -317,13 +323,14 @@ export async function openCodex(options: NativeOptions, resume: string | undefin
         active = undefined;
       }
     },
-    async steer(input: Message) {
+    async steer(input: Message, signal: AbortSignal) {
       const expectedTurnId = active?.id;
       if (!expectedTurnId) throw new RpcFailure("conflict", "No active Codex turn. Send the message as a new prompt.");
-      await check();
-      if (active?.id !== expectedTurnId)
-        throw new RpcFailure("conflict", "The Codex turn ended before steering. Send a new prompt.");
-      const result = await rpc.ask("turn/steer", { threadId: id, input: inputs(input), expectedTurnId });
+      const result = await send(signal, () => {
+        if (active?.id !== expectedTurnId)
+          throw new RpcFailure("conflict", "The Codex turn ended before steering. Send a new prompt.");
+        return rpc.ask("turn/steer", { threadId: id, input: inputs(input), expectedTurnId });
+      });
       if (result.turnId !== expectedTurnId) throw lost("steer");
     },
     async answer(answer: InteractionAnswer) {

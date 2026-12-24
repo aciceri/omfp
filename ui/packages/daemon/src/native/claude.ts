@@ -227,7 +227,7 @@ export async function openClaude(
     if (!isObject(init) || !Array.isArray(init.commands)) throw lost("SDK initialization");
     // Ask the installed CLI to apply this mode before releasing any input.
     await query.setPermissionMode(mode);
-    await check();
+    await check(() => undefined);
   } catch (error) {
     prompts.put();
     if (isQuery(candidate)) candidate.close();
@@ -249,7 +249,6 @@ export async function openClaude(
     },
     async run(message: Message, turn: Turn) {
       if (options.bridge) await requireTools("claude", turn.signal, async () => query.mcpServerStatus?.());
-      await check(turn.signal);
       const uuid = crypto.randomUUID();
       const interrupted = Promise.withResolvers<never>();
       let deadline: Timer | undefined;
@@ -266,11 +265,13 @@ export async function openClaude(
         }, fail);
       };
       const tools = new Map<string, string>();
-      active = turn;
       try {
-        turn.accept();
-        prompts.put({ message, uuid });
-        turn.signal.addEventListener("abort", interrupt, { once: true });
+        await check(() => {
+          active = turn;
+          turn.signal.addEventListener("abort", interrupt, { once: true });
+          turn.accept();
+          prompts.put({ message, uuid });
+        }, turn.signal);
         const read = async () => {
           for (;;) {
             const { done, value } = await query.next();

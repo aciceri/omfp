@@ -60,6 +60,7 @@ export function query({ prompt, options }: { prompt: AsyncIterable<unknown>; opt
   return Object.assign(events(), {
     accountInfo: async () => {
       logins++;
+      if (options.model === "checking" && logins === 2) return new Promise<never>(() => {});
       if (options.model === "withdraw" && logins === 2)
         writeFileSync(join(options.cwd, "..", "peers.json"), JSON.stringify({ version: 1, imports: [], exports: [] }));
       return {

@@ -38,6 +38,7 @@ const remote = (receipt: Receipt, member: string) =>
 export class Dispatcher {
   readonly #outbox: Outbox;
   readonly #open = new Map<string, Receipt>();
+  readonly #suspended = new Set<string>();
   readonly #live = new Map<string, { ticket: Ticket; permit: Permit; withdraw: () => void }>();
   readonly #halting = new Set<string>();
   #recheck: (() => void) | undefined;
@@ -78,12 +79,25 @@ export class Dispatcher {
     });
   }
 
+  #requireOwner(runId: string) {
+    if (this.#suspended.has(runId))
+      throw new RpcFailure(
+        "internal",
+        "This run is suspended because its last result could not be recorded. An action may have completed. Restore storage and stop the run or restart the daemon to inspect it.",
+      );
+  }
+  read(runId: string) {
+    this.#requireOwner(runId);
+    return this.book.get(runId).view;
+  }
+
   busy(seat: Capacity) {
     const used = [...this.fleet.otherUsage()];
     for (const entry of this.#open.values()) used.push(...occupancy(entry.view, this.fleet.available(entry)));
     return this.#closed || this.#open.size >= runLimit || pressure(seat, used) >= 1;
   }
   follow(entry: Receipt, incoming: Incoming) {
+    this.#requireOwner(entry.view.runId);
     const job = entry.view.jobs[0];
     if (
       !entry.incoming ||
@@ -103,15 +117,20 @@ export class Dispatcher {
   }
   start(plan: SwarmPlan, enroll: () => readonly Enrollment[], grant?: () => Delivery, incoming?: Incoming) {
     const receipt = this.book.start(plan, enroll, grant, incoming);
+    this.#requireOwner(receipt.view.runId);
     if (open(receipt.view)) this.#open.set(receipt.view.runId, receipt);
     this.wake();
     return receipt.view;
   }
 
   control(command: SwarmControl) {
+    if (command.action !== "stop") this.#requireOwner(command.runId);
     const before = this.#open.get(command.runId) ?? this.book.get(command.runId);
     const after = this.#save(before, control(before.view, command));
-    if (command.action === "stop") this.#outbox.stop(after);
+    if (command.action === "stop") {
+      this.#suspended.delete(command.runId);
+      this.#outbox.stop(after);
+    }
     this.#interrupt(after);
     this.wake();
     return after.view;
@@ -162,7 +181,7 @@ export class Dispatcher {
     for (const entry of this.#open.values()) {
       if (this.#outbox.consider(entry)) continue;
       const seats = this.fleet.available(entry);
-      pool.set(entry, seats);
+      if (!this.#suspended.has(entry.view.runId)) pool.set(entry, seats);
       load.push(...occupancy(entry.view, seats));
     }
     for (const [entry, seats] of pool) {
@@ -216,15 +235,7 @@ export class Dispatcher {
       const receipt = this.#open.get(runId);
       this.#live.delete(at.threadId);
       cancel();
-      try {
-        if (receipt && !this.#closed) {
-          const result =
-            reply.kind === "done" && !permit.current() ? ({ kind: "uncertain", reason: "grant" } as const) : reply;
-          this.#save(receipt, finish(receipt.view, ticket, result, this.clock.now()));
-        }
-      } catch (cause) {
-        this.report(cause);
-      }
+      if (receipt && !this.#closed) this.#record(receipt, ticket, permit, reply);
       controller.abort();
       this.wake();
     };
@@ -241,6 +252,33 @@ export class Dispatcher {
       if (!controller.signal.aborted) this.report(cause);
       settle({ kind: "uncertain", reason: "interrupted" });
     });
+  }
+
+  #record(receipt: Receipt, ticket: Ticket, permit: Permit, reply: Outcome) {
+    const record = (outcome: Outcome) => this.#save(receipt, finish(receipt.view, ticket, outcome, this.clock.now()));
+    try {
+      record(reply.kind === "done" && !permit.current() ? { kind: "uncertain", reason: "grant" } : reply);
+    } catch (cause) {
+      // The same revision guards both writes. A lost acknowledgement cannot overwrite a committed result.
+      try {
+        record({ kind: "uncertain", reason: "interrupted" });
+      } catch (fallback) {
+        this.#suspended.add(ticket.runId);
+        for (const [thread, active] of this.#live) {
+          if (active.ticket.runId !== ticket.runId) continue;
+          this.#live.delete(thread);
+          active.withdraw();
+        }
+        this.report(
+          new AggregateError(
+            [cause, fallback],
+            "Swarm settlement and its recovery both failed. Dispatch is suspended until Stop or a fresh owner reads the store.",
+          ),
+        );
+        return;
+      }
+      this.report(cause);
+    }
   }
 
   #interrupt(entry: Receipt) {

@@ -158,3 +158,85 @@ test("task_wait lists queued work once and excludes the batch already in the cur
   expect(lead.permit.current()).toBe(false);
   expect(() => lead.permit.delegate({ tasks: [{ id: "late", goal: "no" }] })).toThrow(/active|live/);
 });
+
+// spec: DMN-1768
+test("losing a settlement records uncertainty against that exact revision without sending again", async () => {
+  using f = fixture();
+  const a = f.dispatch.start(plan, grants);
+  await turn();
+  const first = f.calls[0];
+  if (!first) throw new Error("Missing first coordinator turn.");
+  const save = f.book.save.bind(f.book);
+  const primary = new Error("The completion could not be stored.");
+  let writes = 0;
+  f.book.save = (...args) => {
+    if (++writes === 1) throw primary;
+    return save(...args);
+  };
+  first.reply({ kind: "done", text: "may have changed the checkout" });
+  await turn();
+  expect(f.errors).toEqual([primary]);
+  expect(swarmStatus(f.book.get(a.runId).view)).toBe("uncertain");
+  expect(writes).toBe(2);
+  expect(first.permit.current()).toBe(false);
+  f.clock.set(first.ticket.until);
+  f.dispatch.control({ action: "resume", runId: a.runId });
+  await turn();
+  expect(f.calls).toHaveLength(1);
+});
+
+// spec: DMN-1768
+test("a broken fallback suspends that owner and keeps Stop available after storage recovers", async () => {
+  using f = fixture();
+  const a = f.dispatch.start(plan, grants);
+  await turn();
+  const first = f.calls[0];
+  if (!first) throw new Error("Missing first coordinator turn.");
+  const save = f.book.save.bind(f.book);
+  const primary = new Error("The completion could not be stored.");
+  const fallback = new Error("The uncertainty could not be stored.");
+  let writes = 0;
+  f.book.save = () => {
+    throw ++writes === 1 ? primary : fallback;
+  };
+  first.reply({ kind: "done", text: "possible effects" });
+  await turn();
+  f.book.save = save;
+  expect(writes).toBe(2);
+  expect(f.errors).toHaveLength(1);
+  const failure = f.errors[0];
+  if (!(failure instanceof AggregateError)) throw new Error("Lost a settlement failure.");
+  expect(failure.errors).toEqual([primary, fallback]);
+  expect(first.permit.signal.aborted).toBe(true);
+  expect(() => f.dispatch.control({ action: "resume", runId: a.runId })).toThrow(/suspended/);
+  expect(() => f.dispatch.start(plan, grants)).toThrow(/suspended/);
+  f.dispatch.control({ action: "stop", runId: a.runId });
+  f.confirmed.resolve(true);
+  await turn();
+  expect(swarmStatus(f.book.get(a.runId).view)).toBe("stopped");
+  expect(f.calls).toHaveLength(1);
+});
+
+// spec: DMN-1768
+test("a lost acknowledgement cannot overwrite a committed result with the fallback", async () => {
+  using f = fixture();
+  const a = f.dispatch.start(plan, grants);
+  await turn();
+  const first = f.calls[0];
+  if (!first) throw new Error("Missing first coordinator turn.");
+  const save = f.book.save.bind(f.book);
+  const primary = new Error("Lost the write acknowledgement.");
+  f.book.save = (...args) => {
+    save(...args);
+    throw primary;
+  };
+  first.reply({ kind: "done", text: "saved" });
+  await turn();
+  expect(() => f.dispatch.read(a.runId)).toThrow(/suspended/);
+  const failure = f.errors[0];
+  if (!(failure instanceof AggregateError)) throw new Error("Lost a settlement failure.");
+  expect(failure.errors[0]).toBe(primary);
+  expect(failure.errors[1]).toMatchObject({ code: "conflict" });
+  expect(f.book.get(a.runId).view.jobs[0]?.step).toMatchObject({ kind: "done", text: "saved" });
+  expect(f.calls).toHaveLength(1);
+});

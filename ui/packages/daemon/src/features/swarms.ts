@@ -119,7 +119,7 @@ export function installSwarms(k: KernelContext, offers: Offers) {
       choice ? () => targets.admit(workspace.path, choice) : undefined,
     );
   });
-  k.methods.define("swarms.get", (raw, call) => book.get(input(call, read, raw).runId).view);
+  k.methods.define("swarms.get", (raw, call) => dispatch.read(input(call, read, raw).runId));
   k.methods.define("swarms.list", (raw, call) => {
     const { workspaceId, before } = input(call, list, raw);
     return { runs: book.list(workspaceId, before) };

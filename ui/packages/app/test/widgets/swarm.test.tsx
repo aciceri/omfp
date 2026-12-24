@@ -36,6 +36,42 @@ function setup(legacy = false, methods?: readonly string[]) {
   return { ...t, user: userEvent.setup() };
 }
 
+// spec: UI-1746
+test("a configured Full YOLO default shows its scope, selects no account and allows a supervised run", async () => {
+  const { client, user } = setup();
+  await user.click(await screen.findByRole("button", { name: "Swarm" }));
+  const panel = within(await screen.findByRole("dialog"));
+  act(() => client.callsTo("harnesses.list").at(-1)?.resolve({ profiles: offers, defaultSwarmAccess: "full" }));
+  await panel.findByText(/Full YOLO.*harnesses.json/);
+  const choice = panel.getByRole("radio", { name: "Full YOLO" }) as HTMLInputElement;
+  expect(choice.checked).toBe(true);
+  expect((panel.getByRole("button", { name: /Start swarm.*Full YOLO/ }) as HTMLButtonElement).disabled).toBe(true);
+  expect(client.callsTo("swarms.start")).toHaveLength(0);
+  await user.click(panel.getByRole("checkbox", { name: /Work.*office/ }));
+  await user.click(panel.getByRole("radio", { name: "Supervised" }));
+  expect(choice.checked).toBe(false);
+  const start = panel.getByRole("button", { name: "Start swarm" }) as HTMLButtonElement;
+  expect(start.disabled).toBe(true);
+  await user.click(panel.getByRole("checkbox", { name: /Pi · local/ }));
+  await user.click(start);
+  expect(client.callsTo("swarms.start")[0]?.params).toMatchObject({
+    access: "supervised",
+    pool: [{ name: "pi", offer: "pi" }],
+  });
+});
+
+test("a late unattended default cannot upgrade a supervised choice already made", async () => {
+  const { client, user } = setup();
+  await user.click(await screen.findByRole("button", { name: "Swarm" }));
+  const panel = within(await screen.findByRole("dialog"));
+  await user.click(await panel.findByRole("checkbox", { name: /Pi · local/ }));
+  act(() => client.callsTo("harnesses.list").at(-1)?.resolve({ profiles: offers, defaultSwarmAccess: "full" }));
+  await panel.findByRole("checkbox", { name: /Work.*office/ });
+  await user.click(panel.getByRole("button", { name: "Start swarm" }));
+  expect(client.callsTo("swarms.start")[0]?.params).toMatchObject({ access: "supervised" });
+  expect(client.callsTo("swarms.offers")).toHaveLength(0);
+});
+
 // spec: UI-1737
 test("a native-only daemon cannot offer Pi as a swarm destination", async () => {
   const { client, user } = setup(false, ["harnesses.list", "harnesses.create", "swarms.start"]);

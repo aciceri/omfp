@@ -1,8 +1,55 @@
 // Native conversation through the daemon, its WebSocket and real worker supervision (PRT-639, DMN-1735).
 import { expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { INDEX_TOPIC, threadTopic } from "@omfp/protocol";
 import { configured } from "./profiles.ts";
 import { client, RawSocket, removeDir, until } from "./support.ts";
+
+// spec: DMN-1783, PRT-652
+test("only the chosen workspace suggests unattended swarms and the suggestion changes no grants", async () => {
+  const f = configured();
+  const t = await f.launch();
+  const c = client(t.daemon);
+  try {
+    const [work, other] = (await c.call("workspaces.list", {})).workspaces;
+    if (!work || !other) throw new Error("The access test requires two workspaces.");
+    const read = () => c.call("harnesses.list", { workspaceId: work.id });
+    const supervised = { ...f.claude, access: "supervised" };
+    f.write([supervised]);
+    const original = await read();
+    const set = (paths: readonly string[]) =>
+      writeFileSync(
+        join(t.dir, "harnesses.json"),
+        JSON.stringify({
+          version: 1,
+          node: "local",
+          profiles: [supervised],
+          defaultFullSwarmsIn: paths,
+        }),
+      );
+    set([join(t.dir, "alpha")]);
+    const suggested = await read();
+    expect(suggested).toEqual({ ...original, defaultSwarmAccess: "full" });
+    expect(await c.call("harnesses.list", { workspaceId: other.id })).toEqual({ profiles: [] });
+    const offer = original.profiles[0]?.offer;
+    if (!offer) throw new Error("The supervised account must remain available.");
+    await expect(c.call("harnesses.create", { workspaceId: work.id, offer, access: "full" })).rejects.toMatchObject({
+      failure: { error: { code: "conflict" } },
+    });
+    expect((await c.call("threads.list", {})).threads).toEqual([]);
+    set([t.dir]);
+    expect(await read()).toEqual(original);
+    set([]);
+    expect(await read()).toEqual(original);
+    set(["alpha"]);
+    await expect(read()).rejects.toMatchObject({ failure: { error: { code: "conflict" } } });
+  } finally {
+    c.close();
+    await t.stop();
+    removeDir(t);
+  }
+});
 
 // spec: PRT-639, DMN-1735, DMN-1776
 test.each([

@@ -34,6 +34,7 @@ export const HarnessOption = struct({
 });
 export type HarnessOption = Readonly<decode.Of<typeof HarnessOption>>;
 export const HarnessCatalog = struct({
+  defaultSwarmAccess: decode.optional(HarnessAccess),
   profiles: decode.bounded(HarnessOption, 64),
   unavailable: decode.optional(where(decode.int, (n) => n >= 0 && n <= 32)),
 });

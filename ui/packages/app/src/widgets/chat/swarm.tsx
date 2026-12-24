@@ -28,7 +28,7 @@ type Work = Readonly<{ goal: string; pin?: string; reviewer?: string }>;
 function choices(
   profiles: readonly HarnessOption[],
   peers: readonly HarnessOption[],
-  access: string,
+  access: SwarmPlan["access"],
   delivery: boolean,
   pi: boolean,
 ) {
@@ -67,7 +67,11 @@ function choices(
 export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () => void }) {
   const [message] = useWindowState(DRAFT_MESSAGE);
   const [goal, setGoal] = useState(() => expandPastes(message.text, message.pastes));
-  const [access, setAccess] = useState("supervised");
+  const catalog = useCall("harnesses.list", { workspaceId: draft.workspaceId });
+  const profiles = decodeHarnesses(catalog.data);
+  const [selectedAccess, setAccess] = useState<SwarmPlan["access"]>();
+  const access = selectedAccess ?? profiles?.defaultSwarmAccess ?? "supervised";
+  const preset = profiles?.defaultSwarmAccess === "full" && access === "full";
   const [coordinator, setCoordinator] = useState<string>();
   const [picked, setPicked] = useState<readonly string[]>([]);
   const [tasks, setTasks] = useState<readonly Work[]>([]);
@@ -94,8 +98,6 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
     delivery && !branches.refreshing && !branches.error && access === "full"
       ? targets?.find((t) => t.offer === branch)
       : undefined;
-  const catalog = useCall("harnesses.list", { workspaceId: draft.workspaceId });
-  const profiles = decodeHarnesses(catalog.data);
   const supportsPeers = useSupports("swarms.offers");
   const checkPeers = supportsPeers && access === "full";
   const remote = useCall("swarms.offers", checkPeers ? { workspaceId: draft.workspaceId } : null);
@@ -211,6 +213,7 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
             value={access}
             isDisabled={sending}
             onChange={(mode) => {
+              if (mode !== "supervised" && mode !== "full") return;
               setAccess(mode);
               setCoordinator(undefined);
               setRepair("");
@@ -221,6 +224,7 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
             <Radio value="full">{text.full}</Radio>
           </RadioGroup>
           <p className={access === "full" ? "omfp-swarm__warning" : undefined}>
+            {preset && <strong>{text.preset} </strong>}
             {access === "full" ? text.trusted : text.ask}
           </p>
           <section className="omfp-swarm__stack" aria-label={text.accounts}>
@@ -230,7 +234,11 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
                 key={p.offer}
                 isSelected={picked.includes(p.offer)}
                 isDisabled={sending || (!p.enabled && !picked.includes(p.offer))}
-                onChange={(on) => setPicked(on ? [...picked, p.offer] : picked.filter((item) => item !== p.offer))}
+                onChange={(on) => {
+                  // Freeze the displayed mode with the first selection, even if a local catalog arrives late.
+                  setAccess(access);
+                  setPicked(on ? [...picked, p.offer] : picked.filter((item) => item !== p.offer));
+                }}
               >
                 <span>
                   {p.label}
@@ -483,6 +491,7 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
             onPress={() => candidate && void submit(candidate)}
           >
             {delivery ? text.confirm : text.start}
+            {preset && ` · ${text.full}`}
           </Button>
         )}
       </div>

@@ -5,7 +5,7 @@ import { Handoff, type HarnessCatalog, type ThreadSummary } from "@omfp/protocol
 import type { CallContext, KernelContext, NewThread } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
 import { secret } from "../kernel/ids.ts";
-import { loadProfiles } from "../native/profiles.ts";
+import { machine } from "../native/profiles.ts";
 import { piUnavailable } from "../pi/launch.ts";
 import { RpcFailure } from "../rpc.ts";
 import { installSwarms } from "./swarms.ts";
@@ -25,14 +25,16 @@ export function installHarnesses(
   function eligible(workspaceId: string, call: CallContext) {
     requireWindow(call);
     const workspace = k.workspaces.require(workspaceId);
-    return loadProfiles(k.paths.configDir, workspace.path).map(({ binding }) => ({
+    const { profiles, defaultSwarmAccess } = machine(k.paths.configDir, workspace.path);
+    const offers = profiles.map(({ binding }) => ({
       binding,
       // The window can detect a change without receiving paths, email addresses or a stable fingerprint.
       offer: createHmac("sha256", epoch).update(workspace.id).update(binding.revision).digest("hex"),
     }));
+    return { offers, defaultSwarmAccess };
   }
   function selected(workspaceId: string, requested: string, access: string, call: CallContext) {
-    const profile = eligible(workspaceId, call).find((p) => p.offer === requested);
+    const profile = eligible(workspaceId, call).offers.find((p) => p.offer === requested);
     if (!profile || profile.binding.identity.access !== access)
       throw new RpcFailure(
         "conflict",
@@ -40,15 +42,13 @@ export function installHarnesses(
       );
     return profile.binding;
   }
-  installSwarms(k, eligible);
+  installSwarms(k, (workspaceId, call) => eligible(workspaceId, call).offers);
   k.methods.define("harnesses.list", (raw, call): HarnessCatalog => {
-    const profiles = eligible(new Params("harnesses.list", raw).string("workspaceId"), call).map(
-      ({ offer, binding }) => ({
-        offer,
-        identity: binding.identity,
-      }),
-    );
-    return { profiles };
+    const { offers, defaultSwarmAccess } = eligible(new Params("harnesses.list", raw).string("workspaceId"), call);
+    return {
+      profiles: offers.map(({ offer, binding }) => ({ offer, identity: binding.identity })),
+      ...(defaultSwarmAccess && { defaultSwarmAccess }),
+    };
   });
   k.methods.define("harnesses.create", (raw, call) => {
     const params = new Params("harnesses.create", raw);

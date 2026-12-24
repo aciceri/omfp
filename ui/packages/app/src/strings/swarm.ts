@@ -5,6 +5,7 @@ export const swarm = {
   access: "Run permissions",
   supervised: "Supervised",
   full: "Full YOLO",
+  preset: "Full YOLO is the default for this workspace in harnesses.json.",
   trusted:
     "Runs unattended as the local OS user on each selected machine. Commands and plugins can change files outside the project. Explicit denials still apply.",
   ask: "Work that needs your approval waits for a decision. A native harness can also apply its own rules.",

@@ -30,6 +30,18 @@ run commands as the local OS user on each machine. It can affect files outside t
 only trusted accounts, machines, code and plugins. Explicit denials still stand. An unanswered
 question can block its task while other tasks continue. Closing the window leaves the daemon running.
 
+### Start with Full YOLO on one project
+
+By default the launcher starts in **Supervised**. To preselect **Full YOLO** for a trusted
+project, put `"defaultFullSwarmsIn": ["/srv/work/atlas"]` alongside `profiles` in the
+starting daemon’s `harnesses.json`. Use the exact resolved workspace path. A parent directory
+does not include its children. Remove the entry or set it to `[]` to restore the usual default.
+Omit this optional key when using a build that predates the preference.
+
+The launcher names the setting and shows Full YOLO on the start button. Choose the accounts
+for each run. You can switch back to supervised access before starting. This preference cannot
+change a profile’s permissions, a previous run or an ordinary thread.
+
 ## Let Work send tasks to Home
 
 Install a matching version of omfp on both machines. Open the corresponding workspace on each.

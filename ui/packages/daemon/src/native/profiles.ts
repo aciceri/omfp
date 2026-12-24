@@ -35,6 +35,7 @@ const Config = exact(
     node: ProfileName,
     slots: optional(where(int, (n) => n > 0 && n <= 32)),
     profiles: where(arrayOf(exact(Profile)), (p) => p.length <= 64),
+    defaultFullSwarmsIn: optional(decode.bounded(path, 256)),
   }),
 );
 export interface LocalProfile {
@@ -53,6 +54,7 @@ export function loadProfiles(configDir: string | undefined, cwd: string): readon
 }
 interface Machine {
   readonly node: string;
+  readonly defaultSwarmAccess?: "full";
   readonly slots: number;
   readonly profiles: readonly LocalProfile[];
 }
@@ -120,7 +122,12 @@ export function machine(configDir: string | undefined, cwd: string): Machine {
       const binding = Object.freeze({ version: 1, identity, revision });
       eligible.push(Object.freeze({ binding, slots: limits.get(`${kind}:${account}`) ?? slots, ...launch }));
     }
-    return Object.freeze({ node: config.node, slots: config.slots ?? 32, profiles: Object.freeze(eligible) });
+    return Object.freeze({
+      node: config.node,
+      slots: config.slots ?? 32,
+      profiles: Object.freeze(eligible),
+      ...(config.defaultFullSwarmsIn?.includes(project) && { defaultSwarmAccess: "full" as const }),
+    });
   } catch (error) {
     const reason = reasonOf(error);
     throw new RpcFailure(

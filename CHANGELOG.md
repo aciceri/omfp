@@ -21,8 +21,9 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 - Start the daemon with `--no-pi` to use only native profiles. Keep the agent's own tools or also give it
   access to omfp workspace tools and live plugin changes.
 - Start a swarm with selected accounts on one or more machines. New tasks can use free slots elsewhere.
-  Choose supervised access or explicitly enable Full YOLO for the run. Full access can affect anything
-  the operating system user can change.
+  Choose supervised access or Full YOLO for the run. The optional `defaultFullSwarmsIn` list in
+  `harnesses.json` preselects Full YOLO for exact workspace paths. Choose accounts each time. Full
+  access can affect anything the operating system user can change.
 - Optionally require review and a combined test before a swarm pushes to a configured branch. See the
   tested commit, any blockers and whether the push was confirmed. You can allow one repair attempt.
 

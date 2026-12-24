@@ -187,7 +187,10 @@ export async function openClaude(
           full || !active || active.signal.aborted ? deny() : ask(questions, name, input, context),
       },
     });
-    const close = isObject(candidate) ? candidate.close : undefined;
+    if (!isObject(candidate)) throw lost("SDK query");
+    // The SDK's synchronous close only signals EOF. Its async disposer also waits for the CLI (DMN-1805).
+    const dispose = Symbol.asyncDispose in candidate ? candidate[Symbol.asyncDispose] : undefined;
+    const close = typeof dispose === "function" ? dispose : candidate.close;
     if (typeof close !== "function") throw lost("SDK close");
     resources.defer("Claude", () => close.call(candidate));
     if (!isQuery(candidate)) throw lost("SDK query");

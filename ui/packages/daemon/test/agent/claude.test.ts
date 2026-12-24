@@ -126,6 +126,23 @@ test("an SDK close failure keeps the original startup refusal without exposing v
   expect(String(error) + JSON.stringify(error)).not.toContain("private");
 });
 
+// spec: DMN-1781, DMN-1805
+test("Claude waits for the SDK's last write once, preserving the completed turn or the opening refusal", async () => {
+  const { agent, session, events, settled } = await setup("supervised", undefined, "drain");
+  await agent.say({ when: "alone", text: "open" });
+  expect(await settled.next()).toBe(false);
+  const cleanup = { cleanup: [{ resource: "Claude", code: "EIO" }] };
+  for (const result of await Promise.allSettled([session.close(), session.close()])) {
+    expect(result).toMatchObject({ status: "rejected", reason: { code: "thread_failed", details: cleanup } });
+  }
+  expect(JSON.stringify(events)).toContain("started");
+  const denied = await setup("supervised", undefined, "drain", "unmatched@example.invalid").catch(
+    (error: unknown) => error,
+  );
+  expect(denied).toMatchObject({ code: "unauthorized", details: cleanup });
+  expect(String(denied) + JSON.stringify(denied)).not.toContain("private");
+});
+
 // spec: DMN-1781
 test("successful Claude work keeps its receipt if the SDK later fails to close", async () => {
   const { agent, session, events, settled } = await setup("full", undefined, "closeOnly");

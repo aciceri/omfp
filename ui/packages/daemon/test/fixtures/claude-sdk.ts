@@ -1,4 +1,4 @@
-// The narrow Agent SDK surface exercised by the native adapter (DMN-1732).
+// The narrow Agent SDK surface exercised by the native adapter (DMN-1732, DMN-1805).
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isObject } from "@omfp/core";
@@ -77,6 +77,14 @@ export function query({ prompt, options }: { prompt: AsyncIterable<unknown>; opt
       yield { type: "result", subtype: "success", session_id: id, result: reply };
     }
   }
+  let closed = false;
+  const close = () => {
+    if (closed) throw Object.assign(new Error("second cleanup"), { code: "EBUSY" });
+    closed = true;
+    if (options.model === "paired" || options.model === "closeOnly") throw new Error("private SDK cleanup");
+    interrupted.resolve();
+    return tools?.close();
+  };
   return Object.assign(events(), {
     accountInfo: async () => {
       logins++;
@@ -131,10 +139,10 @@ export function query({ prompt, options }: { prompt: AsyncIterable<unknown>; opt
       interrupted.resolve();
       return { still_queued: [] };
     },
-    close: () => {
-      if (options.model === "paired" || options.model === "closeOnly") throw new Error("private SDK cleanup");
-      void tools?.close();
-      interrupted.resolve();
+    close,
+    async [Symbol.asyncDispose]() {
+      await close();
+      if (options.model === "drain") throw Object.assign(new Error("private transcript write"), { code: "EIO" });
     },
   });
 }

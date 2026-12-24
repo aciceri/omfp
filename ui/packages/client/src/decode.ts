@@ -19,6 +19,7 @@ import {
   JobsState,
   type LoginActivity,
   type ParsedTopic,
+  ProfileName,
   parseTopic,
   type ServerFrame,
   type Settings,
@@ -78,6 +79,7 @@ function hasId(value: unknown): boolean {
 
 function hasThread(value: unknown): boolean {
   if (!isObject(value) || typeof value.id !== "string") return false;
+  if (value.swarmId !== undefined && !decode.decodeOrUndefined(ProfileName, value.swarmId)) return false;
   if (value.harness !== undefined) {
     const checked = decode.decodeOrUndefined(HarnessIdentity, value.harness);
     if (!checked || value.agentMethods === undefined) return false;

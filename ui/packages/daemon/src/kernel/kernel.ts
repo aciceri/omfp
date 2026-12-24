@@ -450,8 +450,15 @@ export class Kernel implements KernelContext {
         const title = spec.title?.trim() ?? "";
         const parent = spec.parent === undefined ? undefined : this.threads.require(spec.parent.threadId);
         const now = Date.now();
+        const id = spec.reservation?.threadId ?? ulid(now);
+        if (spec.reservation && (!/^[0-9A-HJKMNP-TV-Z]{26}$/.test(id) || this.#threads.has(id)))
+          throw new RpcFailure(
+            "conflict",
+            "The reserved thread ID is invalid or in use. No thread was created. Check its owner.",
+          );
         const row: ThreadRow = {
-          id: ulid(now),
+          id,
+          ...(spec.reservation && { swarmId: spec.reservation.runId }),
           ...(spec.harness && { harness: spec.harness }),
           workspaceId: workspace.id,
           // Untitled until its first admitted message names it (DMN-1070).

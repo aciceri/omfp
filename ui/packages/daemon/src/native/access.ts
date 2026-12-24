@@ -88,6 +88,7 @@ export class ToolAccess {
     const guard = () => {
       if (
         signal.aborted ||
+        !thread.authorized ||
         thread.hostState !== "running" ||
         thread.state.settled ||
         this.binding.identity.tools !== "omfp"

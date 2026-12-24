@@ -90,7 +90,13 @@ export function installInterruptions(k: KernelContext): void {
   markCutRuns(k);
 
   const autoResume = async (thread: ThreadRuntime): Promise<void> => {
-    if (thread.row.harness || stopping || thread.row.interruptedAt === null || k.threads.get(thread.id) !== thread)
+    if (
+      thread.row.harness ||
+      thread.row.swarmId ||
+      stopping ||
+      thread.row.interruptedAt === null ||
+      k.threads.get(thread.id) !== thread
+    )
       return;
     await resume(k, thread).catch((error: unknown) => k.log(`thread ${thread.id}: cannot resume: ${String(error)}`));
   };

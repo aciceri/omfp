@@ -192,6 +192,8 @@ export interface IndexTopic {
 
 /** A thread to create. */
 export interface NewThread {
+  /** Reserved by the local scheduler before any send. Never populated from a public thread request. */
+  readonly reservation?: { readonly runId: string; readonly threadId: string };
   readonly harness?: NonNullable<ThreadRow["harness"]>;
   workspaceId: string;
   /** A set title; without one the thread is untitled until its first message names it. */

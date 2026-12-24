@@ -26,7 +26,12 @@ const Profile = struct({
 });
 
 const Config = exact(
-  struct({ version, node: ProfileName, profiles: where(arrayOf(exact(Profile)), (p) => p.length <= 64) }),
+  struct({
+    version,
+    node: ProfileName,
+    slots: optional(where(int, (n) => n > 0 && n <= 32)),
+    profiles: where(arrayOf(exact(Profile)), (p) => p.length <= 64),
+  }),
 );
 const Binding = exact(
   struct({ version, identity: exact(HarnessIdentity), revision: where(str, (s) => /^[0-9a-f]{64}$/.test(s)) }),
@@ -81,10 +86,19 @@ export interface LocalProfile {
   readonly slots: number;
 }
 export function loadProfiles(configDir: string | undefined, cwd: string): readonly LocalProfile[] {
-  if (!configDir) return [];
+  return machine(configDir, cwd).profiles;
+}
+interface Machine {
+  readonly node: string;
+  readonly slots: number;
+  readonly profiles: readonly LocalProfile[];
+}
+const local: Machine = Object.freeze({ node: "local", slots: 32, profiles: Object.freeze([]) });
+export function machine(configDir: string | undefined, cwd: string): Machine {
+  if (!configDir) return local;
   try {
     const config = read(configDir);
-    if (!config) return [];
+    if (!config) return local;
     const eligible: LocalProfile[] = [];
     const names = new Set<string>();
     const homes = new Map<string, string>();
@@ -122,7 +136,7 @@ export function loadProfiles(configDir: string | undefined, cwd: string): readon
       const binding = Object.freeze({ version: 1, identity, revision });
       eligible.push(Object.freeze({ binding, slots, ...launch }));
     }
-    return Object.freeze(eligible);
+    return Object.freeze({ node: config.node, slots: config.slots ?? 32, profiles: Object.freeze(eligible) });
   } catch (error) {
     const reason =
       isObject(error) && typeof error.code === "string" && /^E[A-Z]{1,16}$/.test(error.code) ? error.code : "invalid";

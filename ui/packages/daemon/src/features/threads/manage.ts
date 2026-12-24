@@ -44,6 +44,11 @@ export function installManagement(k: KernelContext): void {
     const thread = k.threads.require(params.string("threadId"));
     const title = params.optionalString("title");
     const mode = optionalApprovalMode(params, call);
+    if (mode !== undefined && thread.row.swarmId)
+      throw new RpcFailure(
+        "conflict",
+        "A swarm sets this thread's permissions. Nothing changed. Check the run's access.",
+      );
     if (mode !== undefined && thread.row.harness)
       throw new RpcFailure(
         "unsupported",

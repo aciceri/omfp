@@ -13,6 +13,7 @@ import type {
   TerminalInfo,
   TerminalStatus,
 } from "./jobs.ts";
+import type { SwarmControl, SwarmPlan, SwarmSummary, SwarmView } from "./swarm.ts";
 
 /** Protocol version announced in `system.hello` (PRT-004). */
 export const PROTOCOL_VERSION = 1;
@@ -1835,6 +1836,8 @@ export type ThreadSession = {
 export type ThreadSummary = {
   /** An independent native profile, fixed when the thread was created (PRT-639). Absent on Pi. */
   harness?: HarnessIdentity;
+  /** A scheduler owns the thread's turns, including follow-ups (AGT-535). */
+  swarmId?: string;
   /** Optional agent operations this thread offers. Absent for legacy peers (PRT-638). */
   agentMethods?: readonly string[];
   /**
@@ -2527,6 +2530,10 @@ export interface Methods {
     params: Pick<CreateThreadParams, "title" | "prompt" | "images"> & { workspaceId: string; offer: string; access: HarnessIdentity["access"] };
     result: ThreadSummary;
   };
+  "swarms.start": { params: SwarmPlan; result: SwarmView };
+  "swarms.list": { params: { workspaceId: string; before?: string }; result: { runs: readonly SwarmSummary[] } };
+  "swarms.get": { params: { runId: string }; result: SwarmView };
+  "swarms.control": { params: SwarmControl; result: SwarmView };
   "threads.create": { params: CreateThreadParams; result: ThreadSummary };
   "threads.update": { params: UpdateThreadParams; result: ThreadSummary };
   "threads.reorder": { params: ReorderThreadParams; result: Empty };

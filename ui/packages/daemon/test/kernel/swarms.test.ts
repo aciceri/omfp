@@ -1,0 +1,168 @@
+import { expect, test } from "bun:test";
+import { SwarmPlan, type SwarmView, swarmStatus, threadTopic } from "@omfp/protocol";
+import { configured } from "./profiles.ts";
+import { client, RawSocket, removeDir, until } from "./support.ts";
+
+type Client = ReturnType<typeof client>;
+async function planFor(c: Client, slots = 2) {
+  const [workspace] = (await c.call("workspaces.list", {})).workspaces;
+  if (!workspace) throw new Error("The swarm test needs a workspace.");
+  const workspaceId = workspace.id;
+  const { profiles } = await c.call("harnesses.list", { workspaceId });
+  return SwarmPlan({
+    version: 1,
+    requestId: "start-one",
+    workspaceId,
+    access: "full",
+    slots,
+    depth: 2,
+    retries: 1,
+    pool: profiles.map((p) => ({ name: p.identity.id, offer: p.offer })),
+    tasks: [
+      { id: "lead", goal: "report", on: "Home" },
+      { id: "queue", goal: "fix queue", parent: "lead", on: "Work" },
+      { id: "panel", goal: "fix panel", parent: "lead" },
+      { id: "queue-check", goal: "check queue", parent: "queue", on: "Home" },
+      { id: "panel-check", goal: "check panel", parent: "panel", on: "Work" },
+    ],
+  });
+}
+async function waitFor(c: Client, runId: string, ready: (v: SwarmView) => boolean) {
+  const start = performance.now();
+  for (;;) {
+    const view = await c.call("swarms.get", { runId });
+    if (ready(view)) return view;
+    if (performance.now() - start > 12000)
+      throw new Error(
+        `The swarm did not reach its expected state. Tasks ended at ${JSON.stringify(view.jobs.map((j) => j.step))}`,
+      );
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+}
+
+for (const slots of [1, 2]) {
+  // spec: PRT-641, DMN-1742, AGT-535
+  test(`a ${slots}-slot coordinator, writers and reviewers keep native threads with Pi absent`, async () => {
+    const f = configured();
+    let t = await f.launch();
+    let c = client(t.daemon);
+    try {
+      const plan = await planFor(c, slots);
+      const started = await c.call("swarms.start", plan);
+      const { runId } = started;
+      c.close();
+      c = client(t.daemon);
+      const result = await waitFor(c, runId, (v) => swarmStatus(v) === "done");
+      expect(result.jobs.map((j) => j.attempt)).toEqual([2, 2, 2, 1, 1]);
+      expect(result.jobs.map((j) => j.seen)).toEqual([2, 1, 1, 0, 0]);
+      expect(result.jobs[0]?.step).toMatchObject({ kind: "done", at: { member: "Home" } });
+      const threads = (await c.call("threads.list", {})).threads;
+      expect(threads).toHaveLength(5);
+      for (const job of result.jobs) {
+        const assigned = threads.find((t) => t.id === job.step.at?.threadId);
+        expect(assigned?.harness?.id).toBe(job.step.at?.member);
+        expect(assigned?.swarmId).toBe(runId);
+        if (job.task.parent)
+          expect(assigned?.parentThreadId).toBe(
+            result.jobs.find((j) => j.task.id === job.task.parent)?.step.at?.threadId,
+          );
+      }
+      expect(await c.call("swarms.list", { workspaceId: plan.workspaceId })).toEqual({
+        runs: [{ runId, coordinator: "lead", status: "done" }],
+      });
+      c.close();
+      await t.stop();
+      t = await f.launch();
+      c = client(t.daemon);
+      expect(await c.call("swarms.start", plan)).toEqual(result);
+      expect((await c.call("threads.list", {})).threads).toHaveLength(5);
+      const coordinator = result.jobs[0]?.step.at;
+      if (!coordinator) throw new Error("The finished run lost its coordinator.");
+      await expect(c.call("thread.prompt", { threadId: coordinator.threadId, text: "external" })).rejects.toThrow(
+        /swarm/,
+      );
+      c.subscribe(threadTopic(coordinator.threadId));
+      await until(
+        c,
+        "the coordinator's transcript",
+        (m) => m.thread(coordinator.threadId)?.state.transcript.length === 4,
+      );
+      const turns = JSON.stringify(c.model.thread(coordinator.threadId)?.state.transcript);
+      expect(turns).toContain("queue");
+      expect(turns).toContain("panel");
+      expect(turns).not.toContain(t.dir);
+    } finally {
+      c.close();
+      await t.stop();
+      removeDir(t);
+    }
+  }, 30000);
+}
+
+// spec: PRT-641, DMN-1742
+test("a raw client cannot widen a run, spend another workspace's offer, or dispatch a disabled account", async () => {
+  const f = configured();
+  const t = await f.launch();
+  const c = client(t.daemon);
+  const raw = await RawSocket.ready(t.daemon);
+  try {
+    const plan = await planFor(c);
+    const other = (await c.call("workspaces.list", {})).workspaces[1];
+    if (!other) throw new Error("The cross-workspace check needs a second workspace.");
+    for (const request of [
+      { ...plan, access: undefined },
+      { ...plan, access: "supervised" },
+      { ...plan, workspaceId: other.id },
+      { ...plan, command: ["bad"] },
+      { ...plan, depth: 3 },
+      { ...plan, pool: [] },
+    ]) {
+      expect(await raw.request("swarms.start", request)).toMatchObject({ ok: false });
+    }
+    f.write([]);
+    await expect(c.call("swarms.start", plan)).rejects.toThrow(/profile/);
+    expect((await c.call("threads.list", {})).threads).toHaveLength(0);
+    expect(await c.call("swarms.list", { workspaceId: plan.workspaceId })).toEqual({ runs: [] });
+  } finally {
+    raw.close();
+    c.close();
+    await t.stop();
+    removeDir(t);
+  }
+});
+
+// spec: PRT-641, DMN-1742, AGT-533, AGT-535
+test("stop a live native coordinator and its pending descendants, then reopen the receipt without starting any", async () => {
+  const f = configured();
+  let t = await f.launch();
+  let c = client(t.daemon);
+  try {
+    const plan = await planFor(c);
+    const started = await c.call("swarms.start", {
+      ...plan,
+      tasks: plan.tasks.map((task) => (task.id === "lead" ? { ...task, goal: "hang" } : task)),
+    });
+    const { runId } = started;
+    const active = await waitFor(c, runId, (v) => v.jobs[0]?.step.kind === "working");
+    const threadId = active.jobs[0]?.step.at?.threadId;
+    if (!threadId) throw new Error("The coordinator lost its thread.");
+    c.subscribe(threadTopic(threadId));
+    await until(c, "the first accepted message", (m) => m.thread(threadId)?.state.transcript.length === 1);
+    await expect(c.call("thread.prompt", { threadId, text: "cross-run" })).rejects.toThrow(/swarm/);
+    await expect(c.call("threads.update", { threadId, approvalMode: "write" })).rejects.toThrow(/swarm/);
+    const stopping = await c.call("swarms.control", { runId, action: "stop" });
+    expect(swarmStatus(stopping)).toBe("stopping");
+    const end = await waitFor(c, runId, (v) => swarmStatus(v) === "stopped");
+    expect(end.jobs.map((j) => j.attempt)).toEqual([1, 0, 0, 0, 0]);
+    c.close();
+    await t.stop();
+    t = await f.launch();
+    c = client(t.daemon);
+    expect(await c.call("swarms.get", { runId })).toEqual(end);
+    expect((await c.call("threads.list", {})).threads).toHaveLength(1);
+  } finally {
+    c.close();
+    await t.stop();
+    removeDir(t);
+  }
+}, 20000);

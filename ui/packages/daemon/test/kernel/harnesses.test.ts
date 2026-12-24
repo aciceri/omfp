@@ -1,75 +1,14 @@
 // Native conversation through the daemon, its WebSocket and real worker supervision (PRT-639, DMN-1735).
 import { expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { INDEX_TOPIC, threadTopic } from "@omfp/protocol";
-import { client, RawSocket, removeDir, testDaemon, testDaemonPaths, until } from "./support.ts";
+import { configured } from "./profiles.ts";
+import { client, RawSocket, removeDir, until } from "./support.ts";
 
-function configured() {
-  const paths = testDaemonPaths();
-  const home = join(paths.dir, "home"),
-    work = join(paths.dir, "work");
-  for (const dir of [home, work]) mkdirSync(dir);
-  const common = {
-    command: [process.execPath],
-    workspaces: [paths.workspaces[0]],
-    access: "full",
-    tools: "native",
-    slots: 1,
-    login: "approved@example.invalid",
-  };
-  const claude = {
-    ...common,
-    id: "Work",
-    account: "business",
-    kind: "claude",
-    home: work,
-    sdk: fileURLToPath(new URL("../fixtures/claude-sdk.ts", import.meta.url)),
-  };
-  const codex = {
-    ...common,
-    id: "Home",
-    account: "personal",
-    kind: "codex",
-    home,
-    command: [process.execPath, fileURLToPath(new URL("../fixtures/codex-peer.ts", import.meta.url)), "normal"],
-  };
-  const write = (profiles: unknown[]) =>
-    writeFileSync(join(paths.dir, "harnesses.json"), JSON.stringify({ version: 1, node: "local", profiles }));
-  write([claude, codex]);
-  return {
-    hooks() {
-      const dir = join(paths.dir, "alpha", ".omfp");
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(
-        join(dir, "init.ts"),
-        `export default ctx=>{
-        ctx.on("tool/before",({tool,args})=>tool==="omfp_eval"?(args.code.includes("protected")?"deny":{ask:"Owner approval required"}):undefined);
-      }`,
-      );
-    },
-    claude,
-    codex,
-    write,
-    launch: () =>
-      testDaemon(
-        {
-          configDir: paths.dir,
-          workspaceHost: new URL("../../src/hosts/workspace.ts", import.meta.url),
-          threadHost: new URL("../fixtures/missing-host.ts", import.meta.url),
-          timing: { deadlineMs: 5000, heartbeatMs: 2000, maxRestarts: 1, restartWindowMs: 30000 },
-        },
-        paths,
-      ),
-  };
-}
-
-// spec: PRT-639, DMN-1735
 for (const [kind, answer] of [
   ["claude", "resumed"],
   ["codex", "reply follow"],
-] as const)
+] as const) {
+  // spec: PRT-639, DMN-1735
   test(`a ${kind} thread starts and resumes without any Pi worker, including cold reads`, async () => {
     const f = configured();
     let t = await f.launch();
@@ -135,6 +74,7 @@ for (const [kind, answer] of [
       removeDir(t);
     }
   }, 20000);
+}
 
 // spec: PRT-639, DMN-1735
 test("a raw client cannot invent an offer, widen access or reuse an offer for a replacement profile", async () => {
@@ -169,8 +109,8 @@ test("a raw client cannot invent an offer, widen access or reuse an offer for a 
   }
 });
 
-// spec: DMN-1738
-for (const kind of ["codex", "claude"] as const)
+for (const kind of ["codex", "claude"] as const) {
+  // spec: DMN-1738
   test(`a live ${kind} turn installs a board, calls a new tool and follows up without losing its session`, async () => {
     const f = configured();
     f.write([{ ...f[kind], tools: "omfp" }]);
@@ -221,6 +161,7 @@ for (const kind of ["codex", "claude"] as const)
       removeDir(t);
     }
   }, 20000);
+}
 
 // spec: DMN-1738
 test("a supervised install asks before applying and cannot spend an approval after revocation", async () => {

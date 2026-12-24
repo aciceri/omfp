@@ -28,7 +28,7 @@ import {
   type ThreadState,
 } from "@omfp/core";
 import type { ThreadSummary } from "@omfp/protocol";
-import { Conversation } from "../agent/conversation.ts";
+import { Conversation, type Said } from "../agent/conversation.ts";
 import type { Harness } from "../agent/harness.ts";
 import { complete, offered } from "../agent/offer.ts";
 import { Operations } from "../agent/operations.ts";
@@ -278,6 +278,7 @@ export class ThreadRuntime {
     const { process, settled, attention } = this.#stateShown();
     return {
       id: this.id,
+      ...(this.row.swarmId && { swarmId: this.row.swarmId }),
       ...(this.row.harness && { harness: this.row.harness.identity }),
       ...(this.#offer === complete ? {} : { agentMethods: this.#offer.methods }),
       title: this.row.title,
@@ -361,6 +362,23 @@ export class ThreadRuntime {
   /** The conversation with the thread's agent (`agent/conversation.ts`), its host started first when needed. */
   readonly conversation = asking(Conversation, (name, asked, deadlineMs) => this.call(name, asked, deadlineMs));
 
+  #permit: { current(): boolean } | undefined;
+  get authorized() {
+    return !this.row.swarmId || this.#permit?.current() === true;
+  }
+
+  /** Only the holder of a live claim can send to its reserved thread. Recheck after host startup. */
+  async dispatch(runId: string, permit: { current(): boolean }, said: Said) {
+    if (runId !== this.row.swarmId || !permit.current()) throw this.#reserved();
+    const host = await this.start();
+    if (!permit.current()) throw this.#reserved();
+    this.#permit = permit;
+    return asking(Conversation, (name, value, deadline) => this.#callHost(host, name, value, deadline)).say(said);
+  }
+  #reserved() {
+    return new RpcFailure("conflict", "A swarm owns this thread. No prompt was sent. Use the run's controls.");
+  }
+
   answerTool(answer: Parameters<typeof this.conversation.answer>[0]) {
     return this.context.harness.tools?.answer(answer) ?? false;
   }
@@ -368,6 +386,7 @@ export class ThreadRuntime {
 
   /** Calls `method` of the thread's host, started first when needed; failures of the host are `thread_failed`. */
   async call(method: string, params: unknown, deadlineMs?: number): Promise<unknown> {
+    if (this.row.swarmId && method === Conversation.say.name) throw this.#reserved();
     this.context.harness.initial.require(method);
     if (liveOnly.has(method)) return this.callRunning(method, params, deadlineMs);
     return this.#callHost(await this.start(), method, params, deadlineMs);
@@ -375,6 +394,7 @@ export class ThreadRuntime {
 
   /** Calls only an already running host, without ever starting it (DMN-1669). */
   async callRunning(method: string, params: unknown, deadlineMs?: number): Promise<unknown> {
+    if (this.row.swarmId && method === Conversation.say.name) throw this.#reserved();
     const host = this.#host;
     if (host?.state !== "running") throw new RpcFailure("conflict", `thread ${this.id} is not running`);
     return this.#callHost(host, method, params, deadlineMs);

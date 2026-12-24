@@ -9,7 +9,7 @@
  */
 
 import { Database } from "bun:sqlite";
-import type { CreatedBy, ForkOrigin, TitleSource } from "@omfp/protocol";
+import { type CreatedBy, type ForkOrigin, ProfileName, type TitleSource } from "@omfp/protocol";
 
 import { type Binding, readBinding } from "../native/profiles.ts";
 
@@ -29,6 +29,7 @@ export interface WorkspaceRow {
 /** A stored thread. */
 export interface ThreadRow {
   readonly harness?: Binding;
+  readonly swarmId?: string;
   id: string;
   workspaceId: string;
   title: string;
@@ -91,16 +92,21 @@ const KERNEL_MIGRATIONS = [
   "ALTER TABLE threads ADD COLUMN ephemeral INTEGER NOT NULL DEFAULT 0",
   // NULL identifies every pre-profile thread as Pi. Never replace an unknown binding with that default.
   "ALTER TABLE threads ADD COLUMN harness TEXT",
+  "ALTER TABLE threads ADD COLUMN swarm_id TEXT",
 ];
 
 const THREAD_COLUMNS = `id, workspace_id AS workspaceId, title, title_source AS titleSource, client,
   created_by AS createdBy, created_at AS createdAt, updated_at AS updatedAt, position, archived_at AS archivedAt,
   interrupted_at AS interruptedAt, forked_from AS forkedFrom, parent_thread_id AS parentThreadId,
-  read_only AS readOnly, depth, tools, ephemeral, harness`;
+  read_only AS readOnly, depth, tools, ephemeral, harness, swarm_id AS swarmId`;
 
 /** A thread as SQLite returns it: `createdBy`, `forkedFrom` and `tools` are JSON text, `readOnly` and `ephemeral` 0
  * or 1. */
-type StoredThread = Omit<ThreadRow, "createdBy" | "forkedFrom" | "readOnly" | "tools" | "ephemeral" | "harness"> & {
+type StoredThread = Omit<
+  ThreadRow,
+  "createdBy" | "forkedFrom" | "readOnly" | "tools" | "ephemeral" | "harness" | "swarmId"
+> & {
+  swarmId: string | null;
   harness: string | null;
   createdBy: string;
   forkedFrom: string | null;
@@ -182,7 +188,8 @@ export class Store {
     return this.#db
       .query<StoredThread, []>(`SELECT ${THREAD_COLUMNS} FROM threads ORDER BY created_at, id`)
       .all()
-      .map(({ harness, ...row }) => ({
+      .map(({ harness, swarmId, ...row }) => ({
+        ...(swarmId === null ? {} : { swarmId: ProfileName(swarmId) }),
         ...row,
         ...(harness === null ? {} : { harness: readBinding(harness) }),
         createdBy: JSON.parse(row.createdBy) as CreatedBy,
@@ -197,12 +204,13 @@ export class Store {
     this.#db
       .query(
         `INSERT INTO threads (id, workspace_id, title, title_source, client, created_by, created_at, updated_at,
-           position, archived_at, interrupted_at, forked_from, parent_thread_id, read_only, depth, tools, ephemeral, harness)
+           position, archived_at, interrupted_at, forked_from, parent_thread_id, read_only, depth, tools, ephemeral, harness, swarm_id)
          VALUES ($id, $workspaceId, $title, $titleSource, $client, $createdBy, $createdAt, $updatedAt, $position,
-           $archivedAt, $interruptedAt, $forkedFrom, $parentThreadId, $readOnly, $depth, $tools, $ephemeral, $harness)`,
+           $archivedAt, $interruptedAt, $forkedFrom, $parentThreadId, $readOnly, $depth, $tools, $ephemeral, $harness, $swarmId)`,
       )
       .run({
         ...row,
+        swarmId: row.swarmId ?? null,
         harness: row.harness === undefined ? null : JSON.stringify(row.harness),
         createdBy: JSON.stringify(row.createdBy),
         forkedFrom: row.forkedFrom === null ? null : JSON.stringify(row.forkedFrom),

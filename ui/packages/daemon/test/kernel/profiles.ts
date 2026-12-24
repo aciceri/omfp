@@ -1,0 +1,63 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { testDaemon, testDaemonPaths } from "./support.ts";
+
+export function configured() {
+  const paths = testDaemonPaths();
+  const home = join(paths.dir, "home"),
+    work = join(paths.dir, "work");
+  for (const dir of [home, work]) mkdirSync(dir);
+  const common = {
+    command: [process.execPath],
+    workspaces: [paths.workspaces[0]],
+    access: "full",
+    tools: "native",
+    slots: 1,
+    login: "approved@example.invalid",
+  };
+  const claude = {
+    ...common,
+    id: "Work",
+    account: "business",
+    kind: "claude",
+    home: work,
+    sdk: fileURLToPath(new URL("../fixtures/claude-sdk.ts", import.meta.url)),
+  };
+  const codex = {
+    ...common,
+    id: "Home",
+    account: "personal",
+    kind: "codex",
+    home,
+    command: [process.execPath, fileURLToPath(new URL("../fixtures/codex-peer.ts", import.meta.url)), "normal"],
+  };
+  const write = (profiles: unknown[]) =>
+    writeFileSync(join(paths.dir, "harnesses.json"), JSON.stringify({ version: 1, node: "local", profiles }));
+  write([claude, codex]);
+  return {
+    hooks() {
+      const dir = join(paths.dir, "alpha", ".omfp");
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, "init.ts"),
+        `export default ctx=>{
+        ctx.on("tool/before",({tool,args})=>tool==="omfp_eval"?(args.code.includes("protected")?"deny":{ask:"Owner approval required"}):undefined);
+      }`,
+      );
+    },
+    claude,
+    codex,
+    write,
+    launch: () =>
+      testDaemon(
+        {
+          configDir: paths.dir,
+          workspaceHost: new URL("../../src/hosts/workspace.ts", import.meta.url),
+          threadHost: new URL("../fixtures/missing-host.ts", import.meta.url),
+          timing: { deadlineMs: 5000, heartbeatMs: 2000, maxRestarts: 1, restartWindowMs: 30000 },
+        },
+        paths,
+      ),
+  };
+}

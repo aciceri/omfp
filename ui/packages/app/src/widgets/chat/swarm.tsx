@@ -24,7 +24,12 @@ const text = strings.swarm;
 const head = strings.shell.header;
 type Work = Readonly<{ goal: string; pin?: string; reviewer?: string }>;
 
-function choices(profiles: readonly HarnessOption[], peers: readonly HarnessOption[], access: string) {
+function choices(
+  profiles: readonly HarnessOption[],
+  peers: readonly HarnessOption[],
+  access: string,
+  delivery: boolean,
+) {
   const names = new Set(["pi"]);
   const imported = new Set(peers);
   let alias = 0;
@@ -44,8 +49,10 @@ function choices(profiles: readonly HarnessOption[], peers: readonly HarnessOpti
       offer,
       name,
       label: head.profileName(identity),
-      meta: remote ? text.remote(head.profileInfo(identity), profile.busy === true) : head.profileInfo(identity),
-      enabled: access === identity.access,
+      meta: remote
+        ? text.remote(head.profileInfo(identity), profile.busy === true, delivery && !profile.staging)
+        : head.profileInfo(identity),
+      enabled: access === identity.access && (!remote || !delivery || profile.staging === true),
       pure: identity.tools === "native",
     });
   }
@@ -80,10 +87,10 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
   const catalog = useCall("harnesses.list", { workspaceId: draft.workspaceId });
   const profiles = decodeHarnesses(catalog.data);
   const supportsPeers = useSupports("swarms.offers");
-  const checkPeers = supportsPeers && access === "full" && !delivery;
+  const checkPeers = supportsPeers && access === "full";
   const remote = useCall("swarms.offers", checkPeers ? { workspaceId: draft.workspaceId } : null);
   const peers = checkPeers && !remote.error && !remote.refreshing ? decodeHarnesses(remote.data) : undefined;
-  const accounts = choices(profiles?.profiles ?? [], peers?.profiles ?? [], access);
+  const accounts = choices(profiles?.profiles ?? [], peers?.profiles ?? [], access, delivery);
   const pool = picked.flatMap((id) => accounts.filter((p) => p.offer === id && p.enabled));
   const menu = [{ id: "", label: text.auto }, ...pool.map((p) => ({ id: p.name, label: p.label }))];
   const automatic = coordinator === "";
@@ -191,7 +198,7 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
               <Checkbox
                 key={p.offer}
                 isSelected={picked.includes(p.offer)}
-                isDisabled={sending || !p.enabled}
+                isDisabled={sending || (!p.enabled && !picked.includes(p.offer))}
                 onChange={(on) => setPicked(on ? [...picked, p.offer] : picked.filter((item) => item !== p.offer))}
               >
                 <span>
@@ -204,7 +211,7 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
             {checkPeers && !remote.refreshing && (!peers || !!peers.unavailable || peers.profiles.length > 0) && (
               <>
                 {!peers && <p>{text.failedPeers}</p>}
-                {!!peers?.profiles.length && <p>{text.sharing}</p>}
+                {!!peers?.profiles.length && <p>{delivery ? text.staging : text.sharing}</p>}
                 {!!peers?.unavailable && <p>{text.unavailable(peers.unavailable)}</p>}
                 <Button size="sm" variant="quiet" isDisabled={sending} onPress={remote.refresh}>
                   {text.refreshPeers}

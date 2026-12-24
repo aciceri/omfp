@@ -1,6 +1,7 @@
 import { decode } from "@omfp/core";
-import { SwarmPlan, SwarmSummary, SwarmView } from "@omfp/protocol";
+import { SwarmPlan, SwarmSummary, SwarmTargets, SwarmView } from "@omfp/protocol";
 
+export const readTargets = (value: unknown) => decode.decodeOrUndefined(SwarmTargets, value);
 export const readSwarm = (value: unknown) => decode.decodeOrUndefined(SwarmView, value);
 export const readPlan = (value: unknown) => decode.decodeOrUndefined(SwarmPlan, value);
 export function swarmRequestId() {

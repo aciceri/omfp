@@ -9,9 +9,11 @@ import {
   expandPastes,
   readPlan,
   readSwarm,
+  readTargets,
   strings,
   swarmRequestId,
   useCall,
+  useSupports,
   useWindowState,
 } from "omfp/sdk";
 import { useRef, useState } from "react";
@@ -20,7 +22,7 @@ import { Recent, Run } from "./run.tsx";
 
 const text = strings.swarm;
 const head = strings.shell.header;
-type Work = Readonly<{ goal: string; pin?: string }>;
+type Work = Readonly<{ goal: string; pin?: string; reviewer?: string }>;
 
 function choices(profiles: readonly HarnessOption[], access: string) {
   const names = new Set(["pi"]);
@@ -53,6 +55,18 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
   const [run, setRun] = useState<{ runId: string; initial?: SwarmView }>();
   const last = useRef<{ readonly plan: string; readonly requestId: string } | undefined>(undefined);
   const call = useCall();
+  const canPush = useSupports("swarms.targets");
+  const [delivery, setDelivery] = useState(false);
+  const [branch, setBranch] = useState("");
+  const branches = useCall(
+    "swarms.targets",
+    delivery && canPush && access === "full" ? { workspaceId: draft.workspaceId } : null,
+  );
+  const targets = readTargets(branches.data);
+  const target =
+    delivery && !branches.refreshing && !branches.error && access === "full"
+      ? targets?.find((t) => t.offer === branch)
+      : undefined;
   const catalog = useCall("harnesses.list", { workspaceId: draft.workspaceId });
   const profiles = decodeHarnesses(catalog.data);
   const accounts = choices(profiles?.profiles ?? [], access);
@@ -60,11 +74,13 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
   const menu = pool.map((p) => ({ id: p.name, label: p.label }));
   const lead = pool[0];
   const stale = pool.length !== picked.length;
-  const destination = (t: Work) => pool.find((p) => p.offer === t.pin)?.name;
-  const missing = (t: Work) => t.pin !== undefined && !destination(t);
+  const destination = (pin?: string) => pool.find((p) => p.offer === pin)?.name;
+  const missing = (t: Work) =>
+    (t.pin !== undefined && !destination(t.pin)) || (delivery && t.reviewer !== undefined && !destination(t.reviewer));
+  const ready = !delivery || (!!target && tasks.length > 0 && tasks.length <= 31 && Number(limits.depth) >= 2);
   const valid = Object.values(limits).every((v) => /^\d{1,2}$/.test(v));
   const candidate =
-    lead && !stale && !tasks.some(missing) && valid
+    lead && !stale && !tasks.some(missing) && valid && ready
       ? readPlan({
           version: 1,
           requestId: "pending",
@@ -74,14 +90,25 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
           depth: Number(limits.depth),
           retries: Number(limits.retries),
           pool: pool.map(({ name, offer }) => ({ name, offer })),
+          ...(target && { target }),
           tasks: [
             { id: "lead", on: lead.name, goal },
-            ...tasks.map((item, i) => ({
-              id: `task-${i + 1}`,
-              parent: "lead",
-              goal: item.goal,
-              ...(item.pin && { on: destination(item) }),
-            })),
+            ...tasks.flatMap((item, i) => {
+              const id = `task-${i + 1}`;
+              const task = { id, parent: "lead", goal: item.goal, ...(item.pin && { on: destination(item.pin) }) };
+              return target
+                ? [
+                    { ...task, role: "writer" },
+                    {
+                      id: `review-${i + 1}`,
+                      role: "reviewer",
+                      parent: id,
+                      goal: text.review(i + 1),
+                      ...(item.reviewer && { on: destination(item.reviewer) }),
+                    },
+                  ]
+                : [task];
+            }),
           ],
         })
       : undefined;
@@ -95,7 +122,12 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
     setError(undefined);
     try {
       const response = readSwarm(await call("swarms.start", request));
-      if (!response || response.workspaceId !== draft.workspaceId || response.access !== request.access)
+      if (
+        !response ||
+        response.workspaceId !== draft.workspaceId ||
+        response.access !== request.access ||
+        response.target?.offer !== request.target?.offer
+      )
         throw new Error(text.failed);
       setRun({ runId: response.runId, initial: response });
     } catch (cause) {
@@ -195,6 +227,51 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
             ))}
           </div>
           <p>{text.limits}</p>
+          {((canPush && access === "full") || delivery) && (
+            <section className="omfp-swarm__stack">
+              <Checkbox
+                isSelected={delivery}
+                isDisabled={sending}
+                onChange={(on) => {
+                  setDelivery(on);
+                  setBranch("");
+                }}
+              >
+                {text.ship}
+              </Checkbox>
+              {delivery && (
+                <>
+                  <p>{text.deliveryHint}</p>
+                  {access === "full" &&
+                    (branches.refreshing ? (
+                      <p>{text.readBranches}</p>
+                    ) : branches.error || !targets || !targets.length ? (
+                      <div role="alert">
+                        {branches.error || !targets ? text.failedBranches : text.noBranches}
+                        <Button size="sm" isDisabled={sending} onPress={branches.refresh}>
+                          {text.refreshRun}
+                        </Button>
+                      </div>
+                    ) : (
+                      <RadioGroup label={text.finish} value={branch} isDisabled={sending} onChange={setBranch}>
+                        {targets.map((t) => (
+                          <Radio key={t.offer} value={t.offer}>
+                            {text.targetLabel(t.name, t.branch, t.suite)}
+                          </Radio>
+                        ))}
+                      </RadioGroup>
+                    ))}
+                  {target && (
+                    <div>
+                      {text.base}
+                      <small>{target.base}</small>
+                    </div>
+                  )}
+                  {!ready && <p>{text.deliveryPlan}</p>}
+                </>
+              )}
+            </section>
+          )}
           <section className="omfp-swarm__stack" aria-label={text.tasks}>
             <strong>{text.tasks}</strong>
             <p>{text.hint}</p>
@@ -207,26 +284,29 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
                   isReadOnly={sending}
                   onChange={(v) => setTasks(tasks.map((t) => (t === item ? { ...item, goal: v } : t)))}
                 />
-                <Select
-                  label={text.destination}
-                  items={[{ id: "", label: text.auto }, ...menu]}
-                  selectedKey={missing(item) ? null : (destination(item) ?? "")}
-                  isDisabled={sending}
-                  onSelectionChange={(name) => {
-                    const profile = pool.find((p) => p.name === name);
-                    if (name === "" || profile)
-                      setTasks(
-                        tasks.map((t) => (t !== item ? t : profile ? { ...t, pin: profile.offer } : { goal: t.goal })),
-                      );
-                  }}
-                />
+                {(["pin", "reviewer"] as const).map((key) =>
+                  key === "reviewer" && !delivery ? null : (
+                    <Select
+                      key={key}
+                      label={key === "pin" ? text.destination : text.reviewOn}
+                      items={[{ id: "", label: text.auto }, ...menu]}
+                      selectedKey={item[key] === undefined ? "" : (destination(item[key]) ?? null)}
+                      isDisabled={sending}
+                      onSelectionChange={(name) => {
+                        const profile = pool.find((p) => p.name === name);
+                        if (name === "" || profile)
+                          setTasks(tasks.map((t) => (t === item ? { ...t, [key]: profile?.offer } : t)));
+                      }}
+                    />
+                  ),
+                )}
                 {missing(item) && <p role="alert">{text.missing}</p>}
               </div>
             ))}
             <div className="omfp-swarm__row">
               <Button
                 size="sm"
-                isDisabled={sending || tasks.length >= 63}
+                isDisabled={sending || tasks.length >= (delivery ? 31 : 63)}
                 onPress={() => setTasks([...tasks, { goal: "" }])}
               >
                 {text.add}
@@ -238,7 +318,7 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
               )}
             </div>
           </section>
-          {lead && !candidate && !stale && !tasks.some(missing) && <p>{text.invalid}</p>}
+          {lead && !candidate && ready && !stale && !tasks.some(missing) && <p>{text.invalid}</p>}
           {error && <p role="alert">{error}</p>}
         </>
       )}
@@ -257,7 +337,7 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
             isDisabled={sending || !candidate}
             onPress={() => candidate && void submit(candidate)}
           >
-            {text.start}
+            {delivery ? text.confirm : text.start}
           </Button>
         )}
       </div>

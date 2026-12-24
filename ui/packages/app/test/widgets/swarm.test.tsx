@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { SwarmPlan } from "@omfp/protocol";
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DRAFT_MESSAGE, threadActions } from "../../src/sdk/index.ts";
@@ -176,4 +177,69 @@ test("changing permission or removing an account cannot put pinned work back int
   expect(client.callsTo("swarms.start").at(-1)?.params).toMatchObject({
     tasks: [{ id: "lead" }, { id: "task-1", on: "Work" }],
   });
+});
+
+// spec: UI-1734
+test("only explicit delivery pairs writers with reviewers, names the exact branch and allows read-only inspection", async () => {
+  const { client, user } = setup();
+  await user.click(await screen.findByRole("button", { name: "Swarm" }));
+  const panel = within(await screen.findByRole("dialog"));
+  act(() => client.callsTo("harnesses.list").at(-1)?.resolve({ profiles: offers }));
+  await user.click(panel.getByRole("radio", { name: "Full YOLO" }));
+  await user.click(await panel.findByRole("checkbox", { name: /Work.*office/ }));
+  await user.click(await panel.findByRole("checkbox", { name: /Home.*personal/ }));
+  expect(client.callsTo("swarms.targets")).toHaveLength(0);
+  await user.click(panel.getByRole("checkbox", { name: /Review, test and push/ }));
+  const target = { name: "team", branch: "topic/fix", base: "a".repeat(40), suite: "fast", offer: "e".repeat(64) };
+  act(() => client.callsTo("swarms.targets").at(-1)?.resolve([target]));
+  const start = panel.getByRole("button", { name: "Start and push" }) as HTMLButtonElement;
+  expect(start.disabled).toBe(true);
+  await user.click(await panel.findByRole("radio", { name: /team.*topic\/fix/ }));
+  expect(panel.getByText(target.base)).toBeTruthy();
+  expect(start.disabled).toBe(true);
+  await user.click(panel.getByRole("button", { name: "Add task" }));
+  await user.type(panel.getByRole("textbox", { name: "Task 1" }), "Test dispatch");
+  await user.click(panel.getByRole("button", { name: /Review on/ }));
+  await user.click(await screen.findByRole("option", { name: /Home.*personal/ }));
+  await user.click(start);
+  const call = client.callsTo("swarms.start").at(-1);
+  expect(call?.params).toMatchObject({
+    target,
+    tasks: [
+      { id: "lead" },
+      { id: "task-1", role: "writer" },
+      { id: "review-1", role: "reviewer", parent: "task-1", on: "Home" },
+    ],
+  });
+  const commit = "b".repeat(40),
+    candidate = "c".repeat(40);
+  const plan = SwarmPlan(call?.params);
+  const receipt = {
+    ...plan,
+    runId: "batch",
+    revision: 5,
+    epoch: 1,
+    mode: "running",
+    pool: offers.map((p) => ({ name: p.identity.id, identity: p.identity, kind: "native" })),
+    jobs: plan.tasks.map((task, i) => ({
+      task,
+      attempt: 1,
+      refusals: 0,
+      seen: i === 2 ? 0 : 1,
+      ...(i && { commit }),
+      step: {
+        kind: "done",
+        at: { threadId: `id${i}`, member: task.on ?? "Work" },
+        text: i === 2 ? `APPROVE ${commit}` : "ok",
+      },
+    })),
+    publication: { kind: "unconfirmed", from: target.base, commit: candidate },
+  };
+  const { tasks, requestId, ...view } = receipt;
+  expect(tasks).toHaveLength(3);
+  expect(requestId).toBeTruthy();
+  act(() => call?.resolve(view));
+  expect(await panel.findByText(candidate)).toBeTruthy();
+  await user.click(panel.getByRole("button", { name: "Inspect branch" }));
+  expect(client.callsTo("swarms.control").at(-1)?.params).toEqual({ runId: "batch", action: "inspect" });
 });

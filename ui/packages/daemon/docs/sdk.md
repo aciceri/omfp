@@ -32,6 +32,24 @@ omfp://protocol/methods.
 | `useFileUrl(path)` | A URL of the file's raw bytes for `<img>`, `<video>`, `<audio>`, `fetch`: any size, byte ranges; `?v=<hash>` reloads it, `?rev=base` gives the provider's base version. Never print or send it out of the window. |
 | `parseYaml(text)` | `Promise<{ ok: true, documents } \| { ok: false, message, line, column }>`. |
 
+## Choosing and following a harness
+
+For a button that compacts a thread, call `useSupports("thread.compact", threadId)`. Its second argument checks the operations the current agent offers. Use the one-argument form for a daemon method such as `swarms.start`. Outside React, `supports(host, method, threadId?)` performs the same check. A legacy daemon can omit the agent's list. The daemon still makes the decision at call time.
+
+| Export | What it gives |
+| --- | --- |
+| `decodeHarnesses(value)` | Reads the profiles and offers from `harnesses.list`. Display the account, node, access and tool policy before choosing one. |
+| `readTargets(value)` | Reads the branches returned by `swarms.targets`. A target authorises a checked push when the user explicitly includes it in the plan. |
+| `swarmRequestId()` | A fresh ID for a new plan. Keep it with that plan if the acknowledgement gets lost. |
+| `readPlan(value)` | Parses a proposed run, including its access, pool, task graph and limits. |
+| `readSwarmList(value)` | Reads the recent summaries in a page of `swarms.list`. |
+| `readSwarm(value)` | Reads one run from `swarms.get`, `swarms.start` or `swarms.control`. |
+| `swarmStatus(run)` | Derives the overall state, including pending stops, unresolved attempts and publication. |
+
+The readers return `undefined` for an invalid response. After an uncertain push, use `swarms.control` with `action` set to `inspect` and the existing run ID. This only reads the target.
+
+AI-assisted section by OpenAI Codex (GPT-6). Reasoning effort unavailable.
+
 ## Threads, workspaces, the window
 
 | Export | What it gives |

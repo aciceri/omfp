@@ -97,6 +97,7 @@ export function Run({ runId, threadId, close, initial }: Props) {
       </div>
     );
   const { task, step } = job;
+  const { target, publication } = run;
   const destination = run.pool.find((p) => p.name === (step.at?.member ?? task.on));
   const editable = !ended && !["done", "failed", "stopped", "uncertain", "stopping"].includes(step.kind);
   const revision = run.revision;
@@ -125,13 +126,15 @@ export function Run({ runId, threadId, close, initial }: Props) {
       <div className="omfp-swarm__row">
         {!ended && run.mode !== "stopped" && (
           <>
-            <Button
-              size="sm"
-              isDisabled={busy}
-              onPress={() => void send({ runId, action: run.mode === "paused" ? "resume" : "pause" })}
-            >
-              {run.mode === "paused" ? text.resume : text.pause}
-            </Button>
+            {!publication && (
+              <Button
+                size="sm"
+                isDisabled={busy}
+                onPress={() => void send({ runId, action: run.mode === "paused" ? "resume" : "pause" })}
+              >
+                {run.mode === "paused" ? text.resume : text.pause}
+              </Button>
+            )}
             {status === "blocked" &&
               run.mode === "running" &&
               run.jobs.some((j) => j.step.kind === "blocked" && j.step.reason !== "question") && (
@@ -148,6 +151,39 @@ export function Run({ runId, threadId, close, initial }: Props) {
           {text.refreshRun}
         </Button>
       </div>
+      {target && (
+        <section className="omfp-swarm__task">
+          <strong>{text.targetLabel(target.name, target.branch, target.suite)}</strong>
+          <div>
+            {text.base}
+            <small>{target.base}</small>
+          </div>
+          {publication && (
+            <>
+              <strong>
+                {publication.kind === "failed" ? text.failure[publication.reason] : text.phase[publication.kind]}
+              </strong>
+              {"commit" in publication && (
+                <>
+                  <div>
+                    {text.expected}
+                    <small>{publication.from}</small>
+                  </div>
+                  <div>
+                    {text.checked}
+                    <small>{publication.commit}</small>
+                  </div>
+                </>
+              )}
+              {publication.kind === "unconfirmed" && (
+                <Button size="sm" isDisabled={busy} onPress={() => void send({ action: "inspect", runId })}>
+                  {text.inspectBranch}
+                </Button>
+              )}
+            </>
+          )}
+        </section>
+      )}
       <div className="omfp-swarm__recent">
         {run.jobs.map((j) => (
           <Button
@@ -183,6 +219,13 @@ export function Run({ runId, threadId, close, initial }: Props) {
           {task.parent && <small>{text.parent(task.parent)}</small>}
           {!!task.after?.length && <small>{text.needs(task.after)}</small>}
         </div>
+        {task.role && <strong>{text[task.role]}</strong>}
+        {job.commit && (
+          <div>
+            {text.observed}
+            <small>{job.commit}</small>
+          </div>
+        )}
         {"reason" in step && <strong>{text.reason[step.reason]}</strong>}
         {step.kind === "done" && <p className="omfp-swarm__result">{step.text}</p>}
         {editable &&

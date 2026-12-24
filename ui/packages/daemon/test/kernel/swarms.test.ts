@@ -202,6 +202,48 @@ test("one slot carries a Codex coordinator, Claude and Pi writers and two dynami
   }
 }, 30000);
 
+// spec: DMN-1750
+test("ordinary Pi jobs occupy the named node before a managed CLI gets a slot", async () => {
+  const f = configured();
+  const t = await f.launch(true);
+  const c = client(t.daemon);
+  const gate = join(t.dir, "alpha", "go-build");
+  try {
+    writeFileSync(
+      join(t.dir, "harnesses.json"),
+      JSON.stringify({ version: 1, node: "desk", slots: 1, profiles: [f.claude, f.codex] }),
+    );
+    const plan = await planFor(c, 1);
+    const thread = await c.call("threads.create", {
+      workspace: { id: plan.workspaceId },
+      prompt: "build in background",
+    });
+    c.subscribe(threadTopic(thread.id));
+    await until(
+      c,
+      "a settled Pi turn with an active job",
+      (m) => {
+        const state = m.thread(thread.id)?.state;
+        return state?.settled === true && lastAssistantText(state) === "build started";
+      },
+      12000,
+    );
+    const { runId } = await c.call("swarms.start", { ...plan, tasks: [{ id: "one", goal: "read", on: "Work" }] });
+    const held = await c.call("swarms.control", { runId, action: "pause" });
+    expect(held.jobs[0]?.attempt).toBe(0);
+    expect(held.jobs[0]?.step.kind).toBe("queued");
+    await c.call("swarms.control", { runId, action: "resume" });
+    writeFileSync(gate, "");
+    const done = await waitFor(c, runId, (v) => swarmStatus(v) === "done");
+    expect(done.jobs[0]?.attempt).toBe(1);
+  } finally {
+    writeFileSync(gate, "");
+    c.close();
+    await t.stop();
+    removeDir(t);
+  }
+}, 30000);
+
 // spec: AGT-539
 test("a managed Pi turn keeps the slot through its background job and consumes the final reply", async () => {
   const f = configured();

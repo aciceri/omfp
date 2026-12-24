@@ -116,3 +116,11 @@ test("a saved thread cannot follow a renamed account, an edited grant or a remov
   f.write([{ ...f.a, slots: 3 }]);
   expect(resolveProfile(f.root, f.project, original.binding).slots).toBe(3);
 });
+
+// spec: DMN-1750
+test("different aliases and project grants for the same account share the smallest configured allowance", () => {
+  using f = fixture();
+  f.write([{ ...f.a, slots: 3 }, { ...f.a, id: "narrow", workspaces: [f.a.home], slots: 1 }, f.b]);
+  expect(loadProfiles(f.root, f.project).map((p) => p.slots)).toEqual([1, 2]);
+  expect(loadProfiles(f.root, f.a.home).map((p) => p.slots)).toEqual([1]);
+});

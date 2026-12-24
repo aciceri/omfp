@@ -28,21 +28,22 @@ function usage(identity: HarnessIdentity | undefined, node = "local") {
   );
 }
 
+function capacity(k: KernelContext, cwd: string) {
+  try {
+    return machine(k.paths.configDir, cwd);
+  } catch (error) {
+    if (!(error instanceof RpcFailure)) throw error;
+    return undefined;
+  }
+}
 function available(k: KernelContext, { view, bindings }: Receipt) {
   const workspace = k.workspaces.get(view.workspaceId);
-  let host: ReturnType<typeof machine> | undefined;
-  if (workspace) {
-    try {
-      host = machine(k.paths.configDir, workspace.path);
-    } catch (cause) {
-      if (!(cause instanceof RpcFailure)) throw cause;
-    }
-  }
+  const host = workspace && capacity(k, workspace.path);
   return Object.freeze(
     view.pool.map((member, i): Capacity => {
       const { name } = member;
       if (member.kind === "pi") {
-        const slots = workspace ? (host?.slots ?? 32) : 0;
+        const slots = host?.slots ?? 0;
         return Object.freeze({ name, slots, nodeSlots: slots, ...usage(undefined, host?.node) });
       }
       const { identity } = member;
@@ -208,11 +209,12 @@ export function localFleet(k: KernelContext, targets: Targets): Fleet {
       }
       return seats;
     },
-    otherUsage: () =>
-      k.threads
-        .list()
-        .filter((t) => !t.row.swarmId && hasPendingWork(k, t))
-        .map((t) => usage(t.row.harness?.identity)),
+    otherUsage: () => {
+      const active = k.threads.list().filter((t) => !t.row.swarmId && hasPendingWork(k, t));
+      const pi = active.find((t) => !t.row.harness);
+      const node = pi ? capacity(k, pi.workspace.path)?.node : undefined;
+      return Object.freeze(active.map((t) => usage(t.row.harness?.identity, node)));
+    },
     async run(entry, ticket, permit, observe) {
       if (observe) return { kind: "uncertain", reason: "interrupted" };
       const workspace = k.workspaces.get(entry.view.workspaceId);

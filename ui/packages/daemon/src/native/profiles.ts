@@ -75,6 +75,12 @@ export function machine(configDir: string | undefined, cwd: string): Machine {
     const eligible: LocalProfile[] = [];
     const names = new Set<string>();
     const homes = new Map<string, string>();
+    // All aliases debit the same provider account, including aliases enabled only in another workspace.
+    const limits = new Map<string, number>();
+    for (const { kind, account, slots } of config.profiles) {
+      const key = `${kind}:${account}`;
+      limits.set(key, Math.min(limits.get(key) ?? slots, slots));
+    }
     const project = realpathSync(cwd);
     for (const entry of config.profiles) {
       const { id, kind, account, access, tools, home, command, sdk, model, login, slots, workspaces } = entry;
@@ -107,7 +113,7 @@ export function machine(configDir: string | undefined, cwd: string): Machine {
         .update(JSON.stringify([identity, project, launch]))
         .digest("hex");
       const binding = Object.freeze({ version: 1, identity, revision });
-      eligible.push(Object.freeze({ binding, slots, ...launch }));
+      eligible.push(Object.freeze({ binding, slots: limits.get(`${kind}:${account}`) ?? slots, ...launch }));
     }
     return Object.freeze({ node: config.node, slots: config.slots ?? 32, profiles: Object.freeze(eligible) });
   } catch (error) {

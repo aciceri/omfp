@@ -116,7 +116,7 @@ interface Options {
   /** The source to mutate, relative to `root`. */
   file: string;
   /** The tests, relative to `root`. */
-  tests: string[];
+  readonly tests: readonly string[];
   jobs: number;
   timeoutMs: number;
 }

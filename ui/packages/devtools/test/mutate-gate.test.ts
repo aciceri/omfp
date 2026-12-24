@@ -1,4 +1,4 @@
-/** The mutation gate's shards: which modules each CI job mutates. */
+/** The mutation gate's shards and coverage of swarm decisions (TST-121, TST-136). */
 
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -7,7 +7,20 @@ import { join } from "node:path";
 import { gate, parseShard, score, shard, TARGETS, type Target } from "../src/mutate-gate.ts";
 
 const target = (file: string, seconds: number): Target => ({ file, tests: [], min: 0, seconds });
-const files = (targets: Target[]) => targets.map((each) => each.file);
+const files = (targets: readonly Target[]) => targets.map((each) => each.file);
+
+// spec: TST-136
+test("the gate requires every scheduling and control mutation to be caught", () => {
+  expect(Object.isFrozen(TARGETS)).toBe(true);
+  for (const name of ["schedule", "control"]) {
+    const file = `packages/daemon/src/swarm/${name}.ts`;
+    const target = TARGETS.find((t) => t.file === file);
+    expect(target?.min).toBe(100);
+    expect(Object.isFrozen(target)).toBe(true);
+    expect(Object.isFrozen(target?.tests)).toBe(true);
+    expect(target?.tests).toContain("packages/daemon/test/swarm/schedule.test.ts");
+  }
+});
 
 // spec: TST-121
 test("the shards of the gate are disjoint and together mutate every module, in the gate's order", () => {
@@ -53,7 +66,7 @@ test("the gate fails a module under its floor or whose tests fail unmutated, and
     write("plain.ts", 'export const name = "plain";\n');
     write("plain.test.ts", 'import { expect, test } from "bun:test";\ntest("fails", () => { expect(1).toBe(2); });\n');
     const lines: string[] = [];
-    const run = (targets: Target[]) => gate(targets, { root, jobs: 1 }, (line) => lines.push(line));
+    const run = (targets: readonly Target[]) => gate(targets, { root, jobs: 1 }, (line) => lines.push(line));
 
     // Half of clamp's mutants survive: 50% passes a floor of 50 and fails one of 51.
     expect(await run([{ ...target("clamp.ts", 1), tests: ["clamp.test.ts"], min: 50 }])).toBe(true);

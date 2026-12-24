@@ -313,6 +313,7 @@ test("parallel siblings reserve from one allowance, returning parents need it to
   expect(() => SwarmView({ ...blocked, budget: { unit: "turns", limit: 1 } })).toThrow();
   const extension = SwarmControl({ action: "extend", runId: "run", revision: blocked.revision, limit: 8 });
   const extended = control(blocked, extension);
+  expect(extended.revision).toBe(blocked.revision + 1);
   expect(() => control(extended, extension)).toThrow(/changed/);
   expect(() => control(blocked, { action: "extend", runId: "run", revision: blocked.revision, limit: 2 })).toThrow(
     /higher/,
@@ -325,6 +326,31 @@ test("parallel siblings reserve from one allowance, returning parents need it to
   expect(status(run)).toBe("done");
   expect(swarmSpend(run)).toBe(8);
   expect(run.jobs.at(0)?.attempt).toBe(2);
+});
+
+// spec: DMN-1753, AGT-533
+test("the receiving machine may stop a remote assignment but cannot issue instructions for it", () => {
+  const run = start(1);
+  const received = SwarmView({
+    ...run,
+    received: "desk",
+    depth: 0,
+    pool: run.pool.slice(1),
+    jobs: [
+      {
+        task: { id: "fix", on: "home", goal: "Fix the queue" },
+        attempt: 0,
+        refusals: 0,
+        seen: 0,
+        step: { kind: "queued" },
+      },
+    ],
+  });
+  const { runId, revision } = received;
+  expect(() =>
+    control(received, { runId, action: "steer", taskId: "fix", revision, text: "Other instructions" }),
+  ).toThrow(/originating run/);
+  expect(status(control(received, { runId, action: "stop" }))).toBe("stopped");
 });
 
 // spec: AGT-542

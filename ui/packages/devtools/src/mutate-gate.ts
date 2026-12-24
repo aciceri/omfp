@@ -1,5 +1,5 @@
 /**
- * The mutation gate (TST-121, `just mutants-gate`): every mutant of each module below runs that module's tests
+ * The mutation gate (TST-121, TST-136, `just mutants-gate`): every mutant of each module below runs that module's tests
  * (`mutate.ts`), and a module fails when its score, the share of its mutants the tests kill (a timeout counts as
  * killed), falls under its floor. A floor of 100 means no surviving mutant; lower floors are where the tests are not
  * strong enough yet, and only ever go up. Prints each module's score, how many of its mutants a failing test killed,
@@ -23,22 +23,27 @@ import { mutate, tally } from "./mutate.ts";
  * seconds its run took on a CI runner two mutants at a time (what balances the shards).
  */
 export interface Target {
-  file: string;
-  tests: string[];
-  min: number;
-  seconds: number;
+  readonly file: string;
+  readonly tests: readonly string[];
+  readonly min: number;
+  readonly seconds: number;
 }
+
+// Test pure swarm decisions directly. A faulty schedule can keep dispatching before a live test gets a turn.
+const swarmTests = ["packages/daemon/test/swarm/schedule.test.ts", "packages/daemon/test/swarm/reviews.test.ts"];
 
 /**
  * The floors under the scores measured when each module came under the gate (2026-12-03): the reducer 65.85%, rpc
  * 44.44%, the event log 62.5%, the registry 64.28%, the supervisor 64.28%, approvals 54.09% (thread host) and 50%
  * (kernel), files 58.99% (`files.ts`) and 86.66% (`select.ts`), the scheduler 81.53% (`cron.ts`), 50% (`clock.ts`) and
- * 55.89% (`declared.ts`). Each module runs its fastest tests that exercise it. No module is at 100% yet; raise a floor
+ * 55.89% (`declared.ts`). Each module runs its fastest tests that exercise it. Raise a floor
  * whenever its tests kill more. The seconds are each module's share of the unsharded gate in CI run 47105656843
- * (2026-12-03); remeasure them when a module's run changes much.
+ * (2026-12-03), with initial estimates from local runs for the two swarm modules. Remeasure when a run changes much.
  */
-export const TARGETS: Target[] = [
+const modules: readonly Target[] = [
   { file: "packages/core/src/reducer.ts", tests: ["packages/core/test"], min: 65, seconds: 23 },
+  { file: "packages/daemon/src/swarm/schedule.ts", tests: swarmTests, min: 100, seconds: 12 },
+  { file: "packages/daemon/src/swarm/control.ts", tests: swarmTests, min: 100, seconds: 8 },
   {
     file: "packages/daemon/src/rpc.ts",
     tests: ["packages/daemon/test/supervisor.test.ts", "packages/daemon/test/kernel"],
@@ -96,6 +101,9 @@ export const TARGETS: Target[] = [
     seconds: 413,
   },
 ];
+export const TARGETS = Object.freeze(
+  modules.map((target) => Object.freeze({ ...target, tests: Object.freeze(target.tests) })),
+);
 
 /** The share of `outcomes` that are not survivors, in percent (100 without mutants). */
 export function score(outcomes: string[]): number {
@@ -108,7 +116,7 @@ export function score(outcomes: string[]): number {
  * slowest target first, each goes to the share with the fewest seconds so far (the first of equal ones), which keeps
  * the slowest share short without splitting a target.
  */
-export function shard(targets: Target[], index: number, count: number): Target[] {
+export function shard(targets: readonly Target[], index: number, count: number): readonly Target[] {
   const totals = Array.from({ length: count }, () => 0);
   const owner = new Map<Target, number>();
   for (const target of [...targets].sort((a, b) => b.seconds - a.seconds)) {
@@ -116,7 +124,7 @@ export function shard(targets: Target[], index: number, count: number): Target[]
     totals[least] = (totals[least] ?? 0) + target.seconds;
     owner.set(target, least + 1);
   }
-  return targets.filter((target) => owner.get(target) === index);
+  return Object.freeze(targets.filter((target) => owner.get(target) === index));
 }
 
 /** `--shard`'s `i/n`; `undefined` unless it is two numbers with 1 ≤ i ≤ n. */
@@ -131,7 +139,7 @@ export function parseShard(spec: string): { index: number; count: number } | und
  * time as its mutants run (TST-134).
  */
 export async function gate(
-  targets: Target[],
+  targets: readonly Target[],
   { root, jobs }: { root: string; jobs: number },
   log: (line: string) => void = console.log,
 ): Promise<boolean> {

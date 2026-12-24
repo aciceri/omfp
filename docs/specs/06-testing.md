@@ -1,5 +1,7 @@
 # 06 — Testing strategy (TDD)
 
+AI-assisted updates to swarm testing by OpenAI Codex (GPT-6). Reasoning effort unavailable.
+
 Test-driven development stays the default way of working (D-38): every requirement has an ID, and code exists because
 a test citing that ID asked for it. All tests are `bun test` files; no Rust is involved.
 
@@ -88,6 +90,7 @@ written, and workers the tests start load the mutant too), and fails on a mutant
 | TST-121 | `just mutants-gate` MUST mutate the reducer, the kernel–host RPC, the event log, the method registry, the host supervisor, approvals (thread host and kernel sides), the workspace files (`files.ts`, `select.ts`) and the job scheduler (`cron.ts`, `clock.ts`, `declared.ts`) against their tests and fail when a module's share of killed mutants (a timeout counts as killed) falls under its floor (`packages/devtools/src/mutate-gate.ts`, report in `target/mutants.txt`); floors only go up, to 100% (no surviving mutant). `just mutants-gate-shard <i> <n>` MUST run the same gate on the `i`-th of `n` disjoint shares of those modules, which together are all of them, balanced by each module's run time in CI (report in `target/mutants-<i>-of-<n>.txt`); CI runs the gate as the `mutants` job's matrix of shards `1` to `n`, every shard to its end (`fail-fast: false`). |
 | TST-134 | Before any mutant of a module runs, the mutation tester MUST run the module's unmutated tests once in each of its jobs, all at once, and give no outcomes when one of those runs fails, which fails the module in the gate: tests that fail under the load the mutants run in would count as a kill of every mutant. A mutant's time limit comes from the slowest of those runs. |
 | TST-135 | A mutant's run MUST end at its first failing test (`bun test --bail`): a mutant that one test fails and another would wait on is killed, not timed out. The gate's report MUST give, for each module, the mutants a failing test killed, those whose run was stopped at its time limit and the survivors apart. |
+| TST-136 | The mutation gate MUST exercise swarm scheduling and control decisions. Each module has a 100% floor. Any surviving change fails its shard. Report timeouts separately as in TST-135. |
 
 ## Continuous integration
 

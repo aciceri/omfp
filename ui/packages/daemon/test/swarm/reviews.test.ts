@@ -2,6 +2,7 @@
 import { expect, test } from "bun:test";
 import { Commit, reviewed, SwarmPlan, SwarmView, swarmStatus } from "@omfp/protocol";
 import { RequestBody } from "../../src/peer/protocol.ts";
+import { control } from "../../src/swarm/control.ts";
 import { message } from "../../src/swarm/message.ts";
 import { begin, decide, finish, inbox } from "../../src/swarm/schedule.ts";
 
@@ -71,6 +72,18 @@ test("review covers one observed commit, never a later edit or an approval in qu
     expect(() => SwarmView({ ...bad, publication })).toThrow();
   }
 });
+// spec: PRT-645, DMN-1748
+test("a request to inspect a lost push reply preserves the exact commit and advances one revision", () => {
+  const done = complete(patch, `APPROVE ${patch}`);
+  const request = { action: "inspect", runId: done.runId } as const;
+  expect(() => control(done, request)).toThrow(/unconfirmed/);
+  const lost = SwarmView({ ...done, publication: { kind: "unconfirmed", from: base, commit: edit } });
+  const checking = control(lost, request);
+  expect(checking.publication).toEqual({ kind: "sending", from: base, commit: edit });
+  expect(checking.revision).toBe(lost.revision + 1);
+  expect(() => control(checking, request)).toThrow(/unconfirmed/);
+});
+
 // spec: PRT-644
 test("review and publication cannot be smuggled into an ordinary or supervised run", () => {
   const { target, ...ordinary } = raw;

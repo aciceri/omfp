@@ -1,6 +1,7 @@
 /** DMN-1756. Only a fresh claim can send. After a lost reply or restart the only permitted
  * operation is reading that claim. Stop has its own persistent retry path in Dispatcher. */
 import { decode } from "@omfp/core";
+import type { Commit } from "@omfp/protocol";
 import type { Permit } from "../agent/tasks.ts";
 import type { Clock } from "../features/jobs/clock.ts";
 import { RpcFailure } from "../rpc.ts";
@@ -16,7 +17,7 @@ interface Turn {
   readonly permit: Pick<Permit, "current" | "signal">;
   readonly clock: Clock;
   readonly until: number;
-  readonly checkout?: Checkout;
+  readonly transfer?: { readonly checkout: Checkout; share(): Promise<void>; take(commit: Commit): Promise<void> };
 }
 export type RemoteTurn = Turn &
   ({ readonly mode: "observe" } | { readonly mode: "start"; readonly grant: string; readonly prompt: () => string });
@@ -61,7 +62,7 @@ export async function remoteTurn(turn: RemoteTurn, request = exchange): Promise<
     if (!offer) return { kind: "refused", reason: "unavailable" };
     if (offer.kind !== "seat" || !accepts(rule, offer.seat) || offer.seat.revision !== turn.grant || !valid())
       return grant;
-    if (turn.checkout && (!offer.seat.staging || !rule.staging)) return grant;
+    if (turn.transfer && (!offer.seat.staging || !rule.staging)) return grant;
     if (offer.busy) return { kind: "refused", reason: "busy" };
     const send = decode.decodeOrUndefined(Command, {
       action: "send",
@@ -69,9 +70,10 @@ export async function remoteTurn(turn: RemoteTurn, request = exchange): Promise<
       ticket,
       until,
       text: turn.prompt(),
-      ...(turn.checkout && { checkout: turn.checkout }),
+      ...(turn.transfer && { checkout: turn.transfer.checkout }),
     });
     if (!send) return { kind: "failed", reason: "failed" };
+    await turn.transfer?.share();
     if (!valid()) return grant;
     try {
       reply = await ask(send);
@@ -87,7 +89,9 @@ export async function remoteTurn(turn: RemoteTurn, request = exchange): Promise<
   while (valid()) {
     switch (reply?.kind) {
       case "done":
-        return matches(turn.checkout, reply.commit) ? reply : uncertain;
+        if (!matches(turn.transfer?.checkout, reply.commit)) return uncertain;
+        if (reply.commit) await turn.transfer?.take(reply.commit);
+        return valid() ? reply : uncertain;
       case "failed":
         return { kind: "failed", reason: "failed" };
       case "stopped":

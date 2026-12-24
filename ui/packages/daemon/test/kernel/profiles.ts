@@ -67,12 +67,17 @@ export function configured() {
   };
 }
 
-export async function waitFor(c: ReturnType<typeof client>, runId: string, ready: (v: SwarmView) => boolean) {
+export async function waitFor(
+  c: ReturnType<typeof client>,
+  runId: string,
+  ready: (v: SwarmView) => boolean,
+  deadlineMs = 12000,
+) {
   const start = performance.now();
   for (;;) {
     const view = await c.call("swarms.get", { runId });
     if (ready(view)) return view;
-    if (performance.now() - start > 12000)
+    if (performance.now() - start > deadlineMs)
       throw new Error(
         `The swarm did not reach its expected state. Tasks ended at ${JSON.stringify(view.jobs.map((j) => j.step))}`,
       );

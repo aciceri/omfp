@@ -1,12 +1,15 @@
 /** DMN-1757, PRT-646. Two independent daemons, two different Claude logins. */
 import { expect, test } from "bun:test";
-import { SwarmPlan, swarmStatus } from "@omfp/protocol";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { Commit, SwarmPlan, swarmStatus } from "@omfp/protocol";
+import { git, initialize, repository } from "../swarm/repository.ts";
 import { enroll, permitWorker } from "./enrolled.ts";
 import { configured, waitFor } from "./profiles.ts";
 import { client, removeDir } from "./support.ts";
 import { wire } from "./wire.ts";
 
-async function pair() {
+async function pair(repo?: ReturnType<typeof repository>) {
   const source = configured(),
     destination = configured();
   source.write([source.claude], "work");
@@ -18,7 +21,8 @@ async function pair() {
   let work = await source.launch();
   const link = wire(() => home.daemon.port);
   const grant = permitWorker(home, "work", "home", "Home", "personal");
-  const outgoing = { ...grant.outgoing(home, work.workspaces[0]), origin: link.origin };
+  const staging = repo && join(repo.root, "staging.git");
+  const outgoing = { ...grant.outgoing(home, work.workspaces[0]), origin: link.origin, ...(staging && { staging }) };
   enroll(work, [outgoing], []);
   let ui = client(work.daemon),
     other = client(home.daemon);
@@ -31,6 +35,19 @@ async function pair() {
     removeDir(work);
   };
   try {
+    if (repo && staging) {
+      const a = work.workspaces[0],
+        b = home.workspaces[0];
+      if (!a || !b) throw new Error("Missing test projects");
+      initialize(a);
+      initialize(b);
+      git(repo.root, "init", "--bare", "--initial-branch=main", staging);
+      enroll(home, [], [{ ...grant.incoming, staging }]);
+      writeFileSync(
+        join(work.dir, "integrations.json"),
+        JSON.stringify({ version: 1, targets: [{ ...repo.target, name: "team", suite: "fast", workspace: a }] }),
+      );
+    }
     const [workspace] = (await ui.call("workspaces.list", {})).workspaces;
     if (!workspace) throw new Error("Missing test project");
     const workspaceId = workspace.id;
@@ -38,6 +55,7 @@ async function pair() {
     const remote = await ui.call("swarms.offers", { workspaceId });
     expect(local.profiles.map((p) => p.identity.node)).toEqual(["work"]);
     expect(remote.profiles.map((p) => p.identity.node)).toEqual(["home"]);
+    expect(!!remote.profiles[0]?.staging).toBe(!!repo);
     const pool = [...local.profiles, ...remote.profiles].map(({ offer, identity }) => ({ offer, name: identity.id }));
     const plan = SwarmPlan({
       version: 1,
@@ -221,3 +239,76 @@ test("a busy peer can yield an unstarted task but never a pinned conversation", 
   expect(stayed.jobs[0]?.step.at?.member).toBe("Home");
   expect(f.link.actions().filter((a) => a === "send")).toHaveLength(1);
 }, 30000);
+
+// spec: DMN-1762, AGT-541
+test("two writers and two reviewers exchange commits in both directions, only the origin publishes", async () => {
+  using repo = repository();
+  await using f = await pair(repo);
+  const { ui, plan, other, outgoing } = f;
+  const [target] = await ui.call("swarms.targets", { workspaceId: plan.workspaceId });
+  if (!target || !outgoing.staging) throw new Error("The project must allow delivery and staging");
+  const request = SwarmPlan({
+    ...plan,
+    target,
+    tasks: [
+      { id: "lead", goal: "report", on: "Work" },
+      { id: "queue", goal: "write queue", parent: "lead", role: "writer", on: "Work" },
+      { id: "panel", goal: "write panel", parent: "lead", role: "writer", on: "Home" },
+      { id: "review-queue", goal: "review queue", role: "reviewer", parent: "queue", on: "Home" },
+      { id: "review-panel", goal: "review panel", role: "reviewer", parent: "panel", on: "Work" },
+    ],
+  });
+  const { runId } = await ui.call("swarms.start", request);
+  const result = await waitFor(ui, runId, (v) => swarmStatus(v) !== "running", 40_000);
+  expect(result.jobs.map((j) => j.step.kind)).toEqual(["done", "done", "done", "done", "done"]);
+  expect(result.jobs.map((j) => j.attempt)).toEqual([2, 2, 2, 1, 1]);
+  expect(result.jobs[1]?.commit).toBe(result.jobs[3]?.commit);
+  expect(result.jobs[2]?.commit).toBe(result.jobs[4]?.commit);
+  expect(result.jobs[1]?.commit).not.toBe(result.jobs[2]?.commit);
+  expect(result.publication).toEqual({
+    kind: "confirmed",
+    from: repo.base,
+    commit: Commit(git(repo.target.destination, "rev-parse", "HEAD")),
+  });
+  expect(git(repo.target.destination, "ls-tree", "--name-only", "HEAD")).toBe("base\npanel\nqueue");
+  expect(git(outgoing.staging, "for-each-ref", "refs/heads/")).toBe("");
+  expect((await ui.call("threads.list", {})).threads).toHaveLength(3);
+  expect((await other.call("threads.list", {})).threads).toHaveLength(2);
+  expect(JSON.stringify(result)).not.toContain(outgoing.staging);
+  await f.restart();
+  expect(await f.ui.call("swarms.start", request)).toEqual(result);
+  expect(f.link.actions().filter((a) => a === "send")).toHaveLength(3);
+}, 55000);
+
+// spec: DMN-1758, DMN-1762, AGT-541
+test("a successful but disconnected review cannot publish after stop and restart", async () => {
+  using repo = repository();
+  await using f = await pair(repo);
+  const { ui, plan, link } = f;
+  const [target] = await ui.call("swarms.targets", { workspaceId: plan.workspaceId });
+  if (!target) throw new Error("Missing integration permission");
+  const checked = SwarmPlan({
+    ...plan,
+    target,
+    tasks: [
+      { id: "lead", goal: "report", on: "Work" },
+      { id: "queue", goal: "write queue", parent: "lead", role: "writer", on: "Work" },
+      { id: "review", goal: "review queue", role: "reviewer", parent: "queue", on: "Home" },
+    ],
+  });
+  link.hold();
+  const { runId } = await ui.call("swarms.start", checked);
+  await link.delivered();
+  link.disconnect();
+  const held = await ui.call("swarms.control", { runId, action: "stop" });
+  expect(swarmStatus(held)).toBe("stopping");
+  await link.refused();
+  await f.restart();
+  link.release();
+  link.reconnect();
+  const stopped = await waitFor(f.ui, runId, (v) => swarmStatus(v) === "stopped");
+  expect(stopped.jobs.map((j) => j.step.kind)).toEqual(["stopped", "stopped", "stopped"]);
+  expect(stopped.publication).toBeUndefined();
+  expect(await f.ui.call("swarms.start", checked)).toEqual(stopped);
+  expect(git(repo.target.destination, "rev-parse", "HEAD")).toBe(repo.base);
+}, 40000);

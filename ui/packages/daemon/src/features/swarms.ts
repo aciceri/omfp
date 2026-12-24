@@ -10,6 +10,7 @@ import { Inbox } from "../peer/inbox.ts";
 import { Peers } from "../peer/pool.ts";
 import { RpcFailure } from "../rpc.ts";
 import { type Enrollment, RunBook } from "../swarm/book.ts";
+import { checkouts } from "../swarm/checkout.ts";
 import { Dispatcher } from "../swarm/dispatch.ts";
 import { localFleet } from "../swarm/local.ts";
 import { Targets } from "../swarm/targets.ts";
@@ -49,7 +50,8 @@ export function installSwarms(k: KernelContext, offers: Offers) {
   };
   k.methods.define("swarms.targets", (raw, call) => targets.list(project(raw, call)));
   k.methods.define("swarms.offers", (raw, call) => peers.list(project(raw, call)));
-  const fleet = withPeers(localFleet(k, targets), peers, (id) => k.workspaces.get(id)?.path, clock);
+  const copies = checkouts(k, targets);
+  const fleet = withPeers(localFleet(k, copies), peers, copies, clock);
   const dispatch = new Dispatcher(book, fleet, clock, (cause) => {
     const code = cause instanceof RpcFailure ? cause.code : "internal";
     k.log(`Swarm dispatch failed (${code}). Check the saved run and outstanding receipts before resuming.`);
@@ -96,10 +98,10 @@ export function installSwarms(k: KernelContext, offers: Offers) {
           const profile = allowed.find((p) => p.offer === offer)?.binding;
           if (!profile && plan.access === "full") {
             const remote = peers.enroll(workspace.path, name, offer);
-            if (remote && choice)
+            if (remote && choice && !remote.peer.staging)
               throw new RpcFailure(
                 "conflict",
-                "This branch needs a local checkout. Nothing started. Select local accounts for integration.",
+                "This remote account needs private Git staging at both ends. Nothing started. Choose an eligible profile or omit delivery.",
               );
             if (remote) return remote;
           }

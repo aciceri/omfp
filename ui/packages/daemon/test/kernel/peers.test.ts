@@ -240,7 +240,7 @@ test("private staging requires both ends to opt in and never exposes a Git desti
       if (!profile) throw new Error("Missing test profile");
       const entry = peers.enroll(cwd, "remote", profile.offer);
       expect(!!profile.staging).toBe(enabled);
-      expect(entry && "peer" in entry && !!entry.peer?.staging).toBe(enabled);
+      expect(!!entry?.peer.staging).toBe(enabled);
       expect(JSON.stringify({ profile, entry })).not.toContain(staging);
       return profile.offer;
     };

@@ -51,7 +51,7 @@ const Receipt = where(
           ? !revision && !peer
           : !!revision &&
             (!peer ||
-              (!delivery &&
+              ((!delivery || peer.staging === true) &&
                 member.identity.access === "full" &&
                 member.identity.tools === "native" &&
                 member.identity.checksLogin)))

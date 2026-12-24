@@ -1,7 +1,7 @@
 /** DMN-1749. Dispatch, profile eligibility and workspace plugins stay in the enrolled project.
  * The CLI, working tools and agent jobs receive only this thread's checkout as their default directory. */
 import { join } from "node:path";
-import type { SwarmTask } from "@omfp/protocol";
+import type { Commit, SwarmTask } from "@omfp/protocol";
 import type { Permit } from "../agent/tasks.ts";
 import type { KernelContext } from "../kernel/context.ts";
 import { workerGrant } from "../peer/enrollment.ts";
@@ -12,7 +12,8 @@ import { Git, Staging } from "./git.ts";
 import { current, type Outcome, type Ticket } from "./schedule.ts";
 import type { Targets } from "./targets.ts";
 
-export function assignment({ view, incoming }: Receipt, task: SwarmTask) {
+export type Checkouts = ReturnType<typeof checkouts>;
+function assignment({ view, incoming }: Receipt, task: SwarmTask) {
   if (!view.target) return incoming?.request.checkout;
   const { base } = view.target;
   const role = task.role ?? "coordinator";
@@ -46,21 +47,55 @@ export function checkouts(k: KernelContext, targets: Targets) {
       },
     );
   }
+  function exchange(cwd: string, permit: Permit, destination: string) {
+    return new Staging(
+      cwd,
+      join(k.paths.dataDir, "checkouts"),
+      permit.signal,
+      () => {
+        if (!permit.current())
+          throw new RpcFailure(
+            "conflict",
+            "The peer checkout grant changed. No further Git action was sent. Check the existing assignment.",
+          );
+      },
+      destination,
+    );
+  }
   function staging(entry: Receipt, permit: Permit) {
     const worker = lease(entry),
       revision = entry.bindings[0]?.revision;
     const cwd = k.workspaces.require(entry.view.workspaceId).path;
     const destination = worker && revision && workerGrant(k.paths.configDir, cwd, revision, worker)?.staging;
-    const check = () => {
-      if (!permit.current())
-        throw new RpcFailure(
-          "conflict",
-          "The peer checkout grant changed. No further Git action was sent. Check the existing assignment.",
-        );
-    };
-    return destination
-      ? new Staging(cwd, join(k.paths.dataDir, "checkouts"), permit.signal, check, destination)
-      : undefined;
+    return destination ? exchange(cwd, permit, destination) : undefined;
+  }
+  function transfer(entry: Receipt, ticket: Ticket, permit: Permit, destination: string) {
+    const job = current(entry.view, ticket);
+    const checkout = job && assignment(entry, job.task);
+    if (!checkout || !entry.delivery) return;
+    const cwd = k.workspaces.require(entry.view.workspaceId).path;
+    const stage = exchange(cwd, permit, destination);
+    const { role, base, start } = checkout;
+    return Object.freeze({
+      checkout,
+      async share() {
+        if (role !== "reviewer") await integration(entry, permit.signal).fetch();
+        await stage.share(base, start);
+      },
+      async take(commit: Commit) {
+        if (role === "writer") await stage.receive(base, commit);
+      },
+    });
+  }
+  function permitted(entry: Receipt) {
+    if (!entry.delivery) return true;
+    try {
+      project(entry);
+      return true;
+    } catch (error) {
+      if (!(error instanceof RpcFailure)) throw error;
+      return false;
+    }
   }
   async function run(
     entry: Receipt,
@@ -100,5 +135,11 @@ export function checkouts(k: KernelContext, targets: Targets) {
     if (repo instanceof Staging && role === "writer") await repo.share(base, commit);
     return { ...result, commit };
   }
-  return { project, integration, run };
+  return Object.freeze({
+    permitted,
+    integration,
+    run,
+    transfer,
+    workspace: (id: string) => k.workspaces.get(id)?.path,
+  });
 }

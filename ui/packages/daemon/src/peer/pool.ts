@@ -6,7 +6,6 @@ import { type Clock, systemClock } from "../features/jobs/clock.ts";
 import { secret } from "../kernel/ids.ts";
 import { machine } from "../native/profiles.ts";
 import { RpcFailure } from "../rpc.ts";
-import type { Enrollment } from "../swarm/book.ts";
 import { exchange } from "./channel.ts";
 import { accepts, importId, importSeats, type Seat, type Send } from "./enrollment.ts";
 
@@ -95,7 +94,7 @@ export class Peers {
     return HarnessCatalog({ profiles, unavailable: routes.length - profiles.length });
   }
 
-  enroll(cwd: string, name: string, offer: string): Enrollment | undefined {
+  enroll(cwd: string, name: string, offer: string) {
     const hit = this.#seen.get(offer);
     if (!hit || !this.routes(cwd).some((r) => r.key === hit.key)) return;
     const {

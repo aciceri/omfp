@@ -18,10 +18,9 @@ import { type LocalProfile, machine } from "../native/profiles.ts";
 import { workerGrant } from "../peer/enrollment.ts";
 import { RpcFailure } from "../rpc.ts";
 import { lease, type Receipt } from "./book.ts";
-import { checkouts } from "./checkout.ts";
+import type { Checkouts } from "./checkout.ts";
 import type { Fleet } from "./dispatch.ts";
 import { type Capacity, current, inbox, type Outcome, type Ticket } from "./schedule.ts";
-import type { Targets } from "./targets.ts";
 
 function usage(identity: HarnessIdentity | undefined, node = "local") {
   return Object.freeze(
@@ -203,22 +202,10 @@ async function halt(k: KernelContext, runId: string, at: SwarmPosition) {
   return !jobs?.pending(thread.id);
 }
 
-export function localFleet(k: KernelContext, targets: Targets): Fleet {
-  const checkout = checkouts(k, targets);
+export function localFleet(k: KernelContext, checkout: Checkouts): Fleet {
   return {
     integration: checkout.integration,
-    available: (entry) => {
-      const seats = available(k, entry);
-      if (entry.delivery) {
-        try {
-          checkout.project(entry);
-        } catch (error) {
-          if (!(error instanceof RpcFailure)) throw error;
-          return Object.freeze(seats.map((s) => Object.freeze({ ...s, slots: 0 })));
-        }
-      }
-      return seats;
-    },
+    available: (entry) => available(k, entry),
     otherUsage: () => {
       const active = k.threads.list().filter((t) => !t.row.swarmId && hasPendingWork(k, t));
       const pi = active.find((t) => !t.row.harness);

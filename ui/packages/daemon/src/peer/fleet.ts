@@ -3,20 +3,16 @@
 import type { Clock } from "../features/jobs/clock.ts";
 import { RpcFailure } from "../rpc.ts";
 import type { Receipt } from "../swarm/book.ts";
+import type { Checkouts } from "../swarm/checkout.ts";
 import type { Fleet } from "../swarm/dispatch.ts";
 import { message } from "../swarm/local.ts";
 import { exchange } from "./channel.ts";
 import type { Peers } from "./pool.ts";
 import { remoteTurn } from "./turn.ts";
 
-export function withPeers(
-  local: Fleet,
-  peers: Peers,
-  workspace: (id: string) => string | undefined,
-  clock: Clock,
-): Fleet {
+export function withPeers(local: Fleet, peers: Peers, copies: Checkouts, clock: Clock): Fleet {
   function routes(entry: Receipt) {
-    const cwd = workspace(entry.view.workspaceId);
+    const cwd = copies.workspace(entry.view.workspaceId);
     if (cwd) {
       try {
         return peers.routes(cwd);
@@ -30,12 +26,13 @@ export function withPeers(
     ...local,
     available(entry) {
       const seats = local.available(entry);
+      if (!copies.permitted(entry)) return Object.freeze(seats.map((s) => Object.freeze({ ...s, slots: 0 })));
       if (!entry.bindings.some((b) => b.peer)) return seats;
       const keys = new Set(routes(entry).map((r) => r.key));
       return Object.freeze(
         seats.map((s, i) => {
           const peer = entry.bindings[i]?.peer;
-          return peer && keys.has(peer.key) && !entry.delivery
+          return peer && keys.has(peer.key) && (!entry.delivery || peer.staging)
             ? Object.freeze({ ...s, slots: peer.slots, nodeSlots: peer.nodeSlots, retryAt: peers.retryAt(peer.key) })
             : s;
         }),
@@ -52,9 +49,20 @@ export function withPeers(
       const pin = entry.bindings.find((b) => b.name === member);
       if (!pin?.peer) return local.run(entry, claim, permit, observe);
       const route = routes(entry).find((r) => r.key === pin.peer?.key);
-      if (!route || !pin.revision || entry.delivery)
+      const transfer =
+        entry.delivery && route?.rule.staging && pin.peer.staging
+          ? copies.transfer(entry, claim, permit, route.rule.staging)
+          : undefined;
+      if (!route || !pin.revision || (entry.delivery && !transfer))
         return observe ? { kind: "uncertain", reason: "grant" } : { kind: "refused", reason: "grant" };
-      const args = { route, ticket: { run, thread, task, attempt }, permit, clock, until };
+      const args = {
+        route,
+        ticket: { run, thread, task, attempt },
+        permit,
+        clock,
+        until,
+        ...(transfer && { transfer }),
+      };
       const outcome = await remoteTurn(
         observe
           ? { ...args, mode: "observe" }

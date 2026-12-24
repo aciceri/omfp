@@ -1,4 +1,4 @@
-/** Owned configuration. The client selects a grant, never supplies a home or store (DMN-1733, DMN-1807). */
+/** Owned configuration. The client selects a grant, never supplies a home or store (DMN-1733, DMN-1807, DMN-1808). */
 import { createHash } from "node:crypto";
 import { lstatSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
@@ -14,6 +14,19 @@ import { installations } from "./installations.ts";
 const { arrayOf, exact, fail, int, optional, struct, where } = decode;
 const version = where(int, (n) => n === 1);
 const label = where(field, (s) => s.trim() === s && s.length <= 320);
+const Worker = exact(struct({ id: ProfileName, login: label, organization: optional(label) }));
+const workerProblems = {
+  launch: "Use checkedWorker on an unchecked Full YOLO Claude or Codex profile with native tools.",
+  repeated: "Choose only one checkedWorker for this provider account.",
+  id: "Give every profile and checkedWorker a distinct ID.",
+  store: "Use the same sign-in directory for all aliases of the checkedWorker account.",
+  capacity: "Limit profiles and checkedWorker entries to 64 in total.",
+} as const;
+function invalidWorker(reason: keyof typeof workerProblems): never {
+  throw new RpcFailure("conflict", `Cannot use harnesses.json. ${workerProblems[reason]} No profile was selected.`, {
+    checkedWorker: reason,
+  });
+}
 const Profile = struct({
   id: ProfileName,
   kind: HarnessKind,
@@ -27,6 +40,7 @@ const Profile = struct({
   model: optional(field),
   login: optional(label),
   organization: optional(label),
+  checkedWorker: optional(Worker),
   slots: where(int, (n) => n > 0 && n <= 32),
   workspaces: where(arrayOf(path), (w) => w.length > 0 && w.length <= 256),
 });
@@ -72,19 +86,31 @@ export function machine(configDir: string | undefined, cwd: string): Machine {
     // All aliases debit the same provider account, including aliases enabled only in another workspace.
     const limits = new Map<string, number>();
     const identities = new Map<string, string>();
-    for (const { kind, account, slots, login, organization } of config.profiles) {
+    const workers = new Set<string>();
+    for (const { kind, account, slots, login, organization, checkedWorker, access, tools } of config.profiles) {
       const key = `${kind}:${account}`;
+      if (checkedWorker) {
+        if (login || kind === "antigravity" || access !== "full" || tools !== "native") invalidWorker("launch");
+        if (workers.has(key)) invalidWorker("repeated");
+        workers.add(key);
+      }
       const identity = JSON.stringify([login, organization]);
       if ((organization && !login) || (identities.has(key) && identities.get(key) !== identity)) fail();
       identities.set(key, identity);
       limits.set(key, Math.min(limits.get(key) ?? slots, slots));
     }
+    if (config.profiles.length + workers.size > 64) invalidWorker("capacity");
+    const workerStores = new Map<string, string>();
     const project = realpathSync(cwd);
     for (const entry of config.profiles) {
-      const { id, kind, account, access, tools, home, command, sdk, model, login, organization, slots, workspaces } =
-        entry;
-      if (names.has(id) || !installations[kind].accepts(entry)) fail();
+      const { id, kind, account, access, tools, home, command, sdk, model, slots, workspaces, checkedWorker } = entry;
+      if (names.has(id)) invalidWorker("id");
+      if (!installations[kind].accepts(entry)) fail();
       names.add(id);
+      if (checkedWorker) {
+        if (names.has(checkedWorker.id)) invalidWorker("id");
+        names.add(checkedWorker.id);
+      }
       const folder = realpathSync(home);
       const owner = statSync(folder);
       if (!owner.isDirectory()) fail();
@@ -121,31 +147,39 @@ export function machine(configDir: string | undefined, cwd: string): Machine {
       const key = `${kind}:${store}`;
       if (homes.has(key) && homes.get(key) !== account) fail();
       homes.set(key, account);
+      const provider = `${kind}:${account}`;
+      if (workers.has(provider)) {
+        if (workerStores.has(provider) && workerStores.get(provider) !== store) invalidWorker("store");
+        workerStores.set(provider, store);
+      }
       if (!workspaces.includes(project)) continue;
-      const identity = Object.freeze({
-        id,
-        kind,
-        account,
-        access,
-        tools,
-        checksLogin: login !== undefined,
-        node: config.node,
-      });
-      // Capacity and other projects may change without moving an existing session.
-      const launch = {
-        home: folder,
-        command: Object.freeze(command),
-        ...(sdk && { sdk }),
-        ...(model && { model }),
-        ...(login && { login }),
-        ...(organization && { organization }),
-        ...((entry.claudeConfigDir !== undefined || store !== original) && { store }),
-      };
-      const revision = createHash("sha256")
-        .update(JSON.stringify([identity, project, { ...launch, privateStorage }]))
-        .digest("hex");
-      const binding = Object.freeze({ version: 1, identity, revision });
-      eligible.push(Object.freeze({ binding, slots: limits.get(`${kind}:${account}`) ?? slots, ...launch }));
+      // Only the worker acquires the login check. The original launch keeps its exact saved grant.
+      for (const { id, login, organization } of checkedWorker ? [entry, checkedWorker] : [entry]) {
+        const identity = Object.freeze({
+          id,
+          kind,
+          account,
+          access,
+          tools,
+          checksLogin: login !== undefined,
+          node: config.node,
+        });
+        // Capacity and other projects may change without moving an existing session.
+        const launch = {
+          home: folder,
+          command: Object.freeze(command),
+          ...(sdk && { sdk }),
+          ...(model && { model }),
+          ...(login && { login }),
+          ...(organization && { organization }),
+          ...((entry.claudeConfigDir !== undefined || store !== original) && { store }),
+        };
+        const revision = createHash("sha256")
+          .update(JSON.stringify([identity, project, { ...launch, privateStorage }]))
+          .digest("hex");
+        const binding = Object.freeze({ version: 1, identity, revision });
+        eligible.push(Object.freeze({ binding, slots: limits.get(provider) ?? slots, ...launch }));
+      }
     }
     return Object.freeze({
       node: config.node,

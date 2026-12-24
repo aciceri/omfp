@@ -204,6 +204,7 @@ If a request cannot be represented, omfp declines or cancels it.
 | `id`, `node`, `account` | Short public labels. Use 1–63 letters, digits, dots, underscores or hyphens, beginning with a letter or digit. Give each node and each profile a distinct name. Use the same account label for aliases of one sign-in. |
 | `login` | The exact email the SDK must report before a prompt or an approval sent by omfp. A missing or mismatched answer stops the send. Omitting this field gives an unchecked local profile. A label alone cannot verify a sign-in. |
 | `organization` | Optional extra check with `login`. Match the exact Claude organization or Codex workspace name reported by the harness. Useful when one email belongs to two organizations. |
+| `checkedWorker` | Add a separately verified worker to an unchecked Full YOLO Claude or Codex profile with native tools. Give it its own `id`, a required `login` and an optional `organization`. The original threads keep their grants. |
 | `slots` | Maximum simultaneous managed turns, 1–32. Node and account limits both apply. Aliases of the same provider and account share the smallest configured limit and must agree on login checks. A busy ordinary thread also consumes capacity. |
 | `model` | Optional model identifier for Claude Code or Codex. Omit it to use the harness default. |
 | `workspaces` | An explicit list of eligible project roots on this machine. A parent directory does not grant every project beneath it. |

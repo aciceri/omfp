@@ -161,6 +161,66 @@ test("aliases cannot hide different identities or share an SDK store across acco
   expect(() => resolveProfile(f.root, f.project, original.binding)).toThrow(/original/);
 });
 
+// spec: DMN-1808
+test("a checked worker keeps the original local grants and the same slot and login store", () => {
+  using f = fixture();
+  const local = { ...f.a, login: undefined };
+  const full = { ...local, id: "Full", access: "full", slots: 3 };
+  f.write([local, full]);
+  const prior = loadProfiles(f.root, f.project);
+  const checkedWorker = { id: "Remote", login: f.a.login, organization: "Studio" };
+  f.write([local, { ...full, checkedWorker }]);
+  const now = loadProfiles(f.root, f.project);
+  expect(Object.freeze(now.slice(0, 2))).toEqual(prior);
+  expect(now).toHaveLength(3);
+  const worker = now[2];
+  if (!worker) throw new Error("Missing the checked profile");
+  expect(worker).toMatchObject({
+    login: f.a.login,
+    organization: "Studio",
+    home: full.home,
+    slots: 1,
+    binding: { identity: { id: "Remote", checksLogin: true, access: "full", tools: "native", account: full.account } },
+  });
+  expect(JSON.stringify(worker.binding)).not.toContain(f.a.login);
+  expect(loadProfiles(f.root, f.a.home)).toEqual([]);
+  f.write([local, { ...full, checkedWorker: { ...checkedWorker, login: f.b.login } }]);
+  expect(() => resolveProfile(f.root, f.project, worker.binding)).toThrow(/original/);
+  f.write([local, full]);
+  expect(() => resolveProfile(f.root, f.project, worker.binding)).toThrow(/original/);
+  expect(loadProfiles(f.root, f.project)).toEqual(prior);
+});
+
+// spec: DMN-1808
+test("a checked worker cannot widen access, invent a store, change accounts or exceed the catalog", () => {
+  using f = fixture();
+  const checkedWorker = { id: "Remote", login: f.a.login };
+  const entry = { ...f.a, login: undefined, access: "full", checkedWorker };
+  f.write([{ ...entry, access: "supervised" }]);
+  expect(() => loadProfiles(f.root, f.project)).toThrow(/checkedWorker.*Full YOLO.*No profile was selected/);
+  f.write([{ ...entry, id: "Remote" }]);
+  expect(() => loadProfiles(f.root, f.project)).toThrow(/distinct ID/);
+  f.write([entry, { ...entry, checkedWorker: undefined, id: "Second", home: f.b.home }]);
+  expect(() => loadProfiles(f.root, f.project)).toThrow(/same sign-in directory/);
+  const local = { ...entry, id: "Local", checkedWorker: undefined };
+  for (const profiles of [
+    [{ ...entry, access: "supervised" }],
+    [{ ...entry, tools: "omfp" }],
+    [{ ...entry, login: f.b.login }],
+    [{ ...entry, kind: "antigravity", sdk: undefined }],
+    [{ ...entry, checkedWorker: { id: "Remote" } }],
+    [{ ...entry, checkedWorker: { ...checkedWorker, account: "another" } }],
+    [entry, { ...local, id: "Remote" }],
+    [local, { ...entry, checkedWorker: { ...checkedWorker, id: "Local" } }],
+    [entry, { ...local, checkedWorker: { id: "Other", login: f.b.login } }],
+    [entry, { ...local, home: f.b.home, workspaces: [f.b.home] }],
+    [entry, ...Array.from({ length: 63 }, (_, i) => ({ ...local, id: "Local" + i }))],
+  ]) {
+    f.write(profiles);
+    expect(() => loadProfiles(f.root, f.project)).toThrow(/harnesses.json/);
+  }
+});
+
 // spec: DMN-1730, DMN-1733, DMN-1766, DMN-1807
 test("Claude can keep its login home for Keychain while selecting one private account directory", () => {
   using f = fixture();

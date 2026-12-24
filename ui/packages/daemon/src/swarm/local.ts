@@ -15,6 +15,7 @@ import type { KernelContext } from "../kernel/context.ts";
 import type { ThreadRuntime } from "../kernel/threads.ts";
 import { refusedBeforeSend } from "../native/conversation.ts";
 import { type LocalProfile, machine } from "../native/profiles.ts";
+import { allowsTurn, type WorkerLease } from "../peer/enrollment.ts";
 import { RpcFailure } from "../rpc.ts";
 import type { Receipt } from "./book.ts";
 import { checkouts } from "./checkout.ts";
@@ -28,17 +29,29 @@ function usage(identity: HarnessIdentity | undefined, node = "local") {
   );
 }
 
-function capacity(k: KernelContext, cwd: string) {
+function capacity(k: KernelContext, cwd: string, entry?: Receipt) {
   try {
+    const worker = entry && lease(entry);
+    const revision = entry?.bindings[0]?.revision;
+    if (worker && (!revision || !allowsTurn(k.paths.configDir, cwd, revision, worker))) return;
     return machine(k.paths.configDir, cwd);
   } catch (error) {
     if (!(error instanceof RpcFailure)) throw error;
     return undefined;
   }
 }
-function available(k: KernelContext, { view, bindings }: Receipt) {
+function lease({ incoming }: Receipt): WorkerLease | undefined {
+  if (!incoming) return;
+  const {
+    channel,
+    request: { grant, until },
+  } = incoming;
+  return Object.freeze({ channel, grant, until });
+}
+function available(k: KernelContext, entry: Receipt) {
+  const { view, bindings } = entry;
   const workspace = k.workspaces.get(view.workspaceId);
-  const host = workspace && capacity(k, workspace.path);
+  const host = workspace && capacity(k, workspace.path, entry);
   return Object.freeze(
     view.pool.map((member, i): Capacity => {
       const { name } = member;
@@ -126,17 +139,20 @@ function acquire(k: KernelContext, entry: Receipt, ticket: Ticket): ThreadRuntim
 async function turn(
   k: KernelContext,
   thread: ThreadRuntime,
-  view: SwarmView,
+  entry: Receipt,
   ticket: Ticket,
   permit: Permit,
   brief: string,
 ): Promise<Outcome> {
+  const { view, incoming } = entry;
+  const worker = lease(entry);
   const { signal } = permit;
   const ended = Promise.withResolvers<Outcome>();
   const interrupted = () => ended.resolve({ kind: "uncertain", reason: "interrupted" });
   let question = false;
   const scoped = Object.freeze({
     ...permit,
+    ...(worker && { worker }),
     current: () => !question && permit.current(),
     requireInput: () => {
       question = true;
@@ -164,7 +180,7 @@ async function turn(
   });
   signal.addEventListener("abort", interrupted, { once: true });
   try {
-    const request = message(view, ticket);
+    const request = incoming?.request.text ?? message(view, ticket);
     const text = brief ? `${request}\n\n${brief}` : request;
     const accepted = await thread.dispatch(view.runId, scoped, { text, when: "alone" });
     admitMessage(k, thread, text);
@@ -223,7 +239,9 @@ export function localFleet(k: KernelContext, targets: Targets): Fleet {
       return checkout.run(entry, ticket, permit, async (scope, brief) => {
         const thread = acquire(k, entry, ticket);
         if (!thread) return { kind: "refused", reason: "unavailable" };
-        return turn(k, thread, entry.view, ticket, scope, brief);
+        // Each peer claim expires independently. Only the durable session may outlive it.
+        await using _claim = entry.incoming ? { [Symbol.asyncDispose]: () => thread.stop() } : undefined;
+        return await turn(k, thread, entry, ticket, scope, brief);
       });
     },
     halt: (entry, at) => halt(k, entry.view.runId, at),

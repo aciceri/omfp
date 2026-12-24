@@ -1,7 +1,10 @@
+/** Native profile fixtures and live swarm assertions (DMN-1735, DMN-1754). */
+
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { testDaemon, testDaemonPaths } from "./support.ts";
+import type { SwarmView } from "@omfp/protocol";
+import { type client, testDaemon, testDaemonPaths } from "./support.ts";
 
 export function configured() {
   const paths = testDaemonPaths();
@@ -62,4 +65,17 @@ export function configured() {
         paths,
       ),
   };
+}
+
+export async function waitFor(c: ReturnType<typeof client>, runId: string, ready: (v: SwarmView) => boolean) {
+  const start = performance.now();
+  for (;;) {
+    const view = await c.call("swarms.get", { runId });
+    if (ready(view)) return view;
+    if (performance.now() - start > 12000)
+      throw new Error(
+        `The swarm did not reach its expected state. Tasks ended at ${JSON.stringify(view.jobs.map((j) => j.step))}`,
+      );
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
 }

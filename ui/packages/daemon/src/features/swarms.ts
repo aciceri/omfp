@@ -4,6 +4,8 @@ import { ProfileName, SwarmControl, SwarmPlan, SwarmWorkspace } from "@omfp/prot
 import { callTask, taskMethod } from "../agent/tasks.ts";
 import type { CallContext, KernelContext } from "../kernel/context.ts";
 import type { Binding } from "../native/profiles.ts";
+import { channel, route } from "../peer/channel.ts";
+import { Inbox } from "../peer/inbox.ts";
 import { RpcFailure } from "../rpc.ts";
 import { type Enrollment, RunBook } from "../swarm/book.ts";
 import { Dispatcher } from "../swarm/dispatch.ts";
@@ -41,10 +43,22 @@ export function installSwarms(k: KernelContext, offers: Offers) {
     const { workspaceId } = input(call, decode.exact(decode.struct({ workspaceId: SwarmWorkspace })), raw);
     return targets.list(k.workspaces.require(workspaceId).path);
   });
-  const dispatch = new Dispatcher(book, localFleet(k, targets), k.options.clock ?? systemClock, (cause) => {
+  const clock = k.options.clock ?? systemClock;
+  const dispatch = new Dispatcher(book, localFleet(k, targets), clock, (cause) => {
     const code = cause instanceof RpcFailure ? cause.code : "internal";
     k.log(`Swarm dispatch failed (${code}). Check the saved run and outstanding receipts before resuming.`);
   });
+  const inbox = new Inbox(
+    k.paths.configDir,
+    clock,
+    book,
+    dispatch,
+    (cwd) => k.workspaces.list().find((w) => w.path === cwd)?.id,
+  );
+  k.http.route(
+    route,
+    channel(k.paths.configDir, (rule, cmd) => inbox.receive(rule, cmd)),
+  );
   k.onStop(() => dispatch.close());
   k.threads.extendInit((t) => (t.row.swarmId ? { swarm: t.permit?.pool ?? [] } : {}));
   k.methods.define(taskMethod, (raw, call) => {

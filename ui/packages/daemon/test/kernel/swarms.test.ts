@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Commit, SwarmPlan, type SwarmView, swarmStatus, threadTopic } from "@omfp/protocol";
+import { Commit, SwarmPlan, swarmStatus, threadTopic } from "@omfp/protocol";
 import { lastAssistantText } from "../../src/features/agents/wait.ts";
 import { git, repository } from "../swarm/repository.ts";
-import { configured } from "./profiles.ts";
+import { configured, waitFor } from "./profiles.ts";
 import { client, RawSocket, removeDir, until } from "./support.ts";
 
 type Client = ReturnType<typeof client>;
@@ -31,19 +31,6 @@ async function planFor(c: Client, slots = 2) {
     ],
   });
 }
-async function waitFor(c: Client, runId: string, ready: (v: SwarmView) => boolean) {
-  const start = performance.now();
-  for (;;) {
-    const view = await c.call("swarms.get", { runId });
-    if (ready(view)) return view;
-    if (performance.now() - start > 12000)
-      throw new Error(
-        `The swarm did not reach its expected state. Tasks ended at ${JSON.stringify(view.jobs.map((j) => j.step))}`,
-      );
-    await new Promise<void>((resolve) => setImmediate(resolve));
-  }
-}
-
 for (const slots of [1, 2]) {
   // spec: PRT-641, DMN-1742, AGT-535
   test(`a ${slots}-slot coordinator, writers and reviewers keep native threads with Pi absent`, async () => {

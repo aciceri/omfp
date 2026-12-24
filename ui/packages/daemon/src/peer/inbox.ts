@@ -6,7 +6,7 @@ import type { Clock } from "../features/jobs/clock.ts";
 import { RpcFailure } from "../rpc.ts";
 import type { RunBook } from "../swarm/book.ts";
 import { type Dispatcher, lease } from "../swarm/dispatch.ts";
-import { enrolled, type Receive } from "./enrollment.ts";
+import { channelId, enrolled, type Receive } from "./enrollment.ts";
 import { type Command, Incoming, type Reply } from "./protocol.ts";
 
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -41,7 +41,7 @@ export class Inbox {
     const workspaceId = this.workspace(rule.workspace);
     if (!workspaceId) return { kind: "declined" };
     const now = this.clock.now();
-    const channel = digest(rule);
+    const channel = channelId(rule);
     const requestId = cmd.action === "offer" ? "" : digest([channel, cmd.ticket.run, cmd.ticket.thread]).slice(0, 60);
     const entry = requestId ? this.book.find(workspaceId, requestId) : undefined;
     const prior = entry?.incoming;

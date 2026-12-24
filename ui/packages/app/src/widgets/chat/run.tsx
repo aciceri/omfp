@@ -99,7 +99,8 @@ export function Run({ runId, threadId, close, initial }: Props) {
   const { task, step } = job;
   const { target, publication } = run;
   const destination = run.pool.find((p) => p.name === (step.at?.member ?? task.on));
-  const editable = !ended && !["done", "failed", "stopped", "uncertain", "stopping"].includes(step.kind);
+  const editable =
+    !run.received && !ended && !["done", "failed", "stopped", "uncertain", "stopping"].includes(step.kind);
   const revision = run.revision;
   async function send(command: SwarmControl) {
     setBusy(true);
@@ -126,7 +127,7 @@ export function Run({ runId, threadId, close, initial }: Props) {
       <div className="omfp-swarm__row">
         {!ended && run.mode !== "stopped" && (
           <>
-            {!publication && (
+            {!run.received && !publication && (
               <Button
                 size="sm"
                 isDisabled={busy}
@@ -135,7 +136,8 @@ export function Run({ runId, threadId, close, initial }: Props) {
                 {run.mode === "paused" ? text.resume : text.pause}
               </Button>
             )}
-            {status === "blocked" &&
+            {!run.received &&
+              status === "blocked" &&
               run.mode === "running" &&
               run.jobs.some((j) => j.step.kind === "blocked" && j.step.reason !== "question") && (
                 <Button size="sm" isDisabled={busy} onPress={() => void send({ runId, action: "resume" })}>

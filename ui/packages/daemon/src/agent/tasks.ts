@@ -2,6 +2,7 @@
 import { decode } from "@omfp/core";
 import { SwarmDelegation } from "@omfp/protocol";
 import { Type } from "typebox";
+import type { WorkerLease } from "../peer/enrollment.ts";
 import { RpcFailure } from "../rpc.ts";
 
 const id = Type.String({ pattern: "^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}$" });
@@ -33,6 +34,7 @@ export const taskMethod = "swarm.task";
 export interface Permit {
   readonly signal: AbortSignal;
   readonly directory?: string;
+  readonly worker?: WorkerLease;
   readonly pool: readonly string[];
   current(): boolean;
   requireInput?(): void;

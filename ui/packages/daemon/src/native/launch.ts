@@ -2,6 +2,7 @@
 import type { Harness } from "../agent/harness.ts";
 import { offer } from "../agent/offer.ts";
 import type { AgentScope } from "../contracts.ts";
+import type { WorkerLease } from "../peer/enrollment.ts";
 import { ToolAccess } from "./access.ts";
 import { createJournal, openJournal } from "./journal.ts";
 import { type Binding, resolveProfile } from "./profiles.ts";
@@ -9,6 +10,7 @@ import { type Binding, resolveProfile } from "./profiles.ts";
 export interface NativeInit extends AgentScope {
   readonly binding: Binding;
   readonly project: string;
+  readonly worker?: WorkerLease;
   readonly configDir: string | undefined;
 }
 
@@ -26,7 +28,8 @@ export function nativeHarness(threadId: string, binding: Binding, configDir: str
     prepare: () => (scope, thread) => {
       const project = thread.workspace.path;
       resolveProfile(configDir, project, binding);
-      return { ...scope, configDir, binding, project };
+      const worker = thread.permit?.worker;
+      return { ...scope, configDir, binding, project, ...(worker && { worker }) };
     },
   };
 }

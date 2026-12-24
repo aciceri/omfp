@@ -88,9 +88,7 @@ export function enrolled(dir: string | undefined, rule: Receive) {
       "unauthorized",
       "The receiving account must allow this project, verify the login and offer full access with native tools only. No turn started. Check the enrollment.",
     );
-  const revision = createHmac("sha256", rule.token)
-    .update(JSON.stringify([rule, p.binding.revision]))
-    .digest("hex");
+  const revision = issue(rule, p.binding.revision);
   return Object.freeze({
     seat: Seat({ identity, revision, slots: p.slots, nodeSlots: host.slots }),
     binding: p.binding,
@@ -99,6 +97,26 @@ export function enrolled(dir: string | undefined, rule: Receive) {
 export function accepts(rule: Send, seat: Seat) {
   const { identity: i } = seat;
   return i.node === rule.node && i.id === rule.profile && i.account === rule.account && i.kind === rule.kind;
+}
+function issue(rule: Receive, revision: string) {
+  return createHmac("sha256", rule.token)
+    .update(JSON.stringify([rule, revision]))
+    .digest("hex");
+}
+export function channelId(rule: Receive) {
+  return createHash("sha256").update(JSON.stringify(rule)).digest("hex");
+}
+export interface WorkerLease {
+  readonly channel: string;
+  readonly grant: string;
+  readonly until: number;
+}
+export function allowsTurn(dir: string | undefined, workspace: string, revision: string, lease: WorkerLease) {
+  return (
+    read(dir)?.exports.some(
+      (r) => r.workspace === workspace && channelId(r) === lease.channel && issue(r, revision) === lease.grant,
+    ) === true
+  );
 }
 export function importId(rule: Send) {
   return createHash("sha256").update(JSON.stringify(rule)).digest("hex").slice(0, 60);

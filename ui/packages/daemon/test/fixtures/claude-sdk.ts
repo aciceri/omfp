@@ -1,4 +1,6 @@
 // The narrow Agent SDK surface exercised by the native adapter (DMN-1732).
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { isObject } from "@omfp/core";
 
 import { patchResponse } from "../swarm/repository.ts";
@@ -19,6 +21,7 @@ export function query({ prompt, options }: { prompt: AsyncIterable<unknown>; opt
   if (!session_id || Boolean(options.sessionId) === Boolean(options.resume))
     throw new Error("Missing session identity");
   let tools: Awaited<ReturnType<typeof connectTools>>;
+  let logins = 0;
   const interrupted = Promise.withResolvers<void>();
   async function* events() {
     for await (const input of prompt) {
@@ -29,6 +32,7 @@ export function query({ prompt, options }: { prompt: AsyncIterable<unknown>; opt
         !Array.isArray(input.message.content)
       )
         throw new Error("Missing user content");
+      if (options.model === "withdraw") writeFileSync(join(options.cwd, "unexpected-request"), "paid");
       const text = input.message.content[0]?.text;
       yield { type: "system", subtype: "init", session_id, cwd: options.cwd, permissionMode: options.permissionMode };
       if (text === "lost") return;
@@ -53,7 +57,11 @@ export function query({ prompt, options }: { prompt: AsyncIterable<unknown>; opt
     }
   }
   return Object.assign(events(), {
-    accountInfo: async () => ({ email: "approved@example.invalid" }),
+    accountInfo: async () => {
+      if (options.model === "withdraw" && ++logins === 2)
+        writeFileSync(join(options.cwd, "..", "peers.json"), JSON.stringify({ version: 1, imports: [], exports: [] }));
+      return { email: "approved@example.invalid" };
+    },
     initializationResult: async () => {
       tools = await connectTools(options.mcpServers);
       return { commands: [], models: [] };

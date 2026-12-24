@@ -1,17 +1,21 @@
-/** UI-1756. Keep the route through login and offline startup. Never cache a review text in a widget result. */
+/** UI-1756, UI-1759. Keep the route through login and offline startup. Never cache a review text in a widget result. */
 import { decode } from "@omfp/core";
 import { Button, Dialog } from "@omfp/kit";
-import { HandoffId, HandoffInbox, OpenHandoff } from "@omfp/protocol";
+import { HandoffId, HandoffInbox, INDEX_TOPIC, type InboxEntry, OpenHandoff } from "@omfp/protocol";
 import { useCallback, useEffect, useState } from "react";
 import {
   HANDOFF,
   useCall,
   useConnection,
+  useHost,
+  useSnapshot,
   useSupports,
   useThreadActions,
   useWindowState,
   useWorkspaces,
 } from "../sdk/index.ts";
+import type { HandoffRoute } from "../sdk/keys.ts";
+import { indexLive } from "../sdk/launch-cache.ts";
 import { strings } from "../strings/index.ts";
 import { HandoffDialog } from "../widgets/header/handoff.tsx";
 
@@ -41,11 +45,11 @@ export function HandoffWindow() {
   }, [show]);
   if (!page) return null;
   if (page !== "inbox")
-    return <Review key={page.id} id={page.id} close={close} online={online} supported={supported} />;
-  return <Inbox close={close} online={online} open={(id) => show({ id })} />;
+    return <Review key={page.id} route={page} close={close} online={online} supported={supported} />;
+  return <Inbox close={close} online={online} open={(entry) => show(Object.freeze(entry))} />;
 }
 
-function Inbox({ close, online, open }: { close: () => void; online: boolean; open: (id: string) => void }) {
+function Inbox({ close, online, open }: { close: () => void; online: boolean; open: (entry: InboxEntry) => void }) {
   const request = useCall("handoffs.inbox", useSupports("handoffs.inbox") && online ? {} : null);
   const inbox = decode.decodeOrUndefined(HandoffInbox, request.data);
   const workspaces = useWorkspaces();
@@ -69,7 +73,7 @@ function Inbox({ close, online, open }: { close: () => void; online: boolean; op
         <p>{text.emptyInbox}</p>
       ) : (
         inbox.pending.map((d) => (
-          <Button key={d.id} variant="quiet" onPress={() => open(d.id)} data-testid="handoff-pending">
+          <Button key={d.id} variant="quiet" onPress={() => open(d)} data-testid="handoff-pending">
             {text.inboxRow(d.node, d.project, workspaces.get(d.workspaceId)?.name)} ·{" "}
             {new Date(d.at).toLocaleString(undefined, {
               month: "short",
@@ -93,33 +97,53 @@ function Inbox({ close, online, open }: { close: () => void; online: boolean; op
 }
 
 function Review({
-  id,
+  route,
   close,
   online,
   supported,
 }: {
-  id: string;
+  route: HandoffRoute;
   close: () => void;
   online: boolean;
   supported: boolean;
 }) {
+  const { id } = route;
+  const { client } = useHost();
+  const live = useSnapshot(indexLive);
   const call = useCall();
   const actions = useThreadActions();
   const [draft, setDraft] = useState<Extract<OpenHandoff, { kind: "draft" }>>();
   const [failed, fail] = useState(false);
   useEffect(() => {
-    if (!online || !supported || draft || failed) return;
+    if (!online || !live || !supported || draft || failed) return;
     let current = true;
     void call("handoffs.open", { id }).then(
       (value) => {
         if (!current) return;
         const record = decode.decodeOrUndefined(OpenHandoff, value);
-        if (!record || record.id !== id) {
+        const { model } = client;
+        if (
+          !record ||
+          record.id !== id ||
+          model.connection.kind !== "connected" ||
+          model.topic(INDEX_TOPIC)?.sync.kind !== "live" ||
+          !model.index.workspaces.has(record.workspaceId) ||
+          ("workspaceId" in route &&
+            (record.kind !== "draft" ||
+              route.project !== record.project ||
+              route.node !== record.node ||
+              route.workspaceId !== record.workspaceId))
+        ) {
           fail(true);
           return;
         }
         if (record.kind === "draft") {
           setDraft(record);
+          return;
+        }
+        const thread = model.index.threads.get(record.threadId);
+        if (!thread || thread.workspaceId !== record.workspaceId || thread.archivedAt != null) {
+          fail(true);
           return;
         }
         close();
@@ -132,7 +156,7 @@ function Review({
     return () => {
       current = false;
     };
-  }, [online, supported, draft, failed, id, call, close, actions]);
+  }, [online, live, supported, draft, failed, route, id, client, call, close, actions]);
   if (draft) return <HandoffDialog incoming={draft} close={close} />;
   return (
     <Dialog

@@ -25,6 +25,7 @@ export const HandoffInbox = exact(
     pending: bounded(exact(struct({ id, workspaceId, node: ProfileName, project: ProfileName, at })), 64),
   }),
 );
+export type InboxEntry = Readonly<decode.Of<typeof HandoffInbox>["pending"][number]>;
 export const HandoffRef = exact(struct({ id }));
 export const SendDraft = exact(struct({ id, workspaceId, threadId, offer: Offer, prompt: HandoffText }));
 export const DismissDraft = exact(struct({ id, grant: Offer }));

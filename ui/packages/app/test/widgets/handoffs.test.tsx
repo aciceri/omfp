@@ -1,4 +1,4 @@
-/** UI-1755, UI-1756, UI-1758. Sending a draft, reviewing it on arrival and following either end of a link. */
+/** UI-1755, UI-1756, UI-1758, UI-1759. Sending a draft, reviewing it on arrival and following either end of a link. */
 import { afterEach, expect, test } from "bun:test";
 import { SendDraft } from "@omfp/protocol";
 import { cleanup, screen, waitFor, within } from "@testing-library/react";
@@ -125,4 +125,35 @@ test("continue can follow a local child or its source without sending anything",
   expect(t.host.window.get(SELECTED_THREAD)).toBe("t3");
   expect(t.client.callsTo("harnesses.handoff")).toHaveLength(0);
   expect(t.client.callsTo("handoffs.send")).toHaveLength(0);
+});
+
+// spec: UI-1759
+test("the inbox row binds the review to its own project and sender even if the opaque id matches", async () => {
+  const t = showing("inbox", { ...incoming, project: "other" });
+  await t.user.click(await screen.findByTestId("handoff-pending"));
+  await screen.findByRole("alert");
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(t.host.window.get(SELECTED_THREAD)).toBe("t1");
+  expect(t.client.callsTo("handoffs.start")).toHaveLength(0);
+});
+
+// spec: UI-1759
+test("a draft for a workspace missing from the live index stays hidden", async () => {
+  const t = showing("open", { ...incoming, workspaceId: "missing" });
+  await screen.findByRole("alert");
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect(t.client.callsTo("harnesses.list")).toHaveLength(0);
+});
+
+// spec: UI-1759
+test("a valid link id cannot select a thread in a different workspace", async () => {
+  const t = showing("open", { kind: "thread", workspaceId: "w1", id, threadId: "t3" });
+  t.client.index({
+    workspaces: [workspace("w1", []), workspace("w2", [])],
+    threads: [source, created, thread("t3", "Other chat", "w2")],
+  });
+  t.flush();
+  await screen.findByRole("alert");
+  expect(t.host.window.get(SELECTED_THREAD)).toBe("t1");
+  expect(t.client.callsTo("thread.prompt")).toHaveLength(0);
 });

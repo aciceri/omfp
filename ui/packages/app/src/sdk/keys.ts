@@ -1,7 +1,7 @@
 /** Window state slots shared by several widgets and the frame. Widget-private slots live next to their widget. */
 
 import type { ImageContent } from "@omfp/core";
-import type { HarnessOption, RunInfo } from "@omfp/protocol";
+import type { HarnessOption, InboxEntry, RunInfo } from "@omfp/protocol";
 import { decodeHiddenTabs, type HiddenTabs, NO_HIDDEN_TABS } from "../vm/hidden-tabs.ts";
 import { decodeTabChoices, NO_TAB_CHOICES, type TabChoices } from "../vm/tab-choices.ts";
 import { decodeViewChoices, NO_VIEW_CHOICES, type ViewChoices } from "../vm/view-choices.ts";
@@ -129,7 +129,8 @@ export const DRAFT_MESSAGE = windowKey<Draft>("draft/draftThread", EMPTY_DRAFT);
 export const DRAFT_CREATING = windowKey<boolean>("draftCreating", false);
 
 /** Handoff review is transient. Neither message text nor a grant belongs in persisted window state. */
-export const HANDOFF = windowKey<"inbox" | Readonly<{ id: string }> | undefined>("handoff", undefined);
+export type HandoffRoute = Pick<InboxEntry, "id"> | InboxEntry;
+export const HANDOFF = windowKey<"inbox" | HandoffRoute | undefined>("handoff", undefined);
 
 /** The workspace whose delete confirmation is open (UI-020, DMN-028). */
 export const DELETE_WORKSPACE = windowKey<string | undefined>("deleteWorkspace", undefined);

@@ -7,13 +7,13 @@ import { Endpoint, RpcFailure } from "../../src/rpc.ts";
 
 /** Two endpoints wired to each other, as the kernel and a host are through a worker's port. */
 function connected(): { caller: Endpoint; callee: Endpoint } {
-  // Each side's `postMessage` delivers to the other side later, through a structured clone as a worker's port does.
-  const caller: Endpoint = new Endpoint({
-    postMessage: (message) => queueMicrotask(() => callee.receive(structuredClone(message))),
-  });
-  const callee: Endpoint = new Endpoint({
-    postMessage: (message) => queueMicrotask(() => caller.receive(structuredClone(message))),
-  });
+  // A real worker clones before postMessage returns. Only the delivery is asynchronous.
+  function deliver(receiver: Endpoint, message: unknown): void {
+    const copy = structuredClone(message);
+    queueMicrotask(() => expect(receiver.receive(copy)).toBe(true));
+  }
+  const caller: Endpoint = new Endpoint({ postMessage: (message) => deliver(callee, message) });
+  const callee: Endpoint = new Endpoint({ postMessage: (message) => deliver(caller, message) });
   return { caller, callee };
 }
 
@@ -68,7 +68,9 @@ test("a malformed frame is refused whole, and the call it names still waits", as
   // A frame that is one is taken, and says so.
   expect(caller.receive({ rpc: "notice", name: "nobody listens", payload: null })).toBe(true);
   expect(caller.receive("no frame of this protocol")).toBe(false);
-  caller.receive({ rpc: "result", id: 1, ok: true, value: "late" });
+  const result = { rpc: "result", id: 1, ok: true, value: "late" };
+  expect(caller.receive(result)).toBe(true);
+  expect(caller.receive(result)).toBe(true);
   expect(await waiting).toBe("late");
 });
 
@@ -92,4 +94,45 @@ test("a call that was sent and not answered fails with its effect unknown; one n
     message: "slow did not answer within 5 ms",
     details: { effect: "unknown" },
   });
+});
+
+// spec: DMN-1788, PRT-635
+test("the port refused the request before dispatch, or refused the reply after the operation ran", async () => {
+  const { caller, callee } = connected();
+  let calls = 0;
+  callee.handle("write", () => (++calls === 1 ? () => {} : calls));
+  const unsent = await caller.call("write", () => {}, 50).catch(toErrorBody);
+  expect(unsent).toEqual({ code: "internal", message: expect.stringContaining("not sent") });
+  expect(calls).toBe(0);
+  const sent = await caller.call("write", null, 50).catch(toErrorBody);
+  expect(sent).toEqual({
+    code: "internal",
+    message: expect.stringContaining("before retrying"),
+    details: { effect: "unknown" },
+  });
+  expect(calls).toBe(1);
+  expect(await caller.call("write", null, 50)).toBe(2);
+  caller.close(); // No pending promise from the rejected clone can be left to fail here.
+});
+
+// spec: DMN-1788, PRT-635
+test("a broken return path cannot strand other calls or execute new ones", async () => {
+  let sends = 0;
+  const endpoint = new Endpoint({
+    postMessage: () => {
+      if (++sends > 1) throw new Error("private frame data");
+    },
+  });
+  const pending = endpoint.call("unanswered", null, 100).catch((error: unknown) => error);
+  let ran = 0;
+  endpoint.handle("write", () => ++ran);
+  const frame = { rpc: "call", id: 2, method: "write", params: null };
+  expect(endpoint.receive(frame)).toBe(true);
+  const failure = await pending;
+  expect(failure instanceof RpcFailure && [failure.code, failure.details]).toEqual(["closed", { effect: "unknown" }]);
+  expect(String(failure)).not.toContain("private frame data");
+  expect(endpoint.connected).toBe(false);
+  expect(endpoint.receive(frame)).toBe(true);
+  expect(ran).toBe(1);
+  expect(sends).toBe(3);
 });

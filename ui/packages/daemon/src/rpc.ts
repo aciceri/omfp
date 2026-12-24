@@ -41,6 +41,7 @@ const UNTRACED: ReadonlySet<string> = new Set(["ping", "telemetry.flush"]);
 
 /** The part of a `Worker` or of a worker's global scope the endpoint uses. */
 export interface Port {
+  /** A synchronous throw means the frame was refused before delivery. */
   postMessage(message: unknown): void;
 }
 
@@ -134,7 +135,15 @@ export class Endpoint {
           }, deadlineMs);
     this.pending.set(id, { resolve, reject, timer });
     const frame: RpcFrame = { rpc: "call", id, method, params };
-    this.port.postMessage(carried === undefined ? frame : { ...frame, trace: carried });
+    try {
+      this.port.postMessage(carried === undefined ? frame : { ...frame, trace: carried });
+    } catch (error) {
+      this.pending.delete(id);
+      clearTimeout(timer);
+      reject(
+        new RpcFailure("internal", `${method} was not sent. ${refusal(error)} Check the request before retrying.`),
+      );
+    }
     return promise;
   }
 
@@ -156,7 +165,7 @@ export class Endpoint {
     if (frame === undefined) return false;
     switch (frame.rpc) {
       case "call":
-        void this.answer(frame.id, frame.method, frame.params, frame.trace);
+        if (!this.closed) void this.answer(frame.id, frame.method, frame.params, frame.trace);
         return true;
       case "result": {
         const pending = this.pending.get(frame.id);
@@ -211,11 +220,24 @@ export class Endpoint {
     try {
       this.port.postMessage(frame);
     } catch (error) {
-      // A result the structured clone refuses (a function, a class instance) fails this call, not the port.
-      const message = `${method} answered a value that cannot cross the port: ${toRpcError(error).message}`;
-      this.port.postMessage({ rpc: "result", id, ok: false, error: { code: "internal", message } } satisfies RpcFrame);
+      // The handler ran. Losing the answer does not mean its work can be repeated.
+      const message = `The reply to ${method} was lost. ${refusal(error)} Check the outcome before retrying.`;
+      const failure = { code: "internal", message, details: EFFECT_UNKNOWN };
+      try {
+        this.port.postMessage({ rpc: "result", id, ok: false, error: failure } satisfies RpcFrame);
+      } catch (fallback) {
+        // Even a plain error could not cross. Fail pending calls and let the heartbeat replace this host.
+        this.close({ code: CLOSED, message: `${message} The error reply also failed. ${refusal(fallback)}` });
+      }
     }
   }
+}
+
+/** A native clone error may quote the contents of the message. Keep only the reason. */
+function refusal(error: unknown): string {
+  return error instanceof DOMException && error.name === "DataCloneError"
+    ? "The worker port could not copy the message."
+    : "The worker port refused the message.";
 }
 
 /** The result frame of `handler`'s answer to call `id`. */

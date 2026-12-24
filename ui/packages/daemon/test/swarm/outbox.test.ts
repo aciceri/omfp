@@ -207,7 +207,12 @@ for (const persisted of [false, true]) {
     f.book.save = save;
     expect(f.errors).toEqual([fault]);
     expect(f.book.get(id).view.publication?.kind).toBe(persisted ? "confirmed" : "sending");
-    expect(() => f.owner.read(id)).toThrow(/suspended/);
+    try {
+      f.owner.read(id);
+      throw new Error("A suspended owner exposed active controls.");
+    } catch (failure) {
+      expect(failure).toMatchObject({ code: "internal", details: { suspendedRunId: id } });
+    }
     expect(() => f.owner.control({ action: "resume", runId: id })).toThrow(/suspended/);
     f.owner.wake();
     await turn();

@@ -1,7 +1,14 @@
 /** The swarm controls read snapshots and limits through the same decoders as the daemon (UI-1732, UI-1738). */
+import { CallError } from "@omfp/client";
 import { decode } from "@omfp/core";
-import { SwarmAmount, SwarmPlan, SwarmSummary, SwarmTargets, SwarmView } from "@omfp/protocol";
+import { SwarmAmount, SwarmPlan, SwarmSummary, SwarmSuspension, SwarmTargets, SwarmView } from "@omfp/protocol";
 
+/** Only a daemon suspension naming this run can offer recovery on a failed read (UI-1743). */
+export function isSwarmSuspended(error: unknown, runId: string): boolean {
+  if (!(error instanceof CallError) || error.failure.kind !== "daemon") return false;
+  const { code, details } = error.failure.error;
+  return code === "internal" && decode.decodeOrUndefined(SwarmSuspension, details)?.suspendedRunId === runId;
+}
 export const readTargets = (value: unknown) => decode.decodeOrUndefined(SwarmTargets, value);
 export const readSwarm = (value: unknown) => decode.decodeOrUndefined(SwarmView, value);
 export const readPlan = (value: unknown) => decode.decodeOrUndefined(SwarmPlan, value);

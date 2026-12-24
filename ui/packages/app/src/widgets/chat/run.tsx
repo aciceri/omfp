@@ -3,6 +3,7 @@ import type { SwarmControl, SwarmView } from "@omfp/protocol";
 import { Button, Dialog, TextArea, TextField } from "omfp/kit";
 import {
   errorMessage,
+  isSwarmSuspended,
   readSwarm,
   readSwarmAmount,
   readSwarmList,
@@ -94,27 +95,14 @@ export function Run({ runId, threadId, close, initial }: Props) {
   const job =
     run?.jobs.find((j) => (selected ? j.task.id === selected : j.step.at?.threadId === threadId && !!threadId)) ??
     run?.jobs[0];
-  if (!run || !job || !valid || !status || error)
-    return (
-      <div className="omfp-swarm__row">
-        <p role="alert">{error ? errorMessage(error) : refreshing ? text.loaded : text.unreadable}</p>
-        <Button onPress={refresh}>{text.refreshRun}</Button>
-      </div>
-    );
-  const { task, step } = job;
-  const { target, publication } = run;
-  const destination = run.pool.find((p) => p.name === (step.at?.member ?? task.on));
-  const editable =
-    !run.received && !ended && !["done", "failed", "stopped", "uncertain", "stopping"].includes(step.kind);
-  const { revision, budget } = run;
-  const exhausted = run.jobs.some((j) => j.step.kind === "blocked" && j.step.reason === "budget");
   async function send(command: SwarmControl) {
     setBusy(true);
     setProblem(undefined);
     try {
       const reply = readSwarm(await call("swarms.control", command));
-      if (!reply || reply.runId !== runId || reply.revision < revision) throw new Error(text.unreadable);
+      if (!reply || reply.runId !== runId || reply.revision < (run?.revision ?? 0)) throw new Error(text.unreadable);
       setAccepted(reply);
+      if (error) refresh();
       if (command.action === "steer") setNote("");
       if (command.action === "extend") setIncrease("");
     } catch (cause) {
@@ -124,6 +112,34 @@ export function Run({ runId, threadId, close, initial }: Props) {
       setBusy(false);
     }
   }
+  const stop = (
+    <Button size="sm" variant="danger" isDisabled={busy} onPress={() => void send({ runId, action: "stop" })}>
+      {text.stop}
+    </Button>
+  );
+  if (!run || !job || !valid || !status || error)
+    return (
+      <div className="omfp-swarm__row">
+        <p role="alert">{error ? errorMessage(error) : refreshing ? text.loaded : text.unreadable}</p>
+        {problem && <p role="alert">{problem}</p>}
+        {isSwarmSuspended(error, runId) && (
+          <>
+            <span>{text.id(runId)}</span>
+            {stop}
+          </>
+        )}
+        <Button isDisabled={busy || refreshing} onPress={refresh}>
+          {text.refreshRun}
+        </Button>
+      </div>
+    );
+  const { task, step } = job;
+  const { target, publication } = run;
+  const destination = run.pool.find((p) => p.name === (step.at?.member ?? task.on));
+  const editable =
+    !run.received && !ended && !["done", "failed", "stopped", "uncertain", "stopping"].includes(step.kind);
+  const { revision, budget } = run;
+  const exhausted = run.jobs.some((j) => j.step.kind === "blocked" && j.step.reason === "budget");
   return (
     <>
       <div className="omfp-swarm__row">
@@ -160,9 +176,7 @@ export function Run({ runId, threadId, close, initial }: Props) {
                   {text.resume}
                 </Button>
               )}
-            <Button size="sm" variant="danger" isDisabled={busy} onPress={() => void send({ runId, action: "stop" })}>
-              {text.stop}
-            </Button>
+            {stop}
           </>
         )}
         <Button size="sm" variant="quiet" isDisabled={busy || refreshing} onPress={refresh}>

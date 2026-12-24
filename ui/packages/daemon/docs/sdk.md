@@ -47,6 +47,7 @@ For a button that compacts a thread, call `useSupports("thread.compact", threadI
 | `readSwarm(value)` | Reads one run from `swarms.get`, `swarms.start` or `swarms.control`. |
 | `readSwarmAmount(input)` | Reads a positive whole number of turns or estimated US cents. Returns `undefined` for invalid input. |
 | `swarmSpend(run)` | Counts reserved and consumed turns or the owner's estimated cost in cents. A confirmed refusal releases its reservation. Provider bills can differ. |
+| `isSwarmSuspended(error, runId)` | After a failed `swarms.get`, show Stop only for a suspension naming this run. Refresh after the stop. |
 | `swarmStatus(run)` | Derives the overall state, including pending stops, unresolved attempts and publication. |
 
 The readers return `undefined` for an invalid response. After an uncertain push, use `swarms.control` with `action` set to `inspect` and the existing run ID. This only reads the target.

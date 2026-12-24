@@ -2,7 +2,14 @@
  * The single writer for a daemon's open runs (DMN-1741). Every change is synchronous through the
  * SQLite comparison. Only then may a port send, interrupt or resume observing an attempt.
  */
-import type { SwarmControl, SwarmDelegation, SwarmPlan, SwarmPosition, SwarmView } from "@omfp/protocol";
+import type {
+  SwarmControl,
+  SwarmDelegation,
+  SwarmPlan,
+  SwarmPosition,
+  SwarmSuspension,
+  SwarmView,
+} from "@omfp/protocol";
 import type { Permit } from "../agent/tasks.ts";
 import type { Clock } from "../features/jobs/clock.ts";
 import { ulid } from "../kernel/ids.ts";
@@ -91,6 +98,7 @@ export class Dispatcher {
       throw new RpcFailure(
         "internal",
         "This run is suspended because its last result could not be recorded. An action may have completed. Restore storage and stop the run or restart the daemon to inspect it.",
+        Object.freeze({ suspendedRunId: runId } satisfies SwarmSuspension),
       );
   }
   read(runId: string) {

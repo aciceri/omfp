@@ -1,5 +1,6 @@
 /** Launch, follow and report a run from a window (UI-1732 to UI-1738, UI-1740). */
 import { afterEach, expect, test } from "bun:test";
+import { CallError } from "@omfp/client";
 import { SwarmPlan } from "@omfp/protocol";
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -468,4 +469,59 @@ test("the window requires all owner estimates and raises only the total at the o
     revision: 4,
     limit: 40,
   });
+});
+
+// spec: UI-1743, PRT-650
+test("only an explicit suspension for this run offers Stop during a failed read", async () => {
+  const { client, user } = setup();
+  await user.click(await screen.findByRole("button", { name: "Swarm" }));
+  const panel = within(await screen.findByRole("dialog"));
+  act(() =>
+    client
+      .callsTo("swarms.list")
+      .at(-1)
+      ?.resolve({ runs: [{ runId: "batch", coordinator: "lead", status: "running" }] }),
+  );
+  await user.click(await panel.findByRole("button", { name: /lead.*batch/ }));
+  const stopped = { name: "Stop swarm" };
+  const fail = (suspendedRunId: string) =>
+    act(() =>
+      client
+        .callsTo("swarms.get")
+        .at(-1)
+        ?.reject(
+          new CallError({
+            kind: "daemon",
+            error: { code: "internal", message: "Storage unavailable", details: { suspendedRunId } },
+          }),
+        ),
+    );
+  fail("another");
+  expect(await panel.findByText(/Storage unavailable/)).toBeTruthy();
+  expect(panel.queryByRole("button", stopped)).toBeNull();
+  await user.click(panel.getByRole("button", { name: "Refresh" }));
+  fail("batch");
+  await user.click(await panel.findByRole("button", stopped));
+  const stop = client.callsTo("swarms.control")[0];
+  expect(stop?.params).toEqual({ action: "stop", runId: "batch" });
+  expect(panel.queryByRole("button", { name: "Resume" })).toBeNull();
+  const receipt = {
+    version: 1,
+    runId: "batch",
+    workspaceId: id,
+    access: "supervised",
+    slots: 1,
+    depth: 0,
+    retries: 0,
+    revision: 2,
+    epoch: 2,
+    mode: "stopped",
+    pool: [{ name: "pi", kind: "pi" }],
+    jobs: [{ task: { id: "lead", goal: "read" }, attempt: 0, refusals: 0, seen: 0, step: { kind: "stopped" } }],
+  };
+  act(() => stop?.resolve(receipt));
+  await waitFor(() => expect(client.callsTo("swarms.get")).toHaveLength(3));
+  act(() => client.callsTo("swarms.get").at(-1)?.resolve(receipt));
+  expect(await panel.findAllByText(/Stopped/)).not.toHaveLength(0);
+  expect(panel.queryByRole("button", stopped)).toBeNull();
 });

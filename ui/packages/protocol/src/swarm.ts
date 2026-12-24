@@ -285,6 +285,9 @@ export function swarmStatus(run: SwarmView): SwarmSummary["status"] {
   return run.mode;
 }
 
+/** A suspended owner still permits a targeted stop (PRT-650). */
+export const SwarmSuspension = exact(struct({ suspendedRunId: ProfileName }));
+export type SwarmSuspension = decode.Of<typeof SwarmSuspension>;
 export const SwarmControl = tagged("action", {
   extend: exact(struct({ action: oneOf(["extend"]), runId: ProfileName, revision: count, limit: SwarmAmount })),
   inspect: exact(struct({ action: oneOf(["inspect"]), runId: ProfileName })),

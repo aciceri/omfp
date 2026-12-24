@@ -253,6 +253,7 @@ export {
 } from "../vm/search.ts";
 export { type SlashRoute, slashAction, slashLineCommands, withSlashCommand } from "../vm/slash.ts";
 export {
+  isSwarmSuspended,
   readPlan,
   readSwarm,
   readSwarmAmount,

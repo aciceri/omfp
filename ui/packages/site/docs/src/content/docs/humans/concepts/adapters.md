@@ -95,7 +95,9 @@ Use a disposable data directory and scripted responses. From `ui/` inside the de
 uses local fixtures.
 
 To include the installed agents, set `OMFP_TEST_CODEX` and `OMFP_TEST_CLAUDE` to the absolute paths
-of the two executables. Set `OMFP_TEST_CLAUDE_SDK` to the SDK's JavaScript entry file. From `ui/`, run
+of the two executables. Set `OMFP_TEST_CLAUDE_SDK` to the SDK's JavaScript entry file. To test two
+releases at once, point `OMFP_TEST_CLAUDE_HOME_SDK` at a second installation. Only the Home profile
+uses that override. Both use the same executable in this test. From `ui/`, run
 
 ```console
 bun test --timeout 120000 packages/daemon/test/agent/installed-*.test.ts packages/daemon/test/kernel/installed.test.ts
@@ -105,6 +107,10 @@ These tests use temporary homes and scripted HTTP responses on loopback. Both in
 refuse a required sign-in they cannot confirm. With sign-in checks off for the local fixture, each
 must resume a conversation, call a workspace tool, stop an active request, return a waiting draft
 and continue the conversation without sending that draft.
+
+A separate test asks Claude to edit a disposable file with its own tools. In supervised mode the
+file must stay untouched until approval. Refusing the question leaves it absent. Full YOLO allows
+the edit without a window. An explicit Claude deny rule still prevents the edit in Full YOLO.
 
 A five-thread run uses one slot with Pi disabled. Codex installs a tool. Both agents call it, and
 the test checks which thread received each result. Another exercise runs Claude with two homes and

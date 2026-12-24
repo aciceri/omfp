@@ -29,11 +29,11 @@ function installation() {
       if (!http.port) throw new Error("The local model fixture needs a loopback port.");
       return http.port;
     },
-    claudeProfile(home: string, port: number) {
-      if (!binary || !sdk) throw new Error("Missing test installation");
+    claudeProfile(home: string, port: number, installation = sdk) {
+      if (!binary || !installation) throw new Error("Missing test installation");
       mkdirSync(join(home, ".claude"));
       writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ env: claudeEnvironment(port) }));
-      return { ...f.claude, home, login: undefined, command: [binary], sdk, model: "claude-sonnet-4-6" };
+      return { ...f.claude, home, login: undefined, command: [binary], sdk: installation, model: "claude-sonnet-4-6" };
     },
     async open() {
       t = await testDaemon(
@@ -166,7 +166,7 @@ test.skipIf(!binary || !sdk)(
       const free = busy === "Work" ? "Home" : "Work";
       const receive = Promise.withResolvers<void>(),
         finish = Promise.withResolvers<void>();
-      function seat(id: string, home: string, account: string) {
+      function seat(id: "Work" | "Home", home: string, account: string) {
         const events: string[] = [];
         const port = f.model(async (req) => {
           const body = await req.text();
@@ -180,7 +180,8 @@ test.skipIf(!binary || !sdk)(
           }
           return claudeReply(events.length);
         });
-        return { events, profile: { ...f.claudeProfile(home, port), id, account } };
+        const installation = id === "Home" ? process.env.OMFP_TEST_CLAUDE_HOME_SDK : sdk;
+        return { events, profile: { ...f.claudeProfile(home, port, installation), id, account } };
       }
       const seats = { Work: seat("Work", f.claude.home, "office"), Home: seat("Home", f.codex.home, "personal") };
       f.write([seats[busy].profile, seats[free].profile]);

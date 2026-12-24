@@ -88,7 +88,11 @@ export function codexReply(n: number, tool?: Invocation) {
   );
 }
 
-export function claudeReply(n: number, tool?: Invocation) {
+type Edit = {
+  readonly name: "Edit";
+  readonly input: { readonly file_path: string; readonly old_string: string; readonly new_string: string };
+};
+export function claudeReply(n: number, tool?: Invocation | Edit) {
   const usage = { input_tokens: 2, output_tokens: 2, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
   const series = [
     {
@@ -108,7 +112,12 @@ export function claudeReply(n: number, tool?: Invocation) {
       type: "content_block_start",
       index: 0,
       content_block: tool
-        ? { type: "tool_use", id: `toolu_${n}`, name: `mcp__omfp__${tool.name}`, input: {} }
+        ? {
+            type: "tool_use",
+            id: `toolu_${n}`,
+            name: tool.name === "Edit" ? tool.name : `mcp__omfp__${tool.name}`,
+            input: {},
+          }
         : { type: "text", text: "" },
     },
     {

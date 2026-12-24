@@ -65,6 +65,24 @@ export function arrayOf<T>(item: Decoder<T>): Decoder<T[]> {
   return (value) => (Array.isArray(value) ? value.map((entry) => item(entry)) : fail());
 }
 
+/** Check the bound before allocating. Items must themselves decode to owned snapshots. */
+export function bounded<T>(item: Decoder<T>, max: number, min = 0): Decoder<readonly T[]> {
+  return (value) => {
+    if (!Array.isArray(value) || value.length < min || value.length > max) fail();
+    return Object.freeze(Array.from(value, item));
+  };
+}
+
+/** For admissions where silently discarding an unrecognised constraint would widen the request.
+ * The child decoders own their fields. Omit an optional field rather than supplying a dropped null. */
+export function exact<T extends object>(read: Decoder<T>): Decoder<Readonly<T>> {
+  return (raw) => {
+    const value = read(raw);
+    if (!isObject(raw) || Object.keys(raw).some((key) => !Object.hasOwn(value, key))) fail();
+    return Object.freeze(value);
+  };
+}
+
 /** An `Option` field: absent or `null` leaves the key out. */
 export interface Optional<T> {
   readonly optional: Decoder<T>;

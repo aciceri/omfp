@@ -14,5 +14,6 @@ export * from "./generated.ts";
 export * from "./harness.ts";
 export * from "./jobs.ts";
 export * from "./methods.ts";
+export * from "./swarm.ts";
 export * from "./topic.ts";
 export * from "./views.ts";

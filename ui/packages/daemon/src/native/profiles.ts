@@ -6,7 +6,7 @@ import { decode, isObject } from "@omfp/core";
 import { HarnessAccess, HarnessIdentity, HarnessKind, HarnessTools, ProfileName } from "@omfp/protocol";
 import { RpcFailure } from "../rpc.ts";
 
-const { arrayOf, fail, int, optional, str, struct, where } = decode;
+const { arrayOf, exact, fail, int, optional, str, struct, where } = decode;
 const version = where(int, (n) => n === 1);
 const field = where(str, (s) => s.length > 0 && s.length <= 4096 && !s.includes("\0"));
 const path = where(field, isAbsolute);
@@ -25,26 +25,18 @@ const Profile = struct({
   workspaces: where(arrayOf(path), (w) => w.length > 0 && w.length <= 256),
 });
 
-function closed<T extends object>(read: decode.Decoder<T>): decode.Decoder<T> {
-  return (raw) => {
-    const value = read(raw);
-    if (!isObject(raw) || Object.keys(raw).some((key) => !Object.hasOwn(value, key))) fail();
-    return value;
-  };
-}
-const Config = closed(
-  struct({ version, node: ProfileName, profiles: where(arrayOf(closed(Profile)), (p) => p.length <= 64) }),
+const Config = exact(
+  struct({ version, node: ProfileName, profiles: where(arrayOf(exact(Profile)), (p) => p.length <= 64) }),
 );
-const Binding = closed(
-  struct({ version, identity: closed(HarnessIdentity), revision: where(str, (s) => /^[0-9a-f]{64}$/.test(s)) }),
+const Binding = exact(
+  struct({ version, identity: exact(HarnessIdentity), revision: where(str, (s) => /^[0-9a-f]{64}$/.test(s)) }),
 );
 export type Binding = Readonly<{ version: number; identity: HarnessIdentity; revision: string }>;
 export function readBinding(serialized: string): Binding {
   try {
     if (serialized.length > 2048) fail();
     const value = Binding(JSON.parse(serialized));
-    Object.freeze(value.identity);
-    return Object.freeze(value);
+    return value;
   } catch {
     throw new RpcFailure(
       "internal",

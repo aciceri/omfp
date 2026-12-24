@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { SwarmPlan, swarmStatus } from "@omfp/protocol";
+import { SwarmPlan, SwarmView, swarmStatus } from "@omfp/protocol";
 import { Store } from "../../src/kernel/store.ts";
 import { RunBook } from "../../src/swarm/book.ts";
 import { acknowledgeStop, control, recover } from "../../src/swarm/control.ts";
@@ -78,6 +78,14 @@ test("only one start can claim a request and only one dispatcher can claim a rev
   for (const changed of [{ runId: "other" }, { workspaceId: "b".repeat(26) }, { revision: 2 }]) {
     expect(() => a.book.save(first, { ...dispatch.run, ...changed })).toThrow(/same swarm and the next revision/);
   }
+  const renamed = SwarmView({
+    ...dispatch.run,
+    jobs: dispatch.run.jobs.map((j) => ({
+      ...j,
+      task: j.task.parent ? { ...j.task, parent: "new" } : { ...j.task, id: "new" },
+    })),
+  });
+  expect(() => a.book.save(first, renamed)).toThrow(/saved assignment/);
   expect(a.book.get(runId)).toEqual(first);
   a.book.save(first, dispatch.run);
   expect(() => b.book.save(first, dispatch.run)).toThrow(/changed/);
@@ -93,6 +101,18 @@ test("only one start can claim a request and only one dispatcher can claim a rev
   expect(a.book.start(plan, enroll)).toEqual(final);
   expect(b.book.list(plan.workspaceId)).toEqual([{ runId, status: "stopped", coordinator: "lead" }]);
   expect(b.book.list("a".repeat(26))).toEqual([]);
+});
+
+// spec: DMN-1740, DMN-1789
+test("the stored revision, coordinator, status and active marker must match the run", () => {
+  using a = open(":memory:");
+  const first = a.book.start(plan, enroll);
+  for (const column of ["revision=2", "coordinator='other'", "status='stopped'", "active=0"]) {
+    a.store.db.exec(`SAVEPOINT inconsistent; UPDATE swarms SET ${column}`);
+    expect(() => a.book.get(first.view.runId)).toThrow(/unreadable/);
+    a.store.db.exec("ROLLBACK TO inconsistent; RELEASE inconsistent");
+  }
+  expect(a.book.get(first.view.runId)).toEqual(first);
 });
 
 // spec: DMN-1740, DMN-1741

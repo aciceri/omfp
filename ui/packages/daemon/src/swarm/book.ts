@@ -26,16 +26,19 @@ const Peer = exact(struct({ key: Offer, slots: SwarmSlots, nodeSlots: SwarmSlots
 const pin = exact(struct({ name: ProfileName, revision: optional(Offer), peer: optional(Peer) }));
 const Delivery = exact(struct({ revision: Offer, lock: Offer }));
 export type Delivery = decode.Of<typeof Delivery>;
-const Receipt = where(
-  exact(
-    struct({
-      view: SwarmView,
-      bindings: bounded(pin, 32, 1),
-      delivery: optional(Delivery),
-      incoming: optional(Incoming),
-    }),
-  ),
-  ({ view, bindings, delivery, incoming }) =>
+const contents = exact(
+  struct({
+    view: SwarmView,
+    bindings: bounded(pin, 32, 1),
+    delivery: optional(Delivery),
+    incoming: optional(Incoming),
+  }),
+);
+export type Receipt = decode.Of<typeof contents>;
+
+// The view and its private assignment are decoded independently. Check their relation before writing and on read.
+function consistent({ view, bindings, delivery, incoming }: Receipt) {
+  return (
     view.received === incoming?.source &&
     (!incoming ||
       (!bindings[0]?.peer &&
@@ -57,9 +60,10 @@ const Receipt = where(
                 member.identity.tools === "native" &&
                 member.identity.checksLogin)))
       );
-    }),
-);
-export type Receipt = decode.Of<typeof Receipt>;
+    })
+  );
+}
+const Receipt = where(contents, consistent);
 export function lease({ incoming }: Receipt): WorkerLease | undefined {
   if (!incoming) return;
   const {
@@ -234,15 +238,23 @@ export class RunBook {
   save(previous: Receipt, view: SwarmView, incoming = previous.incoming): Receipt {
     if (previous.view === view) return previous;
     const { runId: id, revision: before, workspaceId: workspace } = previous.view;
-    const next =
-      incoming && incoming !== previous.incoming
-        ? Receipt({ ...previous, view, incoming })
-        : Object.freeze({ ...previous, view });
+    const next = Object.freeze({ ...previous, view, ...(incoming && { incoming }) });
     if (view.runId !== id || view.workspaceId !== workspace || view.revision !== before + 1)
       throw new RpcFailure(
         "internal",
         "The proposed update needs the same swarm and the next revision. Dispatch is suspended. Reload this run.",
         { before, proposed: view.revision },
+      );
+    if (view.jobs[0]?.task.id !== previous.view.jobs[0]?.task.id || !consistent(next))
+      throw new RpcFailure(
+        "internal",
+        "The swarm update does not match the saved assignment. Its effects may be unknown. Check the original run before continuing.",
+        Object.freeze({
+          before,
+          proposed: view.revision,
+          expected: incoming?.request.checkout?.role ?? "no checkout",
+          hasCommit: !!view.jobs[0]?.commit,
+        }),
       );
     const written = this.store.db
       .query(`UPDATE swarms SET snapshot=$snapshot, revision=revision+1, status=$status, active=$active

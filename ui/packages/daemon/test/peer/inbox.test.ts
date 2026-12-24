@@ -1,5 +1,6 @@
 /** Test receiver decisions with a live dispatcher and a clock advanced by the test (DMN-1753). */
 import { expect, test } from "bun:test";
+import { Commit } from "@omfp/protocol";
 import { ManualClock } from "../../src/features/jobs/clock.ts";
 import { Store } from "../../src/kernel/store.ts";
 import { acceptSeat, authorise } from "../../src/peer/enrollment.ts";
@@ -134,4 +135,25 @@ test("unknown work after a receiver restart remains occupied until explicit stop
   expect(r.ask(r.turn).kind).toBe("stopped");
   expect(r.calls).toHaveLength(1);
   expect(r.errors).toEqual([]);
+});
+
+// spec: DMN-1740, DMN-1753, DMN-1768, DMN-1789
+test("an unexpected Git result cannot leave a receiving daemon with an unreadable run", async () => {
+  using r = setup();
+  expect(r.ask(r.turn).kind).toBe("working");
+  await tick();
+  const claim = r.calls[0];
+  if (!claim) throw new Error("The inbox did not start the test assignment.");
+  // A text-only assignment cannot possibly supply a reviewed commit.
+  claim.finish({ kind: "done", text: "finished", commit: Commit("b".repeat(40)) });
+  await tick();
+  expect(r.ask(r.turn).kind).toBe("uncertain");
+  r.restart();
+  expect(r.ask(r.turn).kind).toBe("uncertain");
+  expect(r.errors).toHaveLength(1);
+  expect(r.errors[0]).toMatchObject({ code: "internal", message: expect.stringContaining("assignment") });
+  expect(r.ask({ action: "stop", ticket: r.ticket }).kind).toBe("stopping");
+  await tick();
+  expect(r.ask(r.turn).kind).toBe("stopped");
+  expect(r.calls).toHaveLength(1);
 });

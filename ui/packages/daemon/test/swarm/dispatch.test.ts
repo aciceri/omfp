@@ -275,3 +275,46 @@ test("a lost acknowledgement cannot overwrite a committed result with the fallba
   expect(f.book.get(a.runId).view.jobs[0]?.step).toMatchObject({ kind: "done", text: "saved" });
   expect(f.calls).toHaveLength(1);
 });
+
+// spec: DMN-1768
+test("two failed writes withdraw the other live children of that run and leave a neighbour running", async () => {
+  using f = fixture();
+  f.offer([{ ...work, slots: 3, nodeSlots: 3 }]);
+  const run = f.dispatch.start(
+    SwarmPlan({
+      ...plan,
+      slots: 2,
+      tasks: [
+        ...plan.tasks,
+        { id: "left", parent: "coordinator", goal: "first change" },
+        { id: "right", parent: "coordinator", goal: "second change" },
+      ],
+    }),
+    grants,
+  );
+  await turn();
+  f.calls[0]?.reply({ kind: "done", text: "assigned" });
+  const other = f.dispatch.start({ ...plan, requestId: "unrelated" }, grants);
+  await turn();
+  const left = f.calls.find((c) => c.ticket.id === "left");
+  const right = f.calls.find((c) => c.ticket.id === "right");
+  const neighbour = f.calls.find((c) => c.ticket.runId === other.runId);
+  if (!left || !right || !neighbour) throw new Error("Expected two child agents and one unrelated coordinator.");
+  const save = f.book.save.bind(f.book);
+  f.book.save = () => {
+    throw new Error("The disk is full.");
+  };
+  left.reply({ kind: "done", text: "left result" });
+  await turn();
+  f.book.save = save;
+  expect(f.errors).toHaveLength(1);
+  expect(right.permit.signal.aborted).toBe(true);
+  expect(right.permit.current()).toBe(false);
+  expect(neighbour.permit.current()).toBe(true);
+  right.reply({ kind: "done", text: "late" });
+  neighbour.reply({ kind: "done", text: "accepted" });
+  await turn();
+  expect(() => f.dispatch.read(run.runId)).toThrow(/suspended/);
+  expect(swarmStatus(f.dispatch.read(other.runId))).toBe("done");
+  expect(f.calls).toHaveLength(4);
+});

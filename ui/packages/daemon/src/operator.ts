@@ -28,7 +28,7 @@ export function settings<T>(
     if (
       !info.isFile() ||
       info.size > limit ||
-      (info.mode & 0o022) !== 0 ||
+      (info.mode & (file === "peers.json" ? 0o077 : 0o022)) !== 0 ||
       (info.uid !== 0 && info.uid !== process.getuid?.())
     )
       decode.fail();

@@ -58,6 +58,11 @@ export function installSwarms(k: KernelContext, offers: Offers) {
   });
   k.methods.define("swarms.start", async (raw, call) => {
     const plan = input(call, SwarmPlan, raw);
+    if (plan.target)
+      throw new RpcFailure(
+        "unsupported",
+        "This daemon cannot yet run a checked delivery. No work started. Select an ordinary swarm.",
+      );
     const workspace = k.workspaces.require(plan.workspaceId);
     await workspace.started();
     return dispatch.start(plan, () => {

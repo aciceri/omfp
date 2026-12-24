@@ -121,6 +121,7 @@ export function delegate(run: SwarmView, ticket: Ticket, request: SwarmDelegatio
       jobs.map((j) => j.task),
       run.depth,
       run.pool,
+      run.target,
     )
   )
     throw new RpcFailure(

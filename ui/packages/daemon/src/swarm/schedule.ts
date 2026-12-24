@@ -4,6 +4,7 @@
  * batch on its original thread. Only its accepted turn advances the delivery cursor (AGT-530..532).
  */
 import {
+  type Commit,
   type SwarmJob,
   type SwarmMember,
   type SwarmPlan,
@@ -32,7 +33,7 @@ export type Ticket = Readonly<{
   until: number;
 }>;
 export type Outcome =
-  | { readonly kind: "done"; readonly text: string }
+  | { readonly kind: "done"; readonly text: string; readonly commit?: Commit }
   | { readonly kind: "refused"; readonly reason: "busy" | "grant" | "unavailable" }
   | { readonly kind: "uncertain" | "failed" | "blocked"; readonly reason: SwarmReason };
 
@@ -51,6 +52,7 @@ export function begin(runId: string, plan: SwarmPlan, pool: readonly SwarmMember
     retries,
     access,
     pool,
+    ...(plan.target && { target: plan.target }),
     mode: "running",
     revision: 0,
     epoch: 1,
@@ -98,10 +100,11 @@ export function inbox(run: SwarmView, id: string) {
   const items = children(run, id);
   const through = job?.step.kind === "working" ? job.step.through : batch(items, job?.seen ?? 0);
   return Object.freeze(
-    items.slice(job?.seen ?? 0, through).map(({ task, step }) =>
+    items.slice(job?.seen ?? 0, through).map(({ task, step, commit }) =>
       Object.freeze({
         id: task.id,
         result: step.kind,
+        ...(commit && { commit }),
         ...(step.kind === "done" && { text: step.text }),
         ...("reason" in step && { reason: step.reason }),
       }),
@@ -226,7 +229,8 @@ export function finish(run: SwarmView, ticket: Ticket, outcome: Outcome, now: nu
         : queued
           ? { kind: "queued", at }
           : { kind: "done", at, text: outcome.text.slice(0, 8192) };
-    return replace(run, { ...consumed, step });
+    if (job.task.role && !outcome.commit) return skip(run, job, { kind: "failed", reason: "failed", at });
+    return replace(run, { ...consumed, step, ...(job.task.role && { commit: outcome.commit }) });
   }
   const step = { ...outcome, at };
   return outcome.kind === "failed" ? skip(run, job, step) : replace(run, { ...job, step });

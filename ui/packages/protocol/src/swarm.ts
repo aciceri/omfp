@@ -1,6 +1,7 @@
 /** A task can wait for an earlier sibling, never an ancestor that is waiting for it (PRT-640). */
 import { decode } from "@omfp/core";
 import { HarnessAccess, HarnessIdentity, Offer, ProfileName } from "./harness.ts";
+import { Commit, Publication, SwarmTarget } from "./publication.ts";
 
 const { bounded, exact, int, optional, str, struct, where } = decode;
 export const SwarmVersion: decode.Decoder<1> = (raw) => (raw === 1 ? 1 : decode.fail());
@@ -13,6 +14,7 @@ const fields = {
   id: ProfileName,
   goal: SwarmGoal,
   on: optional(ProfileName),
+  role: optional(decode.oneOf(["writer", "reviewer"])),
   after: optional(bounded(ProfileName, 16)),
 };
 export const SwarmTask = exact(struct({ ...fields, parent: optional(ProfileName) }));
@@ -26,11 +28,15 @@ export function validTasks(
   tasks: readonly SwarmTask[],
   depth: number,
   pool: readonly { readonly name: string }[],
+  target?: SwarmTarget,
 ): boolean {
   const names = new Set(pool.map((p) => p.name));
   if (names.size !== pool.length || tasks.length === 0 || tasks.length > 64) return false;
   const levels = new Map<string, { parent: string | undefined; level: number }>();
-  for (const { id, parent, on, after = [] } of tasks) {
+  const writers = new Set<string>();
+  for (const { id, parent, on, after = [], role } of tasks) {
+    if (role && (!target || !parent || (role === "reviewer" && !writers.has(parent)))) return false;
+    if (role === "writer") writers.add(id);
     if (levels.has(id) || (on !== undefined && !names.has(on))) return false;
     if (parent === undefined) {
       if (levels.size > 0 || after.length) return false;
@@ -57,9 +63,13 @@ export const SwarmPlan = where(
       retries: SwarmRetries,
       pool: bounded(seat, 32, 1),
       tasks: bounded(SwarmTask, 64, 1),
+      target: optional(SwarmTarget),
     }),
   ),
-  ({ tasks, depth, pool }) => new Set(pool.map((p) => p.offer)).size === pool.length && validTasks(tasks, depth, pool),
+  ({ tasks, depth, pool, access, target }) =>
+    (!target || (access === "full" && depth >= 2)) &&
+    new Set(pool.map((p) => p.offer)).size === pool.length &&
+    validTasks(tasks, depth, pool, target),
 );
 export type SwarmPlan = decode.Of<typeof SwarmPlan>;
 
@@ -99,9 +109,34 @@ const step = tagged("kind", {
 });
 export type SwarmStep = decode.Of<typeof step>;
 const job = exact(
-  struct({ task: SwarmTask, attempt: count, refusals: count, seen: count, step, note: optional(SwarmGoal) }),
+  struct({
+    task: SwarmTask,
+    attempt: count,
+    refusals: count,
+    seen: count,
+    step,
+    note: optional(SwarmGoal),
+    commit: optional(Commit),
+  }),
 );
 export type SwarmJob = decode.Of<typeof job>;
+/** AGT-538. Each writer needs at least one independent child reviewing exactly its final commit. */
+export function reviewed({ jobs, target }: { readonly jobs: readonly SwarmJob[]; readonly target?: SwarmTarget }) {
+  if (!target || jobs.some((j) => j.step.kind !== "done")) return;
+  const accepted = new Set<string>();
+  const writers = new Map(jobs.filter((j) => j.task.role === "writer").map((j) => [j.task.id, j.commit]));
+  for (const { task, step, commit } of jobs) {
+    if (task.role !== "reviewer" || !task.parent || !commit || writers.get(task.parent) !== commit) continue;
+    if (step.kind !== "done" || step.text.split(/\r?\n/, 1)[0] !== `APPROVE ${commit}`) return;
+    accepted.add(task.parent);
+  }
+  const patches: Commit[] = [];
+  for (const [id, commit] of writers) {
+    if (!commit || commit === target.base || !accepted.has(id)) return;
+    patches.push(commit);
+  }
+  return patches.length ? Object.freeze(patches) : undefined;
+}
 export const SwarmView = where(
   exact(
     struct({
@@ -117,6 +152,8 @@ export const SwarmView = where(
       mode: oneOf(["running", "paused", "stopped"]),
       pool: bounded(SwarmMember, 32, 1),
       jobs: bounded(job, 64, 1),
+      target: optional(SwarmTarget),
+      publication: optional(Publication),
     }),
   ),
   (run) => {
@@ -125,14 +162,22 @@ export const SwarmView = where(
         run.jobs.map((j) => j.task),
         run.depth,
         run.pool,
+        run.target,
       )
     )
       return false;
+    if (run.target && (run.access !== "full" || run.depth < 2)) return false;
+    if (run.publication) {
+      if (!run.target || run.jobs.some((j) => j.step.kind !== "done")) return false;
+      if (run.publication.kind !== "failed" && !reviewed(run)) return false;
+    }
     const members = new Set(run.pool.map((p) => p.name));
     const threads = new Set<string>();
     const children = new Map<string, number>();
     for (const { task } of run.jobs) if (task.parent) children.set(task.parent, (children.get(task.parent) ?? 0) + 1);
-    for (const { task, attempt, refusals, seen, step, note } of run.jobs) {
+    for (const { task, attempt, refusals, seen, step, note, commit } of run.jobs) {
+      if (commit && (!task.role || !step.at || commit.length !== run.target?.base.length)) return false;
+      if (task.role && (step.kind === "done" || step.kind === "waiting") && !commit) return false;
       const n = children.get(task.id) ?? 0;
       if (run.mode === "stopped" && !["done", "failed", "stopped", "stopping"].includes(step.kind)) return false;
       if (step.kind === "working" && step.guided && !note) return false;
@@ -163,7 +208,20 @@ export function swarmStatus(run: SwarmView): SwarmSummary["status"] {
   const has = (kind: SwarmStep["kind"]) => run.jobs.some((j) => j.step.kind === kind);
   if (has("stopping")) return "stopping";
   if (has("uncertain")) return "uncertain";
-  if (run.mode === "stopped") return "stopped";
+  if (run.mode === "stopped")
+    return run.publication?.kind === "sending" || run.publication?.kind === "checking" ? "stopping" : "stopped";
+  if (run.target && run.jobs.every((j) => j.step.kind === "done")) {
+    switch (run.publication?.kind) {
+      case "confirmed":
+        return "done";
+      case "failed":
+        return "incomplete";
+      case "unconfirmed":
+        return "uncertain";
+      default:
+        return run.mode;
+    }
+  }
   if (has("blocked")) return "blocked";
   if (!has("queued") && !has("working") && !has("waiting"))
     return has("failed") || has("stopped") ? "incomplete" : "done";

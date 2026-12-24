@@ -63,6 +63,11 @@ export class EventLog<E, S> implements TopicSource {
     return Object.freeze(this.#tail.slice());
   }
 
+  /** Visit just the retained events. The copy stays private and stable across a push made by the visitor. */
+  visitRetained(visit: (event: E) => void): void {
+    for (const { event } of this.#tail.slice()) visit(event);
+  }
+
   /** How many subscriptions follow the topic now. */
   get followers(): number {
     return this.#listeners.size;

@@ -35,6 +35,21 @@ test("a reconnect gets exactly the missing suffix, or the whole state when a gap
 });
 
 // spec: PRT-020, PRT-022
+test("a replay scan sees exactly the retained events at its start even if the visitor changes the log", () => {
+  const log = new EventLog<number, number>("thread/t", "e", 0, (n, d) => n + d, 2);
+  log.push(1);
+  log.push(2);
+  const seen: number[] = [];
+  log.visitRetained((event) => {
+    seen.push(event);
+    if (event === 1) log.push(3);
+  });
+  expect(seen).toEqual([1, 2]);
+  log.visitRetained((event) => seen.push(event));
+  expect(seen).toEqual([1, 2, 2, 3]);
+});
+
+// spec: PRT-020, PRT-022
 test("a live-only topic retains nothing and encodes an event only when someone is listening", () => {
   let renders = 0;
   const event = {

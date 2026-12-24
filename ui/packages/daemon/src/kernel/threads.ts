@@ -323,8 +323,7 @@ export class ThreadRuntime {
   push(event: ThreadEvent): void {
     this.context.harness.tools?.observe?.(event);
     this.#log.push(this.#images.externalize(event));
-    // A new transcript, or many new images: those nothing refers to any more go (DMN-1697).
-    if (event.kind === "history" || this.#images.due) this.#images.retain([this.#log.state, this.#log.tail]);
+    this.#images.retain(this.#log, event.kind);
     this.#released = false;
     if (this.#log.state.settled && this.#settleWaiters.length > 0) {
       for (const resolve of this.#settleWaiters.splice(0)) resolve();

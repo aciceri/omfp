@@ -33,6 +33,7 @@ interface Open {
 }
 
 export function install(k: KernelContext): void {
+  if (k.options.pi === false) return;
   const agentDir = join(k.paths.dataDir, "pi-agent");
   const open = new Map<string, Open>();
   let credentials: McpCredentialStore | undefined;

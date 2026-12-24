@@ -59,6 +59,7 @@ serveHost<WorkspaceInit>(async (endpoint, init): Promise<WorkspaceReady> => {
       workspace: { workspaceId: init.workspaceId, path: init.path },
       kernel: (method, params) => endpoint.call(method, params),
       auth: false,
+      models: init.models !== false,
       // The user host applies the user's daemon-wide settings; in a workspace, only its file may declare them.
       daemonWide: (origin) => origin === init.userInit,
       pluginsDir: init.pluginsDir,

@@ -147,7 +147,7 @@ export function install(k: KernelContext): void {
     const images = promptImages(params);
     return firstPrompt(k, k.threads.create(spec), call, text, images);
   });
-  k.methods.define("threads.create", (params, call) => createThread(k, params, call));
+  if (k.options.pi !== false) k.methods.define("threads.create", (params, call) => createThread(k, params, call));
   k.methods.define("thread.prompt", (params, call) => prompt(k, params, call));
   k.methods.define("thread.state", (params) => threadState(k, params));
   k.methods.define("thread.stop", (params, call): ThreadsStopped => {

@@ -16,7 +16,7 @@ import type { Harness } from "../agent/harness.ts";
 import { type KernelCall, KernelMethodsForHosts, type ModelChoice } from "../contracts.ts";
 import { HostStandby } from "../host-standby.ts";
 import { nativeHarness } from "../native/launch.ts";
-import { type PiOptions, piHarness } from "../pi/launch.ts";
+import { type PiOptions, piHarness, piUnavailable } from "../pi/launch.ts";
 import { narrowTools } from "../pi/tool-names.ts";
 import { RpcFailure } from "../rpc.ts";
 import { TelemetryHub } from "../telemetry/hosts.ts";
@@ -158,8 +158,9 @@ export class Kernel implements KernelContext {
       config.paths.dataDir,
       config.model,
       (thread) => Object.assign({}, ...this.#initParts.map((part) => part(thread))),
+      this.options.pi !== false,
     );
-    mkdirSync(join(config.paths.dataDir, "pi-agent"), { recursive: true });
+    if (this.options.pi !== false) mkdirSync(join(config.paths.dataDir, "pi-agent"), { recursive: true });
     this.#store = new Store(join(config.paths.dataDir, "omfp.sqlite"));
     this.store = this.#store;
     this.index = this.#indexTopic();
@@ -182,6 +183,7 @@ export class Kernel implements KernelContext {
       entry: config.userHost,
       timing: config.timing,
       dataDir: config.paths.dataDir,
+      ...(this.options.pi !== false && { agentDir: join(config.paths.dataDir, "pi-agent") }),
       handlers: this.hosts,
       log: (line) => this.log(line),
       telemetry: this.telemetry,
@@ -237,7 +239,7 @@ export class Kernel implements KernelContext {
 
   /** Applies the user's current declaration, including init reloads and a user host going away (DMN-1447). */
   #configureThreadStandby(): void {
-    if (!this.#started) return;
+    if (!this.#started || this.options.pi === false) return;
     const settings = this.user.registry.settings.reduce<DeclaredSettings>(
       (all, { declared }) => mergeSettings(all, declared),
       {},
@@ -314,6 +316,7 @@ export class Kernel implements KernelContext {
       timing: this.config.timing,
       dataDir: this.paths.dataDir,
       userInit: this.paths.userInit,
+      models: this.options.pi !== false,
       log: (line) => this.log(line),
       telemetry: this.telemetry,
       handlers: this.hosts,
@@ -446,6 +449,7 @@ export class Kernel implements KernelContext {
       },
       list: () => [...this.#threads.values()],
       create: (spec: NewThread) => {
+        if (!spec.harness && this.options.pi === false) throw piUnavailable();
         const workspace = this.workspaces.require(spec.workspaceId);
         const title = spec.title?.trim() ?? "";
         const parent = spec.parent === undefined ? undefined : this.threads.require(spec.parent.threadId);

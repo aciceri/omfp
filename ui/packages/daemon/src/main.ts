@@ -5,7 +5,7 @@
  * ```sh
  * bun packages/daemon/src/main.ts [--data <dir>] [--home <dir>] [--config <dir>] [--listen <host:port>] [--web <dir>]
  *   [--workspace <dir>]… [--allowed-origin <origin>]… [--user-init <file>] [--token <token>]
- *   [--model <provider/id> | --faux <module>] [--thread-host <module>] [--workspace-host <module>]
+ *   [--no-pi | --model <provider/id> | --faux <module>] [--thread-host <module>] [--workspace-host <module>]
  *   [--idle-timeout <minutes>]
  * ```
  *
@@ -20,7 +20,8 @@
  * It sets `PI_OFFLINE=1` and `PI_CODING_AGENT_DIR=<data>/pi-agent` before any host starts (pi reads them where no
  * `agentDir` is passed; every host gets them, DMN-1274), starts the daemon, prints `ws://<host>:<port>/api/ws <token>`
  * on one line of stdout and the UI's URL with `#token=` on stderr, and
- * serves until SIGINT or SIGTERM. Without `--model` or `--faux`, new threads use `anthropic/claude-opus-5-6`.
+ * serves until SIGINT or SIGTERM. `--no-pi` runs native profiles alone (DMN-1764). Without `--model` or `--faux`,
+ * new Pi threads use `anthropic/claude-opus-5-6`.
  * `--allowed-origin` lets pages of that exact origin open a WebSocket besides the daemon's own; `--thread-host` and
  * `--workspace-host` replace the hosts' modules (tests run fakes); `--idle-timeout` is how long a thread's host that
  * nobody watches and has nothing to do keeps running (DMN-034; default 15, `0` never stops one).
@@ -64,6 +65,7 @@ const { values } = parseArgs({
     "allowed-origin": { type: "string", multiple: true, default: [] },
     "user-init": { type: "string" },
     token: { type: "string" },
+    "no-pi": { type: "boolean" },
     model: { type: "string" },
     faux: { type: "string" },
     "thread-host": { type: "string" },
@@ -87,6 +89,8 @@ if (colon < 0 || !Number.isInteger(port) || port < 0 || port > 65_535) fail(`--l
 const hostname = values.listen.slice(0, colon).replace(/^\[(.*)\]$/, "$1");
 
 let model: ModelChoice | undefined;
+const explicitPi = values.model !== undefined || values.faux !== undefined || values["thread-host"] !== undefined;
+if (values["no-pi"] && explicitPi) fail("--no-pi cannot be combined with --model, --faux or --thread-host");
 if (values.model !== undefined && values.faux !== undefined) fail("--model and --faux exclude each other");
 if (values.model !== undefined) {
   const slash = values.model.indexOf("/");
@@ -94,7 +98,7 @@ if (values.model !== undefined) {
   model = { provider: values.model.slice(0, slash), id: values.model.slice(slash + 1) };
 } else if (values.faux !== undefined) {
   model = { faux: resolve(values.faux) };
-} else {
+} else if (!values["no-pi"]) {
   model = DEFAULT_MODEL;
 }
 
@@ -131,6 +135,7 @@ const daemon = await startDaemon({
   ...(values.web === undefined ? {} : { webDir: resolve(values.web) }),
   allowedOrigins: values["allowed-origin"],
   userInit,
+  ...(values["no-pi"] ? { pi: false } : explicitPi && { pi: true }),
   ...(model === undefined ? {} : { model }),
   ...(values["thread-host"] === undefined ? {} : { threadHost: resolve(values["thread-host"]) }),
   ...(values["workspace-host"] === undefined ? {} : { workspaceHost: resolve(values["workspace-host"]) }),

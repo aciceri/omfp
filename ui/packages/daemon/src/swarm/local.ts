@@ -47,7 +47,7 @@ function available(k: KernelContext, entry: Receipt) {
     view.pool.map((member, i): Capacity => {
       const { name } = member;
       if (member.kind === "pi") {
-        const slots = host?.slots ?? 0;
+        const slots = k.options.pi === false ? 0 : (host?.slots ?? 0);
         return Object.freeze({ name, slots, nodeSlots: slots, ...usage(undefined, host?.node) });
       }
       const { identity } = member;

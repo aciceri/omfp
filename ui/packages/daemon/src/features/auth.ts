@@ -17,6 +17,7 @@ import { Logins, loginMethods } from "./auth/login.ts";
 import { installThreadModels, modelDeclarationsReady } from "./auth/models.ts";
 
 export function install(k: KernelContext): void {
+  if (k.options.pi === false) return;
   const agentDir = join(k.paths.dataDir, "pi-agent");
   const runtime = () => createModelRuntime(agentDir, k.user.registry.modelProviders);
   /** A daemon started with `--faux` has that scripted model, usable without credentials. */

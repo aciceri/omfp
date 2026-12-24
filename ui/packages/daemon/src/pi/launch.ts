@@ -5,7 +5,7 @@
 import { join } from "node:path";
 import type { AgentsSettings } from "@omfp/protocol";
 import type { Harness } from "../agent/harness.ts";
-import { complete } from "../agent/offer.ts";
+import { complete, offer } from "../agent/offer.ts";
 import type { AgentScope, ModelChoice, ThreadInit } from "../contracts.ts";
 import type { ThreadRuntime } from "../kernel/threads.ts";
 import { RpcFailure } from "../rpc.ts";
@@ -35,17 +35,26 @@ export function piLaunch(
   };
 }
 
+export function piUnavailable() {
+  return new RpcFailure(
+    "unsupported",
+    "Pi is unavailable. No agent started. Choose a native profile or restart with Pi enabled.",
+  );
+}
+
 export function piHarness(
   host: Pick<Harness, "entry" | "standby">,
   dataDir: string,
   model: ModelChoice | undefined,
   options: (thread: ThreadRuntime) => PiOptions,
+  enabled: boolean,
 ): Harness {
   return Object.freeze({
     ...host,
-    initial: complete,
+    initial: enabled ? complete : offer([]),
     history: sessionHistory,
     prepare() {
+      if (!enabled) throw piUnavailable();
       if (model === undefined)
         throw new RpcFailure("thread_failed", "no model configured: start the daemon with --model or --faux");
       const config = { model, agentDir: join(dataDir, "pi-agent") };

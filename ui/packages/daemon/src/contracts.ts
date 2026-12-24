@@ -142,6 +142,8 @@ export interface KernelCall {
 
 /** Init data of a workspace host. */
 export interface WorkspaceInit {
+  /** Ignore user model declarations when their runtime is absent (DMN-1764). */
+  readonly models?: boolean;
   workspaceId: string;
   /** The workspace folder; its `.omfp/init.ts`, when present, is loaded as a cordis plugin. */
   path: string;
@@ -173,8 +175,8 @@ export interface WorkspaceInit {
 export interface UserInit {
   /** The user's init file (`~/.config/omfp/init.ts` by default); an absent file declares nothing. */
   userInit: string;
-  /** Where the daemon keeps its pi credentials, as `ThreadInit.agentDir`. */
-  agentDir: string;
+  /** Only supplied when the user host may access the model runtime (DMN-1764). */
+  readonly agentDir?: string;
   /** The host's own cache folder (`<dataDir>/cache/user`), emptied at every start, as `WorkspaceInit.cacheDir`. */
   cacheDir: string;
   /** Where its plugins keep their data (`<dataDir>/plugins`), as `WorkspaceInit.pluginsDir`. */

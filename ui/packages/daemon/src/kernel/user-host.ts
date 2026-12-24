@@ -30,6 +30,7 @@ export interface UserHosting {
   timing: HostTiming;
   /** The daemon's data directory: the host's cache is `<dataDir>/cache/user`, its plugins' data `<dataDir>/plugins`. */
   dataDir: string;
+  readonly agentDir?: string;
   /** What answers the host's calls to the kernel. */
   handlers: HostHandlers;
   log(line: string): void;
@@ -47,11 +48,11 @@ export class UserHostRuntime implements UserHost {
   /** The kernel stopped it: nothing starts it again. */
   #stopped = false;
 
-  constructor(file: string | undefined, { entry, timing, dataDir, handlers, log, telemetry }: UserHosting) {
+  constructor(file: string | undefined, { entry, timing, dataDir, agentDir, handlers, log, telemetry }: UserHosting) {
     if (file === undefined) return;
     const init: UserInit = {
       userInit: file,
-      agentDir: join(dataDir, "pi-agent"),
+      ...(agentDir !== undefined && { agentDir }),
       cacheDir: join(dataDir, "cache", "user"),
       pluginsDir: join(dataDir, "plugins"),
     };

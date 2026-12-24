@@ -92,7 +92,7 @@ export function installManagement(k: KernelContext): void {
     reorder(k, params.string("threadId"), params.optionalString("workspaceId"), params.optionalString("beforeId"));
     return {};
   });
-  k.methods.define("threads.fork", (raw, call) => fork(k, raw, call));
+  if (k.options.pi !== false) k.methods.define("threads.fork", (raw, call) => fork(k, raw, call));
 
   const cleanup = () => {
     deleteExpired(k, Date.now()).catch((error: unknown) => k.log(`cannot delete archived threads: ${String(error)}`));

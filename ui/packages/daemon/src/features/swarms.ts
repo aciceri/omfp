@@ -8,6 +8,7 @@ import { channel, route } from "../peer/channel.ts";
 import { withPeers } from "../peer/fleet.ts";
 import { Inbox } from "../peer/inbox.ts";
 import { Peers } from "../peer/pool.ts";
+import { piUnavailable } from "../pi/launch.ts";
 import { RpcFailure } from "../rpc.ts";
 import { type Enrollment, RunBook } from "../swarm/book.ts";
 import { checkouts } from "../swarm/checkout.ts";
@@ -94,7 +95,10 @@ export function installSwarms(k: KernelContext, offers: Offers) {
           );
         const allowed = plan.pool.some((p) => p.offer !== "pi") ? offers(plan.workspaceId, call) : [];
         return plan.pool.map(({ name, offer }): Enrollment => {
-          if (offer === "pi") return { member: { name, kind: "pi" } };
+          if (offer === "pi") {
+            if (k.options.pi === false) throw piUnavailable();
+            return { member: { name, kind: "pi" } };
+          }
           const profile = allowed.find((p) => p.offer === offer)?.binding;
           if (!profile && plan.access === "full") {
             const remote = peers.enroll(workspace.path, name, offer);

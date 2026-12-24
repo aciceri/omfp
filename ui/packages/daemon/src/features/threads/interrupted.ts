@@ -91,6 +91,7 @@ export function installInterruptions(k: KernelContext): void {
 
   const autoResume = async (thread: ThreadRuntime): Promise<void> => {
     if (
+      k.options.pi === false ||
       thread.row.harness ||
       thread.row.swarmId ||
       stopping ||

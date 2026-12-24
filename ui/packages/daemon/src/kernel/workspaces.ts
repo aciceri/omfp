@@ -45,6 +45,7 @@ export interface WorkspaceHosting {
   dataDir: string;
   /** The user's init file, loaded in every workspace before the workspace's own. */
   userInit: string | undefined;
+  readonly models?: boolean;
   log(line: string): void;
   /** The kernel's telemetry, handed to each host. */
   telemetry: TelemetryHub;
@@ -118,6 +119,7 @@ export class WorkspaceRuntime {
       timing,
       dataDir,
       userInit,
+      models = true,
       log,
       telemetry,
       handlers,
@@ -128,6 +130,7 @@ export class WorkspaceRuntime {
   ) {
     this.#folders = topLevelFolders(row.path);
     const init: WorkspaceInit = {
+      ...(models ? {} : { models }),
       workspaceId: row.id,
       path: row.path,
       ...(userInit === undefined ? {} : { userInit }),

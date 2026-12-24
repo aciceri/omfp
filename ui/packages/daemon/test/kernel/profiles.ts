@@ -39,6 +39,7 @@ export function configured() {
     writeFileSync(join(paths.dir, "harnesses.json"), JSON.stringify({ version: 1, node, profiles }));
   write([claude, codex]);
   return {
+    paths,
     hooks() {
       const dir = join(paths.dir, "alpha", ".omfp");
       mkdirSync(dir, { recursive: true });

@@ -85,7 +85,9 @@ export interface DaemonOptions {
    * (its daemon-wide settings, DMN-1272); default: none.
    */
   userInit?: string;
-  /** The model of every thread; without one, threads cannot start. */
+  /** Omit Pi, including model, credential and prewarm services. Defaults to whether its packages are installed. */
+  pi?: boolean;
+  /** The model of Pi threads. Native threads use their own profile. */
   model?: ModelChoice;
   /** The thread host's module; default `src/hosts/thread.ts`. Tests pass a fake. */
   threadHost?: URL | string;
@@ -129,12 +131,24 @@ export interface Daemon {
   stop(): Promise<void>;
 }
 
+/** A missing optional installation is distinct from a broken manifest or a loader failure (DMN-1764). */
+function hasPi(): boolean {
+  try {
+    import.meta.resolve("@earendil-works/pi-coding-agent");
+    import.meta.resolve("@earendil-works/pi-ai");
+    return true;
+  } catch (error) {
+    if (error && typeof error === "object" && "code" in error && error.code === "ERR_MODULE_NOT_FOUND") return false;
+    throw error;
+  }
+}
+
 /** The versions shared by the protocol and all telemetry providers. */
-export async function daemonVersions(): Promise<TelemetryVersions> {
+export async function daemonVersions(pi = hasPi()): Promise<TelemetryVersions> {
   const [daemonVersion, piVersion] = await Promise.all([
     // The workspace version (ui/package.json, ENV-071), not the daemon package's own.
     manifest(new URL("../../../../package.json", import.meta.url)).then(({ version }) => version),
-    installedVersion("@earendil-works/pi-coding-agent"),
+    pi ? installedVersion("@earendil-works/pi-coding-agent") : "unavailable",
   ]);
   return { daemonVersion, piVersion };
 }
@@ -142,13 +156,16 @@ export async function daemonVersions(): Promise<TelemetryVersions> {
 /** Starts a daemon. */
 export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   const token = options.token ?? secret();
-  const versions = await daemonVersions();
+  const pi = options.pi !== false && hasPi();
+  if (!pi && options.pi === true)
+    throw new Error("Pi was requested but its packages are missing. No daemon started. Install Pi or choose --no-pi.");
+  const versions = await daemonVersions(pi);
   // One daemon per data directory (DMN-936): claimed before the store opens or any feature recovers state.
   const claim = claimDataDir(options.dataDir);
   let kernel: Kernel | undefined;
   try {
     kernel = new Kernel({
-      daemon: options,
+      daemon: { ...options, pi },
       versions,
       paths: {
         dataDir: options.dataDir,
@@ -157,7 +174,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         configDir: options.configDir,
       },
       workspaces: options.workspaces ?? [],
-      model: options.model,
+      model: pi ? options.model : undefined,
       threadHost: options.threadHost ?? new URL("../hosts/thread.ts", import.meta.url),
       workspaceHost: options.workspaceHost ?? new URL("../hosts/workspace.ts", import.meta.url),
       userHost: options.userHost ?? new URL("../hosts/user.ts", import.meta.url),

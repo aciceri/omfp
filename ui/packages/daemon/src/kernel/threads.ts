@@ -30,7 +30,7 @@ import {
 import type { ThreadSummary } from "@omfp/protocol";
 import { Conversation, type Said } from "../agent/conversation.ts";
 import type { Harness } from "../agent/harness.ts";
-import { complete, offered } from "../agent/offer.ts";
+import { complete, managed, offered } from "../agent/offer.ts";
 import { Operations } from "../agent/operations.ts";
 import type { Permit } from "../agent/tasks.ts";
 import { asking, readNotice } from "../capability.ts";
@@ -128,7 +128,7 @@ export class ThreadRuntime {
     readonly row: ThreadRow,
     private readonly context: ThreadContext,
   ) {
-    this.#offer = context.harness.initial;
+    this.#offer = row.swarmId ? managed(context.harness.initial) : context.harness.initial;
     this.#log = new EventLog(`thread/${row.id}`, secret(12), emptyThreadState(), reduce, THREAD_CAPACITY);
     this.#images = new ThreadImages(`${context.imageBase}/${row.id}`);
     this.#shown = this.#stateShown();
@@ -342,9 +342,10 @@ export class ThreadRuntime {
   /** Starts the thread's host unless it runs; fails with `thread_failed` when it cannot start. */
   async start(): Promise<Host> {
     if (this.#closed !== undefined) throw this.#closed;
-    if (this.#host?.state === "running") return this.#host;
     if (!this.authorized) throw this.#reserved();
+    if (this.#host?.state === "running") return this.#host;
     await this.context.readyForHost();
+    if (!this.authorized) throw this.#reserved();
     if (this.#closed !== undefined) throw this.#closed;
     const host = this.#host ?? this.#createHost();
     this.#host = host;
@@ -384,11 +385,14 @@ export class ThreadRuntime {
       { once: true },
     );
     const host = await this.start();
-    if (!permit.current()) throw this.#reserved();
+    if (this.#permit !== permit || !permit.current()) throw this.#reserved();
     return asking(Conversation, (name, value, deadline) => this.#callHost(host, name, value, deadline)).say(said);
   }
+  requireIndependent() {
+    if (this.row.swarmId) throw this.#reserved();
+  }
   #reserved() {
-    return new RpcFailure("conflict", "A swarm owns this thread. No prompt was sent. Use the run's controls.");
+    return new RpcFailure("conflict", "A swarm owns this thread. Nothing changed. Use the run's controls.");
   }
 
   answerTool(answer: Parameters<typeof this.conversation.answer>[0]) {
@@ -396,18 +400,11 @@ export class ThreadRuntime {
   }
   readonly agent = asking(Operations, (name, value, deadline) => this.call(name, value, deadline));
 
-  /** Calls `method` of the thread's host, started first when needed; failures of the host are `thread_failed`. */
+  /** Live replies and managed reads never start a replacement worker (DMN-1669, DMN-1771). */
   async call(method: string, params: unknown, deadlineMs?: number): Promise<unknown> {
-    if (this.row.swarmId && method === Conversation.say.name) throw this.#reserved();
+    if (method === Conversation.say.name || method === Conversation.stop.name) this.requireIndependent();
     this.context.harness.initial.require(method);
-    if (liveOnly.has(method)) return this.callRunning(method, params, deadlineMs);
-    return this.#callHost(await this.start(), method, params, deadlineMs);
-  }
-
-  /** Calls only an already running host, without ever starting it (DMN-1669). */
-  async callRunning(method: string, params: unknown, deadlineMs?: number): Promise<unknown> {
-    if (this.row.swarmId && method === Conversation.say.name) throw this.#reserved();
-    const host = this.#host;
+    const host = this.row.swarmId || liveOnly.has(method) ? this.#host : await this.start();
     if (host?.state !== "running") throw new RpcFailure("conflict", `thread ${this.id} is not running`);
     return this.#callHost(host, method, params, deadlineMs);
   }
@@ -519,7 +516,7 @@ export class ThreadRuntime {
               "internal",
               "A native host must report its operations. No prompt was sent. Check the worker version.",
             );
-          this.#offer = available;
+          this.#offer = this.row.swarmId ? managed(available) : available;
         },
         started: () => {
           // A new process: positions of the previous one cannot be resumed.

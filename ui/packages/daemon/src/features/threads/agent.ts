@@ -105,6 +105,7 @@ export function installAgentMethods(k: KernelContext): void {
   });
   k.methods.define("thread.restart", async (raw, call) => {
     const [thread] = threadOf("thread.restart", raw);
+    thread.requireIndependent();
     const restart = async () => {
       thread.stop();
       await thread.start();
@@ -122,6 +123,7 @@ export function installAgentMethods(k: KernelContext): void {
   });
   k.methods.define("thread.resume", async (raw) => {
     const [thread] = threadOf("thread.resume", raw);
+    thread.requireIndependent();
     const { promptId } = await resume(k, thread);
     return { agentInvoked: true, promptId };
   });

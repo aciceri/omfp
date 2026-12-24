@@ -63,6 +63,12 @@ export function offer(operations: readonly string[]) {
 
 export const complete = offer(names);
 
+/** A managed session accepts live replies and reports its state. Its owner alone can start or change it (DMN-1771). */
+export function managed(available: ReturnType<typeof offer>) {
+  const keys = ["commands", "current", "facts", "cardAnswer", "ended", "notice"] as const;
+  return offer(keys.filter(available.has).map((key) => Operations[key].name));
+}
+
 /** Older custom thread hosts did not report handlers. An explicit empty offer never inherits that default. */
 export function offered(reply: unknown) {
   if (!isObject(reply) || !("operations" in reply)) return complete;

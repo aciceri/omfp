@@ -141,6 +141,16 @@ test("stop a live native coordinator and its pending descendants, then reopen th
     await until(c, "the first accepted message", (m) => m.thread(threadId)?.state.transcript.length === 1);
     await expect(c.call("thread.prompt", { threadId, text: "cross-run" })).rejects.toThrow(/swarm/);
     await expect(c.call("threads.update", { threadId, approvalMode: "write" })).rejects.toThrow(/swarm/);
+    for (const method of [
+      "thread.stop",
+      "thread.restart",
+      "thread.abort",
+      "threads.archive",
+      "threads.delete",
+    ] as const) {
+      await expect(c.call(method, { threadId })).rejects.toThrow(/swarm/);
+    }
+    expect((await c.call("swarms.get", { runId })).jobs[0]?.step.kind).toBe("working");
     const stopping = await c.call("swarms.control", { runId, action: "stop" });
     expect(swarmStatus(stopping)).toBe("stopping");
     const end = await waitFor(c, runId, (v) => swarmStatus(v) === "stopped");
@@ -151,6 +161,12 @@ test("stop a live native coordinator and its pending descendants, then reopen th
     c = client(t.daemon);
     expect(await c.call("swarms.get", { runId })).toEqual(end);
     expect((await c.call("threads.list", {})).threads).toHaveLength(1);
+    // Inspecting a stopped native conversation needs no profile, resumption or slot.
+    f.write([]);
+    expect(await c.call("thread.state", { threadId })).toMatchObject({ process: { state: "stopped" } });
+    await c.call("threads.archive", { threadId });
+    await c.call("threads.delete", { threadId });
+    expect(await c.call("swarms.get", { runId })).toEqual(end);
   } finally {
     c.close();
     await t.stop();
@@ -267,7 +283,7 @@ test("ordinary Pi jobs occupy the named node before a managed CLI gets a slot", 
   }
 }, 30000);
 
-// spec: AGT-539
+// spec: AGT-539, DMN-1771
 test("a managed Pi turn keeps the slot through its background job and consumes the final reply", async () => {
   const f = configured();
   const t = await f.launch(true);
@@ -293,6 +309,27 @@ test("a managed Pi turn keeps the slot through its background job and consumes t
       12000,
     );
     expect((await c.call("swarms.get", { runId })).jobs[0]?.step.kind).toBe("working");
+    const threadId = thread;
+    const methods = (await c.call("threads.list", {})).threads.find((r) => r.id === thread)?.agentMethods;
+    expect(methods?.includes("thread.bash")).toBe(false);
+    expect(methods?.includes("thread.set_model")).toBe(false);
+    const raw = await RawSocket.ready(t.daemon);
+    try {
+      for (const [method, params] of [
+        ["thread.prompt", { text: "!echo outside" }],
+        ["thread.bash", { command: "echo outside" }],
+        ["thread.steer", { text: "outside" }],
+        ["thread.compact", {}],
+        ["threads.fork", {}],
+        ["threads.archive", { jobs: "kill" }],
+        ["threads.delete", { jobs: "keep" }],
+      ] as const) {
+        expect(await raw.request(method, { threadId, ...params })).toMatchObject({ ok: false });
+      }
+    } finally {
+      raw.close();
+    }
+    expect((await c.call("threads.list", {})).threads).toHaveLength(1);
     writeFileSync(gate, "");
     const done = await waitFor(c, runId, (v) => swarmStatus(v) === "done");
     const step = done.jobs[0]?.step;

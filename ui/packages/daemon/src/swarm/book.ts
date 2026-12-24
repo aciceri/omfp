@@ -122,6 +122,12 @@ function columns(receipt: Receipt) {
 export const runLimit = 32;
 const limit = runLimit;
 
+/** Decode the owner before allowing another operation to dispose of one of its sessions. */
+export function readRun(store: FeatureStore, id: string) {
+  const row = store.db.query<Row, [string]>("SELECT * FROM swarms WHERE id=?").get(id);
+  if (!row) throw new RpcFailure("not_found", "No such swarm. Refresh the workspace's runs.");
+  return read(row);
+}
 export class RunBook {
   constructor(private readonly store: FeatureStore) {
     store.migrate("swarms", [
@@ -151,9 +157,7 @@ export class RunBook {
     return !!row && row.expires >= (until ?? now);
   }
   get(id: string) {
-    const row = this.store.db.query<Row, [string]>("SELECT * FROM swarms WHERE id=?").get(id);
-    if (!row) throw new RpcFailure("not_found", "No such swarm. Refresh the workspace's runs.");
-    return read(row);
+    return readRun(this.store, id);
   }
   active(): readonly Receipt[] {
     const rows = this.store.db

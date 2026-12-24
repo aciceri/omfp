@@ -16,6 +16,7 @@ import type { CallContext, KernelContext } from "../../kernel/context.ts";
 import { Params, ProtocolError } from "../../kernel/errors.ts";
 import type { ThreadRuntime } from "../../kernel/threads.ts";
 import { RpcFailure } from "../../rpc.ts";
+import { open, readRun } from "../../swarm/book.ts";
 import { approvalMode, isApprovalMode, rememberApprovalMode } from "../approvals.ts";
 import { agentJobsOf } from "../jobs.ts";
 import { hasPendingWork } from "../lifecycle.ts";
@@ -135,6 +136,7 @@ function closeRuns(
   removing: boolean,
   caller: string | undefined,
 ): void {
+  if (thread.row.swarmId && open(readRun(k.store, thread.row.swarmId).view)) thread.requireIndependent();
   const jobs = params.optionalString("jobs");
   if (jobs !== undefined && jobs !== "kill" && jobs !== "keep") throw params.invalid("`jobs` must be `kill` or `keep`");
   const agent = agentJobsOf(k);
@@ -240,6 +242,7 @@ function reorder(k: KernelContext, threadId: string, workspaceId?: string, befor
   const thread = k.threads.require(threadId);
   const from = thread.row.workspaceId;
   const to = workspaceId ?? from;
+  if (from !== to) thread.requireIndependent();
   if (from !== to && thread.row.harness)
     throw new RpcFailure(
       "unsupported",
@@ -288,6 +291,8 @@ export function forkTitle(source: string): string {
 async function fork(k: KernelContext, raw: unknown, call: CallContext): Promise<ThreadSummary> {
   const params = new Params("threads.fork", raw);
   const source = k.threads.require(params.string("threadId"));
+  source.requireIndependent();
+  if (call.principal.kind === "agent") k.threads.require(call.principal.threadId).requireIndependent();
   if (source.row.harness)
     throw new RpcFailure(
       "unsupported",

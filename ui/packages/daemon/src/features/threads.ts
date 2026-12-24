@@ -97,6 +97,7 @@ export function onWindowMessage(k: KernelContext, listener: (thread: ThreadRunti
  * (`unauthorized`, AGT-421; its parent's agent and other agents may); `onWindowMessage` listeners hear a window's.
  */
 export function checkSender(k: KernelContext, thread: ThreadRuntime, call: CallContext): void {
+  thread.requireIndependent();
   if (call.principal.kind !== "window") return;
   if (thread.row.readOnly) {
     throw new RpcFailure(
@@ -165,7 +166,9 @@ export function install(k: KernelContext): void {
   k.methods.define("thread.stop", (params, call): ThreadsStopped => {
     const checked = new Params("thread.stop", params);
     const cascade = checked.optionalBoolean("cascade") ?? false;
-    return { threadIds: k.threads.stop(checked.string("threadId"), cascade, callingThread(call)) };
+    const thread = k.threads.require(checked.string("threadId"));
+    thread.requireIndependent();
+    return { threadIds: k.threads.stop(thread.id, cascade, callingThread(call)) };
   });
   installManagement(k);
   installAgentMethods(k);
@@ -428,6 +431,7 @@ async function prompt(k: KernelContext, raw: unknown, call: CallContext): Promis
 async function threadState(k: KernelContext, raw: unknown): Promise<ThreadState> {
   const thread = k.threads.require(new Params("thread.state", raw).string("threadId"));
   await thread.hydrate();
+  if (thread.row.swarmId || thread.row.harness) return thread.state;
   await thread.start();
   if (!thread.offers("current")) return thread.state;
   const choice = await thread.agent.current(null).catch((error: unknown) => {

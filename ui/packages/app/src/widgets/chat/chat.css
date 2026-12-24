@@ -1451,6 +1451,23 @@
     inline-size: min(var(--omfp-measure), 94%);
     scroll-padding-block-end: calc(2 * var(--omfp-touch));
   }
+  .omfp-handoff .omfp-select__button {
+    inline-size: 100%;
+    justify-content: space-between;
+  }
+  .omfp-handoff__context {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--omfp-s2);
+  }
+  .omfp-handoff__context .omfp-button {
+    flex: auto;
+    min-block-size: var(--omfp-ctl-h);
+  }
+  .omfp-handoff .omfp-textarea {
+    max-block-size: min(17rem, 36dvh);
+    overflow: auto;
+  }
   .omfp-handoff .omfp-select,
   .omfp-handoff .omfp-select__button,
   .omfp-swarm .omfp-select,

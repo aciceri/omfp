@@ -4,11 +4,13 @@ import { Button, Dialog, Select, TextArea } from "omfp/kit";
 import {
   daemonMessage,
   decodeHarnesses,
+  handoffExcerpt,
   handoffThreadId,
   mayHaveRun,
   strings,
   useCall,
   useSupports,
+  useThread,
   useThreadActions,
 } from "omfp/sdk";
 import { useState } from "react";
@@ -43,6 +45,14 @@ export function HandoffDialog({ source, close }: { source: ThreadSummary; close:
     );
   const [picked, pick] = useState<string>();
   const [prompt, edit] = useState("");
+  const conversation = useThread(source.id);
+  const [note, setNote] = useState<string>();
+  function insert(range: "last" | "recent") {
+    if (!conversation || prompt || sending || unknown) return;
+    const excerpt = handoffExcerpt(conversation.state.transcript, range);
+    edit(excerpt.text);
+    setNote(!excerpt.text ? text.empty : excerpt.shortened ? text.omitted : undefined);
+  }
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string>();
   const [unknown, setUnknown] = useState(false);
@@ -93,19 +103,43 @@ export function HandoffDialog({ source, close }: { source: ThreadSummary; close:
         placeholder={header.chooseAccount}
         selectedKey={selected?.id ?? null}
         items={choices}
-        isDisabled={sending || unknown}
+        isDisabled={sending || unknown || choices.length === 0}
         onSelectionChange={(key) => pick(key === null ? undefined : String(key))}
       />
       {list.error !== undefined || (list.data !== undefined && !local) ? (
         <p role="alert">{header.profileError}</p>
       ) : null}
-      {selected?.profile && (
-        <p data-testid="handoff-choice">
-          {selected.label} · {selected.meta}
-        </p>
-      )}
+      {selected?.profile && <p data-testid="handoff-choice">{header.profileScope(selected.profile)}</p>}
       <p>{text.scope}</p>
-      <TextArea rows={5} label={text.prompt} value={prompt} onChange={edit} isReadOnly={sending || unknown} />
+      {!prompt && conversation?.state.transcript.length ? (
+        <>
+          <div className="omfp-handoff__context">
+            <Button size="sm" isDisabled={sending || unknown} onPress={() => insert("last")} data-testid="handoff-last">
+              {text.last}
+            </Button>
+            <Button
+              size="sm"
+              isDisabled={sending || unknown}
+              onPress={() => insert("recent")}
+              data-testid="handoff-recent"
+            >
+              {text.recent}
+            </Button>
+          </div>
+          <p>{text.history}</p>
+        </>
+      ) : null}
+      <TextArea
+        rows={5}
+        label={text.prompt}
+        value={prompt}
+        onChange={(value) => {
+          edit(value);
+          if (!value) setNote(undefined);
+        }}
+        isReadOnly={sending || unknown}
+      />
+      {note && <p role="status">{note}</p>}
       {invalid && <p role="alert">{text.size}</p>}
       {selected?.access === "full" && !unknown && <p role="alert">{text.full}</p>}
       {unknown ? <p role="alert">{text.uncertain}</p> : error && <p role="alert">{error}</p>}

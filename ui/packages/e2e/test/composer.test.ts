@@ -22,7 +22,7 @@ const MULTILINE_VALUE = "first line\nsecond line";
 afterEach(stopJourneys);
 
 /** Emulate a touch pointer at the exact CSS width; an outer window resize can hit Chromium's minimum width. */
-async function phone(journey: Journey, width: number): Promise<Cdp> {
+async function phone(journey: Journey, width: number) {
   const [port, path] = readFileSync(join(journey.dir, "profile", "DevToolsActivePort"), "utf8").split("\n");
   if (!port || !path) throw new Error("Chromium did not publish its DevTools endpoint");
   const cdp = await Cdp.connect(`ws://127.0.0.1:${port}${path}`);
@@ -47,7 +47,27 @@ async function phone(journey: Journey, width: number): Promise<Cdp> {
       width,
       true,
     ]);
-    return cdp;
+    return {
+      close: () => cdp.close(),
+      async tap(css: string, label?: string) {
+        const element = await journey.element(css, label);
+        const point = await journey.session.executeAsync(
+          `
+          const [el, finish]=arguments;
+          el.scrollIntoView({block:"center",inline:"center",behavior:"instant"});
+          requestAnimationFrame(()=>requestAnimationFrame(()=>{
+            const {left,width,top,height}=el.getBoundingClientRect();
+            const x=left+width/2,y=top+height/2;
+            finish(el.contains(document.elementFromPoint(x,y)) ? {x,y}:null);
+          }));
+        `,
+          [journey.session.reference(element)],
+        );
+        if (!point) throw new Error(`The touch target for ${css} is obscured or offscreen.`);
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] }, sessionId);
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }, sessionId);
+      },
+    };
   } catch (error) {
     cdp.close();
     throw error;
@@ -390,7 +410,7 @@ test(
   JOURNEY_MS,
 );
 
-// spec: UI-1745, UI-1751
+// spec: UI-1745, UI-1751, UI-1754
 test(
   "320 CSS px: read the account, node, tools and access before sending",
   async () => {
@@ -414,7 +434,7 @@ test(
       await j.click("[data-testid=add-thread]");
       await j.element("[data-testid=harness-select] button", "Select account");
       await fits("[data-testid=harness-select] .omfp-select__value");
-      await j.click("[data-testid=harness-select] button");
+      await cdp.tap("[data-testid=harness-select] button:not([disabled])");
       await j.element("[role=option]", "Unattended access as the local user");
       await j.screenshot("choices");
       await fits("[role=option] :is(.omfp-option__label,.omfp-option__meta)");
@@ -432,6 +452,18 @@ test(
       await j.screenshot("thread");
       await j.keys(Keys.escape);
       await j.gone("[data-testid=header-more-dialog]");
+      await cdp.tap("[data-testid=phone-continue]");
+      await fits(".omfp-handoff__context button");
+      await cdp.tap("[data-testid=handoff-last]");
+      await cdp.tap("[data-testid=handoff-target] button:not([disabled])");
+      await cdp.tap("[role=option]", "Home · Codex");
+      expect(await j.session.execute('return document.querySelector(".omfp-handoff textarea").value')).toBe(
+        "You\nFirst message\n\nAssistant\nstarted",
+      );
+      await j.screenshot("continue");
+      await fits(".omfp-handoff .omfp-select__button, [data-testid=handoff-send]");
+      await j.keys(Keys.escape);
+      await j.gone(".omfp-handoff");
       await j.click("[data-testid=area-button][data-area=threads]");
       await j.click("[data-testid=add-thread]");
       await j.type(FIELD, "Check the result");

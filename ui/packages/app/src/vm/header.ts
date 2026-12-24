@@ -21,6 +21,56 @@ import { strings } from "../strings/index.ts";
 import { needsLogin } from "./login.ts";
 import { displayTitle, isArchived, type ThreadStatus, threadStatus } from "./threads.ts";
 
+/** UI-1754. Copy only finished chat text, never the serialized transcript used for replay.
+ * Capture the chosen suffix on the click. A later model reply cannot change the approved text. */
+export function handoffExcerpt(entries: ThreadState["transcript"], range: "last" | "recent") {
+  let left = 60_000,
+    shortened = false;
+  const messages: string[] = [];
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const message = entries[i]?.message;
+    if (!message || (message.role !== "user" && message.role !== "assistant")) continue;
+    if (
+      message.role === "assistant" &&
+      (message.stopReason === "error" ||
+        message.stopReason === "pending" ||
+        message.stopReason === "aborted" ||
+        message.stopReason === "deferred")
+    )
+      continue;
+    const user = message.role === "user";
+    const content: unknown = message.content;
+    const body =
+      typeof content === "string" && user
+        ? content
+        : Array.isArray(content)
+          ? content
+              .flatMap((part: unknown) =>
+                isObject(part) && part.type === "text" && typeof part.text === "string" ? [part.text] : [],
+              )
+              .join("\n")
+          : "";
+    if (body.trim()) {
+      const label = user ? strings.chat.roleUser : strings.chat.roleAssistant;
+      const room = left - label.length - 1 - (messages.length ? 2 : 0);
+      if (messages.length >= 20 || room < 2) {
+        shortened = true;
+        break;
+      }
+      const start = Math.max(0, body.length - room);
+      const next = start && body.charCodeAt(start) >= 0xdc00 && body.charCodeAt(start) <= 0xdfff ? start + 1 : start;
+      messages.push(`${label}\n${body.slice(next)}`);
+      if (start) {
+        shortened = true;
+        break;
+      }
+      left = room - body.length;
+    }
+    if (user && range === "last") break;
+  }
+  return Object.freeze({ text: messages.reverse().join("\n\n"), shortened });
+}
+
 /** Reject an incomplete profile rather than displaying it as an account choice (PRT-639). */
 export function decodeHarnesses(value: unknown) {
   const catalog = decode.decodeOrUndefined(HarnessCatalog, value);

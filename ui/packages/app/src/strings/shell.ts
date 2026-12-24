@@ -8,6 +8,11 @@ const harnessNames = { claude: "Claude Code", codex: "Codex", antigravity: "Anti
 >;
 
 /** What a command of a scope says where it does not run (UI-352, UI-407). */
+const profileScope = (p: HarnessIdentity) =>
+  [
+    p.tools === "omfp" ? "OMFP tools" : "Native tools only",
+    p.checksLogin ? "Login check required" : "Login unchecked",
+  ].join(" · ");
 const scopedCommand = (name: string, scope: string) => `${name} runs only with the focus in the ${scope} scope`;
 
 /** The rows a thread's toggle hides and shows (UI-1064, UI-1073): `2 subagents and 1 background command`. */
@@ -134,16 +139,20 @@ export const shell = {
     submit: "Connect",
   },
   handoff: {
-    title: "Hand off to a new thread",
+    title: "Continue this chat",
+    last: "Last exchange",
+    recent: "Recent chat",
+    omitted: "Showing the newest text that fits. Check the beginning before you send.",
+    empty: "No completed chat text in this selection. Write a note or choose another range.",
+    history: "Only chat text is copied. Check it before sending.",
     from: (name: string) => `From ${name}`,
     destination: "Destination account",
-    prompt: "Instructions or excerpt to send",
-    scope:
-      "Only the text below goes into a fresh conversation. The new thread links back here. Both accounts can use files in this workspace.",
+    prompt: "Context and next steps",
+    scope: "The new thread shares these files. You can return to this chat.",
     piSupervised: "Pi · Supervised",
     piFull: "Pi · Full YOLO",
     full: "Full YOLO can run commands as the local user without asking.",
-    send: "Start linked thread",
+    send: "Start thread",
     close: "Close",
     uncertain: "A new thread may have started. Check the thread list before sending again.",
     missing: "Original thread unavailable",
@@ -169,12 +178,11 @@ export const shell = {
     pi: "Pi",
     profileName: (p: HarnessIdentity) =>
       [p.id, harnessNames[p.kind], p.account, p.node, p.access === "full" ? "Full YOLO" : "Supervised"].join(" · "),
+    profileScope,
     profileInfo: (p: HarnessIdentity) =>
-      [
-        p.tools === "omfp" ? "OMFP tools" : "Native tools only",
-        p.checksLogin ? "Login check required" : "Login unchecked",
-        p.access === "full" ? "Unattended access as the local user" : "Harness permissions",
-      ].join(" · "),
+      [profileScope(p), p.access === "full" ? "Unattended access as the local user" : "Harness permissions"].join(
+        " · ",
+      ),
     staleProfile: "Unavailable. Choose a current profile.",
     profileError: "Cannot read the harness list. Refresh the profiles before choosing an account.",
     searchModels: "Search models",

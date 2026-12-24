@@ -9,6 +9,7 @@ import {
   decodeSession,
   decodeThinkingLevels,
   formatCost,
+  handoffExcerpt,
   handoffThreadId,
   headerView,
   NO_DETAILS,
@@ -301,4 +302,84 @@ test("only the chosen identity, access, workspace and link can select a handoff 
   const supervised = { ...request, offer: "pi", access: "supervised" } as const;
   expect(handoffThreadId(reply, supervised, undefined)).toBeUndefined();
   expect(handoffThreadId({ ...reply, approvalMode: "always-ask" }, supervised, undefined)).toBe("fresh");
+});
+
+// spec: UI-1754
+test("handoff text is an editable snapshot of the last exchange or of recent conversation", () => {
+  const transcript: ThreadState["transcript"] = [
+    { message_id: null, message: { role: "user", content: "Earlier" } },
+    { message_id: null, message: { role: "assistant", content: [{ type: "text", text: "Before" }] } },
+    { message_id: null, message: { role: "developer", content: "omit" } },
+    {
+      message_id: null,
+      message: {
+        role: "user",
+        content: [
+          { type: "text", text: "New" },
+          { type: "image", mimeType: "image/png", data: "omit" },
+        ],
+      },
+    },
+    {
+      message_id: null,
+      message: {
+        role: "assistant",
+        content: [
+          { type: "thinking", thinking: "omit", narration: true },
+          { type: "toolCall", name: "omit", arguments: { private: "omit" } },
+        ],
+      },
+    },
+    { message_id: null, message: { role: "toolResult", content: [{ type: "text", text: "omit" }] } },
+    {
+      message_id: null,
+      message: {
+        role: "assistant",
+        content: [
+          { type: "text", text: "Now" },
+          { type: "text", text: "ready" },
+        ],
+      },
+    },
+    {
+      message_id: null,
+      message: {
+        role: "assistant",
+        stopReason: "error",
+        errorMessage: "omit",
+        content: [{ type: "text", text: "omit" }],
+      },
+    },
+  ];
+  const last = handoffExcerpt(transcript, "last");
+  expect(last).toEqual({ text: "You\nNew\n\nAssistant\nNow\nready", shortened: false });
+  expect(handoffExcerpt(transcript, "recent").text).toBe(`You\nEarlier\n\nAssistant\nBefore\n\n${last.text}`);
+  expect(handoffExcerpt([], "recent").text).toBe("");
+  expect(Object.isFrozen(last)).toBe(true);
+});
+
+// spec: UI-1754
+test("keep the newest text at the handoff limit and never split a character or cross an image-only user boundary", () => {
+  const first = { message_id: null, message: { role: "user" as const, content: "earlier" } };
+  const onlyImage = {
+    message_id: null,
+    message: { role: "user" as const, content: [{ type: "image" as const, data: "private", mimeType: "image/png" }] },
+  };
+  expect(handoffExcerpt([first, onlyImage], "last").text).toBe("");
+  const message = {
+    role: "assistant" as const,
+    content: [{ type: "text" as const, text: `${"🚈".repeat(32000)}End` }],
+  };
+  const long = handoffExcerpt([first, { message_id: null, message }], "recent");
+  expect(long.shortened).toBe(true);
+  expect(long.text.length).toBeLessThanOrEqual(60_000);
+  expect(long.text.endsWith("End")).toBe(true);
+  expect(long.text.startsWith("Assistant\n🚈")).toBe(true);
+  expect(long.text).not.toContain("earlier");
+  const many = Array.from({ length: 40 }, (_, i) => ({
+    message_id: null,
+    message: { role: "user" as const, content: `line ${i}!` },
+  }));
+  expect(handoffExcerpt(many, "recent").text).not.toContain("line 0!");
+  expect(handoffExcerpt(many, "recent").shortened).toBe(true);
 });

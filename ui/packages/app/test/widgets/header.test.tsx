@@ -1044,7 +1044,8 @@ test("handoff requires a destination and a typed excerpt, then a link opens the 
   expect((dialog.getByTestId("handoff-send") as HTMLButtonElement).disabled).toBe(true);
   await t.user.click(within(dialog.getByTestId("handoff-target")).getByRole("button"));
   await t.user.click(await screen.findByRole("option", { name: /Home.*personal.*laptop.*Full YOLO/i }));
-  expect(dialog.getByTestId("handoff-choice").textContent).toContain("personal · laptop · Full YOLO");
+  expect(dialog.getByTestId("handoff-target").textContent).toContain("personal · laptop · Full YOLO");
+  expect(dialog.getByTestId("handoff-choice").textContent).toContain("Native tools only");
   expect(dialog.getByRole("alert").textContent).toContain("local user");
   await t.user.click(dialog.getByTestId("handoff-send"));
   expect(t.client.callsTo("harnesses.handoff").map((c) => c.params)).toEqual([
@@ -1082,4 +1083,47 @@ test("an unknown handoff result keeps the source visible and prevents an immedia
   expect((prompt as HTMLTextAreaElement).value).toBe("Check the UI");
   expect((dialog.getByTestId("handoff-send") as HTMLButtonElement).disabled).toBe(true);
   expect(t.host.window.get(SELECTED_THREAD)).toBe("t1");
+});
+
+// spec: UI-1754
+test("the handoff keeps the selected text editable while the source receives another reply", async () => {
+  const t = setup();
+  t.client.thread("t1", [
+    {
+      kind: "history",
+      session: { session_id: "s", resumed: true },
+      messages: [
+        { role: "user", content: "Where were we?" },
+        {
+          role: "assistant",
+          content: [
+            { type: "thinking", thinking: "private" },
+            { type: "text", text: "Review changes" },
+          ],
+        },
+      ],
+    },
+  ]);
+  t.flush();
+  t.client.answers.set("harnesses.list", () => ({ profiles: [] }));
+  await t.user.click(within(await openMore(t.user)).getByTestId("handoff-open"));
+  const dialog = within(await screen.findByTestId("handoff-dialog"));
+  const editor = dialog.getByRole("textbox") as HTMLTextAreaElement;
+  await t.user.click(dialog.getByRole("button", { name: "Last exchange" }));
+  expect(editor.value).toBe("You\nWhere were we?\n\nAssistant\nReview changes");
+  await t.user.type(editor, " here");
+  t.client.thread("t1", [
+    {
+      kind: "history",
+      session: { session_id: "s", resumed: true },
+      messages: [{ role: "user", content: "late message" }],
+    },
+  ]);
+  t.flush();
+  expect(editor.value.endsWith("Review changes here")).toBe(true);
+  expect(t.client.callsTo("harnesses.handoff")).toHaveLength(0);
+  expect(dialog.queryByRole("button", { name: "Recent chat" })).toBeNull();
+  await t.user.clear(editor);
+  await t.user.click(dialog.getByRole("button", { name: "Recent chat" }));
+  expect(editor.value).toBe("You\nlate message");
 });

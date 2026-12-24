@@ -184,7 +184,7 @@ function ProfilePicker({
       data-testid="harness-select"
       wrapOptions
       className="omfp-thread-header__profile"
-      isDisabled={creating}
+      isDisabled={creating || (!pi && data === undefined && !failed)}
       items={[
         ...(pi ? [{ id: "pi", label: text.pi, ...(failed && { meta: text.profileError }) }] : []),
         ...(!pi && (failed || empty)
@@ -391,7 +391,7 @@ function More({
   const supported = useSupports("harnesses.handoff");
   const [handoff, setHandoff] = useState<string>();
   if (handoff === threadId) return <HandoffDialog source={summary} close={() => setHandoff(undefined)} />;
-  return (
+  const menu = (
     <DialogTrigger
       {...(isOpen === undefined ? {} : { isOpen })}
       {...(onOpenChange === undefined ? {} : { onOpenChange })}
@@ -457,6 +457,19 @@ function More({
         )}
       </PopoverDialog>
     </DialogTrigger>
+  );
+  return supported && trigger ? (
+    <>
+      <ModeButton
+        label={strings.shell.handoff.title}
+        icon="git-fork"
+        data-testid="phone-continue"
+        onPress={() => setHandoff(threadId)}
+      />
+      {menu}
+    </>
+  ) : (
+    menu
   );
 }
 

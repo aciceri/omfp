@@ -194,8 +194,10 @@ arbitrary filesystem changes. Save lasting changes in `.omfp/init.ts`.
 
 Returning to a native thread resumes the harness's own session. The account stays fixed. A changed
 profile, workspace, login or organization can prevent a new turn. Restore the original grant or use
-**Hand off to a new thread**. Choose a local destination, review the text to send, then choose
-**Start linked thread**. Only that text goes into the new conversation. Both agents can see the same
+**Continue this chat**. On a phone, tap the branching arrow beside the thread title. Choose a local
+destination. Write your own note or tap **Last exchange** or **Recent chat** to copy up to 20
+completed messages and 60,000 characters. Review the text and edit it before choosing
+**Start thread**. Only that text goes into the new conversation. Both agents can see the same
 project files. If the reply is lost, check the thread list before trying again.
 
 Controls follow the agent. Pi has its own session tree, compaction and model controls. Codex accepts

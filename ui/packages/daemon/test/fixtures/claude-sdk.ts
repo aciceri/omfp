@@ -22,6 +22,7 @@ export function query({ prompt, options }: { prompt: AsyncIterable<unknown>; opt
     throw new Error("Missing session identity");
   let tools: Awaited<ReturnType<typeof connectTools>>;
   let logins = 0;
+  let probes = 0;
   const interrupted = Promise.withResolvers<void>();
   async function* events() {
     for await (const input of prompt) {
@@ -65,6 +66,19 @@ export function query({ prompt, options }: { prompt: AsyncIterable<unknown>; opt
     initializationResult: async () => {
       tools = await connectTools(options.mcpServers);
       return { commands: [], models: [] };
+    },
+    mcpServerStatus: async () => {
+      if (!tools) throw new Error("A pure thread has no tool service.");
+      if (options.model === "unreachable") throw new Error("private diagnostic");
+      const missing = options.model === "removed" && ++probes > 1;
+      const names = missing ? ["omfp_catalog"] : ["omfp_catalog", "omfp_call", "omfp_eval"];
+      return [
+        {
+          name: "omfp",
+          status: options.model === "disabled" ? "disabled" : "connected",
+          tools: names.map((name) => ({ name })),
+        },
+      ];
     },
     setPermissionMode: async (mode: string) => {
       if (

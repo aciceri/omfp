@@ -194,6 +194,39 @@ test("a supervised install asks before applying and cannot spend an approval aft
   }
 }, 20000);
 
+// spec: DMN-1765
+test.each(["claude", "codex"] as const)(
+  "a helper can list OMFP tools while %s reports them disabled",
+  async (kind) => {
+    const f = configured();
+    f.write([
+      {
+        ...f[kind],
+        tools: "omfp",
+        model: "disabled",
+        ...(kind === "codex" && { command: [...f.codex.command, "disabled"] }),
+      },
+    ]);
+    const t = await f.launch();
+    const c = client(t.daemon);
+    try {
+      const workspaceId = (await c.call("workspaces.list", {})).workspaces[0]?.id ?? "";
+      const [profile] = (await c.call("harnesses.list", { workspaceId })).profiles;
+      if (!profile) throw new Error("Missing test profile");
+      const { id } = await c.call("harnesses.create", { workspaceId, offer: profile.offer, access: "full" });
+      c.subscribe(threadTopic(id));
+      await expect(c.call("thread.prompt", { threadId: id, text: "tool:edit" })).rejects.toThrow(/OMFP tools/);
+      expect(c.model.thread(id)?.state.transcript.length).toBe(0);
+      await expect(c.call("workspace.call", { workspaceId, method: "board" })).rejects.toThrow();
+    } finally {
+      c.close();
+      await t.stop();
+      removeDir(t);
+    }
+  },
+  20000,
+);
+
 // spec: DMN-1738
 test("Full YOLO keeps a denied or protected OMFP call from waiting for a window", async () => {
   const f = configured();

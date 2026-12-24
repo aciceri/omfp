@@ -8,6 +8,7 @@ import type { InteractionAnswer } from "../agent/conversation.ts";
 import { RpcFailure } from "../rpc.ts";
 import type { Session, Turn } from "./conversation.ts";
 import { admission, type NativeOptions } from "./pipe.ts";
+import { requireTools } from "./readiness.ts";
 import { lost } from "./requests.ts";
 
 type Message = Parameters<Session["run"]>[0];
@@ -15,6 +16,7 @@ type Publish = (event: ThreadEvent) => void;
 
 interface Query {
   accountInfo?(): Promise<unknown>;
+  mcpServerStatus?(): Promise<unknown>;
   initializationResult(): Promise<unknown>;
   setPermissionMode(mode: string): Promise<void>;
   interrupt(): Promise<unknown>;
@@ -246,6 +248,7 @@ export async function openClaude(
       questions.answer(request);
     },
     async run(message: Message, turn: Turn) {
+      if (options.bridge) await requireTools("claude", turn.signal, async () => query.mcpServerStatus?.());
       await check(turn.signal);
       const uuid = crypto.randomUUID();
       const interrupted = Promise.withResolvers<never>();

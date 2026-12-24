@@ -2,11 +2,19 @@
 import { expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 import { activity, type ThreadEvent } from "@omfp/core";
+import { openBridge } from "../../src/native/bridge.ts";
 import { openClaude } from "../../src/native/claude.ts";
 import { NativeConversation } from "../../src/native/conversation.ts";
+import { requireTools } from "../../src/native/readiness.ts";
 import { Signals } from "../workspace/harness.ts";
 
-async function setup(access: "full" | "supervised", resume?: string, model = "ok", login = "approved@example.invalid") {
+async function setup(
+  access: "full" | "supervised",
+  resume?: string,
+  model = "ok",
+  login = "approved@example.invalid",
+  bridge?: ReturnType<typeof openBridge>,
+) {
   const events: ThreadEvent[] = [];
   const settled = new Signals<boolean>();
   const pending = new Signals<string>();
@@ -23,6 +31,7 @@ async function setup(access: "full" | "supervised", resume?: string, model = "ok
       sdk: fileURLToPath(new URL("../fixtures/claude-sdk.ts", import.meta.url)),
       env: {},
       access,
+      ...(bridge && { bridge: bridge.config }),
       model,
       login,
     },
@@ -82,6 +91,58 @@ test("an SDK request can be answered once, and unattended work never overrides a
       await session.close();
     }
   }
+});
+
+// spec: DMN-1765
+test("the SDK must still offer every tool before a follow-up enters the conversation", async () => {
+  const bridge = openBridge(async () => "unused");
+  try {
+    const f = await setup("full", undefined, "removed", undefined, bridge);
+    try {
+      await bridge.ready();
+      await f.agent.say({ when: "alone", text: "first" });
+      await f.settled.next();
+      const before = f.events.length;
+      await expect(f.agent.say({ when: "alone", text: "second" })).rejects.toThrow(/OMFP tools/);
+      expect(f.events).toHaveLength(before);
+    } finally {
+      await f.session.close();
+    }
+  } finally {
+    await bridge.close();
+  }
+});
+
+// spec: DMN-1765
+test("a pending tool status can settle, but a stop abandons the check without a retry", async () => {
+  const tools = ["omfp_call", "omfp_catalog", "omfp_eval"].map((name) => ({ name }));
+  const connected = { name: "omfp", status: "connected", tools };
+  let calls = 0;
+  const controller = new AbortController();
+  await requireTools("claude", controller.signal, async () => [
+    ++calls === 1 ? { name: "omfp", status: "pending" } : connected,
+  ]);
+  expect(calls).toBe(2);
+  for (const response of [null, [], [connected, connected], [{ ...connected, tools: [...tools.slice(0, 2), null] }]]) {
+    await expect(requireTools("claude", controller.signal, async () => response)).rejects.toMatchObject({
+      code: "unsupported",
+    });
+  }
+  await expect(
+    requireTools("claude", controller.signal, async () => {
+      throw new Error("private diagnostic");
+    }),
+  ).rejects.toThrow(/No prompt was sent/);
+  const started = Promise.withResolvers<void>();
+  const check = requireTools("claude", controller.signal, () => {
+    calls++;
+    started.resolve();
+    return new Promise<never>(() => {});
+  });
+  await started.promise;
+  controller.abort();
+  await expect(check).rejects.toThrow(/No prompt was sent/);
+  expect(calls).toBe(3);
 });
 
 // spec: DMN-1732

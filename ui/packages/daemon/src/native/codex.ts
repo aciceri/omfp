@@ -7,6 +7,7 @@ import type { InteractionAnswer } from "../agent/conversation.ts";
 import { RpcFailure } from "../rpc.ts";
 import type { Session, Turn } from "./conversation.ts";
 import { admission, type NativeOptions } from "./pipe.ts";
+import { requireTools } from "./readiness.ts";
 import { type Incoming, lost, requests } from "./requests.ts";
 
 type Message = Parameters<Session["run"]>[0];
@@ -276,6 +277,12 @@ export async function openCodex(options: NativeOptions, resume: string | undefin
     id,
     close: rpc.close,
     async run(input: Message, turn: Turn) {
+      if (options.bridge)
+        await requireTools(
+          "codex",
+          turn.signal,
+          async () => (await rpc.ask("mcpServerStatus/list", { threadId: id, serverName: "omfp", limit: 2 })).data,
+        );
       await check(turn.signal);
       const running = new Running(rpc, id, full, turn, publish);
       active = running;

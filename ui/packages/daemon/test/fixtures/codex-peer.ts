@@ -59,6 +59,20 @@ for await (const line of console) {
       });
       break;
     }
+    case "mcpServerStatus/list": {
+      if (!tools || params.threadId !== id || params.serverName !== "omfp") throw new Error("Unexpected bridge");
+      result({
+        data: [
+          {
+            name: "omfp",
+            runtimeStatus: process.argv.includes("disabled") ? "disabled" : "connected",
+            tools: { omfp_catalog: {}, omfp_call: {}, omfp_eval: {} },
+          },
+        ],
+        nextCursor: null,
+      });
+      break;
+    }
     case "turn/start": {
       const text = Array.isArray(params.input) && isObject(params.input[0]) ? params.input[0].text : undefined;
       if (params.threadId !== id || typeof text !== "string") throw new Error("Wrong thread or inputs");

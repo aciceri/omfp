@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Tested } from "@omfp/protocol";
 import { ulid } from "../../src/kernel/ids.ts";
-import { Git } from "../../src/swarm/git.ts";
+import { Git, Staging } from "../../src/swarm/git.ts";
 import { publish } from "../../src/swarm/publish.ts";
 import { commit, git, repository } from "./repository.ts";
 
@@ -99,3 +99,52 @@ test("a missing or dirty checkout, conflicts and failed checks cannot be publish
   t.controller.abort();
   await expect(repo.tip()).rejects.toThrow();
 }, 45000);
+
+// spec: DMN-1759
+test("private staging transfers exact commits and never moves a branch or overwrites a different object", async () => {
+  using a = repository();
+  using b = repository();
+  const staging = join(a.root, "exchange.git");
+  git(a.root, "init", "--bare", "--initial-branch=main", staging);
+  const controller = new AbortController();
+  const use = () => {};
+  const work = new Staging(a.cwd, a.scratch, controller.signal, use, staging);
+  const home = new Staging(b.cwd, b.scratch, controller.signal, use, staging);
+  const first = commit(a.cwd, "fix", "first patch");
+  await work.share(a.base, a.base);
+  await work.share(a.base, first);
+  await work.share(a.base, first);
+  await home.receive(a.base, a.base);
+  git(b.cwd, "symbolic-ref", `refs/omfp/exchange/${first}`, "refs/heads/main");
+  await home.receive(a.base, first);
+  expect(git(b.cwd, "show", `${first}:fix`)).toBe("first patch");
+  expect(git(b.cwd, "rev-parse", "HEAD")).toBe(b.base);
+  expect(git(staging, "for-each-ref", "refs/heads/")).toBe("");
+  const ref = `refs/omfp/exchange/${first}`;
+  git(staging, "update-ref", ref, a.base);
+  await expect(home.receive(a.base, first)).rejects.toThrow(/staging/);
+  expect(git(b.cwd, "rev-parse", ref)).toBe(first);
+  await expect(work.share(a.base, first)).rejects.toThrow(/push/);
+  expect(git(staging, "rev-parse", ref)).toBe(a.base);
+  const unrelated = commit(b.cwd, "own", "other");
+  await expect(home.share(unrelated, a.base)).rejects.toThrow(/merge-base/);
+  expect(git(staging, "for-each-ref", "refs/heads/")).toBe("");
+});
+
+// spec: DMN-1759
+test("withdrawal after local staging checks prevents the outbound upload", async () => {
+  using a = repository();
+  const staged = commit(a.cwd, "new", "private");
+  let checks = 0;
+  const repo = new Staging(
+    a.cwd,
+    a.scratch,
+    new AbortController().signal,
+    () => {
+      if (++checks === 2) throw new Error("The project withdrew permission");
+    },
+    a.target.destination,
+  );
+  await expect(repo.share(a.base, staged)).rejects.toThrow(/withdrew/);
+  expect(git(a.target.destination, "for-each-ref", "refs/omfp/")).toBe("");
+});

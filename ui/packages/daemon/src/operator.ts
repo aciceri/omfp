@@ -5,6 +5,13 @@ import { decode, isObject } from "@omfp/core";
 
 export const field = decode.where(decode.str, (s) => s.length > 0 && s.length <= 4096 && !s.includes("\0"));
 export const path = decode.where(field, isAbsolute);
+export const destination = decode.where(field, (s) => {
+  if (/[\r\n]/.test(s)) return false;
+  if (isAbsolute(s)) return true;
+  if (!/^(?:ssh|https):\/\//.test(s)) return false;
+  const u = new URL(s);
+  return !u.password && !u.search && !u.hash && (u.protocol === "ssh:" || !u.username) && u.hostname.length > 0;
+});
 export function reasonOf(error: unknown) {
   return isObject(error) && typeof error.code === "string" && /^E[A-Z]{1,16}$/.test(error.code)
     ? error.code

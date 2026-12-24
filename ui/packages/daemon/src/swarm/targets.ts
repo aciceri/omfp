@@ -1,23 +1,15 @@
 /** DMN-1747. A restart expires offers. A saved run keeps a separate, private digest of its enrolled recipe. */
 import { createHash, createHmac } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { isAbsolute } from "node:path";
 import { decode } from "@omfp/core";
 import { type Commit, GitBranch, ProfileName, SwarmTarget } from "@omfp/protocol";
 import { secret } from "../kernel/ids.ts";
-import { field, path, reasonOf, settings } from "../operator.ts";
+import { destination, field, path, reasonOf, settings } from "../operator.ts";
 import { RpcFailure } from "../rpc.ts";
 import type { Delivery } from "./book.ts";
 import { remoteHead } from "./git.ts";
 
 const { where, exact, struct, bounded } = decode;
-const destination = where(field, (s) => {
-  if (/[\r\n]/.test(s)) return false;
-  if (isAbsolute(s)) return true;
-  if (!/^(?:ssh|https):\/\//.test(s)) return false;
-  const u = new URL(s);
-  return !u.password && !u.search && !u.hash && (u.protocol === "ssh:" || !u.username) && u.hostname.length > 0;
-});
 const rule = exact(
   struct({
     name: ProfileName,

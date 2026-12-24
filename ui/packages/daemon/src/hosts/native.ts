@@ -7,6 +7,7 @@ import { Queue } from "../agent/operations.ts";
 import { serve } from "../capability.ts";
 import { ThreadNotices } from "../contracts.ts";
 import { profileEnvironment } from "../native/account.ts";
+import { openAntigravity } from "../native/antigravity.ts";
 import { openClaude } from "../native/claude.ts";
 import { openCodex } from "../native/codex.ts";
 import { NativeConversation, type Session } from "../native/conversation.ts";
@@ -58,6 +59,7 @@ serveHost<NativeInit>(async (endpoint, init) => {
     };
     type Open = () => Promise<Session & { readonly id: string; close(): Promise<unknown> }>;
     const open = {
+      antigravity: () => openAntigravity(options, resume, publish),
       codex: () => openCodex(options, resume, publish),
       claude: () => {
         if (!profile.sdk)

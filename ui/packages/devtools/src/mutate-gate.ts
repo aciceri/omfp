@@ -52,6 +52,12 @@ const modules: readonly Target[] = [
     seconds: 12,
   },
   {
+    file: "packages/daemon/src/native/acp-permission.ts",
+    tests: ["packages/daemon/test/agent/acp-permission.test.ts"],
+    min: 100,
+    seconds: 3,
+  },
+  {
     file: "packages/daemon/src/rpc.ts",
     first: "packages/daemon/test/kernel/rpc.test.ts",
     tests: ["packages/daemon/test/supervisor.test.ts", "packages/daemon/test/kernel"],

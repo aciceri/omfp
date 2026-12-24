@@ -39,7 +39,7 @@ const USAGE = `usage: omfp daemon [options]
 
   --config <dir>          Read init.ts and harnesses.json here (default $XDG_CONFIG_HOME/omfp
                           or ~/.config/omfp). Use peers.json for enrolled machines.
-  --no-pi                 Use only native Codex and Claude Code profiles from harnesses.json.
+  --no-pi                 Use only Codex, Claude Code and Antigravity profiles from harnesses.json.
                           Omit --model, --faux and --thread-host in this mode.
   --data <dir>            Keep the daemon store here. Try a new directory first.
                           Opening an old store can migrate it. Stop the old daemon

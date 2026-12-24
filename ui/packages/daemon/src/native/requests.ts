@@ -23,13 +23,18 @@ export function requests(
   invocation: Invocation,
   incoming: (frame: Incoming) => void,
   protocol: "app-server" | "jsonrpc" = "app-server",
+  refusal?: (code: number) => RpcFailure | undefined,
 ) {
   const pending = new Map<number, Pending>();
   let next = 1;
   const pipe = openPipe(invocation, (frame) => {
+    if (protocol === "jsonrpc" && frame.jsonrpc !== "2.0") throw lost("JSON-RPC version");
     const { method, id, params } = frame;
     if (typeof method === "string") {
       if (id !== undefined && typeof id !== "string" && typeof id !== "number") throw lost("request");
+      if (typeof id === "string" ? id.length > 1024 : id !== undefined && !Number.isSafeInteger(id))
+        throw lost("request ID");
+      if (Object.hasOwn(frame, "result") || Object.hasOwn(frame, "error")) throw lost("request and response");
       incoming({ method, params: isObject(params) ? params : {}, ...(id === undefined ? {} : { id }) });
       return;
     }
@@ -39,7 +44,9 @@ export function requests(
     pending.delete(id);
     if (isObject(frame.error) && !Object.hasOwn(frame, "result")) {
       // A precondition or parameter rejection is definitive. An internal server error need not be.
-      if (frame.error.code === -32602 || frame.error.code === -32601)
+      const reason = typeof frame.error.code === "number" ? refusal?.(frame.error.code) : undefined;
+      if (reason) call.reject(reason);
+      else if (frame.error.code === -32602 || frame.error.code === -32601)
         call.reject(
           new RpcFailure(
             "omp_error",
@@ -55,6 +62,9 @@ export function requests(
     pending.clear();
   });
   return Object.freeze({
+    get waiting() {
+      return pending.size !== 0;
+    },
     closed: pipe.closed,
     close: pipe.close,
     send: pipe.send,

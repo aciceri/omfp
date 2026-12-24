@@ -52,9 +52,10 @@ threads in one tab, beside its review.*
   kernel stores state and supervises workers for threads and workspaces. To
   connect from another device, set up [private access](https://omfp.dev/docs/humans/security/).
 - **Agents.** Pi runs in a worker through its SDK. You can also use
-  [Codex or Claude Code](ui/packages/site/docs/src/content/docs/humans/concepts/harnesses.md)
-  with its own session, account and tools. Add the local omfp bridge to let a
-  native agent change the workspace while it works.
+  [Codex, Claude Code or Antigravity](ui/packages/site/docs/src/content/docs/humans/concepts/harnesses.md)
+  with its own session, account and tools. The local omfp bridge lets Codex and
+  Claude Code change a workspace while they work. Antigravity uses the installed
+  `agy acp` and its own tools on one machine.
 - **Swarms.** Give a coordinator a goal. Let the daemon place new tasks on
   [selected accounts and machines](ui/packages/site/docs/src/content/docs/humans/concepts/swarms.md)
   and return results to the original conversation. Optionally require review

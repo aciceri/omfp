@@ -2,6 +2,7 @@
 import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { INDEX_TOPIC, threadTopic } from "@omfp/protocol";
 import { configured } from "./profiles.ts";
 import { client, RawSocket, removeDir, until } from "./support.ts";
@@ -51,14 +52,25 @@ test("only the chosen workspace suggests unattended swarms and the suggestion ch
   }
 });
 
-// spec: PRT-639, DMN-1735, DMN-1776
+// spec: PRT-639, DMN-1735, DMN-1776, PRT-653, DMN-1796
 test.each([
   ["claude", "resumed"],
   ["codex", "reply follow"],
+  ["antigravity", "resume reply"],
 ] as const)(
-  "a %s thread starts and resumes without any Pi worker, including cold reads",
+  "%s starts and resumes a thread without a Pi worker, including cold reads",
   async (kind, answer) => {
     const f = configured();
+    if (kind === "antigravity")
+      f.write([
+        f.claude,
+        {
+          ...f.codex,
+          kind,
+          login: undefined,
+          command: [fileURLToPath(new URL("../fixtures/antigravity-peer.ts", import.meta.url))],
+        },
+      ]);
     let t = await f.launch();
     let c = client(t.daemon);
     try {
@@ -91,7 +103,7 @@ test.each([
       });
       const live = c.model.thread(threadId)?.state;
       const transcript = live?.transcript.map((t) => t.message);
-      const name = kind === "codex" ? "codex.spawnAgent" : "claude.Agent";
+      const name = { codex: "codex.spawnAgent", claude: "claude.Agent", antigravity: "antigravity.read" }[kind];
       const call = live?.tools[0]?.tool_call_id;
       expect(live?.tools).toHaveLength(1);
       expect(call).toBeTruthy();

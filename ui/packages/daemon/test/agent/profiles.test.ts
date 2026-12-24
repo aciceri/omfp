@@ -179,3 +179,36 @@ test("each installation owns its home and rejects the other harness's tool decla
   expect(Object.isFrozen(installations.codex)).toBe(true);
   expect(Object.isFrozen(installations)).toBe(true);
 });
+
+// spec: DMN-1795, PRT-653
+test("Antigravity takes one local executable, its own store and no unverifiable account claims", () => {
+  using f = fixture();
+  const agy = { ...f.a, kind: "antigravity", sdk: undefined, login: undefined, command: ["/opt/agy"] };
+  f.write([agy]);
+  const [profile] = loadProfiles(f.root, f.project);
+  if (!profile) throw new Error("A configured local Antigravity account should be selectable.");
+  const { identity } = profile.binding;
+  expect(identity).toMatchObject({ kind: "antigravity", tools: "native", checksLogin: false });
+  expect(
+    profileEnvironment(identity.kind, profile, {
+      GEMINI_API_KEY: "omit",
+      GEMINI_HOME: "/other",
+      GOOGLE_APPLICATION_CREDENTIALS: "omit",
+    }),
+  ).toEqual({ HOME: agy.home, GEMINI_HOME: join(agy.home, ".gemini") });
+  for (const change of [{ tools: "omfp" }, { checksLogin: true }]) {
+    expect(() => readBinding(JSON.stringify({ ...profile.binding, identity: { ...identity, ...change } }))).toThrow(
+      /binding/,
+    );
+  }
+  for (const change of [
+    { command: ["/opt/agy", "--extra"] },
+    { tools: "omfp" },
+    { model: "custom" },
+    { login: f.a.login },
+    { sdk: f.a.sdk },
+  ]) {
+    f.write([{ ...agy, ...change }]);
+    expect(() => loadProfiles(f.root, f.project)).toThrow(/harnesses.json/);
+  }
+});

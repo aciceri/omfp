@@ -155,22 +155,11 @@ class Running {
       item.type === "webSearch"
     ) {
       const name = typeof item.tool === "string" ? item.tool : item.type;
-      const call = this.cards.start(
+      this.cards.announce(
         item.id,
         name,
         item.type === "commandExecution" && typeof item.command === "string" ? item.command : undefined,
       );
-      if (call)
-        this.turn.emit({
-          type: "message_end",
-          message: {
-            role: "assistant",
-            provider: "codex",
-            timestamp: Date.now(),
-            content: [call],
-            stopReason: "toolUse",
-          },
-        });
       if (complete) {
         const { status } = item;
         const outcome =

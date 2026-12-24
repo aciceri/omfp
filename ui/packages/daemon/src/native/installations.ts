@@ -7,11 +7,18 @@ import type { HarnessIdentity } from "@omfp/protocol";
 
 type Kind = HarnessIdentity["kind"];
 type State = "pending" | "ready" | "unavailable";
+interface Launch {
+  readonly command: readonly string[];
+  readonly sdk?: string;
+  readonly login?: string;
+  readonly model?: string;
+  readonly tools: HarnessIdentity["tools"];
+}
 interface Installation {
   readonly directory: string;
   readonly variable: string;
-  readonly launch: "sdk" | "cli";
-  readonly organization: string;
+  readonly accepts: (profile: Launch) => boolean;
+  readonly organization?: string;
   readonly steer: boolean;
   readonly showResult: (qualifiedName: string) => boolean;
   readonly state: (
@@ -25,7 +32,7 @@ export const installations = Object.freeze({
   claude: installation({
     directory: ".claude",
     variable: "CLAUDE_CONFIG_DIR",
-    launch: "sdk",
+    accepts: ({ command, sdk }) => command.length === 1 && sdk !== undefined,
     organization: "organization",
     steer: false,
     showResult: (name) => name !== "claude.Agent" && name !== "claude.Task",
@@ -35,10 +42,19 @@ export const installations = Object.freeze({
       return required.every((name) => tools.some((t) => isObject(t) && t.name === name)) ? "ready" : "unavailable";
     },
   }),
+  antigravity: installation({
+    directory: ".gemini",
+    variable: "GEMINI_HOME",
+    accepts: ({ command, sdk, login, model, tools }) =>
+      command.length === 1 && sdk === undefined && login === undefined && model === undefined && tools === "native",
+    steer: false,
+    showResult: () => false,
+    state: () => "unavailable",
+  }),
   codex: installation({
     directory: ".codex",
     variable: "CODEX_HOME",
-    launch: "cli",
+    accepts: ({ sdk }) => sdk === undefined,
     organization: "workspaceName",
     steer: true,
     showResult: (name) => name === "codex.commandExecution",

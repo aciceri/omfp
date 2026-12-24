@@ -16,6 +16,7 @@ test("the gate requires every scheduling, control and native approval mutation t
     ["swarm/schedule", "swarm/schedule"],
     ["swarm/control", "swarm/schedule"],
     ["native/approvals", "agent/approval-lifetime"],
+    ["native/acp-permission", "agent/acp-permission"],
   ] as const) {
     const file = `packages/daemon/src/${source}.ts`;
     const target = TARGETS.find((t) => t.file === file);

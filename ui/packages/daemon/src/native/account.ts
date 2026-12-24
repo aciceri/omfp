@@ -28,6 +28,7 @@ export function admission(
   options: Pick<NativeOptions, "login" | "organization" | "authorize">,
   account: () => Promise<unknown>,
 ) {
+  const organization = installations[kind].organization;
   return async <T>(send: () => T, signal?: AbortSignal) => {
     const active = options.login === undefined ? undefined : await observe(signal, account);
     if (signal?.aborted)
@@ -39,7 +40,7 @@ export function admission(
       options.login !== undefined &&
       (!isObject(active) ||
         active.email !== options.login ||
-        (options.organization !== undefined && active[installations[kind].organization] !== options.organization))
+        (options.organization !== undefined && (!organization || active[organization] !== options.organization)))
     )
       throw new RpcFailure(
         "unauthorized",

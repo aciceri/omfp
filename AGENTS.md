@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Guidance for coding agents working on **omfp**, a programmable workspace for Pi, Codex and Claude Code
+Guidance for coding agents working on **omfp**, a programmable workspace for Pi, Codex, Claude Code and Antigravity
 on the web and desktop. The TypeScript daemon on Bun (`ui/packages/daemon`) keeps HTTP, WebSocket, routing,
 registries, SQLite and supervision in the **kernel**. It runs no agent or workspace code. A supervised
 **host** holds one running thread's chosen harness. A workspace host runs its `.omfp/init.ts` and live evals

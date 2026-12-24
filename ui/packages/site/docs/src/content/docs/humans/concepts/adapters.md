@@ -10,7 +10,7 @@ compact its history. A user should be able to start that agent, close every wind
 conversation and continue. The compact button should disappear for that thread. An older client
 that sends the command anyway should get an explanation and leave the session untouched.
 
-If you already use Pi, Codex or Claude Code, [configure a profile](../harnesses/).
+If you already use Pi, Codex, Claude Code or Antigravity, [configure a profile](../harnesses/).
 Adding a new kind of harness is a source change. Paths below start at `ui/packages`.
 
 ## Decide who owns the conversation
@@ -18,14 +18,20 @@ Adding a new kind of harness is a source change. Paths below start at `ui/packag
 | Owner | Responsibility |
 | --- | --- |
 | The harness | Runs turns, operates native tools and saves the vendor session under its own account. |
-| The adapter | Recognizes acceptance and completion, translates activity, verifies the active account and resumes the exact session. |
+| The adapter | Recognizes acceptance and completion, translates activity, checks any required login and resumes the exact session. |
 | The daemon | Owns the omfp thread ID, workspace, worker lifetime, subscriptions and calls available to the worker. |
 | The swarm | Places new work, records attempts, delivers results to parents and authorizes integration. A follow-up keeps its original thread. |
 | The window | Shows the account, location, controls and observed result. Closing it leaves the run in the daemon. |
 
-An adapter for a different protocol such as ACP still needs to establish what a particular agent
-supports. If it can start a session but cannot resume one, fail an attempted resume. Substituting
+A protocol such as ACP describes how to exchange messages. The adapter still has to check what the
+agent supports. If it can start a session but cannot resume one, fail an attempted resume. Substituting
 a fresh conversation would lose context. A user can choose a fresh thread through a handoff.
+
+For an example, read `native/antigravity.ts` alongside `native/acp-permission.ts`. ACP 1 names
+the session on a permission request. It gives omfp no reliable ID for the turn. A new process
+for each prompt keeps older requests out of later turns. The adapter negotiates resume support
+before accepting work. The native session lives across those processes. The connection ends with
+the prompt, so the adapter offers no mid-turn steering or detached work.
 
 ## Connect a native session
 
@@ -131,6 +137,11 @@ model quality untested.
 Run `just check` and `just test-ts test-contract` before submitting. Include the harness and SDK
 versions you actually exercised. Separate scripted model behavior from evidence about live service
 accounts.
+
+For Antigravity, run `OMFP_TEST_AGY=/absolute/path/to/agy bun test packages/daemon/test/agent/antigravity.test.ts`
+from `ui/`. On macOS, agy 1.6.3 negotiated ACP 1 and refused session creation in an empty home.
+This test sends no model prompt. A scripted stdio peer covers text, images, approvals, cancellation,
+loss and resume through the daemon. A successful signed-in Google turn remains unverified.
 
 ## Tested installations
 

@@ -2,7 +2,7 @@
 import { isObject } from "@omfp/core";
 import { RpcFailure } from "../rpc.ts";
 
-type Resource = "turn" | "session" | "Claude" | "Codex" | "bridge" | "journal";
+type Resource = "turn" | "session" | "Claude" | "Codex" | "Antigravity" | "bridge" | "journal";
 type Issue = Readonly<{ resource: Resource; code: string }>;
 const codes = new Set(["EIO", "EACCES", "EPERM", "ENOSPC", "EBUSY", "SQLITE_BUSY", "SQLITE_IOERR"]);
 

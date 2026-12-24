@@ -10,7 +10,7 @@ A **workspace** is a directory: every visible directory in the workspaces root (
 `.omfp/init.ts`, what omfp looks like and does there. Threads normally run there. Checked Git delivery gives each task a separate worktree.
 
 A **thread** is one conversation. It runs in its own host with the selected
-[harness and account](../harnesses/). Pi, Codex and Claude Code each keep their own session.
+[harness and account](../harnesses/). Pi, Codex, Claude Code and Antigravity each keep their own session.
 Threads keep working when no window is open; the left column shows which are running, waiting for you, failed or
 unread.
 

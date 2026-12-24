@@ -5,7 +5,7 @@ sidebar:
   order: 3
 ---
 
-Choose how to run your first thread. Pi comes with omfp. If you already use Codex or Claude Code,
+Choose how to run your first thread. Pi comes with omfp. If you already use Codex, Claude Code or Antigravity,
 [configure that account](../concepts/harnesses/) and choose it in a new draft. You can skip the Pi
 login. Each native profile uses its own CLI home.
 

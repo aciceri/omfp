@@ -82,11 +82,7 @@ export function machine(configDir: string | undefined, cwd: string): Machine {
     for (const entry of config.profiles) {
       const { id, kind, account, access, tools, home, command, sdk, model, login, organization, slots, workspaces } =
         entry;
-      if (
-        names.has(id) ||
-        (installations[kind].launch === "sdk" ? sdk === undefined || command.length !== 1 : sdk !== undefined)
-      )
-        fail();
+      if (names.has(id) || !installations[kind].accepts(entry)) fail();
       names.add(id);
       const folder = realpathSync(home);
       if (!statSync(folder).isDirectory()) fail();

@@ -1,12 +1,12 @@
 ---
 title: Harnesses and accounts
-description: Run Pi, Codex or Claude Code. Choose the account for a new conversation and decide which tools it gets.
+description: Run Pi, Codex, Claude Code or Antigravity. Choose the account for a new conversation and decide which tools it gets.
 sidebar:
   order: 6
 ---
 
 A **harness** runs the conversation. It remembers the session, calls the model and operates its own
-tools. Pi comes with omfp. To use an existing Codex or Claude Code installation, give its local daemon
+tools. Pi comes with omfp. To use an existing Codex, Claude Code or Antigravity installation, give its local daemon
 a **profile**. A profile says which installation, sign-in, project folders and permissions to use.
 
 For example, start a Claude thread on Work. It keeps using the work sign-in even if Home has a free
@@ -20,6 +20,7 @@ Use `omfp daemon --help` to check the options without opening or migrating the s
 1. Install the agent on the machine that will run it. For Claude Code, install the Claude Agent SDK
    (`@anthropic-ai/claude-agent-sdk`) there too. Use the absolute path to the SDK's JavaScript entry file.
    For Codex use an executable that supports `app-server`. omfp supplies the app-server arguments.
+   For Antigravity see [the local CLI setup](#use-antigravity-on-one-machine).
 2. Create the profile's home directory. Sign in with the vendor's own CLI using that directory as
    `HOME`. For Claude Code set `CLAUDE_CONFIG_DIR` to its `.claude` subdirectory. For Codex set
    `CODEX_HOME` to its `.codex` subdirectory. Confirm the account in that environment. Keep each
@@ -72,7 +73,7 @@ work. The second explicitly allows unattended turns on the same account. Leave i
 }
 ```
 
-For Codex, use an entry like this in `profiles`. The two harnesses have independent session formats.
+For Codex, use an entry like this in `profiles`. Each harness has its own session format.
 There is no intermediate Pi session for either native harness.
 
 ```json
@@ -90,6 +91,47 @@ There is no intermediate Pi session for either native harness.
 }
 ```
 
+## Use Antigravity on one machine
+
+Install Google's `agy` CLI and choose a separate home. For this example set `HOME` to
+`/srv/work/agy-user` and `GEMINI_HOME` to `/srv/work/agy-user/.gemini` when signing in.
+Use the same binary and directories as the daemon. If your account supports the CLI's personal
+sign-in, the command in that environment is
+`/opt/agents/agy acp --gemini-dir /srv/work/agy-user/.gemini --app-data-dir antigravity-acp --login`.
+The CLI owns the sign-in. omfp never opens a login page or sends a Google key. For CLI settings and
+auth methods see <https://antigravity.google/docs/ide/extensions/acp/>.
+
+Add the following entry to the `profiles` array after updating both the window and daemon.
+
+```json
+{
+  "id": "agy-work",
+  "kind": "antigravity",
+  "account": "office",
+  "home": "/srv/work/agy-user",
+  "command": ["/opt/agents/agy"],
+  "access": "supervised",
+  "tools": "native",
+  "slots": 1,
+  "workspaces": ["/srv/work/atlas"]
+}
+```
+
+omfp supplies `acp` and all arguments itself. The CLI uses its own model, hooks, permissions and
+tools. Omit `model`, `sdk`, `login` and `organization`. ACP cannot confirm the account email for this
+adapter. Check it in the CLI. This profile stays local and cannot be lent to another machine.
+If you need live workspace tools, use a local Claude or Codex profile with the bridge.
+
+A reply reopens the same Antigravity session in a new process. Wait for a turn to finish or queue
+the next message. Use omfp tasks for work that needs to keep running beyond a turn. Native background
+tasks may stop when the CLI closes. Only the session ID and omfp's display history survive in omfp.
+
+Both access levels require the CLI's default permission mode. Its own rules can already allow or deny an
+action. For permission requests it sends to omfp, **Supervised** shows a command or file operation when
+there is enough detail to decide. **Full YOLO** can grant an identified action once after checking the
+profile again. Neither mode stores a permanent allow rule or answers multiple-choice questions.
+If a request cannot be represented, omfp declines or cancels it.
+
 ## What the choices mean
 
 | Setting | What happens |
@@ -98,7 +140,7 @@ There is no intermediate Pi session for either native harness.
 | `login` | The exact email the SDK must report before a prompt or an approval sent by omfp. A missing or mismatched answer stops the send. Omitting this field gives an unchecked local profile. A label alone cannot verify a sign-in. |
 | `organization` | Optional extra check with `login`. Match the exact Claude organization or Codex workspace name reported by the harness. Useful when one email belongs to two organizations. |
 | `slots` | Maximum simultaneous managed turns, 1–32. Node and account limits both apply. Aliases of the same provider and account share the smallest configured limit and must agree on login checks. A busy ordinary thread also consumes capacity. |
-| `model` | Optional model identifier understood by that harness. Omit it to use the harness default. |
+| `model` | Optional model identifier for Claude Code or Codex. Omit it to use the harness default. |
 | `workspaces` | An explicit list of eligible project roots on this machine. A parent directory does not grant every project beneath it. |
 | `tools: "native"` | Pure harness mode. omfp adds no workspace tools. The harness keeps any tools and settings it loads itself. |
 | `tools: "omfp"` | Local bridge. The agent can discover and call workspace tools and propose live changes. |
@@ -121,7 +163,7 @@ The native harness controls its own tools. A profile limits which sessions omfp 
 not isolate processes from files, project settings or other programs running as the same user.
 
 An approval dialog can stay open while someone changes a profile. Before omfp sends **Allow** to
-either harness it checks the profile again, including any required sign-in. If the check fails,
+a harness it checks the profile again, including any required sign-in. If the check fails,
 omfp withholds approval and closes the question. You can always refuse. Stopping a turn cancels a
 pending check. Removing a profile cannot undo a command already running or stop a native tool
 that the harness can use without asking omfp.
@@ -151,7 +193,7 @@ profile, workspace, login or organization can prevent a new turn. Restore the or
 project files. If the reply is lost, check the thread list before trying again.
 
 Controls follow the agent. Pi has its own session tree, compaction and model controls. Codex accepts
-steering during the active turn. Claude's **Queue next** puts the message ahead of ordinary follow-ups
+steering during the active turn. For Claude Code and Antigravity, **Queue next** puts a message ahead of ordinary follow-ups
 for the next turn. A command that requires immediate steering can return `unsupported`.
 
 If a turn ends without a reliable result, inspect the transcript, files and native session before

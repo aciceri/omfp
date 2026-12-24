@@ -16,10 +16,10 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Added
 
-- Choose Pi, Codex or Claude Code for a new conversation. A reply stays with the original session and
+- Choose Pi, Codex, Claude Code or Antigravity for a new conversation. A reply stays with the original session and
   account. To switch, hand off selected text to a new linked thread.
-- Start the daemon with `--no-pi` to use only native profiles. Keep the agent's own tools or also give it
-  access to omfp workspace tools and live plugin changes.
+- Start the daemon with `--no-pi` to use only native profiles. Keep the agent's own tools or
+  give Codex and Claude Code access to omfp workspace tools and live plugin changes.
 - Start a swarm with selected accounts on one or more machines. New tasks can use free slots elsewhere.
   Choose supervised access or Full YOLO for the run. The optional `defaultFullSwarmsIn` list in
   `harnesses.json` preselects Full YOLO for exact workspace paths. Choose accounts each time. Full

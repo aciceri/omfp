@@ -2,7 +2,10 @@
 
 import type { HarnessIdentity } from "@omfp/protocol";
 
-const harnessNames = { claude: "Claude Code", codex: "Codex" } satisfies Record<HarnessIdentity["kind"], string>;
+const harnessNames = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" } satisfies Record<
+  HarnessIdentity["kind"],
+  string
+>;
 
 /** What a command of a scope says where it does not run (UI-352, UI-407). */
 const scopedCommand = (name: string, scope: string) => `${name} runs only with the focus in the ${scope} scope`;

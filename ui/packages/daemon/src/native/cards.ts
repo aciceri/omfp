@@ -18,6 +18,22 @@ export class Cards {
     private readonly turn: Turn,
   ) {}
 
+  /** Some harnesses stream tools independently of assistant messages. Keep the matching call in cold history. */
+  announce(key: string, name: string, command?: string) {
+    const call = this.start(key, name, command);
+    if (call)
+      this.turn.emit({
+        type: "message_end",
+        message: {
+          role: "assistant",
+          provider: this.provider,
+          timestamp: Date.now(),
+          content: [call],
+          stopReason: "toolUse",
+        },
+      });
+  }
+
   start(key: string, name: string, command?: string) {
     if (this.#seen.has(key)) return;
     if (!key || key.length > 1024 || this.#seen.size >= 4096) throw lost("tool identity or count limit");

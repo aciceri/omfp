@@ -6,7 +6,7 @@ sidebar:
 ---
 
 omfp is a local workspace with the [Pi coding agent](https://pi.dev) built in. Each conversation, or
-**thread**, keeps its own session. You can also [use Codex or Claude Code](../concepts/harnesses/)
+**thread**, keeps its own session. You can also [use Codex, Claude Code or Antigravity](../concepts/harnesses/)
 and [share new tasks across machines](../concepts/swarms/). Follow them from a browser or the
 desktop app, or from a phone over a [private connection](../security/).
 
@@ -25,7 +25,7 @@ and load them from `.omfp/init.ts` if you want to use them again.
 - **One daemon, many windows.** The daemon keeps the work running; open as many windows as you like.
 - **Emacs at heart.** You change omfp from inside it, while it runs: no rebuilds.
 
-For Pi, [sign in or set an API key](../first-run/#logging-in). Codex and Claude Code use their own sign-ins.
+For Pi, [sign in or set an API key](../first-run/#logging-in). Codex, Claude Code and Antigravity use their own sign-ins.
 The project is pre-1.0: see the [changelog](https://github.com/aciceri/omfp/blob/master/CHANGELOG.md).
 
 Next: [install it](../install/), then [run it the first time](../first-run/).

@@ -24,7 +24,7 @@ flowchart LR
     end
     subgraph th["per thread"]
       thread1["Thread host<br/>Pi SDK"]
-      thread2["Thread host<br/>Codex or Claude Code"]
+      thread2["Thread host<br/>Codex, Claude Code or Antigravity"]
     end
   end
   browser & phone & desktop <-->|WebSocket| kernel
@@ -47,8 +47,8 @@ failure the supervisor can replace a worker within its restart budget. A fresh w
 assignment again before resuming the saved session.
 
 - **Thread host**. For each running thread a worker holds the connection to its
-  [harness](../concepts/harnesses/). Pi runs inside that worker. Codex uses app-server and Claude
-  Code uses the Agent SDK. Each harness resumes its own session and reports activity in a common form.
+  [harness](../concepts/harnesses/). Pi runs inside that worker. Codex uses app-server, Claude
+  Code uses the Agent SDK and Antigravity uses ACP through the installed CLI. Each harness resumes its own session and reports activity in a common form.
   See [Adding a harness](../concepts/adapters/) for the contract and tests.
 - **Workspace host**, one per workspace: loads the user's init file, then the workspace's `.omfp/init.ts`, as cordis
   plugins; runs the agents' live evals, the declared jobs' code, the tools and methods the init files declare. A

@@ -4,8 +4,8 @@ AI-assisted updates to the agent contracts by OpenAI Codex (GPT-6). Reasoning ef
 
 The window connects to a TypeScript daemon over WebSocket. The kernel routes methods, keeps the store and
 supervises workers. One worker hosts each running thread. Its harness owns the conversation and the native
-session ID. Pi runs in the worker. Codex uses app-server and Claude Code uses the Agent SDK. A separate worker
-per workspace runs `.omfp/init.ts` and live Cordis plugins (D-23, D-24, D-28, D-29).
+session ID. Pi runs in the worker. Codex uses app-server, Claude Code uses the Agent SDK and Antigravity
+uses the local CLI over ACP. A separate worker per workspace runs `.omfp/init.ts` and live Cordis plugins (D-23, D-24, D-28, D-29).
 
 The workspace can change how agents work together while their sessions stay open. The daemon owns the run's
 limits, task order, approvals, stop decisions and publication receipts. Its scheduler can hand a new task to

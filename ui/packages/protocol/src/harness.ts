@@ -12,18 +12,22 @@ export function isThreadToolName(value: unknown): value is string {
 export const ForkOrigin = struct({ threadId: str, title: str, entryId: decode.maybe(str), message: decode.maybe(str) });
 export type ForkOrigin = Readonly<decode.Of<typeof ForkOrigin>>;
 
-export const HarnessKind = oneOf(["claude", "codex"]);
+/** PRT-653. A profile that cannot attest its login must never masquerade as an enrolled seat. */
+export const HarnessKind = oneOf(["claude", "codex", "antigravity"]);
 export const HarnessAccess = oneOf(["supervised", "full"]);
 export const HarnessTools = oneOf(["native", "omfp"]);
-export const HarnessIdentity = struct({
-  id: ProfileName,
-  kind: HarnessKind,
-  node: ProfileName,
-  account: ProfileName,
-  access: HarnessAccess,
-  tools: HarnessTools,
-  checksLogin: bool,
-});
+export const HarnessIdentity = where(
+  struct({
+    id: ProfileName,
+    kind: HarnessKind,
+    node: ProfileName,
+    account: ProfileName,
+    access: HarnessAccess,
+    tools: HarnessTools,
+    checksLogin: bool,
+  }),
+  ({ kind, tools, checksLogin }) => kind !== "antigravity" || (tools === "native" && !checksLogin),
+);
 export type HarnessIdentity = Readonly<decode.Of<typeof HarnessIdentity>>;
 export const Offer = where(str, (s) => /^[0-9a-f]{64}$/.test(s));
 export const HarnessOption = struct({

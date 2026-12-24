@@ -1,7 +1,7 @@
 /** The mutation gate's shards and coverage of swarm decisions (TST-121, TST-136). */
 
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gate, parseShard, score, shard, TARGETS, type Target } from "../src/mutate-gate.ts";
@@ -48,7 +48,7 @@ test("--shard takes i/n with 1 ≤ i ≤ n and nothing else", () => {
   expect(shard(TARGETS, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER)).toEqual([]);
 });
 
-// spec: TST-121, TST-134, TST-135
+// spec: TST-121, TST-134, TST-135, TST-138
 test("the gate fails a module under its floor or whose tests fail unmutated, and names each survivor", async () => {
   const repository = mkdtempSync(join(tmpdir(), "omfp-mutate-gate-"));
   try {
@@ -77,7 +77,10 @@ test("the gate fails a module under its floor or whose tests fail unmutated, and
       "  survived: clamp.ts:1  > → >=  | export const clamp = (n: number) => (n > 10 ? 10 : n);",
     ]);
     lines.length = 0;
-    expect(await run([{ ...target("clamp.ts", 1), tests: ["clamp.test.ts"], min: 51 }])).toBe(false);
+    const higher = { ...target("clamp.ts", 1), tests: ["clamp.test.ts"], min: 51 };
+    const pending = run([higher]);
+    higher.min = 50;
+    expect(await pending).toBe(false);
     expect(lines[0]).toBe("clamp.ts: 50% of 2 mutants: 1 killed, 0 timed out, 1 survived (min 51%) FAIL");
     lines.length = 0;
     expect(await run([{ ...target("plain.ts", 1), tests: ["plain.test.ts"], min: 0 }])).toBe(false);
@@ -88,6 +91,52 @@ test("the gate fails a module under its floor or whose tests fail unmutated, and
     rmSync(repository, { recursive: true, force: true });
   }
 }, 60_000);
+
+// spec: TST-134, TST-135, TST-138
+test("a focused gate still runs every clean suite and requires both stages for survival", async () => {
+  const repository = mkdtempSync(join(tmpdir(), "omfp-focus-"));
+  try {
+    const root = join(repository, "ui");
+    mkdirSync(join(root, "node_modules"), { recursive: true });
+    const write = (file: string, body: string) => writeFileSync(join(root, file), body);
+    write("counts.ts", "export const next = (n: number) => n + 1; export const previous = (n: number) => n - 1;");
+    const trace = join(repository, "runs");
+    writeFileSync(trace, "");
+    const check = (name: "next" | "previous", expected: number) =>
+      write(
+        `${name}.test.ts`,
+        `
+      import { appendFileSync } from "node:fs";
+      import { expect, test } from "bun:test";
+      import { ${name} } from "./counts.ts";
+      test("${name}", () => {
+        appendFileSync("../runs", "${name} ");
+        expect(${name}(1)).toBe(${expected});
+      });
+    `,
+      );
+    check("next", 2);
+    check("previous", 0);
+    const selection = { ...target("counts.ts", 1), first: "next.test.ts", tests: ["previous.test.ts"], min: 100 };
+    const run = () => gate([selection], { root, jobs: 1 }, () => {});
+    const initial = run();
+    // Editing the next selection must not replace the full tests while the focused process runs.
+    selection.tests[0] = "next.test.ts";
+    expect(await initial).toBe(true);
+    selection.tests[0] = "previous.test.ts";
+    // The clean pair, the first failure, and a mutant that only the second test catches.
+    expect(readFileSync(trace, "utf8")).toBe("next previous next next previous ");
+    writeFileSync(trace, "");
+    check("previous", 1);
+    expect(await run()).toBe(false);
+    check("next", 0);
+    check("previous", 0);
+    expect(await run()).toBe(false);
+    expect(readFileSync(trace, "utf8")).toBe("next previous next ");
+  } finally {
+    rmSync(repository, { recursive: true, force: true });
+  }
+}, 60000);
 
 test("a module without mutants scores 100", () => {
   expect(score([])).toBe(100);

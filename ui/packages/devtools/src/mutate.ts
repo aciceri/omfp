@@ -1,9 +1,10 @@
 /**
  * Mutation testing with Bun (TST-121), in place of `cargo-mutants`: mutates the operators of one TypeScript source
- * (equality, comparison, logical, arithmetic, update, `!`, `true`/`false`), runs `bun test --bail <tests>` once per
- * mutant, to its first failing test (TST-135), and fails when a mutant survives, i.e. every test still passed. Each job
- * runs in a throwaway copy of `ui/` (its `node_modules` linked, the rest of the repository linked beside it) where the
- * mutant replaces the file, so the repository is never written and workers the tests start load the mutant too.
+ * (equality, comparison, logical, arithmetic, update, `!`, `true`/`false`). For each mutant it runs `bun test --bail`
+ * on a focused file when configured, then the whole selection. The first failing test ends the run. Only a
+ * mutant that passes both can survive (TST-135, TST-138). Each job runs in a throwaway copy of `ui/` with its
+ * `node_modules` linked and the rest of the repository linked beside it. The mutant replaces the file in that copy,
+ * so the repository is never written and workers the tests start load the mutant too.
  *
  * Before any mutant, the unmutated tests run once in every job's copy, all at once (TST-134): tests that fail under the
  * load the mutants will run in say nothing about a mutant, and would count as a kill of each.
@@ -122,6 +123,8 @@ interface Options extends Limits {
   readonly file: string;
   /** The tests, relative to `root`. */
   readonly tests: readonly string[];
+  /** A quick test of this module, before its full selection (TST-138). */
+  readonly first?: string;
 }
 
 /** NaN jobs would start no tests at all. An overflowing timer can stop a test immediately. */
@@ -166,19 +169,28 @@ function sandbox(root: string): string {
 /** Runs the tests once in `root`, to their first failure; `undefined` exit code on timeout. */
 async function runTests(options: Options, root: string): Promise<{ code: number | undefined; ms: number }> {
   const started = performance.now();
-  const child = Bun.spawn([process.execPath, "test", "--bail", ...options.tests], {
-    cwd: root,
-    stdout: "ignore",
-    stderr: "ignore",
-  });
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    child.kill("SIGKILL");
-  }, options.timeoutMs);
-  const code = await child.exited;
-  clearTimeout(timer);
-  return { code: timedOut ? undefined : code, ms: performance.now() - started };
+  const elapsed = () => performance.now() - started;
+  // Bun discovers files in its own order. A separate first invocation puts the fast failure first even
+  // when the selected directory also contains whole-daemon tests. Both share the original deadline.
+  const groups = options.first ? [[options.first], options.tests] : [options.tests];
+  for (const tests of groups) {
+    const remaining = options.timeoutMs - elapsed();
+    if (remaining <= 0) return { code: undefined, ms: elapsed() };
+    const child = Bun.spawn([process.execPath, "test", "--bail", ...tests], {
+      cwd: root,
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, remaining);
+    const code = await child.exited;
+    clearTimeout(timer);
+    if (timedOut || code !== 0) return { code: timedOut ? undefined : code, ms: elapsed() };
+  }
+  return { code: 0, ms: elapsed() };
 }
 
 /**
@@ -187,9 +199,10 @@ async function runTests(options: Options, root: string): Promise<{ code: number 
  * run is `options.timeoutMs`, or three times the slowest clean run's and at least 10 s when it is 0.
  */
 export async function mutate(
-  options: Options,
+  { tests, ...settings }: Options,
   onOutcome: (mutant: Mutant, outcome: Outcome) => void = () => {},
 ): Promise<{ readonly mutants: readonly Mutant[]; readonly outcomes: readonly Outcome[] } | undefined> {
+  const options = Object.freeze({ ...settings, tests: Object.freeze([...tests]) });
   const invalid = invalidLimits(options);
   if (invalid !== undefined) throw new RangeError(invalid);
   const source = readFileSync(join(options.root, options.file), "utf8");

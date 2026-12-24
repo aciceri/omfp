@@ -7,8 +7,8 @@
  *
  * `--shard i/n` runs only the `i`-th of `n` disjoint shares of the modules (`shard`), which together are all of them:
  * CI runs each share as a job of its own (`just mutants-gate-shard i n`). Four mutants run at a time, one per CPU of a
- * GitHub runner: a mutant that loops spends its timeout idle (47 of `declared.ts`'s 263 time out), and on four CPUs
- * `declared.ts` ends twice as fast with the same outcomes as two at a time.
+ * GitHub runner. The three targets that exercise the entire kernel suite first try their small unit tests. Every
+ * change that passes those still has to pass the same integration tests under one deadline (TST-138).
  *
  * CLI, from `ui/`: `bun packages/devtools/src/mutate-gate.ts [--jobs 4] [--shard 1/1]`.
  */
@@ -25,6 +25,7 @@ import { cliLimits, mutate, type Outcome, tally } from "./mutate.ts";
 export interface Target {
   readonly file: string;
   readonly tests: readonly string[];
+  readonly first?: string;
   readonly min: number;
   readonly seconds: number;
 }
@@ -46,12 +47,25 @@ const modules: readonly Target[] = [
   { file: "packages/daemon/src/swarm/control.ts", tests: swarmTests, min: 100, seconds: 8 },
   {
     file: "packages/daemon/src/rpc.ts",
+    first: "packages/daemon/test/kernel/rpc.test.ts",
     tests: ["packages/daemon/test/supervisor.test.ts", "packages/daemon/test/kernel"],
     min: 98,
     seconds: 102,
   },
-  { file: "packages/daemon/src/kernel/event-log.ts", tests: ["packages/daemon/test/kernel"], min: 100, seconds: 42 },
-  { file: "packages/daemon/src/kernel/registry.ts", tests: ["packages/daemon/test/kernel"], min: 88, seconds: 40 },
+  {
+    file: "packages/daemon/src/kernel/event-log.ts",
+    first: "packages/daemon/test/kernel/topics.test.ts",
+    tests: ["packages/daemon/test/kernel"],
+    min: 100,
+    seconds: 42,
+  },
+  {
+    file: "packages/daemon/src/kernel/registry.ts",
+    first: "packages/daemon/test/kernel/topics.test.ts",
+    tests: ["packages/daemon/test/kernel"],
+    min: 88,
+    seconds: 40,
+  },
   {
     file: "packages/daemon/src/supervisor.ts",
     tests: ["packages/daemon/test/supervisor.test.ts"],
@@ -101,9 +115,13 @@ const modules: readonly Target[] = [
     seconds: 413,
   },
 ];
-export const TARGETS = Object.freeze(
-  modules.map((target) => Object.freeze({ ...target, tests: Object.freeze(target.tests) })),
-);
+function copyTargets(targets: readonly Target[]) {
+  return Object.freeze(
+    targets.map(({ tests, ...target }) => Object.freeze({ ...target, tests: Object.freeze([...tests]) })),
+  );
+}
+
+export const TARGETS = copyTargets(modules);
 
 /** The share of `outcomes` that are not survivors, in percent (100 without mutants). */
 export function score(outcomes: readonly Outcome[]): number {
@@ -124,7 +142,7 @@ export function shard(targets: readonly Target[], index: number, count: number):
     totals[least] = (totals[least] ?? 0) + target.seconds;
     owner.set(target, least + 1);
   }
-  return Object.freeze(targets.filter((target) => owner.get(target) === index));
+  return copyTargets(targets.filter((target) => owner.get(target) === index));
 }
 
 /** `--shard`'s `i/n`; `undefined` unless it is two numbers with 1 ≤ i ≤ n. */
@@ -144,12 +162,13 @@ export async function gate(
   log: (line: string) => void = console.log,
 ): Promise<boolean> {
   let failed = false;
-  for (const target of targets) {
+  for (const target of copyTargets(targets)) {
     const lines = readFileSync(join(root, target.file), "utf8").split("\n");
-    const result = await mutate({ root, file: target.file, tests: target.tests, jobs, timeoutMs: 0 });
+    const result = await mutate({ ...target, root, jobs, timeoutMs: 0 });
     if (result === undefined) {
+      const first = target.first ? `bun test ${target.first} then ` : "";
       log(
-        `${target.file}: the tests fail without any mutant, up to ${jobs} at a time (bun test ${target.tests.join(" ")}) FAIL`,
+        `${target.file}: the tests fail without any mutant, up to ${jobs} at a time (${first}bun test ${target.tests.join(" ")}) FAIL`,
       );
       failed = true;
       continue;

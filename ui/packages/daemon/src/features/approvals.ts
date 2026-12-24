@@ -14,32 +14,19 @@
  * carries it when it is not `yolo` (PRT-450), published again whenever it is set.
  */
 
+import { decode } from "@omfp/core";
 import type { ApprovalMode } from "@omfp/protocol";
-import { type ToolCall, type ToolDecision, WorkspaceMethods } from "../contracts.ts";
+import { type ApprovalDecision, approvalModeValue, DECIDE_METHOD, ToolDecision } from "../agent/approval.ts";
+import { type ToolCall, WorkspaceMethods } from "../contracts.ts";
 import type { KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
 import { RpcFailure } from "../rpc.ts";
-
-/** Thread host → kernel: `{ threadId, tool, args }` → `ApprovalDecision`. */
-export const DECIDE_METHOD = "approvals.decide";
-
-/** What the host applies to one tool call. */
-export interface ApprovalDecision {
-  mode: ApprovalMode;
-  /** The workspace's hooks: run it, refuse it (`reason` says why), or ask the user this question first. */
-  decision: ToolDecision;
-  reason?: string;
-  /** The call changes nothing by its declared tool's `readOnly` function (DMN-1214): it runs without asking. */
-  readOnly?: true;
-}
-
-export const APPROVAL_MODES: readonly ApprovalMode[] = ["yolo", "write", "always-ask", "always-ask-cached"];
 
 const MIGRATIONS = [`CREATE TABLE IF NOT EXISTS thread_approvals (thread_id TEXT PRIMARY KEY, mode TEXT NOT NULL)`];
 
 /** Whether `value` is an approval mode. */
 export function isApprovalMode(value: unknown): value is ApprovalMode {
-  return typeof value === "string" && (APPROVAL_MODES as readonly string[]).includes(value);
+  return decode.decodeOrUndefined(approvalModeValue, value) !== undefined;
 }
 
 /** Stores the approval mode of a thread (`threads.create`, `threads.update`); a running host applies it at its next call. */
@@ -84,11 +71,9 @@ export function install(k: KernelContext): void {
     if (!thread.authorized) return { mode, decision: "deny", reason: "the agent has no active turn" };
     const toolCall: ToolCall = { threadId, tool: params.string("tool"), args: params.raw("args") ?? null };
     try {
-      const decision = (await k.workspaces.call(
-        thread.workspace.id,
-        WorkspaceMethods.toolBefore,
-        toolCall,
-      )) as ToolDecision;
+      const decision = ToolDecision(
+        await k.workspaces.call(thread.workspace.id, WorkspaceMethods.toolBefore, toolCall),
+      );
       if (!thread.authorized) return { mode, decision: "deny", reason: "the agent lost its turn" };
       if (thread.row.swarmId && mode === "yolo" && typeof decision === "object") {
         thread.permit?.requireInput?.();
@@ -105,8 +90,18 @@ export function install(k: KernelContext): void {
         (await k.workspaces.call(thread.workspace.id, WorkspaceMethods.toolReadOnly, toolCall).catch(() => false));
       return readOnly === true ? { mode, decision, readOnly } : { mode, decision };
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      return { mode, decision: "deny", reason: `the workspace's tool/before hooks could not decide: ${message}` };
+      const failure =
+        error instanceof decode.Invalid
+          ? "invalid decision"
+          : error instanceof RpcFailure && error.code === "hook_failed"
+            ? "failed hook"
+            : "workspace unavailable";
+      k.log(`thread ${threadId}: tool/before denied a call (${failure}). Check the workspace hooks and host.`);
+      return {
+        mode,
+        decision: "deny",
+        reason: "the workspace could not approve this call. Check its tool/before hooks and try again",
+      };
     }
   });
 }

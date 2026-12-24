@@ -301,7 +301,7 @@ export interface ToolCall {
 }
 
 /** What a `tool/before` hook decides: run the call, refuse it, or ask the user this question first. */
-export type ToolDecision = "allow" | "deny" | { ask: string };
+export type { ToolDecision } from "./agent/approval.ts";
 
 /** Params of `workspace.job_run`; the kernel picks `runId`. */
 export interface JobRun {

@@ -17,9 +17,9 @@
  */
 
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { isObject } from "@omfp/core";
+import { decode, isObject } from "@omfp/core";
+import { ApprovalDecision, DECIDE_METHOD } from "../../agent/approval.ts";
 import { CALL_TOOL, READS_OWN_THREAD, READS_OWN_WORKSPACE, UNASKED_METHODS } from "../../features/agents/catalog.ts";
-import { type ApprovalDecision, DECIDE_METHOD } from "../../features/approvals.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
 import { readOnlyTool } from "./declared-tools.ts";
 
@@ -111,11 +111,17 @@ export const approvals: ThreadFeature = {
         event.toolCallId,
         event.toolName,
         async (record) => {
-          const { mode, decision, reason, readOnly } = (await host.callKernel(DECIDE_METHOD, {
-            threadId: host.init.threadId,
-            tool: event.toolName,
-            args: event.input,
-          })) as ApprovalDecision;
+          const raw = await host
+            .callKernel(DECIDE_METHOD, {
+              threadId: host.init.threadId,
+              tool: event.toolName,
+              args: event.input,
+            })
+            .catch(() => undefined);
+          const answer = decode.decodeOrUndefined(ApprovalDecision, raw);
+          if (!answer)
+            return { block: true, reason: "Denied: no valid approval was received. Check the daemon and try again." };
+          const { mode, decision, reason, readOnly } = answer;
           record(mode, false);
           if (mode !== allowedIn) {
             allowed.clear();

@@ -7,7 +7,9 @@
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { JobEnded, JobOutput, JobRun, ToolCall, ToolDecision } from "../contracts.ts";
+import { decode } from "@omfp/core";
+import { ToolDecision } from "../agent/approval.ts";
+import type { JobEnded, JobOutput, JobRun, ToolCall } from "../contracts.ts";
 import { RpcFailure } from "../rpc.ts";
 import { describeError } from "./errors.ts";
 import type { Declarations } from "./registry.ts";
@@ -23,15 +25,14 @@ export async function decideTool(declarations: Declarations, call: ToolCall): Pr
       throw new RpcFailure("hook_failed", `tool/before hook of ${origin}: ${describeError(error)}`);
     }
     if (decision === undefined || decision === null) continue;
-    if (isDecision(decision)) return decision;
-    throw new RpcFailure("hook_failed", `tool/before hook of ${origin} answered ${Bun.inspect(decision)}`);
+    const answer = decode.decodeOrUndefined(ToolDecision, decision);
+    if (answer !== undefined) return answer;
+    throw new RpcFailure(
+      "hook_failed",
+      `tool/before hook of ${origin} returned an invalid decision. Expected allow, deny or a question. The tool did not run.`,
+    );
   }
   return "allow";
-}
-
-function isDecision(value: unknown): value is ToolDecision {
-  if (value === "allow" || value === "deny") return true;
-  return typeof value === "object" && value !== null && "ask" in value && typeof value.ask === "string";
 }
 
 const callScopes = new AsyncLocalStorage<AbortSignal>();

@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { createEditToolDefinition, type ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { isObject, replay, type ThreadEvent } from "@omfp/core";
 import { toolCard } from "../../../app/src/vm/tool.ts";
+import { type ApprovalDecision, DECIDE_METHOD } from "../../src/agent/approval.ts";
 import {
   type EvalParams,
   type EvalResult,
@@ -18,7 +19,6 @@ import {
   type ThreadReady,
 } from "../../src/contracts.ts";
 import { type AgentContext, AgentMethods } from "../../src/features/agents/contract.ts";
-import { type ApprovalDecision, DECIDE_METHOD } from "../../src/features/approvals.ts";
 import { previewingEdit } from "../../src/pi/features/edit-preview.ts";
 import { Host } from "../../src/supervisor.ts";
 import { EVAL_CALL } from "../fixtures/faux-eval.ts";
@@ -51,7 +51,7 @@ function context(init: ThreadInit): AgentContext {
 function thread(
   init: ThreadInit,
   evaluate: (params: EvalParams) => EvalResult,
-  decide: (args: unknown) => ApprovalDecision["decision"] = () => "allow",
+  decide: (args: unknown) => unknown = () => ({ mode: "yolo", decision: "allow" }) satisfies ApprovalDecision,
 ) {
   const events: ThreadEvent[] = [];
   const settled = Promise.withResolvers<void>();
@@ -75,10 +75,7 @@ function thread(
           const { method, params: input } = params as KernelCall;
           if (method === AgentMethods.context) return context(init);
           if (method === DECIDE_METHOD) {
-            return {
-              mode: "yolo",
-              decision: decide(isObject(input) ? input.args : undefined),
-            } satisfies ApprovalDecision;
+            return decide(isObject(input) ? input.args : undefined);
           }
           return null;
         });
@@ -143,6 +140,24 @@ test("a prompt runs in the host, its eval reaches the kernel, and a new host res
   decodeEvent(history);
   expect(history.session).toEqual({ session_id: ready.sessionId, session_file: ready.sessionFile, resumed: true });
   expect(summary(history.messages)).toEqual(EXPECTED);
+});
+
+// spec: DMN-955
+test("a malformed read-only exception cannot let a Pi tool reach the workspace", async () => {
+  const calls: EvalParams[] = [];
+  const run = thread(
+    sandbox.init(SCRIPT),
+    (params) => {
+      calls.push(params);
+      return { output: "unexpected" };
+    },
+    () => ({ mode: "always-ask", decision: "allow", readOnly: "false" }),
+  );
+  await run.host.start();
+  await conversationWith(run.host).say({ text: "What is 1 + 1?", when: "alone" });
+  await run.settled;
+  expect(calls).toEqual([]);
+  expect(transcript(replay(run.events)).join("\n")).toContain("Denied: no valid approval was received");
 });
 
 // spec: UI-055
@@ -235,7 +250,11 @@ test("pi edit calls preview a diff or matching error in their live card before s
   const run = thread(
     init,
     () => ({ output: "unused" }),
-    (args) => (isObject(args) && args.path === deniedPath ? "deny" : "allow"),
+    (args) =>
+      ({
+        mode: "yolo",
+        decision: isObject(args) && args.path === deniedPath ? "deny" : "allow",
+      }) satisfies ApprovalDecision,
   );
   await run.host.start();
   await run.ready;

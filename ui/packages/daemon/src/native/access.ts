@@ -2,7 +2,8 @@
  * Kernel side of a native session's OMFP tools. Bind requests to this thread and this turn. A window's
  * one-shot answer cannot move a request to a different tool, account or registration (DMN-1738).
  */
-import { activity, decode, isObject, type ThreadEvent } from "@omfp/core";
+import { activity, decode, type ThreadEvent } from "@omfp/core";
+import { ToolDecision } from "../agent/approval.ts";
 import type { Binding } from "../agent/binding.ts";
 import { type InteractionAnswer, LONG_CALL_DEADLINE_MS } from "../agent/conversation.ts";
 import { callTask, taskTools } from "../agent/tasks.ts";
@@ -116,10 +117,13 @@ export class ToolAccess {
       tool: tool.name === "omfp_eval" ? tool.name : tool.input.name,
       args: tool.name === "omfp_eval" ? tool.input : tool.input.args,
     };
-    const decision = await ws.callHost(WorkspaceMethods.toolBefore, before, undefined, guard);
+    const decision = decode.decodeOrUndefined(
+      ToolDecision,
+      await ws.callHost(WorkspaceMethods.toolBefore, before, undefined, guard),
+    );
     guard();
-    const ask = isObject(decision) && typeof decision.ask === "string" ? decision.ask : undefined;
-    if (decision !== "allow" && ask === undefined) throw denied();
+    if (!decision || decision === "deny") throw denied();
+    const ask = decision === "allow" ? undefined : decision.ask;
     if (this.binding.identity.access === "full") {
       if (ask !== undefined) {
         thread.permit?.requireInput?.();

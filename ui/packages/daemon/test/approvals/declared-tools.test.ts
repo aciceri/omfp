@@ -29,6 +29,10 @@ export default (ctx) => {
     readOnly: ({ mode }) => mode === "peek",
     run: ({ mode }) => ({ content: [{ type: "text", text: mode }] }),
   });
+  ctx.on("tool/before", (call) => {
+    if (call.tool === "pick" && call.args.mode === "malformed") return { ask: "??", readOnly: true };
+    if (call.tool === "pick" && call.args.mode === "throws") throw new Error("private diagnostic detail");
+  });
   ctx.on("tool/before", (call) => (call.tool === "touch" && call.args.deny ? "deny" : undefined));
   ctx.on("tool/before", (call) =>
     call.tool === "pick" && call.args.mode === "question" ? { ask: "Ask before this one" } : undefined,
@@ -62,6 +66,18 @@ async function deniedQuestion(thread: string, name: string, args: object): Promi
   expect(await answer(a, thread, "results: ", before)).toContain("Denied: the user did not allow this tool call.");
   return JSON.stringify(asked);
 }
+
+// spec: DMN-955
+test("an invalid or failed hook blocks the tool without sending its diagnostic to the model", async () => {
+  const thread = await newThread(a);
+  for (const mode of ["malformed", "throws"]) {
+    const result = await callTool(a, thread, "pick", { mode });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("Denied: the workspace could not approve this call");
+    expect(result.text).not.toContain("private diagnostic detail");
+  }
+  expect(stateOf(a, thread).interactions).toEqual([]);
+});
 
 // spec: DMN-952, DMN-955
 test("in yolo a hook can ask while an independent thread completes an ordinary operation", async () => {

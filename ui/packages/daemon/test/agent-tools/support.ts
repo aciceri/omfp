@@ -6,9 +6,9 @@
 import { afterEach, beforeEach } from "bun:test";
 import { fileURLToPath } from "node:url";
 import { replay, type ThreadEvent, type ThreadState } from "@omfp/core";
+import { type ApprovalDecision, DECIDE_METHOD } from "../../src/agent/approval.ts";
 import { type KernelCall, KernelMethodsForThreads, type ThreadInit, ThreadNotices } from "../../src/contracts.ts";
 import { type AgentContext, AgentMethods } from "../../src/features/agents/contract.ts";
-import { type ApprovalDecision, DECIDE_METHOD } from "../../src/features/approvals.ts";
 import { Host } from "../../src/supervisor.ts";
 import { conversationWith, decodeEvent, PiSandbox } from "../thread/support.ts";
 

@@ -5,11 +5,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 import type { ThreadEvent } from "@omfp/core";
+import { type ApprovalDecision, DECIDE_METHOD } from "../../src/agent/approval.ts";
 import type { Conversation } from "../../src/agent/conversation.ts";
 import type { Does } from "../../src/capability.ts";
 import { type KernelCall, KernelMethodsForThreads, ThreadNotices } from "../../src/contracts.ts";
 import { AgentMethods } from "../../src/features/agents/contract.ts";
-import { type ApprovalDecision, DECIDE_METHOD } from "../../src/features/approvals.ts";
 import { NativeConversation } from "../../src/native/conversation.ts";
 import { RpcFailure } from "../../src/rpc.ts";
 import { Host } from "../../src/supervisor.ts";

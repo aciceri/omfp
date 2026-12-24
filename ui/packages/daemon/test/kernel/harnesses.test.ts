@@ -194,6 +194,97 @@ test("a supervised install asks before applying and cannot spend an approval aft
   }
 }, 20000);
 
+// spec: PRT-648, DMN-1769
+test("a linked handoff starts a fresh session with chosen text only, and the original stays on its account", async () => {
+  const f = configured();
+  let t = await f.launch(true);
+  let c = client(t.daemon);
+  try {
+    const [work, other] = (await c.call("workspaces.list", {})).workspaces;
+    if (!work || !other) throw new Error("Missing test workspaces");
+    const workspaceId = work.id;
+    const profiles = (await c.call("harnesses.list", { workspaceId })).profiles;
+    const from = profiles.find((p) => p.identity.kind === "claude");
+    const to = profiles.find((p) => p.identity.kind === "codex");
+    if (!from || !to) throw new Error("Missing user-selected profiles");
+    const original = await c.call("harnesses.create", {
+      workspaceId,
+      offer: from.offer,
+      access: "full",
+      prompt: "private source text",
+    });
+    c.subscribe(threadTopic(original.id));
+    await until(
+      c,
+      "initial turn",
+      (m) => m.thread(original.id)?.state.transcript.length === 2 && m.thread(original.id)?.state.settled === true,
+    );
+    const request = {
+      sourceThreadId: original.id,
+      workspaceId,
+      offer: to.offer,
+      access: "full",
+      prompt: "just this excerpt",
+    } as const;
+    const raw = await RawSocket.ready(t.daemon);
+    try {
+      for (const fields of [
+        { workspaceId: other.id },
+        { access: "supervised" },
+        { access: undefined },
+        { prompt: " " },
+        { images: [] },
+        { copyHistory: true },
+        { sessionId: "made-up" },
+      ]) {
+        expect(await raw.request("harnesses.handoff", { ...request, ...fields })).toMatchObject({ ok: false });
+      }
+    } finally {
+      raw.close();
+    }
+    expect((await c.call("threads.list", {})).threads).toHaveLength(1);
+    const fresh = await c.call("harnesses.handoff", request);
+    expect(fresh.id).not.toBe(original.id);
+    expect(fresh.provenance.createdBy).toEqual({ kind: "user", handoffFrom: original.id });
+    expect(fresh.harness).toEqual(to.identity);
+    expect(fresh.forkedFrom).toBeUndefined();
+    expect(fresh.parentThreadId).toBeUndefined();
+    c.subscribe(threadTopic(fresh.id));
+    await until(
+      c,
+      "new native turn",
+      (m) => m.thread(fresh.id)?.state.transcript.length === 2 && m.thread(fresh.id)?.state.settled === true,
+    );
+    const transcript = JSON.stringify(c.model.thread(fresh.id)?.state.transcript);
+    expect(transcript).toContain(request.prompt);
+    expect(transcript).not.toContain("private source text");
+    expect(transcript).not.toContain(original.id);
+    expect(JSON.stringify(c.model.thread(original.id)?.state.transcript)).not.toContain(request.prompt);
+    const back = await c.call("harnesses.handoff", {
+      ...request,
+      sourceThreadId: fresh.id,
+      offer: "pi",
+      access: "supervised",
+      prompt: "Continue in Pi",
+    });
+    expect(back.harness).toBeUndefined();
+    expect(back.approvalMode).toBe("always-ask");
+    expect(back.provenance.createdBy).toEqual({ kind: "user", handoffFrom: fresh.id });
+    c.close();
+    await t.stop();
+    t = await f.launch(true);
+    c = client(t.daemon);
+    const restored = (await c.call("threads.list", {})).threads;
+    expect(restored.find((thread) => thread.id === fresh.id)?.provenance.createdBy).toEqual(fresh.provenance.createdBy);
+    expect(restored.find((thread) => thread.id === original.id)?.harness).toEqual(from.identity);
+    await expect(c.call("harnesses.handoff", request)).rejects.toThrow(/account|profile/i);
+  } finally {
+    c.close();
+    await t.stop();
+    removeDir(t);
+  }
+}, 30000);
+
 // spec: DMN-1766
 test.each(["claude", "codex"] as const)(
   "%s checks a shared email's exact organization again before sending",

@@ -1,6 +1,6 @@
 /** A task can wait for an earlier sibling, never an ancestor that is waiting for it (PRT-640). */
 import { decode } from "@omfp/core";
-import { HarnessAccess, HarnessIdentity, Offer, ProfileName } from "./harness.ts";
+import { Destination, HarnessAccess, HarnessIdentity, ProfileName } from "./harness.ts";
 import { Commit, Publication, SwarmTarget } from "./publication.ts";
 
 const { bounded, exact, int, optional, str, struct, where } = decode;
@@ -21,7 +21,7 @@ export const SwarmTask = exact(struct({ ...fields, parent: optional(ProfileName)
 export const SwarmDelegation = exact(struct({ tasks: bounded(exact(struct(fields)), 16, 1) }));
 export type SwarmDelegation = decode.Of<typeof SwarmDelegation>;
 export type SwarmTask = decode.Of<typeof SwarmTask>;
-const seat = exact(struct({ name: ProfileName, offer: (raw: unknown) => (raw === "pi" ? "pi" : Offer(raw)) }));
+const seat = exact(struct({ name: ProfileName, offer: Destination }));
 
 /** A single pass proves one tree with a topological order, including the implicit wait for all children. */
 export function validTasks(

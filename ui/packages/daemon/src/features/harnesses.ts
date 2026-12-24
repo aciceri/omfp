@@ -1,11 +1,12 @@
 /** A workspace-scoped current offer is required to create a native thread (PRT-639, DMN-1735). */
 import { createHmac } from "node:crypto";
-import { isObject } from "@omfp/core";
-import type { HarnessCatalog, ThreadSummary } from "@omfp/protocol";
+import { decode, isObject } from "@omfp/core";
+import { Handoff, type HarnessCatalog, type ThreadSummary } from "@omfp/protocol";
 import type { CallContext, KernelContext, NewThread } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
 import { secret } from "../kernel/ids.ts";
 import { loadProfiles } from "../native/profiles.ts";
+import { piUnavailable } from "../pi/launch.ts";
 import { RpcFailure } from "../rpc.ts";
 import { installSwarms } from "./swarms.ts";
 
@@ -14,18 +15,30 @@ export function installHarnesses(
   create: (thread: NewThread, params: Params, call: CallContext) => Promise<ThreadSummary>,
 ) {
   const epoch = secret();
-  function eligible(workspaceId: string, call: CallContext) {
+  function requireWindow(call: CallContext) {
     if (call.principal.kind !== "window")
       throw new RpcFailure(
         "unauthorized",
         "Only a window can choose a local account. No thread was created. Ask the owner to select a profile.",
       );
+  }
+  function eligible(workspaceId: string, call: CallContext) {
+    requireWindow(call);
     const workspace = k.workspaces.require(workspaceId);
     return loadProfiles(k.paths.configDir, workspace.path).map(({ binding }) => ({
       binding,
       // The window can detect a change without receiving paths, email addresses or a stable fingerprint.
       offer: createHmac("sha256", epoch).update(workspace.id).update(binding.revision).digest("hex"),
     }));
+  }
+  function selected(workspaceId: string, requested: string, access: string, call: CallContext) {
+    const profile = eligible(workspaceId, call).find((p) => p.offer === requested);
+    if (!profile || profile.binding.identity.access !== access)
+      throw new RpcFailure(
+        "conflict",
+        "This account or its access changed. No thread was created. Refresh the profiles and choose again.",
+      );
+    return profile.binding;
   }
   installSwarms(k, eligible);
   k.methods.define("harnesses.list", (raw, call): HarnessCatalog => {
@@ -46,21 +59,39 @@ export function installHarnesses(
       throw params.invalid("Choose a current offer. Launch settings belong to the daemon.");
     const requested = params.string("offer"),
       access = params.string("access");
-    const profile = eligible(params.string("workspaceId"), call).find((p) => p.offer === requested);
-    if (!profile || profile.binding.identity.access !== access)
-      throw new RpcFailure(
-        "conflict",
-        "This account or its access changed. No thread was created. Refresh the profiles and choose again.",
-      );
+    const workspaceId = params.string("workspaceId");
+    const harness = selected(workspaceId, requested, access, call);
     const title = params.optionalString("title");
     return create(
       {
-        workspaceId: params.string("workspaceId"),
+        workspaceId,
         client: call.client,
-        harness: profile.binding,
+        harness,
         ...(title && { title }),
       },
       params,
+      call,
+    );
+  });
+  k.methods.define("harnesses.handoff", (raw, call) => {
+    requireWindow(call);
+    const input = decode.decodeOrUndefined(Handoff, raw);
+    if (!input)
+      throw new RpcFailure(
+        "bad_request",
+        "No handoff started. Select a source, destination and access level and provide up to 65,536 characters of text.",
+      );
+    const { workspaceId, sourceThreadId, offer, access, prompt } = input;
+    if (offer === "pi" && k.options.pi === false) throw piUnavailable();
+    // A selected excerpt can start with a shell or slash command. Carry it as the body of a message.
+    return create(
+      {
+        workspaceId,
+        client: call.client,
+        createdBy: { kind: "user", handoffFrom: sourceThreadId },
+        ...(offer !== "pi" && { harness: selected(workspaceId, offer, access, call) }),
+      },
+      new Params("harnesses.handoff", { prompt: `Continue from this user-selected handoff.\n\n${prompt}`, access }),
       call,
     );
   });

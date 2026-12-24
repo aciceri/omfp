@@ -142,10 +142,22 @@ export function install(k: KernelContext): void {
     return thread.log;
   });
   k.http.route(k.http.imageBase, (request, rest) => serveImage(k, request, rest));
-  installHarnesses(k, (spec, params, call) => {
+  installHarnesses(k, async (spec, params, call) => {
     const text = params.optionalString("prompt") ?? "";
     const images = promptImages(params);
-    return firstPrompt(k, k.threads.create(spec), call, text, images);
+    const defaults = spec.harness ? undefined : await creationAgents(k, spec.workspaceId, call.principal);
+    const source = spec.createdBy?.kind === "user" ? spec.createdBy.handoffFrom : undefined;
+    if (source && k.threads.get(source)?.row.workspaceId !== spec.workspaceId)
+      throw new RpcFailure(
+        "conflict",
+        "The source thread is no longer in this workspace. Nothing was sent. Refresh the thread before handing it off.",
+      );
+    const thread = k.threads.create(spec);
+    if (!spec.harness) {
+      rememberApprovalMode(k, thread.id, params.string("access") === "full" ? "yolo" : "always-ask");
+      rememberWorkspaceChoice(k, thread.id, defaults);
+    }
+    return firstPrompt(k, thread, call, text, images);
   });
   if (k.options.pi !== false) k.methods.define("threads.create", (params, call) => createThread(k, params, call));
   k.methods.define("thread.prompt", (params, call) => prompt(k, params, call));

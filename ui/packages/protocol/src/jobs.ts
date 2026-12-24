@@ -6,6 +6,7 @@
  */
 
 import { decode } from "@omfp/core";
+import { ProfileName } from "./harness.ts";
 
 const { arrayOf, bool, int, maybe, num, oneOf, str, struct, tagged, where } = decode;
 type Of<D> = decode.Of<D>;
@@ -24,7 +25,7 @@ export const Base64 = where(str, (made) =>
  * named by the provenance's `client`.
  */
 export const CreatedBy = tagged("kind", {
-  user: struct({ kind: oneOf(["user"]) }),
+  user: struct({ kind: oneOf(["user"]), handoffFrom: decode.optional(ProfileName) }),
   thread: struct({ kind: oneOf(["thread"]), threadId: str }),
   mcp: struct({ kind: oneOf(["mcp"]) }),
   /** A run of the declared job `job` of the entity's workspace (PRT-209). */

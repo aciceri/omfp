@@ -29,3 +29,16 @@ export const HarnessCatalog = struct({
   unavailable: decode.optional(where(decode.int, (n) => n >= 0 && n <= 32)),
 });
 export type HarnessCatalog = decode.Of<typeof HarnessCatalog>;
+
+/** PRT-648. A fresh conversation. The source supplies a local link, never its credentials or transcript. */
+export const Destination = (raw: unknown) => (raw === "pi" ? "pi" : Offer(raw));
+export const Handoff = decode.exact(
+  struct({
+    workspaceId: ProfileName,
+    sourceThreadId: ProfileName,
+    offer: Destination,
+    access: HarnessAccess,
+    prompt: where(str, (s) => s.length <= 65536 && s.trim() !== "" && !s.includes("\0")),
+  }),
+);
+export type Handoff = decode.Of<typeof Handoff>;

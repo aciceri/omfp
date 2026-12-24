@@ -40,3 +40,18 @@ test("native summaries require both a complete identity and explicit controls", 
   for (const edit of [{ access: "default" }, { node: "" }, { checksLogin: undefined }, { kind: "unknown" }])
     expect(snapshot({ harness: { ...harness, ...edit }, agentMethods: [] })).toBe(false);
 });
+
+// spec: PRT-648
+test("a handoff reference belongs to a user-created thread and cannot point to itself", () => {
+  const read = (createdBy: unknown) =>
+    decodeIndexSnapshot({ workspaces: [], threads: [{ id: "current", provenance: { createdBy } }] });
+  expect(read({ kind: "user" }).ok).toBe(true);
+  const input = { kind: "user", handoffFrom: "earlier" };
+  const result = read(input);
+  input.handoffFrom = "changed";
+  if (!result.ok) throw new Error("Missing linked thread");
+  expect(result.value.threads[0]?.provenance.createdBy).toEqual({ kind: "user", handoffFrom: "earlier" });
+  for (const handoffFrom of ["current", null, ["earlier"], "../file", {}])
+    expect(read({ kind: "user", handoffFrom }).ok).toBe(false);
+  expect(read({ kind: "thread", threadId: "id", handoffFrom: "earlier" }).ok).toBe(false);
+});

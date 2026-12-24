@@ -3,7 +3,7 @@
 // method or type it describes. Biome leaves its formatting alone (ui/biome.json), as the generator wrote it.
 
 import type { ProcessState } from "@omfp/core";
-import type { HarnessCatalog, HarnessIdentity } from "./harness.ts";
+import type { Handoff, HarnessCatalog, HarnessIdentity } from "./harness.ts";
 import type {
   CreatedBy,
   JobInfo,
@@ -2531,6 +2531,7 @@ export interface Methods {
     params: Pick<CreateThreadParams, "title" | "prompt" | "images"> & { workspaceId: string; offer: string; access: HarnessIdentity["access"] };
     result: ThreadSummary;
   };
+  "harnesses.handoff": { params: Handoff; result: ThreadSummary };
   "swarms.start": { params: SwarmPlan; result: SwarmView };
   "swarms.list": { params: { workspaceId: string; before?: string }; result: { runs: readonly SwarmSummary[] } };
   "swarms.get": { params: { runId: string }; result: SwarmView };

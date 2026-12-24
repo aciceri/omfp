@@ -27,6 +27,7 @@ export const WIRE_NAMES: Readonly<
       "workspaces.reorder",
       "harnesses.list",
       "harnesses.create",
+      "harnesses.handoff",
       "swarms.start",
       "swarms.list",
       "swarms.get",

@@ -9,7 +9,7 @@
  */
 
 import { Database } from "bun:sqlite";
-import { type CreatedBy, type ForkOrigin, ProfileName, type TitleSource } from "@omfp/protocol";
+import { CreatedBy, type ForkOrigin, ProfileName, type TitleSource } from "@omfp/protocol";
 
 import { type Binding, readBinding } from "../agent/binding.ts";
 
@@ -192,7 +192,7 @@ export class Store {
         ...(swarmId === null ? {} : { swarmId: ProfileName(swarmId) }),
         ...row,
         ...(harness === null ? {} : { harness: readBinding(harness) }),
-        createdBy: JSON.parse(row.createdBy) as CreatedBy,
+        createdBy: Object.freeze(CreatedBy(JSON.parse(row.createdBy))),
         forkedFrom: row.forkedFrom === null ? null : (JSON.parse(row.forkedFrom) as ForkOrigin),
         readOnly: row.readOnly !== 0,
         tools: row.tools === null ? null : (JSON.parse(row.tools) as string[]),

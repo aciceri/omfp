@@ -7,6 +7,7 @@
 
 import { decode, isObject, type ThreadEvent, type ThreadState } from "@omfp/core";
 import {
+  CreatedBy,
   type ErrorBody,
   HarnessIdentity,
   type HelloResult,
@@ -79,6 +80,12 @@ function hasId(value: unknown): boolean {
 
 function hasThread(value: unknown): boolean {
   if (!isObject(value) || typeof value.id !== "string") return false;
+  const source = value.provenance;
+  if (isObject(source) && isObject(source.createdBy) && Object.hasOwn(source.createdBy, "handoffFrom")) {
+    const by = decode.decodeOrUndefined(CreatedBy, source.createdBy);
+    if (by?.kind !== "user" || !by.handoffFrom || by.handoffFrom === value.id) return false;
+    value.provenance = Object.freeze({ ...source, createdBy: Object.freeze(by) });
+  }
   if (value.swarmId !== undefined && !decode.decodeOrUndefined(ProfileName, value.swarmId)) return false;
   if (value.harness !== undefined) {
     const checked = decode.decodeOrUndefined(HarnessIdentity, value.harness);

@@ -14,6 +14,7 @@ interface Offered {
   readonly cwd: string;
   readonly key: string;
   readonly seat: Seat;
+  readonly staging: boolean;
 }
 export interface Route {
   readonly rule: Send;
@@ -70,7 +71,7 @@ export class Peers {
           if (reply.kind !== "seat" || !accepts(rule, reply.seat)) return;
           const { seat, busy } = reply;
           const offer = createHmac("sha256", this.#epoch).update(key).update(seat.revision).digest("hex");
-          return { key, seat, offer, busy };
+          return { key, seat, offer, busy, staging: !!rule.staging && seat.staging === true };
         } catch (error) {
           if (!(error instanceof RpcFailure)) throw error;
           return;
@@ -81,15 +82,15 @@ export class Peers {
     for (const [id, entry] of this.#seen) if (entry.cwd === cwd) this.#seen.delete(id);
     const profiles = seats.flatMap((item) => {
       if (!item || !current.has(item.key)) return [];
-      const { key, seat, offer, busy } = item;
+      const { key, seat, offer, busy, staging } = item;
       if (busy) this.defer(key);
       else this.#busy.delete(key);
       if (this.#seen.size >= 256) {
         const oldest = this.#seen.keys().next();
         if (!oldest.done) this.#seen.delete(oldest.value);
       }
-      this.#seen.set(offer, Object.freeze({ cwd, key, seat }));
-      return [{ offer, identity: seat.identity, busy }];
+      this.#seen.set(offer, Object.freeze({ cwd, key, seat, staging }));
+      return [{ offer, identity: seat.identity, busy, ...(staging && { staging: true }) }];
     });
     return HarnessCatalog({ profiles, unavailable: routes.length - profiles.length });
   }
@@ -104,7 +105,7 @@ export class Peers {
     return Object.freeze({
       member: Object.freeze({ name, kind: "native" as const, identity }),
       revision,
-      peer: Object.freeze({ key, slots, nodeSlots }),
+      peer: Object.freeze({ key, slots, nodeSlots, ...(hit.staging && { staging: true }) }),
     });
   }
 }

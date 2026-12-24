@@ -145,3 +145,41 @@ test("only live peer offers for this project and direction leave the daemon", as
     removeDir(work);
   }
 }, 20000);
+
+// spec: DMN-1760
+test("private staging requires both ends to opt in and never exposes a Git destination", async () => {
+  const source = configured();
+  source.write([source.claude], "work");
+  const work = await source.launch();
+  const home = await configured().launch();
+  try {
+    const [cwd] = work.workspaces;
+    if (!cwd) throw new Error("Missing test project");
+    const grant = permitWorker(home);
+    const outgoing = grant.outgoing(home, cwd);
+    const staging = join(work.dir, "private.git");
+    const peers = new Peers(work.dir);
+    enroll(work, [{ ...outgoing, staging }], []);
+    const check = async (enabled: boolean) => {
+      const [profile] = (await peers.list(cwd)).profiles;
+      if (!profile) throw new Error("Missing test profile");
+      const entry = peers.enroll(cwd, "remote", profile.offer);
+      expect(!!profile.staging).toBe(enabled);
+      expect(entry && "peer" in entry && !!entry.peer?.staging).toBe(enabled);
+      expect(JSON.stringify({ profile, entry })).not.toContain(staging);
+      return profile.offer;
+    };
+    await check(false);
+    enroll(home, [], [{ ...grant.incoming, staging }]);
+    const old = await check(true);
+    enroll(work, [outgoing], []);
+    expect(peers.enroll(cwd, "remote", old)).toBeUndefined();
+    await check(false);
+    enroll(work, [{ ...outgoing, staging: "file:///not-an-enrolled-origin" }], []);
+    await expect(peers.list(cwd)).rejects.toThrow(/peers.json/);
+  } finally {
+    await Promise.all([home.stop(), work.stop()]);
+    removeDir(home);
+    removeDir(work);
+  }
+}, 20000);

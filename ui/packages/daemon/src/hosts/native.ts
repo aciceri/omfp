@@ -12,7 +12,7 @@ import type { NativeInit } from "../native/launch.ts";
 import { profileEnvironment } from "../native/pipe.ts";
 import { connectBridge } from "../native/port.ts";
 import { resolveProfile } from "../native/profiles.ts";
-import { allowsTurn } from "../peer/enrollment.ts";
+import { workerGrant } from "../peer/enrollment.ts";
 import { RpcFailure } from "../rpc.ts";
 import { onDrain, serveHost } from "../supervisor.ts";
 
@@ -21,7 +21,7 @@ serveHost<NativeInit>(async (endpoint, init) => {
   const authorize = () => {
     const profile = resolveProfile(configDir, init.project, binding);
     const lease = init.worker;
-    if (lease && (Date.now() >= lease.until || !allowsTurn(configDir, init.project, binding.revision, lease)))
+    if (lease && (Date.now() >= lease.until || !workerGrant(configDir, init.project, binding.revision, lease)))
       throw new RpcFailure(
         "conflict",
         "The peer's permission expired or changed. No prompt was sent. Check the original assignment before starting another.",

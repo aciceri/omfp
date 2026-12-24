@@ -15,7 +15,7 @@ import type { KernelContext } from "../kernel/context.ts";
 import type { ThreadRuntime } from "../kernel/threads.ts";
 import { refusedBeforeSend } from "../native/conversation.ts";
 import { type LocalProfile, machine } from "../native/profiles.ts";
-import { allowsTurn, type WorkerLease } from "../peer/enrollment.ts";
+import { type WorkerLease, workerGrant } from "../peer/enrollment.ts";
 import { RpcFailure } from "../rpc.ts";
 import type { Receipt } from "./book.ts";
 import { checkouts } from "./checkout.ts";
@@ -33,7 +33,7 @@ function capacity(k: KernelContext, cwd: string, entry?: Receipt) {
   try {
     const worker = entry && lease(entry);
     const revision = entry?.bindings[0]?.revision;
-    if (worker && (!revision || !allowsTurn(k.paths.configDir, cwd, revision, worker))) return;
+    if (worker && (!revision || !workerGrant(k.paths.configDir, cwd, revision, worker))) return;
     return machine(k.paths.configDir, cwd);
   } catch (error) {
     if (!(error instanceof RpcFailure)) throw error;

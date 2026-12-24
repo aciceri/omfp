@@ -21,7 +21,7 @@ import { RpcFailure } from "../rpc.ts";
 import { begin } from "./schedule.ts";
 
 const { bounded, exact, fail, optional, struct, where } = decode;
-const Peer = exact(struct({ key: Offer, slots: SwarmSlots, nodeSlots: SwarmSlots }));
+const Peer = exact(struct({ key: Offer, slots: SwarmSlots, nodeSlots: SwarmSlots, staging: optional(decode.bool) }));
 const pin = exact(struct({ name: ProfileName, revision: optional(Offer), peer: optional(Peer) }));
 const Delivery = exact(struct({ revision: Offer, lock: Offer }));
 export type Delivery = decode.Of<typeof Delivery>;

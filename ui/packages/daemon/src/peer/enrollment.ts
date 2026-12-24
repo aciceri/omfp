@@ -5,7 +5,7 @@ import { realpathSync } from "node:fs";
 import { decode } from "@omfp/core";
 import { HarnessIdentity, HarnessKind, Offer, ProfileName, SwarmSlots, SwarmVersion } from "@omfp/protocol";
 import { machine } from "../native/profiles.ts";
-import { field, path, reasonOf, settings } from "../operator.ts";
+import { destination, field, path, reasonOf, settings } from "../operator.ts";
 import { RpcFailure } from "../rpc.ts";
 
 const { bounded, exact, struct, where } = decode;
@@ -16,6 +16,7 @@ const scope = {
   kind: HarnessKind,
   account: ProfileName,
   token: Offer,
+  staging: decode.optional(destination),
 };
 const origin = where(field, (s) => {
   const u = new URL(s);
@@ -64,7 +65,15 @@ export function authorise(dir: string | undefined, header: string | null) {
   return read(dir)?.exports.find((r) => timingSafeEqual(token, Buffer.from(r.token, "hex")));
 }
 export const Seat = where(
-  exact(struct({ identity: exact(HarnessIdentity), slots: SwarmSlots, nodeSlots: SwarmSlots, revision: Offer })),
+  exact(
+    struct({
+      identity: exact(HarnessIdentity),
+      slots: SwarmSlots,
+      nodeSlots: SwarmSlots,
+      revision: Offer,
+      staging: decode.optional(decode.bool),
+    }),
+  ),
   (s) => s.identity.tools === "native" && s.identity.access === "full" && s.identity.checksLogin,
 );
 export type Seat = decode.Of<typeof Seat>;
@@ -90,7 +99,7 @@ export function enrolled(dir: string | undefined, rule: Receive) {
     );
   const revision = issue(rule, p.binding.revision);
   return Object.freeze({
-    seat: Seat({ identity, revision, slots: p.slots, nodeSlots: host.slots }),
+    seat: Seat({ identity, revision, slots: p.slots, nodeSlots: host.slots, ...(rule.staging && { staging: true }) }),
     binding: p.binding,
   });
 }
@@ -111,12 +120,11 @@ export interface WorkerLease {
   readonly grant: string;
   readonly until: number;
 }
-export function allowsTurn(dir: string | undefined, workspace: string, revision: string, lease: WorkerLease) {
-  return (
-    read(dir)?.exports.some(
-      (r) => r.workspace === workspace && channelId(r) === lease.channel && issue(r, revision) === lease.grant,
-    ) === true
+export function workerGrant(dir: string | undefined, workspace: string, revision: string, lease: WorkerLease) {
+  const rule = read(dir)?.exports.find(
+    (r) => r.workspace === workspace && channelId(r) === lease.channel && issue(r, revision) === lease.grant,
   );
+  return rule && Object.freeze({ staging: rule.staging });
 }
 export function importId(source: string, rule: Send) {
   return createHash("sha256")

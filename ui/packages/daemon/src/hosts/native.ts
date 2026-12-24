@@ -4,12 +4,12 @@ import { Conversation } from "../agent/conversation.ts";
 import { readyWithOperations } from "../agent/offer.ts";
 import { serve } from "../capability.ts";
 import { ThreadNotices } from "../contracts.ts";
+import { profileEnvironment } from "../native/account.ts";
 import { openClaude } from "../native/claude.ts";
 import { openCodex } from "../native/codex.ts";
 import { NativeConversation } from "../native/conversation.ts";
 import { openJournal } from "../native/journal.ts";
 import type { NativeInit } from "../native/launch.ts";
-import { profileEnvironment } from "../native/pipe.ts";
 import { connectBridge } from "../native/port.ts";
 import { resolveProfile } from "../native/profiles.ts";
 import { workerGrant } from "../peer/enrollment.ts";
@@ -44,10 +44,11 @@ serveHost<NativeInit>(async (endpoint, init) => {
       access,
       ...(bridge && { bridge: bridge.config }),
       command: profile.command,
-      env: profileEnvironment(kind, profile.home),
+      env: profileEnvironment(kind, profile),
       authorize,
       ...(profile.model && { model: profile.model }),
       ...(profile.login && { login: profile.login }),
+      ...(profile.organization && { organization: profile.organization }),
     };
     const open = () => {
       if (kind === "codex") return openCodex(options, resume, publish);

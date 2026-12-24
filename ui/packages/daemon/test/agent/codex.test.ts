@@ -5,9 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { activity, type ThreadEvent } from "@omfp/core";
+import { profileEnvironment } from "../../src/native/account.ts";
 import { openCodex } from "../../src/native/codex.ts";
 import { NativeConversation } from "../../src/native/conversation.ts";
-import { profileEnvironment } from "../../src/native/pipe.ts";
 import { Signals } from "../workspace/harness.ts";
 
 async function setup(full = false, resume?: string, variant = "normal", login = "approved@example.invalid") {
@@ -27,7 +27,7 @@ async function setup(full = false, resume?: string, variant = "normal", login = 
         command: [process.execPath, fileURLToPath(new URL("../fixtures/codex-peer.ts", import.meta.url)), variant],
         cwd: root,
         login,
-        env: profileEnvironment("codex", root),
+        env: profileEnvironment("codex", { home: root }),
         access: full ? "full" : "supervised",
       },
       resume,

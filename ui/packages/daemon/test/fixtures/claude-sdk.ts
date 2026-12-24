@@ -59,9 +59,13 @@ export function query({ prompt, options }: { prompt: AsyncIterable<unknown>; opt
   }
   return Object.assign(events(), {
     accountInfo: async () => {
-      if (options.model === "withdraw" && ++logins === 2)
+      logins++;
+      if (options.model === "withdraw" && logins === 2)
         writeFileSync(join(options.cwd, "..", "peers.json"), JSON.stringify({ version: 1, imports: [], exports: [] }));
-      return { email: options.model === "personal" ? "personal@example.invalid" : "approved@example.invalid" };
+      return {
+        organization: options.model === "moved" && logins > 1 ? "Other" : "Studio",
+        email: options.model === "personal" ? "personal@example.invalid" : "approved@example.invalid",
+      };
     },
     initializationResult: async () => {
       tools = await connectTools(options.mcpServers);

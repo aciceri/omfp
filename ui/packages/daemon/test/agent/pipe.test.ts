@@ -4,7 +4,8 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Channel, openPipe, profileEnvironment } from "../../src/native/pipe.ts";
+import { profileEnvironment } from "../../src/native/account.ts";
+import { type Channel, openPipe } from "../../src/native/pipe.ts";
 import { Signals } from "../workspace/harness.ts";
 
 async function withPipe(check: (channel: Channel, inbox: Signals<unknown>, cwd: string) => Promise<void>) {
@@ -15,7 +16,7 @@ async function withPipe(check: (channel: Channel, inbox: Signals<unknown>, cwd: 
     {
       cwd,
       command,
-      env: profileEnvironment("codex", cwd, { PATH: "/usr/bin", OMFP_TEST_SHOULD_STAY_PRIVATE: "hidden" }),
+      env: profileEnvironment("codex", { home: cwd }, { PATH: "/usr/bin", OMFP_TEST_SHOULD_STAY_PRIVATE: "hidden" }),
     },
     (v) => inbox.push(v),
     512,
@@ -38,7 +39,7 @@ test("only the chosen account reaches a native process and records survive a spl
     ANTHROPIC_API_KEY: "test-only",
     OPENAI_API_KEY: "test-only",
   };
-  const rules = profileEnvironment("claude", "/home/selected", environment);
+  const rules = profileEnvironment("claude", { home: "/home/selected" }, environment);
   expect(rules).toMatchObject({ HOME: "/home/selected", CLAUDE_CONFIG_DIR: "/home/selected/.claude" });
   expect(rules).not.toHaveProperty("CODEX_HOME");
   expect(JSON.stringify(rules)).not.toContain("test-only");

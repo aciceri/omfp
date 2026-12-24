@@ -1,6 +1,6 @@
 // Profile selection is local to the daemon and to an exact workspace (DMN-1733).
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readBinding } from "../../src/agent/binding.ts";
@@ -132,4 +132,26 @@ test("different aliases and project grants for the same account share the smalle
   f.write([{ ...f.a, slots: 3 }, { ...f.a, id: "narrow", workspaces: [f.a.home], slots: 1 }, f.b]);
   expect(loadProfiles(f.root, f.project).map((p) => p.slots)).toEqual([1, 2]);
   expect(loadProfiles(f.root, f.a.home).map((p) => p.slots)).toEqual([1]);
+});
+
+// spec: DMN-1766
+test("aliases cannot hide different identities or share an SDK store across account labels", () => {
+  using f = fixture();
+  const checked = { ...f.a, organization: "Studio" };
+  for (const profiles of [
+    [{ ...checked, login: undefined }],
+    [checked, { ...checked, id: "Alias", organization: "Other" }],
+    [checked, { ...checked, id: "Alias", login: f.b.login }],
+  ]) {
+    f.write(profiles);
+    expect(() => loadProfiles(f.root, f.project)).toThrow(/harnesses.json/);
+  }
+  f.write([f.a, f.b]);
+  const original = loadProfiles(f.root, f.project)[0];
+  if (!original) throw new Error("Missing test account");
+  mkdirSync(join(f.b.home, ".claude"));
+  symlinkSync(join(f.b.home, ".claude"), join(f.a.home, ".claude"));
+  expect(() => loadProfiles(f.root, f.project)).toThrow(/harnesses.json/);
+  f.write([f.a]);
+  expect(() => resolveProfile(f.root, f.project, original.binding)).toThrow(/original/);
 });

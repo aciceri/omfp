@@ -4,10 +4,10 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { activity, type ThreadEvent } from "@omfp/core";
+import { profileEnvironment } from "../../src/native/account.ts";
 import { openBridge } from "../../src/native/bridge.ts";
 import { openCodex } from "../../src/native/codex.ts";
 import { NativeConversation } from "../../src/native/conversation.ts";
-import { profileEnvironment } from "../../src/native/pipe.ts";
 
 const binary = process.env.OMFP_TEST_CODEX;
 function response(n: number, tool = false) {
@@ -128,7 +128,7 @@ trust_level="trusted"
         }
         const bridge = openBridge(async (tool) => (tool.name === "omfp_catalog" ? "omfp-live-catalog" : "unexpected"));
         const session = await openCodex(
-          { cwd, env: profileEnvironment("codex", home), command: [binary], bridge: bridge.config, access: "full" },
+          { cwd, env: profileEnvironment("codex", { home }), command: [binary], bridge: bridge.config, access: "full" },
           id,
           emit,
         );

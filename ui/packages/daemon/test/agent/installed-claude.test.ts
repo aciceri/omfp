@@ -4,10 +4,10 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { activity, type ThreadEvent } from "@omfp/core";
+import { profileEnvironment } from "../../src/native/account.ts";
 import { openBridge } from "../../src/native/bridge.ts";
 import { openClaude } from "../../src/native/claude.ts";
 import { NativeConversation } from "../../src/native/conversation.ts";
-import { profileEnvironment } from "../../src/native/pipe.ts";
 
 const binary = process.env.OMFP_TEST_CLAUDE;
 const sdk = process.env.OMFP_TEST_CLAUDE_SDK;
@@ -85,7 +85,7 @@ test.skipIf(!binary || !sdk)(
     });
     try {
       const env = {
-        ...profileEnvironment("claude", home),
+        ...profileEnvironment("claude", { home }),
         ANTHROPIC_BASE_URL: `http://127.0.0.1:${provider.port}`,
         ANTHROPIC_API_KEY: "local-fixture",
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",

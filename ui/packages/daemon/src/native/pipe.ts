@@ -2,76 +2,14 @@
  * Newline JSON between a native host and one direct child, no shell (DMN-1730). Retain bounded unread
  * bytes across chunks. A framing error ends the channel. Process diagnostics never carry provider output.
  */
-import { join } from "node:path";
 import { isObject } from "@omfp/core";
 import { RpcFailure } from "../rpc.ts";
-import type { Bridge } from "./bridge.ts";
 import { readFrames } from "./frames.ts";
 
 export interface Invocation {
   readonly command: readonly string[];
   readonly cwd: string;
   readonly env: Readonly<Record<string, string>>;
-}
-
-export interface NativeOptions extends Invocation {
-  readonly access: "supervised" | "full";
-  readonly model?: string;
-  readonly login?: string;
-  readonly bridge?: Bridge["config"];
-  readonly authorize?: () => void;
-}
-
-/** A local label selects a profile. Only the installed agent can report its active sign-in (DMN-1733). */
-export function admission(options: NativeOptions, account: () => Promise<unknown>) {
-  return async (signal?: AbortSignal) => {
-    if (options.login !== undefined) {
-      let active: unknown;
-      try {
-        active = await account();
-      } catch {
-        active = undefined;
-      }
-      if (!isObject(active) || active.email !== options.login)
-        throw new RpcFailure(
-          "unauthorized",
-          "The native agent could not confirm the configured sign-in. No prompt was sent. Sign in with the expected account in this profile.",
-        );
-    }
-    if (signal?.aborted)
-      throw new RpcFailure(
-        "conflict",
-        "The turn stopped before dispatch. Nothing was sent. Send a new message when ready.",
-      );
-    options.authorize?.();
-  };
-}
-
-/** Explicitly select a CLI home. Ambient provider keys, tokens and daemon settings never select an account. */
-export function profileEnvironment(
-  kind: "claude" | "codex",
-  home: string,
-  source: Readonly<Record<string, string | undefined>> = process.env,
-) {
-  const env: Record<string, string> = { HOME: home };
-  for (const key of [
-    "PATH",
-    "LANG",
-    "LC_ALL",
-    "TMPDIR",
-    "TERM",
-    "SHELL",
-    "USER",
-    "LOGNAME",
-    "SSL_CERT_FILE",
-    "SSL_CERT_DIR",
-  ]) {
-    const value = source[key];
-    if (value !== undefined) env[key] = value;
-  }
-  if (kind === "claude") env.CLAUDE_CONFIG_DIR = join(home, ".claude");
-  else env.CODEX_HOME = join(home, ".codex");
-  return Object.freeze(env);
 }
 
 export interface Exit {

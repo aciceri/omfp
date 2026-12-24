@@ -194,6 +194,45 @@ test("a supervised install asks before applying and cannot spend an approval aft
   }
 }, 20000);
 
+// spec: DMN-1766
+test.each(["claude", "codex"] as const)(
+  "%s checks a shared email's exact organization again before sending",
+  async (kind) => {
+    const f = configured();
+    f.write([
+      {
+        ...f[kind],
+        organization: "Studio",
+        model: "moved",
+        ...(kind === "codex" && { command: [...f.codex.command, "moved"] }),
+      },
+    ]);
+    const t = await f.launch();
+    const c = client(t.daemon);
+    try {
+      const workspaceId = (await c.call("workspaces.list", {})).workspaces[0]?.id ?? "";
+      const { profiles } = await c.call("harnesses.list", { workspaceId });
+      expect(JSON.stringify(profiles)).not.toContain("Studio");
+      const [profile] = profiles;
+      if (!profile) throw new Error("Missing organizational profile");
+      const { id } = await c.call("harnesses.create", { workspaceId, offer: profile.offer, access: "full" });
+      c.subscribe(threadTopic(id));
+      await expect(c.call("thread.prompt", { threadId: id, text: "keep this local" })).rejects.toThrow(/sign-in/);
+      await until(
+        c,
+        "a running agent that refused a changed account",
+        (m) => m.thread(id)?.state.process.state === "running",
+      );
+      expect(c.model.thread(id)?.state.transcript).toEqual([]);
+    } finally {
+      c.close();
+      await t.stop();
+      removeDir(t);
+    }
+  },
+  20000,
+);
+
 // spec: DMN-1765
 test.each(["claude", "codex"] as const)(
   "a helper can list OMFP tools while %s reports them disabled",

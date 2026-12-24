@@ -6,6 +6,7 @@ import { connectTools } from "./tool-client.ts";
 let tools: Awaited<ReturnType<typeof connectTools>>;
 
 const id = "thread-native";
+let logins = 0;
 let turnId = "",
   serial = 0;
 function send(value: unknown) {
@@ -40,7 +41,13 @@ for await (const line of console) {
       initialized = true;
       break;
     case "account/read":
-      result({ account: { type: "chatgpt", email: "approved@example.invalid" } });
+      result({
+        account: {
+          type: "chatgpt",
+          email: "approved@example.invalid",
+          workspaceName: process.argv.includes("moved") && ++logins > 1 ? "Other" : "Studio",
+        },
+      });
       break;
     case "thread/resume":
     case "thread/start": {

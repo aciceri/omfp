@@ -5,8 +5,8 @@
 import { isObject, type ThreadEvent } from "@omfp/core";
 import type { InteractionAnswer } from "../agent/conversation.ts";
 import { RpcFailure } from "../rpc.ts";
+import { admission, type NativeOptions } from "./account.ts";
 import type { Session, Turn } from "./conversation.ts";
-import { admission, type NativeOptions } from "./pipe.ts";
 import { requireTools } from "./readiness.ts";
 import { type Incoming, lost, requests } from "./requests.ts";
 
@@ -223,7 +223,11 @@ export async function openCodex(options: NativeOptions, resume: string | undefin
     },
   );
   void rpc.closed.then(() => active?.end("lost"));
-  const check = admission(options, async () => (await rpc.ask("account/read", { refreshToken: false })).account);
+  const check = admission(
+    "codex",
+    options,
+    async () => (await rpc.ask("account/read", { refreshToken: false })).account,
+  );
   const full = options.access === "full";
   const policy = full ? "never" : "on-request";
   let id: string;

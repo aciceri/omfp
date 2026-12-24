@@ -1,15 +1,17 @@
 /** Owned configuration, one daemon and one filesystem. The client can select a grant, never supply one (DMN-1733). */
 import { createHash } from "node:crypto";
-import { realpathSync, statSync } from "node:fs";
+import { lstatSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { decode } from "@omfp/core";
 import { HarnessAccess, HarnessIdentity, HarnessKind, HarnessTools, ProfileName } from "@omfp/protocol";
 import type { Binding } from "../agent/binding.ts";
 import { field, path, reasonOf, settings } from "../operator.ts";
 import { RpcFailure } from "../rpc.ts";
+import { profileStore } from "./account.ts";
 
 const { arrayOf, exact, fail, int, optional, struct, where } = decode;
 const version = where(int, (n) => n === 1);
+const label = where(field, (s) => s.trim() === s && s.length <= 320);
 const Profile = struct({
   id: ProfileName,
   kind: HarnessKind,
@@ -20,7 +22,8 @@ const Profile = struct({
   command: where(arrayOf(field), (cmd) => cmd.length > 0 && cmd.length <= 32 && isAbsolute(cmd[0] ?? "")),
   sdk: optional(path),
   model: optional(field),
-  login: optional(where(field, (s) => s.trim() === s && s.length <= 320)),
+  login: optional(label),
+  organization: optional(label),
   slots: where(int, (n) => n > 0 && n <= 32),
   workspaces: where(arrayOf(path), (w) => w.length > 0 && w.length <= 256),
 });
@@ -40,6 +43,8 @@ export interface LocalProfile {
   readonly sdk?: string;
   readonly model?: string;
   readonly login?: string;
+  readonly organization?: string;
+  readonly store?: string;
   readonly slots: number;
 }
 export function loadProfiles(configDir: string | undefined, cwd: string): readonly LocalProfile[] {
@@ -61,18 +66,27 @@ export function machine(configDir: string | undefined, cwd: string): Machine {
     const homes = new Map<string, string>();
     // All aliases debit the same provider account, including aliases enabled only in another workspace.
     const limits = new Map<string, number>();
-    for (const { kind, account, slots } of config.profiles) {
+    const identities = new Map<string, string>();
+    for (const { kind, account, slots, login, organization } of config.profiles) {
       const key = `${kind}:${account}`;
+      const identity = JSON.stringify([login, organization]);
+      if ((organization && !login) || (identities.has(key) && identities.get(key) !== identity)) fail();
+      identities.set(key, identity);
       limits.set(key, Math.min(limits.get(key) ?? slots, slots));
     }
     const project = realpathSync(cwd);
     for (const entry of config.profiles) {
-      const { id, kind, account, access, tools, home, command, sdk, model, login, slots, workspaces } = entry;
+      const { id, kind, account, access, tools, home, command, sdk, model, login, organization, slots, workspaces } =
+        entry;
       if (names.has(id) || (kind === "claude" ? sdk === undefined || command.length !== 1 : sdk !== undefined)) fail();
       names.add(id);
       const folder = realpathSync(home);
       if (!statSync(folder).isDirectory()) fail();
-      const key = `${kind}:${folder}`;
+      // Follow an intentional store alias once. Pin its resolved destination, including when
+      // an existing home is later redirected at a different login.
+      const original = profileStore(kind, folder);
+      const store = lstatSync(original, { throwIfNoEntry: false }) === undefined ? original : realpathSync(original);
+      const key = `${kind}:${store}`;
       if (homes.has(key) && homes.get(key) !== account) fail();
       homes.set(key, account);
       if (!workspaces.includes(project)) continue;
@@ -92,6 +106,8 @@ export function machine(configDir: string | undefined, cwd: string): Machine {
         ...(sdk && { sdk }),
         ...(model && { model }),
         ...(login && { login }),
+        ...(organization && { organization }),
+        ...(store !== original && { store }),
       };
       const revision = createHash("sha256")
         .update(JSON.stringify([identity, project, launch]))

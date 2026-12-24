@@ -6,8 +6,8 @@ import { pathToFileURL } from "node:url";
 import { isObject, type ThreadEvent } from "@omfp/core";
 import type { InteractionAnswer } from "../agent/conversation.ts";
 import { RpcFailure } from "../rpc.ts";
+import { admission, type NativeOptions } from "./account.ts";
 import type { Session, Turn } from "./conversation.ts";
-import { admission, type NativeOptions } from "./pipe.ts";
 import { requireTools } from "./readiness.ts";
 import { lost } from "./requests.ts";
 
@@ -199,7 +199,7 @@ export async function openClaude(
   const prompts = new Prompts(id);
   let active: Turn | undefined;
   let query: Query;
-  const check = admission(options, async () => query.accountInfo?.());
+  const check = admission("claude", options, async () => query.accountInfo?.());
   let candidate: unknown;
   try {
     const sdk: unknown = await import(pathToFileURL(options.sdk).href);

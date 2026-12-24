@@ -3,20 +3,40 @@
  * startup data, cold capabilities and how to recover a transcript without starting a worker (DMN-1727).
  */
 import type { ThreadEvent } from "@omfp/core";
-import type { AgentScope, ThreadInit } from "../contracts.ts";
+import type { AgentScope } from "../contracts.ts";
 import type { HostStandby } from "../host-standby.ts";
 import type { ThreadRuntime } from "../kernel/threads.ts";
-import type { ToolAccess } from "../native/access.ts";
-import type { NativeInit } from "../native/launch.ts";
+import type { Endpoint } from "../rpc.ts";
+import type { Binding } from "./binding.ts";
+import type { InteractionAnswer } from "./conversation.ts";
 import type { offer } from "./offer.ts";
 
-export interface Harness {
+/** A thread's initial scope is common. Only the producer and its worker see the adapter's additional fields. */
+export interface Harness<Init extends AgentScope = AgentScope> {
   readonly entry: URL | string;
   readonly standby?: HostStandby;
-  readonly tools?: Pick<ToolAccess, "attach" | "observe" | "answer">;
+  readonly tools?: {
+    attach(endpoint: Endpoint, thread: ThreadRuntime): void;
+    observe(event: ThreadEvent): void;
+    answer(answer: InteractionAnswer): boolean;
+  };
   readonly initial: ReturnType<typeof offer>;
   create?(dir: string): void;
   history(dir: string): Promise<Extract<ThreadEvent, { kind: "history" }> | undefined>;
   /** Check installation before spawning. Rebuild the input at each restart. */
-  prepare(): (scope: AgentScope, thread: ThreadRuntime) => ThreadInit | NativeInit;
+  prepare(): (scope: AgentScope, thread: ThreadRuntime) => Init;
+}
+
+/** All cold reads and admissions use this daemon's installation, including after a worker crash (ARC-014). */
+export interface Harnesses {
+  readonly agentDir: string | undefined;
+  readonly standby: HostStandby | undefined;
+  select(row: { readonly id: string; readonly harness?: Binding }): Harness;
+}
+
+/** The tools of a thread limited to `limit` too (a parent's list for its child): those of `tools` also in `limit`. */
+export function narrowTools(tools: readonly string[] | null, limit: readonly string[] | null): string[] | null {
+  if (limit === null) return tools === null ? null : [...tools];
+  if (tools === null) return [...limit];
+  return tools.filter((name) => limit.includes(name));
 }

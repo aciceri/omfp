@@ -11,7 +11,7 @@
 import { Database } from "bun:sqlite";
 import { type CreatedBy, type ForkOrigin, ProfileName, type TitleSource } from "@omfp/protocol";
 
-import { type Binding, readBinding } from "../native/profiles.ts";
+import { type Binding, readBinding } from "../agent/binding.ts";
 
 /** A stored workspace. */
 export interface WorkspaceRow {

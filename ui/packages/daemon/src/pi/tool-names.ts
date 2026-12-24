@@ -74,13 +74,6 @@ export function checkToolList(
   return { tools: names };
 }
 
-/** The tools of a thread limited to `limit` too (a parent's list for its child): those of `tools` also in `limit`. */
-export function narrowTools(tools: readonly string[] | null, limit: readonly string[] | null): string[] | null {
-  if (limit === null) return tools === null ? null : [...tools];
-  if (tools === null) return [...limit];
-  return tools.filter((name) => limit.includes(name));
-}
-
 /** The MCP servers a list names a tool of (`mcp__<server>__…`). */
 export function mcpServersOf(tools: readonly string[]): Set<string> {
   const servers = new Set<string>();

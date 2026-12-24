@@ -3,6 +3,7 @@
  * one-shot answer cannot move a request to a different tool, account or registration (DMN-1738).
  */
 import { activity, decode, isObject, type ThreadEvent } from "@omfp/core";
+import type { Binding } from "../agent/binding.ts";
 import { type InteractionAnswer, LONG_CALL_DEADLINE_MS } from "../agent/conversation.ts";
 import { callTask, taskTools } from "../agent/tasks.ts";
 import { serve } from "../capability.ts";
@@ -10,7 +11,7 @@ import { type ToolCall, type ToolRun, WorkspaceMethods } from "../contracts.ts";
 import type { ThreadRuntime } from "../kernel/threads.ts";
 import { type Endpoint, RpcFailure } from "../rpc.ts";
 import { WorkspaceTools } from "./port.ts";
-import { type Binding, resolveProfile } from "./profiles.ts";
+import { resolveProfile } from "./profiles.ts";
 import type { Invocation } from "./tools.ts";
 
 const { str, struct, object, arrayOf, where } = decode;

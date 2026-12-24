@@ -3,7 +3,8 @@ import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { loadProfiles, readBinding, resolveProfile } from "../../src/native/profiles.ts";
+import { readBinding } from "../../src/agent/binding.ts";
+import { loadProfiles, resolveProfile } from "../../src/native/profiles.ts";
 
 function fixture() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "harness-profiles-")));
@@ -70,7 +71,15 @@ test("only eligible accounts appear, and the window gets neither launch data nor
   expect(JSON.stringify(work.binding)).not.toContain(f.a.login);
   expect(Object.isFrozen(work.binding.identity)).toBe(true);
   expect(Object.isFrozen(work.command)).toBe(true);
-  expect(resolveProfile(f.root, f.project, readBinding(JSON.stringify(work.binding)))).toEqual(work);
+  const restored = readBinding(JSON.stringify(work.binding));
+  expect(Object.isFrozen(restored)).toBe(true);
+  expect(Object.isFrozen(restored.identity)).toBe(true);
+  expect(resolveProfile(f.root, f.project, restored)).toEqual(work);
+  expect(() => readBinding(JSON.stringify({ ...restored, version: 2 }))).toThrow(/version/);
+  expect(() =>
+    readBinding(JSON.stringify({ ...restored, identity: { ...restored.identity, login: "untrusted" } })),
+  ).toThrow(/binding/);
+  expect(() => readBinding(" ".repeat(2049))).toThrow(/2048/);
   expect(() => readBinding('{"kind":"pi"}')).toThrow(/binding/);
 });
 

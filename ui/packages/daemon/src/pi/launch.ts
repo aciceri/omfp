@@ -7,12 +7,14 @@ import type { AgentsSettings } from "@omfp/protocol";
 import type { Harness } from "../agent/harness.ts";
 import { complete, offer } from "../agent/offer.ts";
 import type { AgentScope, ModelChoice, ThreadInit } from "../contracts.ts";
-import type { ThreadRuntime } from "../kernel/threads.ts";
+import { childRole } from "../features/subagents.ts";
+import { HostStandby } from "../host-standby.ts";
+import type { KernelContext } from "../kernel/context.ts";
 import { RpcFailure } from "../rpc.ts";
 import { hostSettings } from "../workspace/settings.ts";
 import { sessionHistory } from "./history.ts";
 
-export type PiOptions = Partial<Pick<ThreadInit, "localDir" | "agent" | "modelProviders" | "swarm">>;
+type PiOptions = Partial<Pick<ThreadInit, "localDir" | "agent" | "modelProviders" | "swarm">>;
 
 export function piLaunch(
   config: { readonly model: ModelChoice; readonly agentDir: string },
@@ -42,24 +44,29 @@ export function piUnavailable() {
   );
 }
 
-export function piHarness(
-  host: Pick<Harness, "entry" | "standby">,
-  dataDir: string,
-  model: ModelChoice | undefined,
-  options: (thread: ThreadRuntime) => PiOptions,
-  enabled: boolean,
-): Harness {
-  return Object.freeze({
-    ...host,
-    initial: enabled ? complete : offer([]),
+export function piHarness(k: KernelContext, agentDir: string | undefined, deadlineMs: number): Harness<ThreadInit> {
+  const entry = k.options.threadHost ?? new URL("../hosts/thread.ts", import.meta.url);
+  const model = k.options.model;
+  const requireRuntime = () => {
+    if (agentDir === undefined) throw piUnavailable();
+    return agentDir;
+  };
+  return Object.freeze<Harness<ThreadInit>>({
+    entry,
+    ...(agentDir !== undefined && { standby: new HostStandby(entry, deadlineMs) }),
+    initial: agentDir === undefined ? offer([]) : complete,
     history: sessionHistory,
+    create: requireRuntime,
     prepare() {
-      if (!enabled) throw piUnavailable();
+      const dir = requireRuntime();
       if (model === undefined)
         throw new RpcFailure("thread_failed", "no model configured: start the daemon with --model or --faux");
-      const config = { model, agentDir: join(dataDir, "pi-agent") };
-      return (scope: AgentScope, thread: ThreadRuntime) =>
-        piLaunch(config, scope, thread.workspace.settings().agents, thread.row.tools, options(thread));
+      return (scope, thread) =>
+        piLaunch({ model, agentDir: dir }, scope, thread.workspace.settings().agents, thread.row.tools, {
+          ...childRole(k, thread),
+          modelProviders: k.user.registry.modelProviders ?? [],
+          ...(thread.row.swarmId && { swarm: thread.permit?.pool ?? [] }),
+        });
     },
   });
 }

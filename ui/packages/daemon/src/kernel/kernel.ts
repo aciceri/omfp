@@ -12,12 +12,8 @@ import { mkdirSync, realpathSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { ThreadEvent } from "@omfp/core";
 import type { IndexEvent, IndexSnapshot, Settings, Theme, ThreadSummary, Workspace } from "@omfp/protocol";
-import type { Harness } from "../agent/harness.ts";
-import { type KernelCall, KernelMethodsForHosts, type ModelChoice } from "../contracts.ts";
-import { HostStandby } from "../host-standby.ts";
-import { nativeHarness } from "../native/launch.ts";
-import { type PiOptions, piHarness, piUnavailable } from "../pi/launch.ts";
-import { narrowTools } from "../pi/tool-names.ts";
+import { type Harnesses, narrowTools } from "../agent/harness.ts";
+import { type KernelCall, KernelMethodsForHosts } from "../contracts.ts";
 import { RpcFailure } from "../rpc.ts";
 import { TelemetryHub } from "../telemetry/hosts.ts";
 import type { TelemetryVersions } from "../telemetry/sdk.ts";
@@ -91,9 +87,8 @@ export interface KernelOptions {
   paths: KernelPaths;
   /** Workspace folders besides the workspaces root's, in the left column's order. */
   workspaces: string[];
-  /** The model of every thread; without one, threads cannot start. */
-  model: ModelChoice | undefined;
-  threadHost: URL | string;
+  /** Install adapters for this kernel. Workers receive only the fields of their own harness (ARC-014). */
+  agents(k: KernelContext, deadlineMs: number): Harnesses;
   workspaceHost: URL | string;
   /** The user host's module (DMN-1272). */
   userHost: URL | string;
@@ -136,14 +131,11 @@ export class Kernel implements KernelContext {
   readonly #stoppedListeners = new Set<(thread: ThreadRuntime, how: ThreadStop) => void>();
   /** Summary fields of features (`ThreadRegistry.extend`). */
   readonly #summaryParts: ((thread: ThreadRuntime) => Partial<ThreadSummary>)[] = [];
-  /** Host init fields of features (`ThreadRegistry.extendInit`). */
-  readonly #initParts: ((thread: ThreadRuntime) => PiOptions)[] = [];
   readonly #noticeListeners = new Set<(workspace: WorkspaceRuntime, name: string, payload: unknown) => void>();
   readonly #hostExitListeners = new Set<(workspace: WorkspaceRuntime) => void>();
   readonly #hostStartListeners = new Set<(workspace: WorkspaceRuntime) => void>();
   readonly #stopListeners: (() => void | Promise<void>)[] = [];
-  readonly #threadStandby: HostStandby;
-  readonly #pi: Harness;
+  readonly #agents: Harnesses;
   /** A plugin awaiting its kernel call can be the init that a cold thread start would wait for. */
   readonly #pluginCall = new AsyncLocalStorage<{ pending: boolean }>();
   #started = false;
@@ -152,15 +144,7 @@ export class Kernel implements KernelContext {
     this.telemetry = new TelemetryHub(config.versions, (line) => config.log(line));
     this.paths = config.paths;
     this.options = config.daemon;
-    this.#threadStandby = new HostStandby(config.threadHost, config.timing.deadlineMs);
-    this.#pi = piHarness(
-      { entry: config.threadHost, standby: this.#threadStandby },
-      config.paths.dataDir,
-      config.model,
-      (thread) => Object.assign({}, ...this.#initParts.map((part) => part(thread))),
-      this.options.pi !== false,
-    );
-    if (this.options.pi !== false) mkdirSync(join(config.paths.dataDir, "pi-agent"), { recursive: true });
+    this.#agents = config.agents(this, config.timing.deadlineMs);
     this.#store = new Store(join(config.paths.dataDir, "omfp.sqlite"));
     this.store = this.#store;
     this.index = this.#indexTopic();
@@ -183,7 +167,7 @@ export class Kernel implements KernelContext {
       entry: config.userHost,
       timing: config.timing,
       dataDir: config.paths.dataDir,
-      ...(this.options.pi !== false && { agentDir: join(config.paths.dataDir, "pi-agent") }),
+      ...(this.#agents.agentDir !== undefined && { agentDir: this.#agents.agentDir }),
       handlers: this.hosts,
       log: (line) => this.log(line),
       telemetry: this.telemetry,
@@ -239,12 +223,12 @@ export class Kernel implements KernelContext {
 
   /** Applies the user's current declaration, including init reloads and a user host going away (DMN-1447). */
   #configureThreadStandby(): void {
-    if (!this.#started || this.options.pi === false) return;
+    if (!this.#started || !this.#agents.standby) return;
     const settings = this.user.registry.settings.reduce<DeclaredSettings>(
       (all, { declared }) => mergeSettings(all, declared),
       {},
     );
-    void this.#threadStandby.setEnabled(settings.threads?.prewarm === 1);
+    void this.#agents.standby.setEnabled(settings.threads?.prewarm === 1);
   }
 
   /**
@@ -255,7 +239,7 @@ export class Kernel implements KernelContext {
    */
   async stop(): Promise<void> {
     this.#started = false;
-    void this.#threadStandby.setEnabled(false);
+    void this.#agents.standby?.setEnabled(false);
     await Promise.all([
       this.user.stopping(STOPPING_MS),
       ...[...this.#workspaces.values()].map((workspace) => workspace.stopping(STOPPING_MS)),
@@ -316,7 +300,7 @@ export class Kernel implements KernelContext {
       timing: this.config.timing,
       dataDir: this.paths.dataDir,
       userInit: this.paths.userInit,
-      models: this.options.pi !== false,
+      models: this.#agents.agentDir !== undefined,
       log: (line) => this.log(line),
       telemetry: this.telemetry,
       handlers: this.hosts,
@@ -367,7 +351,7 @@ export class Kernel implements KernelContext {
   #thread(row: ThreadRow, workspace: WorkspaceRuntime): ThreadRuntime {
     return new ThreadRuntime(row, {
       dataDir: this.paths.dataDir,
-      harness: row.harness ? nativeHarness(row.id, row.harness, this.paths.configDir) : this.#pi,
+      harness: this.#agents.select(row),
       imageBase: this.http.imageBase,
       timing: this.config.timing,
       workspace,
@@ -449,7 +433,6 @@ export class Kernel implements KernelContext {
       },
       list: () => [...this.#threads.values()],
       create: (spec: NewThread) => {
-        if (!spec.harness && this.options.pi === false) throw piUnavailable();
         const workspace = this.workspaces.require(spec.workspaceId);
         const title = spec.title?.trim() ?? "";
         const parent = spec.parent === undefined ? undefined : this.threads.require(spec.parent.threadId);
@@ -535,9 +518,6 @@ export class Kernel implements KernelContext {
       onStopped: (listener) => listening(this.#stoppedListeners, listener),
       extend: (part) => {
         this.#summaryParts.push(part);
-      },
-      extendInit: (part) => {
-        this.#initParts.push(part);
       },
       publish: (id) => this.index.upsertThread(this.threads.require(id).summary()),
       update: (id, patch) => {

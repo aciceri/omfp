@@ -57,7 +57,6 @@ import type {
   Workspace,
 } from "@omfp/protocol";
 import type { MethodCaller, Registry, WorkspaceReady } from "../contracts.ts";
-import type { PiOptions } from "../pi/launch.ts";
 import type { TelemetryHub } from "../telemetry/hosts.ts";
 import type { DaemonOptions } from "./daemon.ts";
 import type { EventLog, TopicSource } from "./event-log.ts";
@@ -248,8 +247,6 @@ export interface ThreadRegistry {
   onStopped(listener: (thread: ThreadRuntime, how: ThreadStop) => void): () => void;
   /** Adds `part` to every thread's summary (a feature's own fields, e.g. its approval mode). */
   extend(part: (thread: ThreadRuntime) => Partial<ThreadSummary>): void;
-  /** Adds `part` to the init data of every thread's host, read at each start (a child's agent kind, AGT-422). */
-  extendInit(part: (thread: ThreadRuntime) => PiOptions): void;
   /** Publishes the thread's summary again (`thread_upserted`), after a change of an `extend` part. */
   publish(id: string): void;
   /**

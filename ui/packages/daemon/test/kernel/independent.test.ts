@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -158,4 +159,21 @@ test("disabling Pi preserves old threads without attempting a new turn or rebind
     await t.stop();
     removeDir(t);
   }
+});
+
+// spec: ARC-014
+test("kernel and shared agent contracts import no concrete runtime", () => {
+  const read = new Bun.Transpiler({ loader: "ts" });
+  const dependencies: string[] = [];
+  for (const name of ["kernel", "agent"]) {
+    const directory = resolve(import.meta.dir, "../../src", name);
+    for (const file of readdirSync(directory).filter((file) => file.endsWith(".ts"))) {
+      const code = readFileSync(join(directory, file), "utf8");
+      for (const { path } of read.scanImports(code)) {
+        if (path.startsWith("@earendil-works/") || path.startsWith("../pi/") || path.startsWith("../native/"))
+          dependencies.push(`${name}/${file} imports ${path}`);
+      }
+    }
+  }
+  expect(dependencies).toEqual([]);
 });

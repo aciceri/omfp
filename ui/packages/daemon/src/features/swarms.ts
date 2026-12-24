@@ -1,9 +1,9 @@
 /** A window selects accounts once. All subsequent dispatches consume that run's original grants. */
 import { decode } from "@omfp/core";
 import { ProfileName, SwarmControl, SwarmPlan, SwarmWorkspace } from "@omfp/protocol";
+import type { Binding } from "../agent/binding.ts";
 import { callTask, taskMethod } from "../agent/tasks.ts";
 import type { CallContext, KernelContext } from "../kernel/context.ts";
-import type { Binding } from "../native/profiles.ts";
 import { channel, route } from "../peer/channel.ts";
 import { withPeers } from "../peer/fleet.ts";
 import { Inbox } from "../peer/inbox.ts";
@@ -69,7 +69,6 @@ export function installSwarms(k: KernelContext, offers: Offers) {
     channel(k.paths.configDir, (rule, cmd) => inbox.receive(rule, cmd)),
   );
   k.onStop(() => dispatch.close());
-  k.threads.extendInit((t) => (t.row.swarmId ? { swarm: t.permit?.pool ?? [] } : {}));
   k.methods.define(taskMethod, (raw, call) => {
     const permit = call.principal.kind === "agent" ? k.threads.get(call.principal.threadId)?.permit : undefined;
     const cmd = decode.decodeOrUndefined(decode.exact(decode.struct({ name: decode.str, args: decode.object })), raw);

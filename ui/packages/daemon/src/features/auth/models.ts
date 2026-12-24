@@ -169,7 +169,6 @@ export function installThreadModels(k: KernelContext): void {
      ON CONFLICT (thread_id) DO UPDATE SET thinking_level = ?2`,
   );
 
-  k.threads.extendInit(() => ({ modelProviders: k.user.registry.modelProviders ?? [] }));
   k.methods.define("thread.models", async (params): Promise<AvailableModels> => {
     const thread = k.threads.require(new Params("thread.models", params).string("threadId"));
     // Listing checks every provider's login, which may refresh a token over the network.

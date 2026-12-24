@@ -4,10 +4,11 @@ import { realpathSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { decode } from "@omfp/core";
 import { HarnessAccess, HarnessIdentity, HarnessKind, HarnessTools, ProfileName } from "@omfp/protocol";
+import type { Binding } from "../agent/binding.ts";
 import { field, path, reasonOf, settings } from "../operator.ts";
 import { RpcFailure } from "../rpc.ts";
 
-const { arrayOf, exact, fail, int, optional, str, struct, where } = decode;
+const { arrayOf, exact, fail, int, optional, struct, where } = decode;
 const version = where(int, (n) => n === 1);
 const Profile = struct({
   id: ProfileName,
@@ -32,23 +33,6 @@ const Config = exact(
     profiles: where(arrayOf(exact(Profile)), (p) => p.length <= 64),
   }),
 );
-const Binding = exact(
-  struct({ version, identity: exact(HarnessIdentity), revision: where(str, (s) => /^[0-9a-f]{64}$/.test(s)) }),
-);
-export type Binding = Readonly<{ version: number; identity: HarnessIdentity; revision: string }>;
-export function readBinding(serialized: string): Binding {
-  try {
-    if (serialized.length > 2048) fail();
-    const value = Binding(JSON.parse(serialized));
-    return value;
-  } catch {
-    throw new RpcFailure(
-      "internal",
-      "A saved native thread has an unreadable binding. No agent can resume it. Restore the thread database or open it with a compatible daemon.",
-    );
-  }
-}
-
 export interface LocalProfile {
   readonly binding: Binding;
   readonly home: string;

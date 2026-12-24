@@ -7,8 +7,9 @@ import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CallError } from "../../../client/src/index.ts";
+import { narrowTools } from "../../src/agent/harness.ts";
 import type { KernelContext } from "../../src/kernel/context.ts";
-import { narrowTools, toolAllowlist } from "../../src/pi/tool-names.ts";
+import { toolAllowlist } from "../../src/pi/tool-names.ts";
 import { within } from "../kernel/support.ts";
 import { cleanup, client, messageEntry, started, workspaceIds, writeSession } from "./support.ts";
 

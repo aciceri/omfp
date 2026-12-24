@@ -206,6 +206,13 @@ export function sharesLocal(k: KernelContext, rootId: string): boolean {
   return false;
 }
 
+/** A child keeps its role and the local folder of its original root across host restarts (AGT-422). */
+export function childRole(k: KernelContext, thread: ThreadRuntime) {
+  const child = registries.get(k)?.children.get(thread.id);
+  if (!child) return undefined;
+  return { agent: child.agent, localDir: join(dirname(dirname(thread.sessionDir)), child.rootId, "sessions", "local") };
+}
+
 /** What the kernel knows of the run of a child a `task` started: when it began, when it ended, its model requests. */
 export interface ChildRun {
   startedAt: number;
@@ -291,14 +298,6 @@ class Subagents {
     const unfinished = [...this.children.values()].filter((child) => child.status === null);
     // The `threads` feature, installed before this one, resumes interrupted turns first.
     if (unfinished.length > 0) void resumedAtStart(k).then(() => this.#recover(unfinished));
-    k.threads.extendInit((thread) => {
-      const child = this.children.get(thread.id);
-      if (child === undefined) return {};
-      return {
-        agent: child.agent,
-        localDir: join(dirname(dirname(thread.sessionDir)), child.rootId, "sessions", "local"),
-      };
-    });
     k.threads.onEvent((thread, event) => this.#heard(thread, event));
     // A deleted child stays known until the next start: its result may still be on its way to its parent.
     k.threads.onStopped((thread, how) => {

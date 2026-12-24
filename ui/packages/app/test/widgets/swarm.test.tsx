@@ -82,3 +82,67 @@ test("older daemons with no managed launch do not show the control", () => {
   setup(true);
   expect(screen.queryByRole("button", { name: "Swarm" })).toBeNull();
 });
+
+// spec: UI-1733
+test("a reopened run shows task placement, sends guidance at the observed revision and distinguishes branch stop", async () => {
+  const { client, user } = setup();
+  await user.click(await screen.findByRole("button", { name: "Swarm" }));
+  const panel = within(await screen.findByRole("dialog"));
+  act(() =>
+    client
+      .callsTo("swarms.list")
+      .at(-1)
+      ?.resolve({ runs: [{ runId: "batch", coordinator: "lead", status: "blocked" }] }),
+  );
+  await user.click(await panel.findByRole("button", { name: /lead.*batch/ }));
+  const receipt = {
+    version: 1,
+    runId: "batch",
+    workspaceId: id,
+    access: "full",
+    slots: 1,
+    depth: 2,
+    retries: 1,
+    revision: 6,
+    epoch: 1,
+    mode: "running",
+    pool: offers.map((p) => ({ kind: "native", name: p.identity.id, identity: p.identity })),
+    jobs: [
+      {
+        task: { id: "lead", goal: "Collect" },
+        attempt: 1,
+        refusals: 0,
+        seen: 0,
+        step: { kind: "waiting", at: { member: "Work", threadId: "leader" } },
+      },
+      {
+        task: { id: "review", goal: "Check", parent: "lead" },
+        attempt: 1,
+        refusals: 0,
+        seen: 0,
+        step: { kind: "blocked", at: { member: "Home", threadId: "child" }, reason: "question" },
+      },
+    ],
+  };
+  act(() => client.callsTo("swarms.get").at(-1)?.resolve(receipt));
+  await user.click(await panel.findByRole("button", { name: /review.*Blocked/i }));
+  expect(screen.getByRole("dialog").textContent).toContain("personal");
+  expect(screen.getByRole("dialog").textContent).toContain("book");
+  await user.type(panel.getByRole("textbox", { name: "Guidance" }), "Skip that action");
+  await user.click(panel.getByRole("button", { name: "Send guidance" }));
+  const sent = client.callsTo("swarms.control")[0];
+  expect(sent?.params).toEqual({
+    runId: "batch",
+    revision: 6,
+    taskId: "review",
+    action: "steer",
+    text: "Skip that action",
+  });
+  act(() => sent?.resolve({ ...receipt, revision: 7 }));
+  await user.click(await panel.findByRole("button", { name: "Stop branch" }));
+  const branch = client.callsTo("swarms.control")[1];
+  expect(branch?.params).toEqual({ runId: "batch", taskId: "review", action: "stop_branch" });
+  act(() => branch?.resolve({ ...receipt, revision: 8 }));
+  await user.click(await panel.findByRole("button", { name: "Stop swarm" }));
+  expect(client.callsTo("swarms.control")[2]?.params).toEqual({ runId: "batch", action: "stop" });
+});

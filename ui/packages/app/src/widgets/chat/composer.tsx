@@ -109,6 +109,7 @@ import { useLineKeys } from "./line-keys.ts";
 import { PasteChips, usePastes } from "./pastes.tsx";
 import { testId, type WidgetProps } from "./props.ts";
 import { QueueChips } from "./queue.tsx";
+import { RunButton } from "./run.tsx";
 import { clearedDraftKey, useClock, useObservedElapsed, useSelectedThread } from "./state.ts";
 import { SwarmLaunch } from "./swarm.tsx";
 import { useCoarsePointer } from "./touch.ts";
@@ -156,7 +157,9 @@ export function ComposerWidget(_props: WidgetProps) {
         part.Panel === undefined ? null : <part.Panel key={part.id} threadId={threadId} state={state} />,
       )}
       <QueueChips threadId={threadId} state={state} />
-      {summary?.readOnly === true ? (
+      {summary?.swarmId ? (
+        <RunButton key={threadId} threadId={threadId} runId={summary.swarmId} />
+      ) : summary?.readOnly === true ? (
         <ReadOnlyNote threadId={threadId} parentId={summary.parentThreadId} abortable={canAbort(state)} />
       ) : held ? (
         <ThreadAbortCommand threadId={threadId} abortable={canAbort(state)} />

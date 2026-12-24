@@ -16,6 +16,8 @@ import {
 } from "omfp/sdk";
 import { useRef, useState } from "react";
 
+import { Recent, Run } from "./run.tsx";
+
 const text = strings.swarm;
 const head = strings.shell.header;
 type Work = Readonly<{ goal: string; on?: string }>;
@@ -48,7 +50,7 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
   const [limits, setLimits] = useState({ slots: "2", depth: "2", retries: "1" });
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string>();
-  const [run, setRun] = useState<SwarmView>();
+  const [run, setRun] = useState<{ runId: string; initial?: SwarmView }>();
   const last = useRef<{ readonly plan: string; readonly requestId: string } | undefined>(undefined);
   const call = useCall();
   const catalog = useCall("harnesses.list", { workspaceId: draft.workspaceId });
@@ -88,7 +90,7 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
       const response = readSwarm(await call("swarms.start", request));
       if (!response || response.workspaceId !== draft.workspaceId || response.access !== request.access)
         throw new Error(text.failed);
-      setRun(response);
+      setRun({ runId: response.runId, initial: response });
     } catch (cause) {
       setError(errorMessage(cause));
     } finally {
@@ -101,14 +103,15 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
       onOpenChange={(open) => {
         if (!open) close();
       }}
-      title={run ? text.created : text.title}
+      title={run ? text.board : text.title}
       className="omfp-swarm"
       data-testid="swarm-dialog"
     >
       {run ? (
-        <p>{text.id(run.runId)}</p>
+        <Run key={run.runId} {...run} close={close} />
       ) : (
         <>
+          <Recent workspaceId={draft.workspaceId} open={(runId) => setRun({ runId })} />
           <TextArea label={text.goal} rows={3} value={goal} onChange={setGoal} isReadOnly={sending} />
           {message.images.length > 0 && <p>{text.images}</p>}
           <RadioGroup
@@ -229,6 +232,11 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
         </>
       )}
       <div className="omfp-dialog__actions">
+        {run && (
+          <Button variant="quiet" onPress={() => setRun(undefined)}>
+            {text.back}
+          </Button>
+        )}
         <Button variant="quiet" onPress={close}>
           {text.close}
         </Button>

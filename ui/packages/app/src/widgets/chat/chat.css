@@ -1453,6 +1453,20 @@
     overflow-wrap: anywhere;
     font-size: var(--omfp-fs-sm);
   }
+  .omfp-swarm__recent {
+    display: grid;
+    gap: var(--omfp-s1);
+    max-block-size: calc(16 * var(--omfp-s2));
+    overflow: auto;
+  }
+  .omfp-swarm__recent .omfp-button {
+    justify-content: flex-start;
+    white-space: normal;
+    text-align: start;
+  }
+  .omfp-swarm__result {
+    white-space: pre-wrap;
+  }
   .omfp-swarm__stack,
   .omfp-swarm__task {
     display: grid;

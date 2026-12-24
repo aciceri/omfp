@@ -119,4 +119,19 @@ Run `just check` and `just test-ts test-contract` before submitting. Include the
 versions you actually exercised. Separate scripted model behavior from evidence about live service
 accounts.
 
+## Tested installations
+
+These combinations passed the installed-agent checks above with Bun 1.4.5 and local model responses.
+
+| Machine | Codex app-server | Claude Code | Claude Agent SDK |
+| --- | --- | --- | --- |
+| macOS, arm64 | 0.180.0 | 2.1.357 | 0.3.326 and 0.3.358 |
+| Linux, x86-64 | 0.149.0 | 2.1.238 | 0.3.358 |
+
+Version affects the request format. In the 0.180 protocol, omfp can ask for a resume without
+turns and filter the server list by name. With 0.149 it uses the original thread ID and a full
+server list. A separate ready event must name that thread, and the initialized server and
+its three tools must match. An explicit disabled status always wins. The tests reject a list
+with another page outstanding and a withdrawal during the sign-in check.
+
 *AI-assisted guide by OpenAI Codex (GPT-6). Reasoning effort unavailable.*

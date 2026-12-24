@@ -4,6 +4,7 @@ import { patchResponse } from "../swarm/repository.ts";
 import { connectTools } from "./tool-client.ts";
 
 let tools: Awaited<ReturnType<typeof connectTools>>;
+const bridge = process.argv.find((arg) => arg.startsWith("startup-"));
 
 const id = "thread-native";
 let logins = 0;
@@ -35,12 +36,14 @@ for await (const line of console) {
   }
   switch (frame.method) {
     case "initialize":
-      result({ userAgent: "fixture/1" });
+      result({ userAgent: bridge ? "omfp/0.149.0 (linux)" : "omfp/0.180.0 (macos)" });
       break;
     case "initialized":
       initialized = true;
       break;
     case "account/read":
+      if (tools && bridge === "startup-withdrawn")
+        event("mcpServer/startupStatus/updated", { name: "omfp", status: "cancelled" });
       result({
         account: {
           type: "chatgpt",
@@ -53,8 +56,16 @@ for await (const line of console) {
     case "thread/start": {
       if (!initialized || (frame.method === "thread/resume" && params.threadId !== id))
         throw new Error("Wrong startup");
+      if (frame.method === "thread/resume" && (bridge ? "excludeTurns" in params : params.excludeTurns !== true))
+        throw new Error("Resume options did not match the advertised app-server.");
       const full = params.sandbox === "danger-full-access";
       if (isObject(params.config)) tools = await connectTools(params.config.mcp_servers);
+      if (bridge && bridge !== "startup-absent")
+        event("mcpServer/startupStatus/updated", {
+          name: "omfp",
+          status: "ready",
+          threadId: bridge === "startup-other" ? "another" : id,
+        });
       const wrong = process.argv.includes("wrong");
       result({
         thread: { id: wrong ? "other" : id, cwd: params.cwd },
@@ -67,7 +78,26 @@ for await (const line of console) {
       break;
     }
     case "mcpServerStatus/list": {
-      if (!tools || params.threadId !== id || params.serverName !== "omfp") throw new Error("Unexpected bridge");
+      if (!tools || params.threadId !== id || (bridge ? "serverName" in params : params.serverName !== "omfp"))
+        throw new Error("Unexpected bridge");
+      if (bridge) {
+        if (serial > 0) event("mcpServer/startupStatus/updated", { name: "omfp", status: "failed" });
+        const names = ["omfp_catalog", "omfp_call", "omfp_eval"];
+        result({
+          data: [
+            {
+              name: "omfp",
+              ...(bridge === "startup-disabled" ? { runtimeStatus: "disabled" } : {}),
+              serverInfo: { name: "omfp", version: bridge === "startup-unknown" ? "9" : "1" },
+              tools: Object.fromEntries(
+                names.map((name) => [name, { name: bridge === "startup-missing" ? "other" : name }]),
+              ),
+            },
+          ],
+          nextCursor: bridge === "startup-partial" ? "more" : null,
+        });
+        break;
+      }
       result({
         data: [
           {

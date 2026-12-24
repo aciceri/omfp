@@ -122,6 +122,12 @@ For Claude Code with **OMFP tools**, use an Agent SDK and CLI pair that supports
 omfp sends the bridge settings through the running session so the tool key stays off the command line.
 If the pair cannot add the server, update them together or choose **Native tools only**.
 
+For Codex, omfp checks the tools on the current thread. Older app-servers report a successful
+connection separately from the list of tools. Both must match before a prompt can go out.
+On an older build a resume may also return the entire history. If the reply exceeds 8 MiB,
+omfp stops the connection. Update Codex and reopen the same thread. See the
+[tested versions](../adapters/#tested-installations).
+
 A local agent with the bridge can call `omfp_catalog`, then `omfp_call` with the activation it just read.
 If a tool changed, fetch the catalog again. In a managed turn the catalog includes `task` and `task_wait`.
 With `omfp_eval`, a named plugin can stage a new method, tool, widget or view. Failed preparation

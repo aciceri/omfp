@@ -6,11 +6,18 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { activity, type ThreadEvent } from "@omfp/core";
 import { profileEnvironment } from "../../src/native/account.ts";
+import { type Bridge, openBridge } from "../../src/native/bridge.ts";
 import { openCodex } from "../../src/native/codex.ts";
 import { NativeConversation } from "../../src/native/conversation.ts";
 import { Signals } from "../workspace/harness.ts";
 
-async function setup(full = false, resume?: string, variant = "normal", login = "approved@example.invalid") {
+async function setup(
+  full = false,
+  resume?: string,
+  variant = "normal",
+  login = "approved@example.invalid",
+  bridge?: Bridge["config"],
+) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "codex-thread-")));
   const events: ThreadEvent[] = [];
   const settled = new Signals<boolean>();
@@ -29,6 +36,7 @@ async function setup(full = false, resume?: string, variant = "normal", login = 
         login,
         env: profileEnvironment("codex", { home: root }),
         access: full ? "full" : "supervised",
+        ...(bridge && { bridge }),
       },
       resume,
       send,
@@ -50,6 +58,30 @@ async function setup(full = false, resume?: string, variant = "normal", login = 
     throw error;
   }
 }
+
+// spec: DMN-1765, DMN-1792
+test("Codex can report readiness separately from the tool list, only for this thread and until withdrawn", async () => {
+  for (const variant of ["ready", "absent", "other", "disabled", "unknown", "missing", "partial", "withdrawn"]) {
+    const bridge = openBridge(async () => "unused");
+    try {
+      const f = await setup(true, "thread-native", `startup-${variant}`, undefined, bridge.config);
+      try {
+        await bridge.ready();
+        if (variant === "ready") {
+          await f.agent.say({ text: "one", when: "alone" });
+          expect(await f.settled.next()).toBe(false);
+        }
+        const before = f.events.length;
+        await expect(f.agent.say({ text: "must not run", when: "alone" })).rejects.toThrow(/OMFP tools/);
+        expect(f.events).toHaveLength(before);
+      } finally {
+        await f.close();
+      }
+    } finally {
+      await bridge.close();
+    }
+  }
+}, 20000);
 
 // spec: DMN-1731
 test("Codex keeps the native thread on resume, filters old turns and duplicates, streams and interrupts the matching turn", async () => {

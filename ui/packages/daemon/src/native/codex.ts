@@ -228,9 +228,24 @@ function reject(rpc: Call, id: string | number) {
 
 export async function openCodex(options: NativeOptions, resume: string | undefined, publish: Publish) {
   let active: Running | undefined;
+  // The notification may arrive before thread/start returns the id. Retain one observation per process.
+  let startup: Readonly<{ readyFor?: string }> = {};
   const rpc: Call = requests(
     { ...options, command: [...options.command, "app-server", "--listen", "stdio://"] },
     (frame) => {
+      if (
+        options.bridge &&
+        frame.id === undefined &&
+        frame.method === "mcpServer/startupStatus/updated" &&
+        frame.params.name === "omfp"
+      ) {
+        const { threadId, status } = frame.params;
+        startup =
+          status === "ready" && typeof threadId === "string" && threadId.length <= 256
+            ? Object.freeze({ readyFor: threadId })
+            : {};
+        return;
+      }
       if (active) active.receive(frame);
       else if (frame.id !== undefined) reject(rpc, frame.id);
     },
@@ -244,15 +259,20 @@ export async function openCodex(options: NativeOptions, resume: string | undefin
   const full = options.access === "full";
   const policy = full ? "never" : "on-request";
   let id: string;
+  let compact: boolean;
   try {
-    await rpc.ask("initialize", {
+    const hello = await rpc.ask("initialize", {
       clientInfo: { name: "omfp", title: "OMFP", version: "1" },
       capabilities: { experimentalApi: false, requestAttestation: false },
     });
     rpc.send({ method: "initialized" });
+    // Both optimizations are stable in the 0.180 protocol. Unknown builds get the basic requests.
+    // The version selects the wire shape only. It cannot authorize a prompt or establish readiness.
+    const version = typeof hello.userAgent === "string" && /^omfp\/0\.(\d{1,4})\.\d+(?:\s|$)/.exec(hello.userAgent);
+    compact = !!version && Number(version[1]) >= 180;
     const info = await check(() =>
       rpc.ask(resume ? "thread/resume" : "thread/start", {
-        ...(resume ? { threadId: resume, excludeTurns: true } : {}),
+        ...(resume ? { threadId: resume, ...(compact && { excludeTurns: true }) } : {}),
         cwd: options.cwd,
         approvalPolicy: policy,
         sandbox: full ? "danger-full-access" : "workspace-write",
@@ -293,13 +313,32 @@ export async function openCodex(options: NativeOptions, resume: string | undefin
   }
 
   async function send<T>(signal: AbortSignal, dispatch: () => T) {
-    if (options.bridge)
-      await requireTools(
-        "codex",
-        signal,
-        async () => (await rpc.ask("mcpServerStatus/list", { threadId: id, serverName: "omfp", limit: 2 })).data,
-      );
-    return check(dispatch, signal);
+    if (!options.bridge) return check(dispatch, signal);
+    let observed: typeof startup | undefined;
+    await requireTools(
+      "codex",
+      signal,
+      async () => {
+        // Versions without a name filter list all the thread's servers. Never infer readiness from a partial list.
+        const list = await rpc.ask("mcpServerStatus/list", {
+          threadId: id,
+          ...(compact ? { serverName: "omfp", limit: 2 } : { limit: 1024 }),
+        });
+        return list.nextCursor == null ? list.data : undefined;
+      },
+      () => {
+        observed = startup;
+        return observed.readyFor === id;
+      },
+    );
+    return check(() => {
+      if (startup !== observed)
+        throw new RpcFailure(
+          "conflict",
+          "Codex changed the OMFP tools before dispatch. Nothing was sent. Check the bridge and retry.",
+        );
+      return dispatch();
+    }, signal);
   }
 
   return {

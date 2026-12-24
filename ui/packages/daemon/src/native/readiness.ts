@@ -5,13 +5,13 @@ import { installations } from "./installations.ts";
 import { tools } from "./tools.ts";
 
 const required = Object.freeze(tools.map((tool) => tool.name));
-function state(kind: keyof typeof installations, raw: unknown) {
+function state(kind: keyof typeof installations, raw: unknown, startupReady?: boolean) {
   if (!Array.isArray(raw) || raw.length > 1024) return "unavailable";
   const listed = raw.filter((server) => isObject(server) && server.name === "omfp");
   if (listed.length !== 1) return "unavailable";
   const server: unknown = listed[0];
   if (!isObject(server)) return "unavailable";
-  return installations[kind].state(server, required);
+  return installations[kind].state(server, required, startupReady);
 }
 
 /** A cancelled read can finish after its caller. Ignore its answer and never let it release a prompt (DMN-1767). */
@@ -59,13 +59,14 @@ export async function requireTools(
   kind: keyof typeof installations,
   signal: AbortSignal,
   inspect: () => Promise<unknown>,
+  startupReady?: () => boolean,
 ) {
   // The helper may answer tools/list before the SDK has applied the list. Only a pending
   // connection can recover here. Never retry a denial, a missing tool or a malformed status.
   if (
     (await observe(
       signal,
-      async () => state(kind, await inspect()),
+      async () => state(kind, await inspect(), startupReady?.()),
       (status) => status === "pending",
     )) !== "ready"
   )

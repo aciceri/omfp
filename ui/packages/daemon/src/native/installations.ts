@@ -14,7 +14,11 @@ interface Installation {
   readonly organization: string;
   readonly steer: boolean;
   readonly showResult: (qualifiedName: string) => boolean;
-  readonly state: (server: Readonly<Record<string, unknown>>, required: readonly string[]) => State;
+  readonly state: (
+    server: Readonly<Record<string, unknown>>,
+    required: readonly string[],
+    startupReady?: boolean,
+  ) => State;
 }
 const installation = (definition: Installation) => Object.freeze(definition);
 export const installations = Object.freeze({
@@ -38,11 +42,21 @@ export const installations = Object.freeze({
     organization: "workspaceName",
     steer: true,
     showResult: (name) => name === "codex.commandExecution",
-    state({ runtimeStatus, tools }, required) {
+    state(server, required, startupReady) {
+      const { runtimeStatus, tools, serverInfo } = server;
       if (runtimeStatus === "starting") return "pending";
-      return runtimeStatus === "connected" &&
-        isObject(tools) &&
-        required.every((name) => Object.hasOwn(tools, name) && isObject(tools[name]))
+      if (!isObject(tools)) return "unavailable";
+      if (Object.hasOwn(server, "runtimeStatus"))
+        return runtimeStatus === "connected" &&
+          required.every((name) => Object.hasOwn(tools, name) && isObject(tools[name]))
+          ? "ready"
+          : "unavailable";
+      // Older app-servers report startup separately. A list without a current thread's ready event is insufficient.
+      return startupReady &&
+        isObject(serverInfo) &&
+        serverInfo.name === "omfp" &&
+        serverInfo.version === "1" &&
+        required.every((name) => Object.hasOwn(tools, name) && isObject(tools[name]) && tools[name].name === name)
         ? "ready"
         : "unavailable";
     },

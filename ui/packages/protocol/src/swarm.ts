@@ -52,14 +52,14 @@ export function validTasks(
 }
 
 /** PRT-647. Amounts are positive whole units. A price is the owner's estimate for one OMFP turn. */
-const amount = where(int, (n) => n > 0 && n <= 1_000_000_000);
+export const SwarmAmount = where(int, (n) => n > 0 && n <= 1_000_000_000);
 const SwarmBudget = decode.tagged("unit", {
-  turns: exact(struct({ unit: decode.oneOf(["turns"]), limit: amount })),
+  turns: exact(struct({ unit: decode.oneOf(["turns"]), limit: SwarmAmount })),
   estimatedUsdCents: exact(
     struct({
       unit: decode.oneOf(["estimatedUsdCents"]),
-      limit: amount,
-      prices: bounded(exact(struct({ member: ProfileName, perTurn: amount })), 32, 1),
+      limit: SwarmAmount,
+      prices: bounded(exact(struct({ member: ProfileName, perTurn: SwarmAmount })), 32, 1),
     }),
   ),
 });
@@ -286,7 +286,7 @@ export function swarmStatus(run: SwarmView): SwarmSummary["status"] {
 }
 
 export const SwarmControl = tagged("action", {
-  extend: exact(struct({ action: oneOf(["extend"]), runId: ProfileName, revision: count, limit: amount })),
+  extend: exact(struct({ action: oneOf(["extend"]), runId: ProfileName, revision: count, limit: SwarmAmount })),
   inspect: exact(struct({ action: oneOf(["inspect"]), runId: ProfileName })),
   steer: exact(
     struct({ action: oneOf(["steer"]), runId: ProfileName, taskId: ProfileName, revision: count, text: SwarmGoal }),

@@ -9,6 +9,7 @@ import {
   expandPastes,
   readPlan,
   readSwarm,
+  readSwarmAmount,
   readTargets,
   strings,
   swarmRequestId,
@@ -70,6 +71,10 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
   const [picked, setPicked] = useState<readonly string[]>([]);
   const [tasks, setTasks] = useState<readonly Work[]>([]);
   const [limits, setLimits] = useState({ slots: "2", depth: "2", retries: "1" });
+  const [capped, setCapped] = useState(false);
+  const [estimated, setEstimated] = useState(false);
+  const [limit, setLimit] = useState("");
+  const [prices, setPrices] = useState<Readonly<Record<string, string>>>({});
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string>();
   const [run, setRun] = useState<{ runId: string; initial?: SwarmView }>();
@@ -110,6 +115,13 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
     (t.pin !== undefined && !destination(t.pin)) || (delivery && t.reviewer !== undefined && !destination(t.reviewer));
   const ready = !delivery || (!!target && tasks.length > 0 && tasks.length <= 31 && Number(limits.depth) >= 2);
   const valid = Object.values(limits).every((v) => /^\d{1,2}$/.test(v));
+  const budget = estimated
+    ? {
+        unit: "estimatedUsdCents",
+        limit: readSwarmAmount(limit),
+        prices: pool.map(({ name, offer }) => ({ member: name, perTurn: readSwarmAmount(prices[offer] ?? "") })),
+      }
+    : { unit: "turns", limit: readSwarmAmount(limit) };
   const candidate =
     lead && !stale && !tasks.some(missing) && valid && ready
       ? readPlan({
@@ -117,6 +129,7 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
           requestId: "pending",
           workspaceId: draft.workspaceId,
           access,
+          ...(capped && { budget }),
           slots: Number(limits.slots),
           depth: Number(limits.depth),
           retries: Number(limits.retries),
@@ -157,6 +170,7 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
         !response ||
         response.workspaceId !== draft.workspaceId ||
         response.access !== request.access ||
+        JSON.stringify(response.budget) !== JSON.stringify(request.budget) ||
         response.target?.offer !== request.target?.offer
       )
         throw new Error(text.failed);
@@ -273,6 +287,52 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
             ))}
           </div>
           <p>{text.limits}</p>
+          <section className="omfp-swarm__stack">
+            <Checkbox isSelected={capped} isDisabled={sending} onChange={setCapped}>
+              {text.allowance}
+            </Checkbox>
+            {capped && (
+              <>
+                <RadioGroup
+                  label={text.unit}
+                  className="omfp-swarm__access"
+                  value={estimated ? "cost" : "turns"}
+                  isDisabled={sending}
+                  onChange={(key) => {
+                    setEstimated(key === "cost");
+                    setLimit("");
+                  }}
+                >
+                  <Radio value="turns">{text.turns}</Radio>
+                  <Radio value="cost">{text.estimate}</Radio>
+                </RadioGroup>
+                <p>{text.turnHint}</p>
+                <TextField
+                  label={estimated ? text.cents : text.cap}
+                  inputProps={{ "data-testid": "swarm-allowance" }}
+                  value={limit}
+                  isReadOnly={sending}
+                  inputMode="numeric"
+                  onChange={setLimit}
+                />
+                {estimated && (
+                  <>
+                    <p>{text.costHint}</p>
+                    {pool.map((p) => (
+                      <TextField
+                        key={p.offer}
+                        label={text.price(p.label)}
+                        value={prices[p.offer] ?? ""}
+                        isReadOnly={sending}
+                        inputMode="numeric"
+                        onChange={(value) => setPrices({ ...prices, [p.offer]: value })}
+                      />
+                    ))}
+                  </>
+                )}
+              </>
+            )}
+          </section>
           {((canPush && access === "full") || delivery) && (
             <section className="omfp-swarm__stack">
               <Checkbox

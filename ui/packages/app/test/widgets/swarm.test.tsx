@@ -369,3 +369,71 @@ test("refreshing a remote seat cannot silently redirect a selected coordinator",
   expect(panel.getByRole("alert").textContent).toContain("accounts changed");
   expect(client.callsTo("swarms.start")).toHaveLength(0);
 });
+
+// spec: UI-1738
+test("the window requires all owner estimates and raises only the total at the observed revision", async () => {
+  const { client, user } = setup();
+  await user.click(await screen.findByRole("button", { name: "Swarm" }));
+  const panel = within(await screen.findByRole("dialog"));
+  act(() => client.callsTo("harnesses.list").at(-1)?.resolve({ profiles: offers }));
+  await user.click(panel.getByRole("radio", { name: "Full YOLO" }));
+  await user.click(panel.getByRole("checkbox", { name: /Work.*office/ }));
+  await user.click(panel.getByRole("checkbox", { name: /Home.*personal/ }));
+  await user.click(panel.getByRole("checkbox", { name: "Set a shared allowance" }));
+  await user.click(panel.getByRole("radio", { name: "Estimated cost" }));
+  const submit = panel.getByRole("button", { name: "Start swarm" }) as HTMLButtonElement;
+  await user.type(panel.getByRole("textbox", { name: "Total in US cents" }), "15");
+  await user.type(panel.getByRole("textbox", { name: /Work.*per turn/ }), "14");
+  expect(submit.disabled).toBe(true);
+  await user.type(panel.getByRole("textbox", { name: /Home.*per turn/ }), "6");
+  expect(submit.disabled).toBe(false);
+  await user.click(submit);
+  const started = client.callsTo("swarms.start").at(-1);
+  const request = SwarmPlan(started?.params);
+  expect(request.budget).toEqual({
+    unit: "estimatedUsdCents",
+    limit: 15,
+    prices: [
+      { member: "Work", perTurn: 14 },
+      { member: "Home", perTurn: 6 },
+    ],
+  });
+  const receipt = {
+    version: 1,
+    runId: "batch",
+    workspaceId: id,
+    access: "full",
+    slots: 2,
+    depth: 2,
+    retries: 1,
+    revision: 4,
+    epoch: 1,
+    mode: "running",
+    budget: request.budget,
+    pool: offers.map((p) => ({ kind: "native", name: p.identity.id, identity: p.identity })),
+    jobs: [
+      {
+        task: request.tasks[0],
+        attempt: 1,
+        refusals: 0,
+        seen: 0,
+        step: { kind: "blocked", at: { member: "Work", threadId: "leader" }, reason: "budget" },
+      },
+    ],
+  };
+  act(() => started?.resolve(receipt));
+  await panel.findByText(/14 of 15 US cents/);
+  const input = panel.getByRole("textbox", { name: "New total in US cents" });
+  const raise = panel.getByRole("button", { name: "Raise allowance" }) as HTMLButtonElement;
+  await user.type(input, "15");
+  expect(raise.disabled).toBe(true);
+  await user.clear(input);
+  await user.type(input, "40");
+  await user.click(raise);
+  expect(client.callsTo("swarms.control").at(-1)?.params).toEqual({
+    action: "extend",
+    runId: "batch",
+    revision: 4,
+    limit: 40,
+  });
+});

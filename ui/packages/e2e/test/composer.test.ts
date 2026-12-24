@@ -317,7 +317,7 @@ test(
   JOURNEY_MS,
 );
 
-// spec: UI-1732, UI-1733
+// spec: UI-1732, UI-1733, UI-1738
 test(
   "a narrow phone can start, inspect and reopen a managed thread",
   async () => {
@@ -348,10 +348,13 @@ test(
       await j.click(".omfp-swarm label", "Full YOLO");
       await j.click(".omfp-swarm label", "Pi · local daemon");
       await j.element(panel, "Coordinator");
+      await j.click(".omfp-swarm label", "Set a shared allowance");
+      await j.type("[data-testid=swarm-allowance]", "3");
       await j.screenshot("settings");
       await fits();
       await j.click(".omfp-swarm button", "Start swarm");
       await j.element(panel, "Done");
+      await j.element(panel, "1 of 3 turns");
       await j.screenshot("activity");
       await fits();
       await j.click(".omfp-swarm button", "Open thread");

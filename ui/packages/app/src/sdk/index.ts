@@ -251,7 +251,16 @@ export {
   stepSearch,
 } from "../vm/search.ts";
 export { type SlashRoute, slashAction, slashLineCommands, withSlashCommand } from "../vm/slash.ts";
-export { readPlan, readSwarm, readSwarmList, readTargets, swarmRequestId, swarmStatus } from "../vm/swarm.ts";
+export {
+  readPlan,
+  readSwarm,
+  readSwarmAmount,
+  readSwarmList,
+  readTargets,
+  swarmRequestId,
+  swarmSpend,
+  swarmStatus,
+} from "../vm/swarm.ts";
 export type { SystemRow } from "../vm/system.ts";
 export {
   type ForkLineage,

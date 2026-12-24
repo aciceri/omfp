@@ -1,11 +1,13 @@
 /** Inspect a recent run or the one that owns the current thread (UI-1733). */
 import type { SwarmControl, SwarmView } from "@omfp/protocol";
-import { Button, Dialog, TextArea } from "omfp/kit";
+import { Button, Dialog, TextArea, TextField } from "omfp/kit";
 import {
   errorMessage,
   readSwarm,
+  readSwarmAmount,
   readSwarmList,
   strings,
+  swarmSpend,
   swarmStatus,
   useCall,
   useIndex,
@@ -76,6 +78,8 @@ export function Run({ runId, threadId, close, initial }: Props) {
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<string>();
   const [note, setNote] = useState("");
+  const [increase, setIncrease] = useState("");
+  const higher = readSwarmAmount(increase);
   const call = useCall();
   const actions = useThreadActions();
   const index = useIndex();
@@ -101,7 +105,8 @@ export function Run({ runId, threadId, close, initial }: Props) {
   const destination = run.pool.find((p) => p.name === (step.at?.member ?? task.on));
   const editable =
     !run.received && !ended && !["done", "failed", "stopped", "uncertain", "stopping"].includes(step.kind);
-  const revision = run.revision;
+  const { revision, budget } = run;
+  const exhausted = run.jobs.some((j) => j.step.kind === "blocked" && j.step.reason === "budget");
   async function send(command: SwarmControl) {
     setBusy(true);
     setProblem(undefined);
@@ -110,6 +115,7 @@ export function Run({ runId, threadId, close, initial }: Props) {
       if (!reply || reply.runId !== runId || reply.revision < revision) throw new Error(text.unreadable);
       setAccepted(reply);
       if (command.action === "steer") setNote("");
+      if (command.action === "extend") setIncrease("");
     } catch (cause) {
       setProblem(errorMessage(cause));
       refresh();
@@ -125,6 +131,13 @@ export function Run({ runId, threadId, close, initial }: Props) {
         <span>{text.count(run.jobs.filter((j) => j.step.kind === "done").length, run.jobs.length, run.slots)}</span>
       </div>
       <div className="omfp-swarm__row">
+        {budget && (
+          <strong>
+            {budget.unit === "turns"
+              ? text.used(swarmSpend(run), budget.limit)
+              : text.cost(swarmSpend(run), budget.limit)}
+          </strong>
+        )}
         {!ended && run.mode !== "stopped" && (
           <>
             {!run.received && !publication && (
@@ -139,7 +152,9 @@ export function Run({ runId, threadId, close, initial }: Props) {
             {!run.received &&
               status === "blocked" &&
               run.mode === "running" &&
-              run.jobs.some((j) => j.step.kind === "blocked" && j.step.reason !== "question") && (
+              run.jobs.some(
+                (j) => j.step.kind === "blocked" && j.step.reason !== "question" && j.step.reason !== "budget",
+              ) && (
                 <Button size="sm" isDisabled={busy} onPress={() => void send({ runId, action: "resume" })}>
                   {text.resume}
                 </Button>
@@ -153,6 +168,30 @@ export function Run({ runId, threadId, close, initial }: Props) {
           {text.refreshRun}
         </Button>
       </div>
+      {budget && exhausted && !ended && run.mode !== "stopped" && (
+        <section className="omfp-swarm__task">
+          <strong>{text.reason.budget}</strong>
+          {budget.unit === "estimatedUsdCents" &&
+            budget.prices.map((p) => <small key={p.member}>{text.perTurn(p.member, p.perTurn)}</small>)}
+          <TextField
+            label={budget.unit === "turns" ? text.laterTurns : text.laterCents}
+            value={increase}
+            isReadOnly={busy}
+            onChange={setIncrease}
+            inputMode="numeric"
+          />
+          <p>{text.release}</p>
+          <Button
+            size="sm"
+            isDisabled={busy || !higher || higher <= budget.limit}
+            onPress={() => {
+              if (higher && higher > budget.limit) void send({ action: "extend", runId, revision, limit: higher });
+            }}
+          >
+            {text.raise}
+          </Button>
+        </section>
+      )}
       {target && (
         <section className="omfp-swarm__task">
           <strong>{text.targetLabel(target.name, target.branch, target.suite)}</strong>

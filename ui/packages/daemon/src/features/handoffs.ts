@@ -1,5 +1,5 @@
-/** PRT-654. Only a local window can read the inbox, send a draft or choose an account to start one. */
-import { realpathSync } from "node:fs";
+/** PRT-654, DMN-1803. Only a local window can read the inbox, send a draft or choose an account to start one. */
+import { lstatSync, realpathSync } from "node:fs";
 import { decode } from "@omfp/core";
 import {
   ChatSource,
@@ -16,6 +16,7 @@ import { type Draft, expires, Mailbox, unavailable } from "../handoff/mailbox.ts
 import { deliver, type Pairing, paired, pathName, receive, stamp } from "../handoff/pairing.ts";
 import type { CallContext, KernelContext } from "../kernel/context.ts";
 import { secret } from "../kernel/ids.ts";
+import { reasonOf } from "../operator.ts";
 import { RpcFailure } from "../rpc.ts";
 import { systemClock } from "./jobs/clock.ts";
 
@@ -46,7 +47,19 @@ export function installHandoffs(
   }
   const current = (link: Pairing, workspaceId: string) => {
     const path = k.workspaces.get(workspaceId)?.path;
-    return path === link.workspace && realpathSync(path) === path;
+    if (path !== link.workspace) return false;
+    try {
+      return lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true && realpathSync(path) === path;
+    } catch (cause) {
+      // A detached checkout is absent from the eligible set, independently of other projects.
+      const reason = reasonOf(cause);
+      if (["ENOENT", "ENOTDIR", "ELOOP", "EACCES", "EPERM"].includes(reason)) return false;
+      throw new RpcFailure(
+        "conflict",
+        "Cannot check a paired workspace. Check the disk and folder permissions, then reopen the inbox.",
+        { reason },
+      );
+    }
   };
   function connection(workspaceId: string, revision: string, links = paired(configDir)) {
     return links.find((l) => l.revision === revision && current(l, workspaceId));

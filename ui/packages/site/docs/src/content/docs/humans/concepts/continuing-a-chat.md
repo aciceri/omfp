@@ -150,7 +150,9 @@ Use a different secret from any worker enrollment or daemon login. Replace the e
 
 The machine labels in the two pairing files must match in opposite directions, including case.
 These are display names for the link. They do not select a profile. Use the same project label.
-The two folders may have different names. Test with a harmless note, find it in Home's inbox and
+The two folders may have different names. If a folder disappears, drafts for that project stay
+hidden until the folder returns or the drafts expire. Other projects stay available.
+Test with a harmless note, find it in Home's inbox and
 discard it. Removing a link on that machine blocks further deliveries and access through that pairing.
 It cannot retract text already delivered to the other machine or undo a started turn.
 

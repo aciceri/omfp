@@ -1,7 +1,7 @@
-/** PRT-654, DMN-1799, DMN-1800, DMN-1801. A phone moves between daemons without granting either a worker. */
+/** PRT-654, DMN-1799, DMN-1800, DMN-1801, DMN-1803. A phone moves between daemons without granting either a worker. */
 import { expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { chmodSync, writeFileSync } from "node:fs";
+import { chmodSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { threadTopic } from "@omfp/protocol";
 import { ManualClock } from "../../src/features/jobs/clock.ts";
@@ -144,6 +144,70 @@ test("a reviewed draft crosses machines, opens exactly once in the chosen harnes
     left.close();
     right.close();
     await Promise.all([home.stop(), work.stop()]);
+    removeDir(work);
+    removeDir(home);
+  }
+});
+
+// spec: DMN-1803
+test("one missing or replaced checkout cannot hide another project or accept an old review", async () => {
+  const a = configured(),
+    b = configured();
+  const work = await a.launch(),
+    home = await b.launch();
+  const left = client(work.daemon),
+    right = client(home.daemon);
+  try {
+    const { workspaceId, profiles } = await project(left);
+    const from = profiles[0],
+      root = home.workspaces[0],
+      other = home.workspaces[1];
+    if (!from || !root || !other) throw new Error("The test needs two distinct projects and one sending account");
+    const { id: threadId } = await left.call("harnesses.create", { workspaceId, offer: from.offer, access: "full" });
+    const rules = pair(work, home);
+    const reverse = { token: randomBytes(32).toString("hex"), project: "backup" };
+    rules.work.write(rules.work.rule, { ...rules.work.rule, ...reverse });
+    rules.home.write(rules.home.rule, { ...rules.home.rule, ...reverse, workspace: other });
+    const query = { workspaceId, threadId };
+    const { targets } = await left.call("handoffs.list", query);
+    const send = async (project: string) => {
+      const target = targets.find((t) => t.project === project);
+      if (!target) throw new Error("Missing paired project");
+      return left.call("handoffs.send", { ...query, id: crypto.randomUUID(), offer: target.offer, prompt: "review" });
+    };
+    const saved = await send("atlas");
+    const draft = await right.call("handoffs.open", saved);
+    if (draft.kind !== "draft") throw new Error("Expected a draft before detaching the project");
+    const backup = await send("backup");
+    const pending = async () => (await right.call("handoffs.inbox", {})).pending.map((p) => p.id);
+    const parked = join(home.dir, "parked");
+    renameSync(root, parked);
+    expect(await pending()).toEqual([backup.id]);
+    await expect(right.call("handoffs.open", saved)).rejects.toThrow(/no longer available/);
+    writeFileSync(root, "not a workspace");
+    expect(await pending()).toEqual([backup.id]);
+    await expect(send("atlas")).rejects.toThrow(/confirm/);
+    await expect(
+      right.call("handoffs.start", {
+        ...saved,
+        grant: draft.grant,
+        workspaceId: draft.workspaceId,
+        offer: "pi",
+        access: "supervised",
+        prompt: "check",
+      }),
+    ).rejects.toThrow(/no longer available/);
+    expect((await right.call("threads.list", {})).threads).toHaveLength(0);
+    unlinkSync(root);
+    symlinkSync(other, root);
+    expect(await pending()).toEqual([backup.id]);
+    unlinkSync(root);
+    renameSync(parked, root);
+    expect(await pending()).toEqual([backup.id, saved.id]);
+  } finally {
+    left.close();
+    right.close();
+    await Promise.all([work.stop(), home.stop()]);
     removeDir(work);
     removeDir(home);
   }

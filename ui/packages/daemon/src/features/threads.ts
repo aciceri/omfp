@@ -143,7 +143,7 @@ export function install(k: KernelContext): void {
     return thread.log;
   });
   k.http.route(k.http.imageBase, (request, rest) => serveImage(k, request, rest));
-  installHarnesses(k, async (spec, params, call) => {
+  installHarnesses(k, async (spec, params, call, admit) => {
     const text = params.optionalString("prompt") ?? "";
     const images = promptImages(params);
     const defaults = spec.harness ? undefined : await creationAgents(k, spec.workspaceId, call.principal);
@@ -153,12 +153,21 @@ export function install(k: KernelContext): void {
         "conflict",
         "The source thread is no longer in this workspace. Nothing was sent. Refresh the thread before handing it off.",
       );
+    const handoff = admit?.();
     const thread = k.threads.create(spec);
+    if (handoff) {
+      try {
+        handoff.attach(thread.id);
+      } catch (error) {
+        k.threads.remove(thread.id);
+        throw error;
+      }
+    }
     if (!spec.harness) {
       rememberApprovalMode(k, thread.id, params.string("access") === "full" ? "yolo" : "always-ask");
       rememberWorkspaceChoice(k, thread.id, defaults);
     }
-    return firstPrompt(k, thread, call, text, images);
+    return firstPrompt(k, thread, call, text, images, handoff ? () => handoff.rollback(thread.id) : undefined);
   });
   if (k.options.pi !== false) k.methods.define("threads.create", (params, call) => createThread(k, params, call));
   k.methods.define("thread.prompt", (params, call) => prompt(k, params, call));
@@ -313,7 +322,7 @@ async function firstPrompt(
   call: CallContext,
   text: string,
   images: Image[] | undefined,
-  rollback?: () => Promise<void>,
+  rollback?: () => Promise<void> | void,
 ) {
   if (text !== "" || images !== undefined) {
     try {

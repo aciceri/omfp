@@ -3,6 +3,7 @@
 // method or type it describes. Biome leaves its formatting alone (ui/biome.json), as the generator wrote it.
 
 import type { ProcessState } from "@omfp/core";
+import type * as Chats from "./handoffs.ts";
 import type { ForkOrigin, Handoff, HarnessCatalog, HarnessIdentity } from "./harness.ts";
 import type {
   CreatedBy,
@@ -2520,6 +2521,12 @@ export interface Methods {
     result: ThreadSummary;
   };
   "harnesses.handoff": { params: Handoff; result: ThreadSummary };
+  "handoffs.list": { params: ReturnType<typeof Chats.ChatSource>; result: ReturnType<typeof Chats.HandoffIndex> };
+  "handoffs.send": { params: ReturnType<typeof Chats.SendDraft>; result: ReturnType<typeof Chats.HandoffRef> };
+  "handoffs.inbox": { params: Empty; result: ReturnType<typeof Chats.HandoffInbox> };
+  "handoffs.open": { params: ReturnType<typeof Chats.HandoffRef>; result: ReturnType<typeof Chats.OpenHandoff> };
+  "handoffs.dismiss": { params: ReturnType<typeof Chats.DismissDraft>; result: ReturnType<typeof Chats.HandoffRef> };
+  "handoffs.start": { params: ReturnType<typeof Chats.StartDraft>; result: ThreadSummary };
   "swarms.start": { params: SwarmPlan; result: SwarmView };
   "swarms.list": { params: { workspaceId: string; before?: string }; result: { runs: readonly SwarmSummary[] } };
   "swarms.get": { params: { runId: string }; result: SwarmView };

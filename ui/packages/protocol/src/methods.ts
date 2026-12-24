@@ -29,6 +29,12 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<MethodName, string>> = {
   "harnesses.create": "Creates a thread pinned to an offered profile, workspace and explicit access mode.",
   "harnesses.handoff":
     "Starts a fresh thread in the same workspace with only the supplied text and an explicit destination.",
+  "handoffs.list": "Lists paired projects and recent links for a local chat.",
+  "handoffs.send": "Offers the reviewed text as a draft on the selected machine. No agent runs.",
+  "handoffs.inbox": "Lists pending drafts available to this window without their contents.",
+  "handoffs.open": "Opens a draft or locates its local thread without starting anything.",
+  "handoffs.dismiss": "Discards an unopened draft. The original conversation stays on its machine.",
+  "handoffs.start": "Starts the reviewed draft once with a local account selected by a window.",
   "swarms.start": "Admits an explicit task tree and profile pool or returns the prior receipt for this request.",
   "swarms.list": "Lists up to fifty recent runs in a workspace, newest first.",
   "swarms.get": "Reads a run and its outstanding and completed work.",

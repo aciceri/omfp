@@ -8,11 +8,12 @@ import { secret } from "../kernel/ids.ts";
 import { machine } from "../native/profiles.ts";
 import { piUnavailable } from "../pi/launch.ts";
 import { RpcFailure } from "../rpc.ts";
+import { type Admission, installHandoffs } from "./handoffs.ts";
 import { installSwarms } from "./swarms.ts";
 
 export function installHarnesses(
   k: KernelContext,
-  create: (thread: NewThread, params: Params, call: CallContext) => Promise<ThreadSummary>,
+  create: (thread: NewThread, params: Params, call: CallContext, admit?: Admission) => Promise<ThreadSummary>,
 ) {
   const epoch = secret();
   function requireWindow(call: CallContext) {
@@ -73,6 +74,29 @@ export function installHarnesses(
       call,
     );
   });
+  function begin(
+    { workspaceId, offer, access, prompt }: Omit<Handoff, "sourceThreadId">,
+    call: CallContext,
+    origin: { readonly from: string } | { readonly admit: Admission },
+  ) {
+    if (offer === "pi" && k.options.pi === false) throw piUnavailable();
+    // A selected excerpt can start with a shell or slash command. Carry it as the body of a message.
+    return create(
+      {
+        workspaceId,
+        client: call.client,
+        ...("from" in origin && { createdBy: { kind: "user", handoffFrom: origin.from } }),
+        ...(offer !== "pi" && { harness: selected(workspaceId, offer, access, call) }),
+      },
+      new Params("from" in origin ? "harnesses.handoff" : "handoffs.start", {
+        prompt: `Continue from this user-selected handoff.\n\n${prompt}`,
+        access,
+      }),
+      call,
+      "admit" in origin ? origin.admit : undefined,
+    );
+  }
+  installHandoffs(k, (request, call, admit) => begin(request, call, { admit }));
   k.methods.define("harnesses.handoff", (raw, call) => {
     requireWindow(call);
     const input = decode.decodeOrUndefined(Handoff, raw);
@@ -81,18 +105,6 @@ export function installHarnesses(
         "bad_request",
         "No handoff started. Select a source, destination and access level and provide up to 65,536 characters of text.",
       );
-    const { workspaceId, sourceThreadId, offer, access, prompt } = input;
-    if (offer === "pi" && k.options.pi === false) throw piUnavailable();
-    // A selected excerpt can start with a shell or slash command. Carry it as the body of a message.
-    return create(
-      {
-        workspaceId,
-        client: call.client,
-        createdBy: { kind: "user", handoffFrom: sourceThreadId },
-        ...(offer !== "pi" && { harness: selected(workspaceId, offer, access, call) }),
-      },
-      new Params("harnesses.handoff", { prompt: `Continue from this user-selected handoff.\n\n${prompt}`, access }),
-      call,
-    );
+    return begin(input, call, { from: input.sourceThreadId });
   });
 }

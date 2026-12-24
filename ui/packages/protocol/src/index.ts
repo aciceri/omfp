@@ -11,6 +11,7 @@
 
 export * from "./envelope.ts";
 export * from "./generated.ts";
+export * from "./handoffs.ts";
 export * from "./harness.ts";
 export * from "./jobs.ts";
 export * from "./methods.ts";

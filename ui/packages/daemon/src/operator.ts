@@ -20,7 +20,7 @@ export function reasonOf(error: unknown) {
 const limit = 256 * 1024;
 export function settings<T>(
   configDir: string,
-  file: "harnesses.json" | "integrations.json" | "peers.json",
+  file: "harnesses.json" | "integrations.json" | "peers.json" | "handoffs.json",
   parse: decode.Decoder<T>,
 ) {
   let fd: number;
@@ -35,7 +35,7 @@ export function settings<T>(
     if (
       !info.isFile() ||
       info.size > limit ||
-      (info.mode & (file === "peers.json" ? 0o077 : 0o022)) !== 0 ||
+      (info.mode & (file === "peers.json" || file === "handoffs.json" ? 0o077 : 0o022)) !== 0 ||
       (info.uid !== 0 && info.uid !== process.getuid?.())
     )
       decode.fail();

@@ -615,8 +615,9 @@ function compare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-/** Where a forked thread comes from, as its header and row show it (UI-664, UI-665). */
+/** Where a fork or a handoff comes from, as its header and row show it (UI-664, UI-665, UI-1739). */
 export interface ForkLineage {
+  readonly handoff?: true;
   readonly sourceId: string;
   /** The source's title now, else the one it had when it was forked (a deleted source). */
   readonly sourceTitle: string;
@@ -649,11 +650,24 @@ export function threadTools(thread: {
   return { tools, label: text.label(tools.length), tip: text.tip(tools) };
 }
 
-/** The lineage of `thread`, `undefined` when it is no fork (PRT-401). */
+/** A local handoff link discloses no stored title when its source is gone. */
 export function forkLineage(
-  thread: Pick<ThreadSummary, "forkedFrom">,
+  thread: Pick<ThreadSummary, "forkedFrom"> & Partial<Pick<ThreadSummary, "provenance">>,
   threads: ReadonlyMap<string, Pick<ThreadSummary, "title">>,
 ): ForkLineage | undefined {
+  const who = thread.provenance?.createdBy;
+  if (who?.kind === "user" && who.handoffFrom) {
+    const source = threads.get(who.handoffFrom);
+    const sourceTitle = source ? displayTitle(source) : strings.shell.handoff.missing;
+    return Object.freeze({
+      handoff: true,
+      sourceId: who.handoffFrom,
+      sourceTitle,
+      sourceExists: !!source,
+      message: undefined,
+      label: strings.shell.handoff.lineage(sourceTitle),
+    });
+  }
   const origin = thread.forkedFrom;
   if (origin === undefined || origin === null) {
     return undefined;

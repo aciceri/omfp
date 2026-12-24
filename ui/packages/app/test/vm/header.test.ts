@@ -9,6 +9,7 @@ import {
   decodeSession,
   decodeThinkingLevels,
   formatCost,
+  handoffThreadId,
   headerView,
   NO_DETAILS,
   savedModel,
@@ -261,4 +262,43 @@ describe("header", () => {
     expect(compactionsEnded(notices)).toBe(2);
     expect(compactionsEnded(notices)).toBe(2);
   });
+});
+
+// spec: UI-1739
+test("only the chosen identity, access, workspace and link can select a handoff result", () => {
+  const request = {
+    sourceThreadId: "source",
+    workspaceId: "desk",
+    offer: "a".repeat(64),
+    access: "full",
+    prompt: "check",
+  } as const;
+  const harness = {
+    kind: "claude",
+    account: "office",
+    node: "laptop",
+    access: "full",
+    tools: "native",
+    id: "Work",
+    checksLogin: true,
+  } as const;
+  const reply = {
+    id: "fresh",
+    workspaceId: "desk",
+    provenance: { createdBy: { kind: "user", handoffFrom: "source" } },
+  };
+  expect(handoffThreadId({ ...reply, harness }, request, harness)).toBe("fresh");
+  for (const change of [
+    { harness: { ...harness, account: "other" } },
+    { id: "source" },
+    { workspaceId: "elsewhere" },
+    { parentThreadId: "other" },
+    { swarmId: "" },
+    { forkedFrom: {} },
+    { provenance: { createdBy: { kind: "user" } } },
+  ])
+    expect(handoffThreadId({ ...reply, harness, ...change }, request, harness)).toBeUndefined();
+  const supervised = { ...request, offer: "pi", access: "supervised" } as const;
+  expect(handoffThreadId(reply, supervised, undefined)).toBeUndefined();
+  expect(handoffThreadId({ ...reply, approvalMode: "always-ask" }, supervised, undefined)).toBe("fresh");
 });

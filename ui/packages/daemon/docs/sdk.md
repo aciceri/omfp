@@ -39,6 +39,7 @@ For a button that compacts a thread, call `useSupports("thread.compact", threadI
 | Export | What it gives |
 | --- | --- |
 | `decodeHarnesses(value)` | Reads local profiles from `harnesses.list` and remote ones from `swarms.offers`. Show the machine, account, access, tool policy and any reported busy state. A remote offer is valid only for a full swarm. For checked delivery it must also carry `staging: true`. Explain that Git history travels through the configured repository. |
+| `handoffThreadId(value, request, expected)` | Returns the new thread ID only when the handoff reply matches the source, workspace and destination. Pass the selected profile identity, or `undefined` for Pi. An unconfirmed reply can still mean a thread started. Check the thread list before trying again. |
 | `readTargets(value)` | Reads the branches returned by `swarms.targets`. A target authorises a checked push when the user explicitly includes it in the plan. |
 | `swarmRequestId()` | A fresh ID for a new plan. Keep it with that plan if the acknowledgement gets lost. |
 | `readPlan(value)` | Parses a proposed run, including its access, pool, task graph and limits. |

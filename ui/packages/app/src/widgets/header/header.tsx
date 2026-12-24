@@ -79,6 +79,8 @@ import {
 } from "omfp/sdk";
 import { type FormEvent, type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
+import { HandoffDialog } from "./handoff.tsx";
+
 const text = strings.shell.header;
 
 export function HeaderWidget(_props: WidgetProps): ReactNode {
@@ -385,6 +387,9 @@ function More({
   onOpenChange?: (open: boolean) => void;
 }): ReactNode {
   const [, setRenaming] = useWindowState(RENAMING_THREAD);
+  const supported = useSupports("harnesses.handoff");
+  const [handoff, setHandoff] = useState<string>();
+  if (handoff === threadId) return <HandoffDialog source={summary} close={() => setHandoff(undefined)} />;
   return (
     <DialogTrigger
       {...(isOpen === undefined ? {} : { isOpen })}
@@ -418,6 +423,18 @@ function More({
             </div>
             <Lifecycle threadId={threadId} archived={view.archived} onDone={close} />
             <ConversationActions threadId={threadId} onDone={close} />
+            {supported && (
+              <Button
+                size="sm"
+                data-testid="handoff-open"
+                onPress={() => {
+                  close();
+                  setHandoff(threadId);
+                }}
+              >
+                {strings.shell.handoff.title}
+              </Button>
+            )}
             {!view.archived && <Compaction threadId={threadId} onDone={close} />}
             {model}
             <ThinkingSelect threadId={threadId} view={view} onChanged={onChanged} />
@@ -759,7 +776,11 @@ function Lineage({ summary, onDone }: { summary: ThreadSummary; onDone?: (() => 
       className="omfp-thread-header__lineage"
       data-testid="fork-lineage"
       data-source={lineage.sourceId}
-      aria-label={strings.shell.fork.goToSource(lineage.sourceTitle)}
+      aria-label={
+        lineage.handoff
+          ? strings.shell.handoff.returnTo(lineage.sourceTitle)
+          : strings.shell.fork.goToSource(lineage.sourceTitle)
+      }
       onPress={() => {
         onDone?.();
         actions.select(lineage.sourceId);

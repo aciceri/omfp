@@ -1004,3 +1004,72 @@ describe("one meaning of job in the header", () => {
     );
   });
 });
+
+// spec: UI-1739
+test("handoff requires a destination and a typed excerpt, then a link opens the original", async () => {
+  const source = thread("t1", "Private plan", "w1");
+  const t = setup(source);
+  const identity = {
+    id: "Home",
+    account: "personal",
+    node: "laptop",
+    access: "full",
+    kind: "claude",
+    tools: "native",
+    checksLogin: true,
+  } as const;
+  const offer = "b".repeat(64);
+  t.client.answers.set("harnesses.list", () => ({ profiles: [{ offer, identity }] }));
+  const created = thread("t2", "New thread", "w1", {
+    harness: identity,
+    agentMethods: [],
+    provenance: { createdBy: { kind: "user", handoffFrom: source.id } },
+  });
+  t.client.answers.set("harnesses.handoff", () => created);
+  await t.user.click(within(await openMore(t.user)).getByTestId("handoff-open"));
+  const dialog = within(await screen.findByTestId("handoff-dialog"));
+  const prompt = dialog.getByRole("textbox");
+  expect((prompt as HTMLTextAreaElement).value).toBe("");
+  await t.user.type(prompt, "Review one file");
+  expect((dialog.getByTestId("handoff-send") as HTMLButtonElement).disabled).toBe(true);
+  await t.user.click(within(dialog.getByTestId("handoff-target")).getByRole("button"));
+  await t.user.click(await screen.findByRole("option", { name: /Home.*personal.*laptop.*Full YOLO/i }));
+  expect(dialog.getByTestId("handoff-choice").textContent).toContain("personal · laptop · Full YOLO");
+  expect(dialog.getByRole("alert").textContent).toContain("local user");
+  await t.user.click(dialog.getByTestId("handoff-send"));
+  expect(t.client.callsTo("harnesses.handoff").map((c) => c.params)).toEqual([
+    {
+      workspaceId: "w1",
+      sourceThreadId: "t1",
+      prompt: "Review one file",
+      access: "full",
+      offer,
+    },
+  ]);
+  expect(t.host.window.get(SELECTED_THREAD)).toBe("t2");
+  expect(t.client.callsTo("threads.fork")).toHaveLength(0);
+  t.client.index({ workspaces: [workspace("w1", [folder("w1", "fe")])], threads: [source, created] });
+  t.flush();
+  const link = within(await openMore(t.user)).getByRole("button", { name: /return to private plan/i });
+  expect(link.textContent).toContain("Handed off from Private plan");
+  await t.user.click(link);
+  expect(t.host.window.get(SELECTED_THREAD)).toBe("t1");
+});
+
+// spec: UI-1739
+test("an unknown handoff result keeps the source visible and prevents an immediate second send", async () => {
+  const t = setup();
+  t.client.answers.set("harnesses.list", () => ({ profiles: [] }));
+  t.client.answers.set("harnesses.handoff", () => thread("elsewhere", "Other", "w2"));
+  await t.user.click(within(await openMore(t.user)).getByTestId("handoff-open"));
+  const dialog = within(await screen.findByTestId("handoff-dialog"));
+  await t.user.click(within(dialog.getByTestId("handoff-target")).getByRole("button"));
+  await t.user.click(await screen.findByRole("option", { name: /Pi.*Supervised/ }));
+  const prompt = dialog.getByRole("textbox");
+  await t.user.type(prompt, "Check the UI");
+  await t.user.click(dialog.getByTestId("handoff-send"));
+  expect(dialog.getByRole("alert").textContent).toContain("may have started");
+  expect((prompt as HTMLTextAreaElement).value).toBe("Check the UI");
+  expect((dialog.getByTestId("handoff-send") as HTMLButtonElement).disabled).toBe(true);
+  expect(t.host.window.get(SELECTED_THREAD)).toBe("t1");
+});

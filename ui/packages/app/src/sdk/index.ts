@@ -122,6 +122,7 @@ export {
   decodeSession,
   decodeThinkingLevels,
   type HeaderView,
+  handoffThreadId,
   headerView,
   modelOption,
   NO_DETAILS,

@@ -1451,6 +1451,14 @@
     inline-size: min(var(--omfp-measure), 94%);
     scroll-padding-block-end: calc(2 * var(--omfp-touch));
   }
+  .omfp-handoff .omfp-select,
+  .omfp-handoff .omfp-select__button,
+  .omfp-swarm .omfp-select,
+  .omfp-swarm .omfp-select__button {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+  .omfp-handoff,
   .omfp-swarm {
     overflow-wrap: anywhere;
     font-size: var(--omfp-fs-sm);
@@ -1496,6 +1504,7 @@
   .omfp-swarm__access > :first-child {
     flex-basis: 100%;
   }
+  .omfp-handoff p,
   .omfp-swarm p,
   .omfp-swarm small {
     display: block;
@@ -1503,10 +1512,12 @@
     color: var(--omfp-on-surface-variant);
     font-size: var(--omfp-fs-xs);
   }
+  .omfp-handoff [role="alert"],
   .omfp-swarm [role="alert"],
   .omfp-swarm .omfp-swarm__warning {
     color: var(--omfp-error);
   }
+  .omfp-handoff .omfp-dialog__actions,
   .omfp-swarm .omfp-dialog__actions {
     position: sticky;
     inset-block-end: 0;

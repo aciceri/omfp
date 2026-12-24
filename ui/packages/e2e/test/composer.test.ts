@@ -317,14 +317,14 @@ test(
   JOURNEY_MS,
 );
 
-// spec: UI-1732, UI-1733, UI-1738
+// spec: UI-1732, UI-1733, UI-1738, UI-1739
 test(
   "a narrow phone can start, inspect and reopen a managed thread",
   async () => {
     const j = await start("swarm", { folders: ["alpha"] });
     const cdp = await phone(j, 320);
     const panel = ".omfp-swarm";
-    const fits = async () => {
+    const fits = async (target = panel) => {
       expect(
         await j.session.execute(
           `
@@ -334,7 +334,7 @@ test(
         const rect = el.getBoundingClientRect();
         return rect.left >= 0 && rect.right <= innerWidth;
       })];`,
-          [panel],
+          [target],
         ),
       ).toEqual([true, true, true]);
     };
@@ -365,6 +365,19 @@ test(
       await j.element(panel, "Done");
       await j.keys(Keys.escape);
       await j.gone(panel);
+      await j.click("[data-testid=header-more]");
+      await j.click("[data-testid=handoff-open]");
+      await j.click("[data-testid=handoff-target] button");
+      await j.click("[role=option]", "Pi · Supervised");
+      await j.type(".omfp-handoff textarea", "Check one result");
+      await j.screenshot("handoff");
+      await fits(".omfp-handoff");
+      await j.click("[data-testid=handoff-send]");
+      await j.gone(".omfp-handoff");
+      await j.element("[data-testid=message]", "Check one result");
+      await j.click("[data-testid=header-more]");
+      await j.click("[data-testid=fork-lineage]", "Handed off from");
+      await j.element("[data-testid=message]", "you said Collect the observations");
     } finally {
       cdp.close();
     }

@@ -128,6 +128,24 @@ export const shell = {
     rejected: "The daemon rejected this token.",
     submit: "Connect",
   },
+  handoff: {
+    title: "Hand off to a new thread",
+    from: (name: string) => `From ${name}`,
+    destination: "Destination account",
+    prompt: "Instructions or excerpt to send",
+    scope:
+      "Only the text below goes into a fresh conversation. The new thread links back here. Both accounts can use files in this workspace.",
+    piSupervised: "Pi · Supervised",
+    piFull: "Pi · Full YOLO",
+    full: "Full YOLO can run commands as the local user without asking.",
+    send: "Start linked thread",
+    close: "Close",
+    uncertain: "A new thread may have started. Check the thread list before sending again.",
+    missing: "Original thread unavailable",
+    returnTo: (title: string) => `Return to ${title}`,
+    lineage: (title: string) => `Handed off from ${title}`,
+    size: "Select up to 65,536 characters. Remove any null characters.",
+  },
   header: {
     /** The icon button counting running background work beside the model (UI-274), and its tooltip (UI-747). */
     inBackground: (count: number) => `${count} background ${count === 1 ? "command runs" : "commands run"}: show them`,

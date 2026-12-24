@@ -6,7 +6,16 @@
 
 import { decode, type ThreadState } from "@omfp/core";
 import { compactNumber } from "@omfp/kit";
-import { type AvailableModel, HarnessCatalog, type ThreadSession, type ThreadSummary } from "@omfp/protocol";
+import {
+  type AvailableModel,
+  CreatedBy,
+  type Handoff,
+  HarnessCatalog,
+  HarnessIdentity,
+  ProfileName,
+  type ThreadSession,
+  type ThreadSummary,
+} from "@omfp/protocol";
 import { isObject } from "../sdk/json.ts";
 import { strings } from "../strings/index.ts";
 import { needsLogin } from "./login.ts";
@@ -24,6 +33,40 @@ export function decodeHarnesses(value: unknown) {
   }
   Object.freeze(catalog.profiles);
   return Object.freeze(catalog);
+}
+
+/** Only change selection on a reply for this exact destination and source (UI-1739). */
+export function handoffThreadId(value: unknown, request: Handoff, expected: HarnessIdentity | undefined) {
+  if (
+    !isObject(value) ||
+    value.workspaceId !== request.workspaceId ||
+    !isObject(value.provenance) ||
+    value.id === request.sourceThreadId ||
+    value.parentThreadId != null ||
+    value.forkedFrom != null ||
+    value.swarmId !== undefined
+  )
+    return;
+  const by = decode.decodeOrUndefined(CreatedBy, value.provenance.createdBy);
+  if (by?.kind !== "user" || by.handoffFrom !== request.sourceThreadId) return;
+  if (request.offer === "pi") {
+    if (
+      expected ||
+      value.harness !== undefined ||
+      (value.approvalMode ?? "yolo") !== (request.access === "full" ? "yolo" : "always-ask")
+    )
+      return;
+  } else {
+    const received = decode.decodeOrUndefined(HarnessIdentity, value.harness);
+    if (
+      !received ||
+      received.access !== request.access ||
+      !expected ||
+      JSON.stringify(received) !== JSON.stringify(HarnessIdentity(expected))
+    )
+      return;
+  }
+  return decode.decodeOrUndefined(ProfileName, value.id);
 }
 
 /** A model as `thread.models` and `thread.state` describe it (the fields the header uses). */

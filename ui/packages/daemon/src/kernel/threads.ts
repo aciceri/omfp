@@ -451,9 +451,10 @@ export class ThreadRuntime {
   /** Terminates the thread's host, if any runs, once it ended its shell commands; resolves when it is gone. */
   stop(): Promise<void> {
     const host = this.#host;
-    if (host === undefined || host.state === "stopped") return Promise.resolve();
+    if (!host) return Promise.resolve();
+    const changed = host.state !== "stopped";
     const stopped = host.stop();
-    this.#process({ state: "stopped" });
+    if (changed) this.#process({ state: "stopped" });
     return stopped;
   }
 

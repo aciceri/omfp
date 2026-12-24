@@ -189,6 +189,7 @@ export class Host {
    * is gone; the kernel's telemetry waits for that too before the daemon stops (`TelemetryHub.flushHosts`).
    */
   stop(): Promise<void> {
+    if (this.current === "stopped") return this.drained;
     if (this.worker !== undefined) {
       tracer()
         .startSpan("host.stop", { attributes: hostAttributes(this.spec.name) })
@@ -205,7 +206,8 @@ export class Host {
     }
     this.teardown({ code: HOST_RESTARTED, message: `${this.spec.name} stopped` });
     this.current = "stopped";
-    if (draining === undefined || worker === undefined) return Promise.resolve();
+    // A restart may still be waiting on an earlier drain. Cancelling it does not end that drain.
+    if (draining === undefined || worker === undefined) return this.drained;
     const { promise: drained, resolve } = Promise.withResolvers<void>();
     draining.onNotice(DRAINED, () => resolve());
     // A host that does not drain in time is terminated all the same.

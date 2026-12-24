@@ -349,6 +349,25 @@ test("a draining host's calls to the kernel, waiting or new, fail at once instea
   expect(performance.now() - stopping).toBeLessThan(2_500);
 });
 
+// spec: DMN-1785
+test("overlapping stops wait for the worker even when a pending restart is cancelled", async () => {
+  const { host } = supervised({ deadlineMs: 5000 });
+  await host.start();
+  await host.call("drainSlowly", 100);
+  let drained = false;
+  const first = host.stop().then(() => {
+    drained = true;
+  });
+  const again = host.stop().then(() => drained);
+  const started = rejection(host.start());
+  const cancelled = host.stop().then(() => drained);
+  await first;
+  expect(await again).toBe(true);
+  expect(await cancelled).toBe(true);
+  expect((await started).code).toBe(HOST_RESTARTED);
+  expect(host.state).toBe("stopped");
+});
+
 test("a host started again while its previous worker drains starts once that worker is gone", async () => {
   const host = new Host(spec({ deadlineMs: 5_000 }), { attach: () => {} });
   hosts.push(host);

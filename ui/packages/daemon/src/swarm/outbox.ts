@@ -1,4 +1,4 @@
-/** DMN-1748. Serialize by destination and branch across runs. Only the dispatcher can record a transition. */
+/** DMN-1748, DMN-1773. Serialize by destination and branch across runs. Only the dispatcher can record a transition. */
 import { Publication, reviewed, SwarmView } from "@omfp/protocol";
 import { RpcFailure } from "../rpc.ts";
 import type { Receipt } from "./book.ts";
@@ -8,12 +8,11 @@ export type OpenIntegration = (entry: Receipt, signal: AbortSignal) => Integrati
 type Active = { readonly id: string; readonly cancel: AbortController };
 const failed = (reason: Extract<Publication, { kind: "failed" }>["reason"]) => Publication({ kind: "failed", reason });
 export class Outbox {
-  readonly #suspended = new Set<string>();
   readonly #locks = new Map<string, Active>();
   constructor(
     private readonly open: OpenIntegration | undefined,
     private readonly get: (id: string) => Receipt | undefined,
-    private readonly save: (entry: Receipt, view: SwarmView) => Receipt,
+    private readonly save: (entry: Receipt, view: SwarmView) => void,
     private readonly wake: () => void,
     private readonly report: (cause: unknown) => void,
   ) {}
@@ -23,7 +22,7 @@ export class Outbox {
     const prior = view.publication;
     if (prior ? prior.kind !== "sending" && prior.kind !== "checking" : view.mode !== "running") return true;
     const { lock } = delivery;
-    if (this.#locks.has(lock) || this.#suspended.has(view.runId)) return true;
+    if (this.#locks.has(lock)) return true;
     const id = view.runId,
       cancel = new AbortController();
     this.#locks.set(lock, { id, cancel });
@@ -68,11 +67,7 @@ export class Outbox {
       .then((outcome) => {
         if (owned()) record(outcome);
       })
-      .catch((cause: unknown) => {
-        // Losing custody of a receipt is a lifetime boundary. A fresh owner must reread the saved state.
-        this.#suspended.add(id);
-        this.report(cause);
-      })
+      .catch(this.report)
       .finally(() => {
         if (this.#locks.get(lock)?.cancel === cancel) {
           this.#locks.delete(lock);

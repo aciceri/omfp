@@ -53,8 +53,15 @@ export class Dispatcher {
   ) {
     this.#outbox = new Outbox(
       fleet.integration,
-      (id) => this.#open.get(id),
-      (entry, view) => this.#save(entry, view),
+      (id) => (this.#suspended.has(id) ? undefined : this.#open.get(id)),
+      (entry, view) => {
+        try {
+          this.#save(entry, view);
+        } catch (cause) {
+          this.#suspend(view.runId);
+          throw cause;
+        }
+      },
       () => this.wake(),
       report,
     );
@@ -125,7 +132,10 @@ export class Dispatcher {
 
   control(command: SwarmControl) {
     if (command.action !== "stop") this.#requireOwner(command.runId);
-    const before = this.#open.get(command.runId) ?? this.book.get(command.runId);
+    // The last acknowledgement can be lost after a successful commit. Stop must use the durable revision.
+    const before = this.#suspended.has(command.runId)
+      ? this.book.get(command.runId)
+      : (this.#open.get(command.runId) ?? this.book.get(command.runId));
     const after = this.#save(before, control(before.view, command));
     if (command.action === "stop") {
       this.#suspended.delete(command.runId);
@@ -179,9 +189,10 @@ export class Dispatcher {
     const pool = new Map<Receipt, readonly Capacity[]>();
     const load = [...this.fleet.otherUsage()];
     for (const entry of this.#open.values()) {
-      if (this.#outbox.consider(entry)) continue;
+      const suspended = this.#suspended.has(entry.view.runId);
+      if (!suspended && this.#outbox.consider(entry)) continue;
       const seats = this.fleet.available(entry);
-      if (!this.#suspended.has(entry.view.runId)) pool.set(entry, seats);
+      if (!suspended) pool.set(entry, seats);
       load.push(...occupancy(entry.view, seats));
     }
     for (const [entry, seats] of pool) {
@@ -263,12 +274,7 @@ export class Dispatcher {
       try {
         record({ kind: "uncertain", reason: "interrupted" });
       } catch (fallback) {
-        this.#suspended.add(ticket.runId);
-        for (const [thread, active] of this.#live) {
-          if (active.ticket.runId !== ticket.runId) continue;
-          this.#live.delete(thread);
-          active.withdraw();
-        }
+        this.#suspend(ticket.runId);
         this.report(
           new AggregateError(
             [cause, fallback],
@@ -278,6 +284,15 @@ export class Dispatcher {
         return;
       }
       this.report(cause);
+    }
+  }
+
+  #suspend(runId: string) {
+    this.#suspended.add(runId);
+    for (const [thread, active] of this.#live) {
+      if (active.ticket.runId !== runId) continue;
+      this.#live.delete(thread);
+      active.withdraw();
     }
   }
 

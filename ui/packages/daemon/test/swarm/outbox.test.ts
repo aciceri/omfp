@@ -185,3 +185,63 @@ test("a check interrupted by owner replacement cannot release a later push", asy
   expect(f.checks).toBe(1);
   expect(f.pushes).toBe(0);
 });
+
+// spec: DMN-1748, DMN-1773
+for (const persisted of [false, true]) {
+  test(`a lost publication ${persisted ? "acknowledgement" : "write"} suspends the run until a fresh read`, async () => {
+    using f = fixture();
+    const id = f.start("lost");
+    f.checked.resolve(true);
+    await f.reached.promise;
+    const save = f.book.save.bind(f.book);
+    const fault = new Error("Recording the observed tip failed.");
+    f.book.save = (...args) => {
+      if (args[1].publication?.kind !== "confirmed") return save(...args);
+      if (persisted) save(...args);
+      throw fault;
+    };
+    f.accept();
+    f.sent.resolve();
+    await turn();
+    f.book.save = save;
+    expect(f.errors).toEqual([fault]);
+    expect(f.book.get(id).view.publication?.kind).toBe(persisted ? "confirmed" : "sending");
+    expect(() => f.owner.read(id)).toThrow(/suspended/);
+    expect(() => f.owner.control({ action: "resume", runId: id })).toThrow(/suspended/);
+    f.owner.wake();
+    await turn();
+    expect(() => f.owner.read(id)).toThrow(/suspended/);
+    if (persisted) f.owner.control({ action: "stop", runId: id });
+    else f.restart();
+    await turn();
+    expect(f.owner.read(id).publication).toEqual({ kind: "confirmed", from: base, commit: combined });
+    expect(f.status(id)).toBe(persisted ? "stopped" : "done");
+    expect(f.pushes).toBe(1);
+    expect(f.checks).toBe(1);
+  });
+}
+
+// spec: DMN-1748, DMN-1773
+test("losing the send checkpoint acknowledgement prevents the push even if storage committed", async () => {
+  using f = fixture();
+  const id = f.start("checkpoint");
+  await f.checking.promise;
+  const save = f.book.save.bind(f.book);
+  const fault = new Error("The send checkpoint may have been stored.");
+  f.book.save = (...args) => {
+    const saved = save(...args);
+    if (saved.view.publication?.kind === "sending") throw fault;
+    return saved;
+  };
+  f.checked.resolve(true);
+  await turn();
+  f.book.save = save;
+  expect(f.errors).toContain(fault);
+  expect(f.book.get(id).view.publication?.kind).toBe("sending");
+  expect(() => f.owner.read(id)).toThrow(/suspended/);
+  f.restart();
+  await turn();
+  expect(f.status(id)).toBe("uncertain");
+  expect(f.pushes).toBe(0);
+  expect(f.checks).toBe(1);
+});

@@ -221,6 +221,7 @@ export class ThreadRuntime {
    * window shows of a thread whose host is not running.
    */
   hydrate(): Promise<void> {
+    if (this.#log.state.session !== null) return Promise.resolve();
     if (this.#hydration === undefined) {
       this.#hydrating = true;
       this.#hydration = this.context.harness

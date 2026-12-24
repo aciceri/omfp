@@ -33,6 +33,8 @@ function uncertain() {
 export function createJournal(owner: Owner) {
   mkdirSync(owner.sessionDir, { recursive: true });
   using db = new Database(sessionFile(owner), { create: true, strict: true });
+  // A window can subscribe between the last answer and its terminal receipt. Its read must not block that write.
+  db.run("PRAGMA journal_mode = WAL");
   db.transaction(() => {
     db.run(
       "CREATE TABLE receipt (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER, thread TEXT, revision TEXT, session TEXT, pending INTEGER NOT NULL)",
@@ -45,6 +47,7 @@ export function createJournal(owner: Owner) {
 export function openJournal(owner: Owner) {
   const file = sessionFile(owner);
   const db = new Database(file, { readwrite: true, strict: true });
+  db.run("PRAGMA synchronous = FULL");
   const state = () => {
     const row = db
       .query("SELECT session,pending FROM receipt WHERE id=1 AND version=1 AND thread=? AND revision=?")

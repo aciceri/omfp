@@ -1,4 +1,5 @@
 // A lost completion must outlive a worker. A refused draft must not create a session (DMN-1734).
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,6 +20,23 @@ function fixture() {
   };
 }
 const message = wireEvent({ type: "message_end", message: { role: "user", timestamp: 1, content: "first" } });
+
+// spec: DMN-1734
+test("a cold reader taking a snapshot during the last message cannot interrupt terminal evidence", async () => {
+  using f = fixture();
+  using writer = openJournal(f.owner);
+  using reader = new Database(join(f.owner.sessionDir, "native.sqlite"), { readonly: true });
+  try {
+    await writer.run("session", async () => {
+      writer.note(message);
+      reader.run("BEGIN");
+      expect(reader.query("SELECT message FROM messages").all()).toHaveLength(1);
+    });
+    expect(writer.resume()).toBe("session");
+  } finally {
+    reader.run("ROLLBACK");
+  }
+});
 
 // spec: DMN-1734
 test("a cold transcript keeps its native ID and committed messages without opening either CLI", async () => {

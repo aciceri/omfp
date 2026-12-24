@@ -7,8 +7,9 @@ import type { Permit } from "../agent/tasks.ts";
 import type { Clock } from "../features/jobs/clock.ts";
 import { ulid } from "../kernel/ids.ts";
 import { RpcFailure } from "../rpc.ts";
-import { type Enrollment, open, type Receipt, type RunBook } from "./book.ts";
+import { type Delivery, type Enrollment, open, type Receipt, type RunBook } from "./book.ts";
 import { acknowledgeStop, control, delegate, recover } from "./control.ts";
+import { type OpenIntegration, Outbox } from "./outbox.ts";
 import {
   type Capacity,
   current,
@@ -23,6 +24,7 @@ import {
 export interface Fleet {
   available(receipt: Receipt): readonly Capacity[];
   otherUsage(): readonly Usage[];
+  readonly integration?: OpenIntegration;
   run(receipt: Receipt, ticket: Ticket, permit: Permit, observe: boolean): Promise<Outcome>;
   halt(receipt: Receipt, at: SwarmPosition, attempt: number): Promise<boolean>;
 }
@@ -31,6 +33,7 @@ const remote = (receipt: Receipt, member: string) =>
   receipt.bindings.some((p) => p.name === member && p.peer !== undefined);
 
 export class Dispatcher {
+  readonly #outbox: Outbox;
   readonly #open = new Map<string, Receipt>();
   readonly #live = new Map<string, { ticket: Ticket; permit: Permit; withdraw: () => void }>();
   readonly #halting = new Set<string>();
@@ -44,6 +47,13 @@ export class Dispatcher {
     private readonly clock: Clock,
     private readonly report: (cause: unknown) => void,
   ) {
+    this.#outbox = new Outbox(
+      fleet.integration,
+      (id) => this.#open.get(id),
+      (entry, view) => this.#save(entry, view),
+      () => this.wake(),
+      report,
+    );
     for (const entry of book.active()) {
       const receipt = book.save(
         entry,
@@ -65,8 +75,8 @@ export class Dispatcher {
     });
   }
 
-  start(plan: SwarmPlan, enroll: () => readonly Enrollment[]) {
-    const receipt = this.book.start(plan, enroll);
+  start(plan: SwarmPlan, enroll: () => readonly Enrollment[], grant?: () => Delivery) {
+    const receipt = this.book.start(plan, enroll, grant);
     if (open(receipt.view)) this.#open.set(receipt.view.runId, receipt);
     this.wake();
     return receipt.view;
@@ -75,6 +85,7 @@ export class Dispatcher {
   control(command: SwarmControl) {
     const before = this.#open.get(command.runId) ?? this.book.get(command.runId);
     const after = this.#save(before, control(before.view, command));
+    if (command.action === "stop") this.#outbox.stop(after);
     this.#interrupt(after);
     this.wake();
     return after.view;
@@ -119,6 +130,7 @@ export class Dispatcher {
     const pool = new Map<Receipt, readonly Capacity[]>();
     const load = [...this.fleet.otherUsage()];
     for (const entry of this.#open.values()) {
+      if (this.#outbox.consider(entry)) continue;
       const seats = this.fleet.available(entry);
       pool.set(entry, seats);
       load.push(...occupancy(entry.view, seats));
@@ -228,6 +240,7 @@ export class Dispatcher {
 
   close() {
     this.#closed = true;
+    this.#outbox.close();
     this.#recheck?.();
     for (const live of this.#live.values()) live.withdraw();
     this.#live.clear();

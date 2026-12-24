@@ -4,7 +4,7 @@ import {
   type SwarmDelegation,
   type SwarmJob,
   SwarmTask,
-  type SwarmView,
+  SwarmView,
   validTasks,
 } from "@omfp/protocol";
 import { RpcFailure } from "../rpc.ts";
@@ -13,6 +13,12 @@ import { change, current, holds, pending, type Ticket, terminal } from "./schedu
 export function control(run: SwarmView, request: SwarmControl) {
   if (request.runId !== run.runId)
     throw new RpcFailure("not_found", "This run is unavailable. Nothing changed. Refresh the list.");
+  if (request.action === "inspect") {
+    const entry = run.publication;
+    if (entry?.kind !== "unconfirmed")
+      throw new RpcFailure("conflict", "Only an unconfirmed push needs inspection. Nothing was sent. Refresh the run.");
+    return SwarmView({ ...run, revision: run.revision + 1, publication: { ...entry, kind: "sending" } });
+  }
   if (run.mode === "stopped") {
     if (request.action === "stop") return run;
     throw new RpcFailure("conflict", "A stopped run cannot dispatch again. Start a new run for unfinished work.");

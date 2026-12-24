@@ -229,6 +229,7 @@ export function swarmStatus(run: SwarmView): SwarmSummary["status"] {
 }
 
 export const SwarmControl = tagged("action", {
+  inspect: exact(struct({ action: oneOf(["inspect"]), runId: ProfileName })),
   steer: exact(
     struct({ action: oneOf(["steer"]), runId: ProfileName, taskId: ProfileName, revision: count, text: SwarmGoal }),
   ),

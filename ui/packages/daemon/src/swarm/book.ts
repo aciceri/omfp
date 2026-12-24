@@ -20,9 +20,12 @@ import { begin } from "./schedule.ts";
 
 const { bounded, exact, fail, optional, struct, where } = decode;
 const pin = exact(struct({ name: ProfileName, revision: optional(Offer), peer: optional(ProfileName) }));
+const Delivery = exact(struct({ revision: Offer, lock: Offer }));
+export type Delivery = decode.Of<typeof Delivery>;
 const Receipt = where(
-  exact(struct({ view: SwarmView, bindings: bounded(pin, 32, 1) })),
-  ({ view, bindings }) =>
+  exact(struct({ view: SwarmView, bindings: bounded(pin, 32, 1), delivery: optional(Delivery) })),
+  ({ view, bindings, delivery }) =>
+    !!view.target === !!delivery &&
     bindings.length === view.pool.length &&
     bindings.every(({ name, revision, peer }, i) => {
       const member = view.pool[i];
@@ -116,7 +119,7 @@ export class RunBook {
         .map(SwarmSummary),
     );
   }
-  start(plan: SwarmPlan, enroll: () => readonly Enrollment[]): Receipt {
+  start(plan: SwarmPlan, enroll: () => readonly Enrollment[], grant?: () => Delivery): Receipt {
     const db = this.store.db;
     const digest = createHash("sha256").update(JSON.stringify(plan)).digest("hex");
     const { workspaceId: workspace, requestId: request } = plan;
@@ -142,7 +145,7 @@ export class RunBook {
       plan,
       seats.map((s) => s.member),
     );
-    const receipt = Receipt({ view, bindings });
+    const receipt = Receipt({ view, bindings, ...(plan.target && { delivery: grant?.() }) });
     const coordinator = plan.tasks[0]?.id ?? fail();
     const values = { id, workspace, request, digest, coordinator, ...columns(receipt) };
     return db
@@ -164,7 +167,7 @@ export class RunBook {
   save(previous: Receipt, view: SwarmView): Receipt {
     if (previous.view === view) return previous;
     const { runId: id, revision: before, workspaceId: workspace } = previous.view;
-    const next = Object.freeze({ view, bindings: previous.bindings });
+    const next = Object.freeze({ ...previous, view });
     if (view.runId !== id || view.workspaceId !== workspace || view.revision !== before + 1)
       throw new RpcFailure(
         "internal",

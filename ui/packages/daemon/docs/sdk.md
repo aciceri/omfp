@@ -38,7 +38,7 @@ For a button that compacts a thread, call `useSupports("thread.compact", threadI
 
 | Export | What it gives |
 | --- | --- |
-| `decodeHarnesses(value)` | Reads the profiles and offers from `harnesses.list`. Display the account, node, access and tool policy before choosing one. |
+| `decodeHarnesses(value)` | Reads local profiles from `harnesses.list` and remote ones from `swarms.offers`. Show the machine, account, access, tool policy and any reported busy state. A remote offer is valid only for a full swarm. |
 | `readTargets(value)` | Reads the branches returned by `swarms.targets`. A target authorises a checked push when the user explicitly includes it in the plan. |
 | `swarmRequestId()` | A fresh ID for a new plan. Keep it with that plan if the acknowledgement gets lost. |
 | `readPlan(value)` | Parses a proposed run, including its access, pool, task graph and limits. |

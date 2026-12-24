@@ -243,3 +243,83 @@ test("only explicit delivery pairs writers with reviewers, names the exact branc
   await user.click(panel.getByRole("button", { name: "Inspect branch" }));
   expect(client.callsTo("swarms.control").at(-1)?.params).toEqual({ runId: "batch", action: "inspect" });
 });
+
+// spec: UI-1735
+test("only Full YOLO offers enrolled peers and balancing the coordinator is an explicit choice", async () => {
+  const { client, user } = setup();
+  await user.click(await screen.findByRole("button", { name: "Swarm" }));
+  const panel = within(await screen.findByRole("dialog"));
+  const [office, personal] = offers;
+  if (!office || !personal) throw new Error("Missing account fixtures");
+  act(() =>
+    client
+      .callsTo("harnesses.list")
+      .at(-1)
+      ?.resolve({ profiles: [office] }),
+  );
+  expect(client.callsTo("swarms.offers")).toHaveLength(0);
+  await user.click(panel.getByRole("radio", { name: "Full YOLO" }));
+  act(() =>
+    client
+      .callsTo("swarms.offers")
+      .at(-1)
+      ?.resolve({
+        profiles: [{ ...personal, identity: { ...personal.identity, tools: "native" }, busy: true }],
+        unavailable: 1,
+      }),
+  );
+  expect(await panel.findByText(/1 remote account unavailable/)).toBeTruthy();
+  const home = await panel.findByRole("checkbox", { name: /Home.*personal.*book.*Remote.*busy/i });
+  await user.click(panel.getByRole("checkbox", { name: /Work.*office/ }));
+  await user.click(home);
+  expect(panel.getByText(/sign-ins stay/i)).toBeTruthy();
+  await user.click(panel.getByRole("button", { name: /Coordinator/ }));
+  await user.click(await screen.findByRole("option", { name: "Balance across the pool" }));
+  await user.click(panel.getByRole("button", { name: "Start swarm" }));
+  const plan = SwarmPlan(client.callsTo("swarms.start")[0]?.params);
+  expect(plan.tasks).toEqual([{ id: "lead", goal: "Fix both files" }]);
+  expect(plan.pool).toEqual([
+    { name: "Work", offer: office.offer },
+    { name: "Home", offer: personal.offer },
+  ]);
+});
+
+// spec: UI-1735
+test("refreshing a remote seat cannot silently redirect a selected coordinator", async () => {
+  const { client, user } = setup();
+  await user.click(await screen.findByRole("button", { name: "Swarm" }));
+  const panel = within(await screen.findByRole("dialog"));
+  const [office, personal] = offers;
+  if (!office || !personal) throw new Error("Missing account fixtures");
+  const remote = { ...personal, identity: { ...personal.identity, tools: "native" }, busy: false };
+  act(() =>
+    client
+      .callsTo("harnesses.list")
+      .at(-1)
+      ?.resolve({ profiles: [office] }),
+  );
+  await user.click(panel.getByRole("radio", { name: "Full YOLO" }));
+  act(() =>
+    client
+      .callsTo("swarms.offers")
+      .at(-1)
+      ?.resolve({ profiles: [remote], unavailable: 0 }),
+  );
+  await user.click(panel.getByRole("checkbox", { name: /Work.*office/ }));
+  await user.click(panel.getByRole("checkbox", { name: /Home.*personal/ }));
+  await user.click(panel.getByRole("button", { name: /Coordinator/ }));
+  await user.click(await screen.findByRole("option", { name: /Home.*personal/ }));
+  const submit = panel.getByRole("button", { name: "Start swarm" }) as HTMLButtonElement;
+  expect(submit.disabled).toBe(false);
+  await user.click(panel.getByRole("button", { name: "Refresh remote accounts" }));
+  expect(submit.disabled).toBe(true);
+  act(() =>
+    client
+      .callsTo("swarms.offers")
+      .at(-1)
+      ?.resolve({ profiles: [{ ...remote, offer: "e".repeat(64) }], unavailable: 0 }),
+  );
+  expect(submit.disabled).toBe(true);
+  expect(panel.getByRole("alert").textContent).toContain("accounts changed");
+  expect(client.callsTo("swarms.start")).toHaveLength(0);
+});

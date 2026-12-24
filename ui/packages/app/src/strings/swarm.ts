@@ -11,6 +11,16 @@ export const swarm = {
   accounts: "Eligible accounts",
   local: "Pi · local daemon",
   localInfo: "Workspace model and tools",
+  remote: (info: string, busy: boolean) => `${busy ? "Remote · busy" : "Remote"} · ${info}`,
+  readPeers: "Checking enrolled machines…",
+  refreshPeers: "Refresh remote accounts",
+  failedPeers: "Could not check the other machines. You can still start a local run.",
+  unavailable: (count: number) =>
+    count === 1 ? "1 remote account unavailable." : `${count} remote accounts unavailable.`,
+  sharing:
+    "Remote tasks use the other machine’s project folder. Instructions and results travel between machines. Sign-ins stay on their own machines.",
+  balancing:
+    "Balancing uses free slots on the selected accounts. A pinned task waits for its account. Follow-ups always use the original conversation.",
   noAccounts: "Select at least one account. Changing permissions clears your selection.",
   coordinator: "Coordinator",
   goal: "Goal",

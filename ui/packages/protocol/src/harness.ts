@@ -29,6 +29,20 @@ export const HarnessIdentity = where(
   ({ kind, tools, checksLogin }) => kind !== "antigravity" || (tools === "native" && !checksLogin),
 );
 export type HarnessIdentity = Readonly<decode.Of<typeof HarnessIdentity>>;
+/** DMN-1752. Configuration and window links use the same canonical origin, without a path, login or fragment. */
+export const MachineOrigin = where(str, (s) => {
+  if (s.length > 4096) return false;
+  try {
+    const u = new URL(s);
+    return (
+      u.origin === s &&
+      (u.protocol === "https:" || (u.protocol === "http:" && ["127.0.0.1", "[::1]"].includes(u.hostname)))
+    );
+  } catch {
+    return false;
+  }
+});
+
 export const Offer = where(str, (s) => /^[0-9a-f]{64}$/.test(s));
 export const HarnessOption = struct({
   identity: HarnessIdentity,

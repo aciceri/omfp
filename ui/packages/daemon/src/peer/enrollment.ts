@@ -1,12 +1,21 @@
 /** DMN-1751. Each direction has a different bearer grant for one project, one profile and one local workspace.
  * Only operator-owned enrollment can choose a destination. Each end uses its own filesystem and login. */
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { decode } from "@omfp/core";
-import { HarnessIdentity, HarnessKind, Offer, ProfileName, SwarmSlots, SwarmVersion } from "@omfp/protocol";
+import {
+  HarnessIdentity,
+  HarnessKind,
+  MachineOrigin,
+  Offer,
+  ProfileName,
+  SwarmSlots,
+  SwarmVersion,
+} from "@omfp/protocol";
 import { machine } from "../native/profiles.ts";
-import { destination, field, path, reasonOf, settings } from "../operator.ts";
+import { destination, path, reasonOf, settings } from "../operator.ts";
 import { RpcFailure } from "../rpc.ts";
+import { bearer } from "./http.ts";
 
 const { bounded, exact, struct, where } = decode;
 const scope = {
@@ -18,14 +27,7 @@ const scope = {
   token: Offer,
   staging: decode.optional(destination),
 };
-const origin = where(field, (s) => {
-  const u = new URL(s);
-  return (
-    u.origin === s &&
-    (u.protocol === "https:" || (u.protocol === "http:" && ["127.0.0.1", "[::1]"].includes(u.hostname)))
-  );
-});
-const Send = exact(struct({ ...scope, node: ProfileName, origin }));
+const Send = exact(struct({ ...scope, node: ProfileName, origin: MachineOrigin }));
 const Receive = exact(struct({ ...scope, source: ProfileName }));
 export type Send = decode.Of<typeof Send>;
 export type Receive = decode.Of<typeof Receive>;
@@ -60,9 +62,7 @@ export function importSeats(dir: string | undefined, cwd: string) {
   return Object.freeze(rules.filter((r) => r.workspace === workspace));
 }
 export function authorise(dir: string | undefined, header: string | null) {
-  if (!header || !/^Bearer [0-9a-f]{64}$/.test(header)) return;
-  const token = Buffer.from(header.slice(7), "hex");
-  return read(dir)?.exports.find((r) => timingSafeEqual(token, Buffer.from(r.token, "hex")));
+  return bearer(header, () => read(dir)?.exports);
 }
 export const Seat = where(
   exact(

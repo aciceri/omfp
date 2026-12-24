@@ -1,5 +1,6 @@
-/** DMN-1746. Bound Git metadata. Build output and the user's command line can contain secrets, so neither enters a run receipt. */
+/** DMN-1746, DMN-1791. Bound Git metadata. Build output and the user's command line can contain secrets, so neither enters a run receipt. */
 import { isObject } from "@omfp/core";
+import { OUTPUT_GRACE_MS, retireGroup } from "../process-group.ts";
 import { RpcFailure } from "../rpc.ts";
 
 export function gitProblem(operation: string, reason: string, exit?: number, signal?: string | number | null) {
@@ -44,19 +45,23 @@ export async function execute(
     throw gitProblem(operation, code);
   }
   const reader = child.stdout.getReader();
+  // An interrupted check or push must not continue through a graceful shutdown period.
+  const retire = retireGroup(child, 0);
   let failure: string | undefined;
   function cancel(reason: string) {
     if (failure) return;
     failure = reason;
-    try {
-      process.kill(-child.pid, "SIGKILL");
-    } catch {
-      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-    }
+    void retire();
     void reader.cancel().catch(() => undefined);
   }
   const stop = () => cancel("cancelled");
   const deadline = setTimeout(() => cancel("timeout"), operation === "checks" ? 10 * 60_000 : 60_000);
+  let drain: Timer | undefined;
+  const exited = child.exited.then(async (code) => {
+    await retire();
+    drain = setTimeout(() => cancel("output timeout"), OUTPUT_GRACE_MS);
+    return code;
+  });
   signal.addEventListener("abort", stop, { once: true });
   try {
     const output = Buffer.alloc(metadata ? 8192 : 0);
@@ -76,12 +81,13 @@ export async function execute(
     } catch {
       cancel("read error");
     }
-    const exit = await child.exited;
+    const exit = await exited;
     if (failure || child.signalCode) throw gitProblem(operation, failure ?? "signal", exit, child.signalCode);
     return Object.freeze({ exit, text: output.toString("utf8", 0, length).replace(/\n$/, "") });
   } finally {
     signal.removeEventListener("abort", stop);
     clearTimeout(deadline);
+    clearTimeout(drain);
     reader.releaseLock();
   }
 }

@@ -1,12 +1,51 @@
 /** Exercise worktrees, private object exchange and conditional pushes against real Git (DMN-1746, DMN-1759). */
 import { expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, watch, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Commit, type Tested } from "@omfp/protocol";
 import { ulid } from "../../src/kernel/ids.ts";
 import { Git, Staging } from "../../src/swarm/git.ts";
 import { publish } from "../../src/swarm/publish.ts";
+import { execute } from "../../src/swarm/run-command.ts";
+import { within } from "../kernel/support.ts";
 import { commit, git, repository } from "./repository.ts";
+
+const checkFixture = [process.execPath, join(import.meta.dir, "../fixtures/native-pipe.ts")];
+
+// spec: DMN-1791
+test("a check cannot leave a helper to edit the worktree after its command exits", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "omfp-check-"));
+  try {
+    const command = [...checkFixture, "check"];
+    expect(await execute(cwd, AbortSignal.timeout(8000), command, "checks")).toEqual({ exit: 0, text: "" });
+    expect(existsSync(join(cwd, "outlived-session"))).toBe(false);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}, 15000);
+
+// spec: DMN-1791
+test("the leader's success is insufficient when a detached helper still holds the output pipe", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "omfp-drain-"));
+  const finished = Promise.withResolvers<void>();
+  const watcher = watch(cwd, () => {
+    if (existsSync(join(cwd, "outlived-session"))) finished.resolve();
+  });
+  try {
+    const command = [...checkFixture, "detached"];
+    const result = await execute(cwd, AbortSignal.timeout(8000), command, "checks").catch((error: unknown) => error);
+    // Outside the group, the fixture exits on its own. Wait for it before removing its directory.
+    await within("the detached helper to finish", finished.promise, () => "", 8000);
+    expect(result).toMatchObject({
+      code: "conflict",
+      details: { operation: "checks", reason: "output timeout", exit: 0 },
+    });
+  } finally {
+    watcher.close();
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}, 20000);
 
 function check() {
   const controller = new AbortController();

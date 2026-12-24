@@ -3,6 +3,7 @@
  * bytes across chunks. A framing error ends the channel. Process diagnostics never carry provider output.
  */
 import { isObject } from "@omfp/core";
+import { OUTPUT_GRACE_MS, retireGroup } from "../process-group.ts";
 import { RpcFailure } from "../rpc.ts";
 import { readFrames } from "./frames.ts";
 
@@ -24,7 +25,6 @@ export interface Channel {
 }
 
 const MAX_FRAME = 8 * 1024 * 1024;
-const GRACE_MS = 750;
 
 export function openPipe(
   { command, cwd, env }: Invocation,
@@ -55,36 +55,7 @@ export function openPipe(
   let closing: Exit["reason"] | undefined;
   let pending = 0;
   const output = new AbortController();
-  // A helper can still hold stdout after the leader exits. Retire this group once, regardless of which ends first.
-  let retirement: Promise<void> | undefined;
-  function retire() {
-    retirement ??= stopGroup();
-    return retirement;
-  }
-  let group = true;
-  function signal(value: NodeJS.Signals | 0) {
-    // Once the group has disappeared its number can be reused. Do not send it another signal.
-    if (group) {
-      try {
-        process.kill(-child.pid, value);
-        return true;
-      } catch {
-        group = false;
-      }
-    }
-    if (child.exitCode !== null || child.signalCode !== null) return false;
-    if (value) child.kill(value);
-    return true;
-  }
-  async function stopGroup() {
-    if (!signal("SIGTERM")) return;
-    const until = performance.now() + GRACE_MS;
-    while (performance.now() < until) {
-      await Bun.sleep(20);
-      if (!signal(0)) return;
-    }
-    signal("SIGKILL");
-  }
+  const retire = retireGroup(child, OUTPUT_GRACE_MS);
   function end(reason: Exit["reason"]) {
     if (closing) return;
     closing = reason;
@@ -98,7 +69,7 @@ export function openPipe(
       clearTimeout(exitDeadline);
       await retire();
       // A detached process outside the group can inherit the pipe. Give final frames a bounded drain.
-      outputDeadline = setTimeout(() => output.abort(), GRACE_MS);
+      outputDeadline = setTimeout(() => output.abort(), OUTPUT_GRACE_MS);
       return code;
     });
     const issue = await readFrames(
@@ -113,7 +84,7 @@ export function openPipe(
     );
     if (issue) end(issue);
     if (!closing && child.exitCode === null && child.signalCode === null)
-      exitDeadline = setTimeout(() => end("io"), GRACE_MS);
+      exitDeadline = setTimeout(() => end("io"), OUTPUT_GRACE_MS);
     const code = await exited;
     clearTimeout(outputDeadline);
     closing ??= "exit";

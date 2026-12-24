@@ -10,17 +10,27 @@ if (Bun.argv[2] === "hold") {
   process.exit(0);
 }
 
+function leaveHelper(detached = false) {
+  const child = Bun.spawn([process.execPath, import.meta.path, "hold"], {
+    detached,
+    stdin: "ignore",
+    stdout: "inherit",
+    stderr: "ignore",
+  });
+  child.unref();
+}
+
+if (Bun.argv[2] === "check" || Bun.argv[2] === "detached") {
+  leaveHelper(Bun.argv[2] === "detached");
+  process.exit(0);
+}
+
 for await (const line of console) {
   const input: unknown = JSON.parse(line);
   if (!isObject(input)) throw new Error("Missing test operation");
   switch (input.op) {
     case "child": {
-      const child = Bun.spawn([process.execPath, import.meta.path, "hold"], {
-        stdin: "ignore",
-        stdout: "inherit",
-        stderr: "ignore",
-      });
-      child.unref();
+      leaveHelper();
       break;
     }
     case "split": {

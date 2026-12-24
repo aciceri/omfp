@@ -5,8 +5,9 @@ sidebar:
   order: 1
 ---
 
-omfp is a local workspace with the [Pi coding agent](https://pi.dev) built in. The daemon embeds Pi via its SDK
-and runs a separate session for each conversation, or **thread**. You can follow and steer them from a browser or the
+omfp is a local workspace with the [Pi coding agent](https://pi.dev) built in. Each conversation, or
+**thread**, keeps its own session. You can also [use Codex or Claude Code](../concepts/harnesses/)
+and [share new tasks across machines](../concepts/swarms/). Follow them from a browser or the
 desktop app, or from a phone over a [private connection](../security/).
 
 The [default flavor](../flavor/) starts with a chat and a side panel. Ask an agent to add a Git diff, or have it
@@ -28,3 +29,5 @@ Pi handles model access. Choose a provider and [sign in or set an API key](../fi
 The project is pre-1.0: see the [changelog](https://github.com/aciceri/omfp/blob/master/CHANGELOG.md).
 
 Next: [install it](../install/), then [run it the first time](../first-run/).
+
+*AI-assisted harness updates by OpenAI Codex (GPT-6). Reasoning effort unavailable.*

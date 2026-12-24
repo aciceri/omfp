@@ -1,0 +1,142 @@
+---
+title: Harnesses and accounts
+description: Run Pi, Codex or Claude Code. Choose the account for a new conversation and decide which tools it gets.
+sidebar:
+  order: 6
+---
+
+A **harness** runs the conversation. It remembers the session, calls the model and operates its own
+tools. Pi comes with omfp. To use an existing Codex or Claude Code installation, give its local daemon
+a **profile**. A profile says which installation, sign-in, project folders and permissions to use.
+
+For example, start a Claude thread on Work. It keeps using the work sign-in even if Home has a free
+slot. To share the load, [start a swarm](../swarms/) and choose both accounts. New tasks can go to Home.
+A reply to the work thread still goes to Work.
+
+## Start with one local account
+
+1. Install the agent on the machine that will run it. For Claude Code, install the Claude Agent SDK
+   (`@anthropic-ai/claude-agent-sdk`) there too. Use the absolute path to the SDK's JavaScript entry file.
+   For Codex use an executable that supports `app-server`. omfp supplies the app-server arguments.
+2. Create the profile's home directory. Sign in with the vendor's own CLI using that directory as
+   `HOME`. For Claude Code set `CLAUDE_CONFIG_DIR` to its `.claude` subdirectory. For Codex set
+   `CODEX_HOME` to its `.codex` subdirectory. Confirm the account in that environment. Keep each
+   account's store on its own machine.
+3. Put `harnesses.json` in the daemon's config directory, normally `~/.config/omfp`
+   (`$XDG_CONFIG_HOME/omfp` or the explicit `--config` directory). Keep these settings outside
+   the project. Use a regular UTF-8 file owned by the daemon user or root, with mode `0600`.
+   Each settings file has a 256 KiB limit.
+4. Open the project as an omfp workspace. Create a thread. In its header, choose **Harness and account**.
+   Check the account, node, access and tool policy before sending. With no native profiles, Pi stays
+   the default. To run only native profiles, start `omfp daemon --no-pi`.
+
+Here is Work's `harnesses.json`. Replace the paths, node, account labels and sign-in email. Use the
+actual absolute project path after resolving symlinks. The first entry alone is enough for supervised
+work. The second explicitly allows unattended turns on the same account. Leave it out until you want that.
+
+```json
+{
+  "version": 1,
+  "node": "work",
+  "slots": 2,
+  "profiles": [
+    {
+      "id": "office",
+      "kind": "claude",
+      "account": "company",
+      "home": "/srv/work/agent",
+      "login": "developer@company.example",
+      "command": ["/opt/agents/claude"],
+      "sdk": "/opt/agents/node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs",
+      "access": "supervised",
+      "tools": "native",
+      "slots": 1,
+      "workspaces": ["/srv/work/atlas"]
+    },
+    {
+      "id": "office-pool",
+      "kind": "claude",
+      "account": "company",
+      "home": "/srv/work/agent",
+      "login": "developer@company.example",
+      "command": ["/opt/agents/claude"],
+      "sdk": "/opt/agents/node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs",
+      "access": "full",
+      "tools": "omfp",
+      "slots": 1,
+      "workspaces": ["/srv/work/atlas"]
+    }
+  ]
+}
+```
+
+For Codex, use an entry like this in `profiles`. The two harnesses have independent session formats.
+There is no intermediate Pi session for either native harness.
+
+```json
+{
+  "id": "codex-work",
+  "kind": "codex",
+  "account": "company",
+  "home": "/srv/work/codex-user",
+  "login": "developer@company.example",
+  "command": ["/opt/agents/codex"],
+  "access": "supervised",
+  "tools": "omfp",
+  "slots": 1,
+  "workspaces": ["/srv/work/atlas"]
+}
+```
+
+## What the choices mean
+
+| Setting | What happens |
+| --- | --- |
+| `id`, `node`, `account` | Short public labels. Use 1–63 letters, digits, dots, underscores or hyphens, beginning with a letter or digit. Give each node and each profile a distinct name. Use the same account label for aliases of one sign-in. |
+| `login` | The exact email the SDK must report before a prompt. A missing or mismatched answer stops the send. Omitting this field gives an unchecked local profile. A label alone cannot verify a sign-in. |
+| `organization` | Optional extra check with `login`. Match the exact Claude organization or Codex workspace name reported by the harness. Useful when one email belongs to two organizations. |
+| `slots` | Maximum simultaneous managed turns, 1–32. Node and account limits both apply. Aliases of the same provider and account share the smallest configured limit and must agree on login checks. A busy ordinary thread also consumes capacity. |
+| `model` | Optional model identifier understood by that harness. Omit it to use the harness default. |
+| `workspaces` | An explicit list of eligible project roots on this machine. A parent directory does not grant every project beneath it. |
+| `tools: "native"` | Pure harness mode. omfp adds no workspace tools. The harness keeps any tools and settings it loads itself. |
+| `tools: "omfp"` | Local bridge. The agent can discover and call workspace tools and propose live changes. |
+
+The window sees the public labels and whether sign-in verification is required. The executable, SDK,
+login and home stay in local settings. The child process gets the chosen home and a limited environment.
+omfp does not pass through provider keys or the daemon's token. A shared OS account can still read
+files it owns. Give mutually untrusted projects separate OS users or machines.
+
+### Permissions and tools are independent
+
+| Access | Codex | Claude Code | OMFP bridge |
+| --- | --- | --- | --- |
+| Supervised | `workspace-write` with `on-request` | `default` | Ask once for each change. |
+| Full YOLO | `danger-full-access` with `never` | `bypassPermissions` | No routine confirmation. Denials stand. An explicit question can block a task. |
+
+Full YOLO can run commands as the local OS user, change files outside the project and run local code.
+Use it only for projects, accounts and machines you trust. Workspace hooks cover calls through omfp.
+The native harness controls its own tools. A profile limits which sessions omfp will launch. It does
+not isolate processes from files, project settings or other programs running as the same user.
+
+A local agent with the bridge can call `omfp_catalog`, then `omfp_call` with the activation it just read.
+If a tool changed, fetch the catalog again. In a managed turn the catalog includes `task` and `task_wait`.
+With `omfp_eval`, a named plugin can stage a new method, tool, widget or view. Failed preparation
+leaves the old registrations active. Explicit live evaluation requires full access and replaces the old
+plugin first. Neither form can undo arbitrary filesystem changes. Save lasting changes in `.omfp/init.ts`.
+
+## Continue or hand off
+
+Returning to a native thread resumes the harness's own session. The account stays fixed. A changed
+profile, workspace, login or organization can prevent a new turn. Restore the original grant or use
+**Hand off to a new thread**. Choose a local destination, review the text to send, then choose
+**Start linked thread**. Only that text goes into the new conversation. Both agents can see the same
+project files. If the reply is lost, check the thread list before trying again.
+
+Controls follow the agent. Pi has its own session tree, compaction and model controls. Codex accepts
+steering during the active turn. Claude's **Queue next** puts the message ahead of ordinary follow-ups
+for the next turn. A command that requires immediate steering can return `unsupported`.
+
+If a turn ends without a reliable result, inspect the transcript, files and native session before
+continuing. A daemon restart will not automatically send an uncertain native prompt again.
+
+*AI-assisted guide by OpenAI Codex (GPT-6). Reasoning effort unavailable.*

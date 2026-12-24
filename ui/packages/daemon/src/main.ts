@@ -43,7 +43,7 @@ import { defaultConfigDir, defaultDataDir, defaultHome } from "./places.ts";
 const USAGE =
   "usage: main.ts [--data <dir>] [--home <dir>] [--config <dir>] [--listen <host:port>] [--web <dir>] " +
   "[--workspace <dir>]… [--allowed-origin <origin>]… [--user-init <file>] [--token <token>] " +
-  "[--model <provider/id> | --faux <module>] " +
+  "[--no-pi | --model <provider/id> | --faux <module>] " +
   "[--thread-host <module>] [--workspace-host <module>] [--idle-timeout <minutes>]";
 
 function fail(message: string): never {

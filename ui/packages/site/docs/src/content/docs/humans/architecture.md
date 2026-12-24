@@ -5,9 +5,9 @@ sidebar:
   order: 4
 ---
 
-omfp is one **daemon** (TypeScript on Bun) and any number of **windows**: the web UI in a browser or on a phone, and
-the desktop app, a small Electron shell around the same web UI. Windows only talk to the daemon, over one WebSocket each;
-the daemon runs pi in process.
+Each machine runs a **daemon** (TypeScript on Bun). You can connect several **windows** over WebSocket,
+including a web browser, a phone and the Electron desktop app. The daemon owns the work between turns.
+It can send a task to [another enrolled machine](../concepts/swarms/) and receive its result.
 
 ```mermaid
 flowchart LR
@@ -23,8 +23,8 @@ flowchart LR
       workspace["Workspace host<br/>.omfp/init.ts · evals · jobs"]
     end
     subgraph th["per thread"]
-      thread1["Thread host<br/>pi session"]
-      thread2["Thread host<br/>pi session (subagent)"]
+      thread1["Thread host<br/>Pi SDK"]
+      thread2["Thread host<br/>Codex or Claude Code"]
     end
   end
   browser & phone & desktop <-->|WebSocket| kernel
@@ -45,8 +45,9 @@ knows threads, workspaces, jobs, approvals and windows, but runs no agent and no
 Hosts are Bun workers the kernel can kill and restart in milliseconds. It pings each one on a heartbeat and gives
 every call a deadline; a host that hangs, throws or exits is restarted with the same init data and rebuilds itself.
 
-- **Thread host**, one per running thread: holds the thread's pi session, with omfp's tools added to pi's, and streams
-  its events to the kernel. A restart resumes the session file.
+- **Thread host**. For each running thread a worker holds the connection to its
+  [harness](../concepts/harnesses/). Pi runs inside that worker. Codex uses app-server and Claude
+  Code uses the Agent SDK. Each harness resumes its own session and reports activity in a common form.
 - **Workspace host**, one per workspace: loads the user's init file, then the workspace's `.omfp/init.ts`, as cordis
   plugins; runs the agents' live evals, the declared jobs' code, the tools and methods the init files declare. A
   restart runs the init files again.
@@ -65,11 +66,13 @@ sequenceDiagram
   T-->>K: accepted
   K-->>W: accepted
   loop while the agent works
-    T-->>K: pi events (text, tool calls, results)
+    T-->>K: Agent activity (text, tool calls, results)
     K-->>W: thread/<id> topic: every window watching the thread
   end
 ```
 
-A thread's visible state is derived from its stream of pi events by one reducer (`@omfp/core`), the same in every
+A thread's visible state is derived from its stream of agent activity by one reducer (`@omfp/core`), the same in every
 window, so a phone and a laptop show the same conversation. Closing every window stops nothing: threads, jobs and
 workspaces keep running in the daemon.
+
+*AI-assisted harness updates by OpenAI Codex (GPT-6). Reasoning effort unavailable.*

@@ -77,6 +77,7 @@ import { FilePickerLine } from "./file-picker.tsx";
 import { FloatingFile } from "./floating-file.tsx";
 import { FloatingWidgets, RevealedWidget } from "./floating-widgets.tsx";
 import { GuestMediaDialog } from "./guest-media.tsx";
+import { HandoffWindow } from "./handoffs.tsx";
 import { Help } from "./help.tsx";
 import { InitErrors, InitLoader, useInit } from "./init.tsx";
 import { useAddWidget, widgetReferences } from "./layout.tsx";
@@ -473,6 +474,7 @@ export function Frame({
             <ResetViewsDialog />
             <CloseThreadDialog />
             <GuestMediaDialog />
+            {!standalone && <HandoffWindow />}
             <Help bindings={bindings} now={now} />
             <Messages />
             <Describe bindings={bindings} />

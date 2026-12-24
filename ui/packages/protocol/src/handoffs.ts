@@ -21,6 +21,7 @@ export const HandoffIndex = exact(
 export type HandoffIndex = decode.Of<typeof HandoffIndex>;
 export const HandoffInbox = exact(
   struct({
+    paired: decode.bool,
     pending: bounded(exact(struct({ id, workspaceId, node: ProfileName, project: ProfileName, at })), 64),
   }),
 );

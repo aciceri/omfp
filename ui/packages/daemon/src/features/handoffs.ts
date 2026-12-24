@@ -116,6 +116,7 @@ export function installHandoffs(
     input(call, empty, raw);
     const links = paired(configDir);
     return HandoffInbox({
+      paired: links.length > 0,
       pending: box.pending().flatMap(({ id, revision, workspaceId, at }) => {
         const link = connection(workspaceId, revision, links);
         return link ? [{ id, node: link.peer.node, project: link.peer.project, workspaceId, at }] : [];

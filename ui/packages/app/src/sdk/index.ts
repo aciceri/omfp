@@ -114,6 +114,7 @@ export type {
   SwipeCard as FormCard,
   TextField as FormTextField,
 } from "../vm/form/parse.ts";
+export { handoffAddress, pairedChats, receivedHandoff } from "../vm/handoffs.ts";
 export {
   compactionsEnded,
   costLabel,
@@ -489,6 +490,7 @@ export {
   FOCUS_COMPOSER,
   FRAME_LAYOUT,
   type FrameLayout,
+  HANDOFF,
   LOGIN,
   type LoginRequest,
   MODEL_CHANGING,

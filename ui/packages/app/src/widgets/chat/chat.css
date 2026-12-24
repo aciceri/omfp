@@ -1455,6 +1455,26 @@
     inline-size: 100%;
     justify-content: space-between;
   }
+  .omfp-handoff__link,
+  .omfp-handoff [data-testid="handoff-pending"] {
+    display: flex;
+    align-items: center;
+    min-block-size: var(--omfp-ctl-h);
+    block-size: auto;
+    padding: var(--omfp-s2);
+    white-space: normal;
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
+  .omfp-handoff__link {
+    color: var(--omfp-primary);
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+  .omfp-handoff__links {
+    max-block-size: 9rem;
+    overflow: auto;
+  }
   .omfp-handoff__context {
     display: flex;
     flex-wrap: wrap;

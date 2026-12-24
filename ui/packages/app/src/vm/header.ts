@@ -114,7 +114,11 @@ export function createdThreadId(
   return decode.decodeOrUndefined(ProfileName, value.id);
 }
 
-export function handoffThreadId(value: unknown, request: Handoff, expected: HarnessIdentity | undefined) {
+export function handoffThreadId(
+  value: unknown,
+  request: Handoff | Omit<Handoff, "sourceThreadId">,
+  expected: HarnessIdentity | undefined,
+) {
   if (request.offer === "pi") {
     if (
       expected ||
@@ -123,7 +127,12 @@ export function handoffThreadId(value: unknown, request: Handoff, expected: Harn
     )
       return;
   } else if (expected?.access !== request.access) return;
-  return createdThreadId(value, request.workspaceId, expected, request.sourceThreadId);
+  return createdThreadId(
+    value,
+    request.workspaceId,
+    expected,
+    "sourceThreadId" in request ? request.sourceThreadId : undefined,
+  );
 }
 
 /** A model as `thread.models` and `thread.state` describe it (the fields the header uses). */

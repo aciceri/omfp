@@ -128,6 +128,9 @@ export const DRAFT_MESSAGE = windowKey<Draft>("draft/draftThread", EMPTY_DRAFT);
  * read-only and unsent until the call settles, whatever became of the live session the mic started. */
 export const DRAFT_CREATING = windowKey<boolean>("draftCreating", false);
 
+/** Handoff review is transient. Neither message text nor a grant belongs in persisted window state. */
+export const HANDOFF = windowKey<"inbox" | Readonly<{ id: string }> | undefined>("handoff", undefined);
+
 /** The workspace whose delete confirmation is open (UI-020, DMN-028). */
 export const DELETE_WORKSPACE = windowKey<string | undefined>("deleteWorkspace", undefined);
 

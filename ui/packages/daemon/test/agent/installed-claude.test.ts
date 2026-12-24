@@ -8,47 +8,10 @@ import { profileEnvironment } from "../../src/native/account.ts";
 import { openBridge } from "../../src/native/bridge.ts";
 import { openClaude } from "../../src/native/claude.ts";
 import { NativeConversation } from "../../src/native/conversation.ts";
+import { claudeEnvironment, claudeReply } from "../fixtures/local-provider.ts";
 
 const binary = process.env.OMFP_TEST_CLAUDE;
 const sdk = process.env.OMFP_TEST_CLAUDE_SDK;
-function response(n: number, tool = false) {
-  const usage = { input_tokens: 2, output_tokens: 2, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 };
-  const series = [
-    {
-      type: "message_start",
-      message: {
-        id: `msg_${n}`,
-        type: "message",
-        role: "assistant",
-        model: "claude-sonnet-4-6",
-        stop_reason: null,
-        stop_sequence: null,
-        content: [],
-        usage,
-      },
-    },
-    {
-      type: "content_block_start",
-      index: 0,
-      content_block: tool
-        ? { type: "tool_use", id: "toolu_1", name: "mcp__omfp__omfp_catalog", input: {} }
-        : { type: "text", text: "" },
-    },
-    {
-      type: "content_block_delta",
-      index: 0,
-      delta: tool
-        ? { type: "input_json_delta", partial_json: "{}" }
-        : { type: "text_delta", text: `local answer ${n}` },
-    },
-    { type: "content_block_stop", index: 0 },
-    { type: "message_delta", delta: { stop_reason: tool ? "tool_use" : "end_turn", stop_sequence: null }, usage },
-    { type: "message_stop" },
-  ];
-  return new Response(series.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(""), {
-    headers: { "content-type": "text/event-stream", "cache-control": "no-cache" },
-  });
-}
 
 // spec: DMN-1732
 test.skipIf(!binary || !sdk)(
@@ -72,28 +35,20 @@ test.skipIf(!binary || !sdk)(
           const body = await req.text();
           if (body.includes("local message 2") && !issued) {
             issued = true;
-            return response(22, true);
+            return claudeReply(22, { name: "omfp_catalog" });
           }
           if (issued && body.includes("omfp-live-catalog")) received = true;
           if (!body.includes("local message")) return new Response("No background model requests", { status: 400 });
           if (body.includes("local message 2"))
             resumed = body.includes("local message 1") && body.includes("local answer 1");
-          return response(++calls);
+          return claudeReply(++calls);
         }
         return new Response("No such local fixture", { status: 404 });
       },
     });
     try {
-      const env = {
-        ...profileEnvironment("claude", { home }),
-        ANTHROPIC_BASE_URL: `http://127.0.0.1:${provider.port}`,
-        ANTHROPIC_API_KEY: "local-fixture",
-        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-        CLAUDE_CODE_SIMPLE: "1",
-        DISABLE_AUTOUPDATER: "1",
-        DISABLE_TELEMETRY: "1",
-        DISABLE_ERROR_REPORTING: "1",
-      };
+      if (!provider.port) throw new Error("The test model needs a loopback port.");
+      const env = { ...profileEnvironment("claude", { home }), ...claudeEnvironment(provider.port) };
       let id: string | undefined;
       for (const n of [1, 2]) {
         const events: ThreadEvent[] = [];

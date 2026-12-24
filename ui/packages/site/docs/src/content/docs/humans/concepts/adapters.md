@@ -94,6 +94,18 @@ Use a disposable data directory and scripted responses. From `ui/` inside the de
 `bun test packages/daemon/test/agent/`. The installed CLI checks are optional. The ordinary suite
 uses local fixtures.
 
+To include the installed agents, set `OMFP_TEST_CODEX` and `OMFP_TEST_CLAUDE` to the absolute paths
+of the two executables. Set `OMFP_TEST_CLAUDE_SDK` to the SDK's JavaScript entry file. From `ui/`, run
+
+```console
+bun test --timeout 90000 packages/daemon/test/agent/installed-*.test.ts packages/daemon/test/kernel/installed.test.ts
+```
+
+These tests use temporary homes and scripted HTTP responses on loopback. They exercise session
+resume and a five-thread run with Pi disabled and one slot. Codex installs a tool. Both agents call
+it, and the test checks which thread received each result. This checks the installed software without
+testing a subscription login, provider availability or model quality.
+
 | Tests under `daemon/test/` | Evidence to add |
 | --- | --- |
 | `agent/conversation.test.ts`, `agent/offer.test.ts` | Refusal, stop, queue order and the controls on each new worker. Add a new controller to the common cases if it owns its own queues. |

@@ -1,6 +1,6 @@
 // Optional installed-binary contract test (DMN-1731). A fresh home, loopback provider, no real model or account.
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { activity, type ThreadEvent } from "@omfp/core";
@@ -8,58 +8,9 @@ import { profileEnvironment } from "../../src/native/account.ts";
 import { openBridge } from "../../src/native/bridge.ts";
 import { openCodex } from "../../src/native/codex.ts";
 import { NativeConversation } from "../../src/native/conversation.ts";
+import { codexReply, configureCodex } from "../fixtures/local-provider.ts";
 
 const binary = process.env.OMFP_TEST_CODEX;
-function response(n: number, tool = false) {
-  const item = tool
-    ? {
-        id: "fc_1",
-        type: "function_call",
-        namespace: "mcp__omfp",
-        name: "omfp_catalog",
-        call_id: "call_1",
-        arguments: "{}",
-        status: "completed",
-      }
-    : {
-        id: `msg_${n}`,
-        type: "message",
-        role: "assistant",
-        phase: "final_answer",
-        status: "completed",
-        content: [{ type: "output_text", text: `local answer ${n}`, annotations: [] }],
-      };
-  const envelope = { id: `resp_${n}`, object: "response", model: "gpt-5.4", created_at: 1 };
-  const series = [
-    { type: "response.created", response: { ...envelope, status: "in_progress", output: [] } },
-    { type: "response.output_item.added", output_index: 0, item: { ...item, status: "in_progress", content: [] } },
-    ...(tool
-      ? []
-      : [
-          {
-            type: "response.output_text.delta",
-            output_index: 0,
-            content_index: 0,
-            item_id: item.id,
-            delta: `local answer ${n}`,
-          },
-        ]),
-    { type: "response.output_item.done", output_index: 0, item },
-    {
-      type: "response.completed",
-      response: {
-        ...envelope,
-        status: "completed",
-        output: [item],
-        usage: { input_tokens: 2, output_tokens: 2, total_tokens: 4 },
-      },
-    },
-  ];
-  return new Response(
-    series.map((e, i) => `event: ${e.type}\ndata: ${JSON.stringify({ ...e, sequence_number: i })}\n\n`).join(""),
-    { headers: { "content-type": "text/event-stream", "cache-control": "no-cache" } },
-  );
-}
 
 // spec: DMN-1731
 test.skipIf(!binary)(
@@ -84,7 +35,7 @@ test.skipIf(!binary)(
           const body = await req.text();
           if (body.includes("local message 2") && !issued) {
             issued = true;
-            return response(22, true);
+            return codexReply(22, { name: "omfp_catalog" });
           }
           if (issued && body.includes("omfp-live-catalog")) received = true;
           calls++;
@@ -93,31 +44,14 @@ test.skipIf(!binary)(
             pending.resolve();
             return new Response(new ReadableStream(), { headers: { "content-type": "text/event-stream" } });
           }
-          return response(calls);
+          return codexReply(calls);
         }
         return new Response("No such local fixture", { status: 404 });
       },
     });
     try {
-      writeFileSync(
-        join(home, ".codex", "config.toml"),
-        `model_provider="fixture"
-model="gpt-5.4"
-check_for_update_on_startup=false
-[analytics]
-enabled=false
-[feedback]
-enabled=false
-[model_providers.fixture]
-name="Loopback"
-base_url="http://127.0.0.1:${provider.port}/v1"
-wire_api="responses"
-request_max_retries=0
-stream_max_retries=0
-[projects."${cwd}"]
-trust_level="trusted"
-`,
-      );
+      if (!provider.port) throw new Error("The test model needs a loopback port.");
+      configureCodex(home, cwd, provider.port);
       let id: string | undefined;
       for (const n of [1, 2, 3]) {
         const events: ThreadEvent[] = [];

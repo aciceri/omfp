@@ -1,5 +1,5 @@
-/** UI-1739, UI-1754, UI-1755, UI-1760, UI-1761. A user sends one edited excerpt to another account or a paired inbox. */
-import type { Handoff, HandoffIndex, HarnessIdentity, OpenHandoff, ThreadSummary } from "@omfp/protocol";
+/** UI-1739, UI-1754, UI-1755, UI-1760, UI-1761, UI-1769. A user sends one edited excerpt to another account or a paired inbox. */
+import type { Handoff, HandoffIndex, HarnessIdentity, HarnessOption, OpenHandoff, ThreadSummary } from "@omfp/protocol";
 import { Button, Dialog, Select, TextArea } from "omfp/kit";
 import {
   canReceiveNote,
@@ -94,6 +94,43 @@ function Related({ source, close }: { source: ThreadSummary; close: () => void }
   return related.length ? <div className="omfp-handoff__links">{related}</div> : null;
 }
 
+/** Suggest only a change of access. An offer is a choice for the review form, never permission to send. */
+function AccessChoice({
+  profile,
+  profiles,
+  select,
+}: {
+  profile: HarnessIdentity;
+  profiles: readonly HarnessOption[];
+  select: (offer: string) => void;
+}) {
+  const mode = profile.access === "full" ? "supervised" : "full";
+  const matches = profiles.filter(
+    ({ identity: p }) =>
+      p.access === mode &&
+      p.node === profile.node &&
+      p.kind === profile.kind &&
+      p.account === profile.account &&
+      p.tools === profile.tools &&
+      p.checksLogin === profile.checksLogin,
+  );
+  const only = matches.length === 1 ? matches[0] : undefined;
+  return (
+    <div data-testid="handoff-access">
+      <p>
+        {text.linked} {profile.tools === "native" && text.native}
+      </p>
+      {only ? (
+        <Button size="sm" data-testid="access-choice" onPress={() => select(only.offer)}>
+          {text.chooseMode(only.identity)}
+        </Button>
+      ) : (
+        <p>{matches.length === 0 ? text.setup(mode) : text.pickMode(mode)}</p>
+      )}
+    </div>
+  );
+}
+
 export function HandoffDialog({ source, incoming, close }: Props) {
   const actions = useThreadActions();
   const call = useCall();
@@ -106,7 +143,7 @@ export function HandoffDialog({ source, incoming, close }: Props) {
     useSupports("handoffs.list") && source ? { workspaceId, threadId: source.id } : null,
   );
   const links = pairs.error === undefined && !pairs.refreshing ? pairedChats(pairs.data) : undefined;
-  const local = list.error === undefined ? decodeHarnesses(list.data) : undefined;
+  const local = list.error === undefined && !list.refreshing ? decodeHarnesses(list.data) : undefined;
   const accounts: (Local | Route)[] =
     local?.profiles.map(({ offer, identity }) => ({
       id: offer,
@@ -167,6 +204,11 @@ export function HandoffDialog({ source, incoming, close }: Props) {
   const invalid = prompt.length > 65536 || prompt.includes("\0");
   const route = selected && "target" in selected ? selected.target : undefined;
   const full = selected && "access" in selected && selected.access === "full";
+  function choose(id: string | undefined) {
+    pick(id);
+    setError(undefined);
+    setDiscard(false);
+  }
   const ready = online && !sending && !unknown && !!selected && !invalid && prompt.trim() !== "";
   async function send() {
     if (!ready || !selected) return;
@@ -281,6 +323,9 @@ export function HandoffDialog({ source, incoming, close }: Props) {
               <p>{incoming.origin}</p>
             </>
           )}
+          {source?.harness && online && !existing && !selected && !unknown && !sending && local && (
+            <AccessChoice profile={source.harness} profiles={local.profiles} select={choose} />
+          )}
           {source && !prompt && !sending && <Related source={source} close={close} />}
           {links?.links.length ? (
             <div className="omfp-handoff__links">
@@ -321,16 +366,12 @@ export function HandoffDialog({ source, incoming, close }: Props) {
             selectedKey={selected?.id ?? null}
             items={choices}
             isDisabled={sending || unknown || choices.length === 0}
-            onSelectionChange={(key) => {
-              pick(key === null ? undefined : String(key));
-              setError(undefined);
-              setDiscard(false);
-            }}
+            onSelectionChange={(key) => choose(key === null ? undefined : String(key))}
           />
           {!existing && (pairs.error !== undefined || (pairs.data !== undefined && !pairs.refreshing && !links)) ? (
             <p role="alert">{text.noLinks}</p>
           ) : null}
-          {!existing && (list.error !== undefined || (list.data !== undefined && !local)) ? (
+          {!existing && (list.error !== undefined || (list.data !== undefined && !list.refreshing && !local)) ? (
             <p role="alert">{header.profileError}</p>
           ) : null}
           {selected && "profile" in selected && selected.profile && (

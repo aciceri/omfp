@@ -1,6 +1,6 @@
 /**
  * `omfp:composer`: queue chips (UI-062) and the composer (UI-060..064) of the selected thread. Multi-line input with
- * image picker, paste and drop (UI-1270), a phone layout with the saved account (UI-1271, UI-1272, UI-1762),
+ * image picker, paste and drop (UI-1270), a phone layout with the saved account (UI-1271, UI-1272, UI-1762, UI-1770),
  * large pastes as chips (UI-357..UI-360), `/` command and `@` file completion (React Aria `Autocomplete` +
  * `TextArea` + `Menu` in a non-modal `Popover`, S-11, UI-732), omp's word completion as ghost text
  * (UI-175..UI-179), the send mode on the send button, Esc leaving the composer (never aborting), `Ctrl-C` clearing the
@@ -10,6 +10,7 @@
  */
 
 import type { AvailableSlashCommand } from "@omfp/core";
+import type { HarnessIdentity } from "@omfp/protocol";
 import {
   Autocomplete,
   Badge,
@@ -102,6 +103,7 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { AttachmentPicker, Attachments } from "./attachments.tsx";
 import { useCompletions } from "./completion.tsx";
@@ -1227,9 +1229,7 @@ export const Composer = memo(function Composer({
             <strong>{strings.shell.header.profileTitle(destination)}</strong>{" "}
             {strings.shell.header.profileLocation(destination)}
           </div>{" "}
-          <Badge tone={destination.access === "full" ? "warning" : "default"}>
-            {strings.shell.header.profileAccess(destination)}
-          </Badge>
+          <PhoneAccess profile={destination} threadId={threadId} />
         </div>
       )}
       {row !== undefined && (
@@ -1268,6 +1268,31 @@ export const Composer = memo(function Composer({
     </form>
   );
 });
+
+/** The header command lives in the mode line on a phone. A custom layout may omit it (UI-1770). */
+function PhoneAccess({ profile, threadId }: { profile: HarnessIdentity; threadId: string }) {
+  const { commands } = useHost();
+  const available = useSyncExternalStore(
+    useCallback((changed: () => void) => commands.subscribe(changed), [commands]),
+    () => commands.resolve("thread.access", [], [threadId]) !== undefined,
+  );
+  const label = strings.shell.header.profileAccess(profile);
+  if (!available) return <Badge tone={profile.access === "full" ? "warning" : "default"}>{label}</Badge>;
+  return (
+    <Button
+      type="button"
+      size="sm"
+      aria-haspopup="dialog"
+      aria-label={`${strings.shell.handoff.access} · ${label}`}
+      data-access={profile.access}
+      data-testid="phone-access"
+      onPress={() => commands.run("thread.access", [threadId])}
+    >
+      {label}
+      <Icon name="chevron-down" />
+    </Button>
+  );
+}
 
 /** The current turn's compact, non-announcing status immediately over the text box (UI-1274). */
 function ActivityRow({

@@ -724,7 +724,11 @@
     flex-shrink: 0;
   }
 
-  .omfp-thread-header__profile :is(.omfp-select__button, .omfp-chip__label) {
+  .omfp-thread-header__profile[data-access="full"] {
+    color: var(--omfp-warning);
+  }
+
+  .omfp-thread-header__profile :is(.omfp-select__button, .omfp-chip__label, .omfp-thread-header__binding) {
     max-inline-size: 100%;
     min-inline-size: 0;
     overflow: hidden;

@@ -1015,6 +1015,112 @@ describe("one meaning of job in the header", () => {
   });
 });
 
+const maple = {
+  id: "Antigravity",
+  kind: "antigravity",
+  account: "local",
+  node: "Mac",
+  access: "supervised",
+  tools: "native",
+  checksLogin: false,
+} as const;
+const away = { ...maple, id: "Away", access: "full" } as const;
+const grant = "c".repeat(64);
+
+function accessSetup(harness: NonNullable<ThreadSummary["harness"]> = maple) {
+  const t = setup(thread("t1", "Panel", "w1", { harness, agentMethods: [] }));
+  t.client.answers.set("handoffs.list", () => ({ targets: [], links: [] }));
+  return t;
+}
+
+// spec: UI-1769
+test("the saved access control explains missing Full YOLO on this machine without changing or sending anything", async () => {
+  const t = accessSetup();
+  t.client.answers.set("harnesses.list", () => ({
+    profiles: [maple, { ...away, account: "another" }, { ...away, node: "other" }, { ...away, kind: "codex" }].map(
+      (identity, i) => ({ identity, offer: String(i).repeat(64) }),
+    ),
+  }));
+  const button = screen.getByRole("button", { name: /Access.*Supervised/ });
+  await t.user.click(button);
+  const info = await screen.findByTestId("handoff-access");
+  expect(info.textContent).toContain("No matching Full YOLO profile");
+  expect(info.textContent).toContain("harnesses.json");
+  expect(info.textContent).toContain("native tools");
+  expect(screen.queryByTestId("access-choice")).toBeNull();
+  expect(screen.getByTestId("handoff-target").textContent).toContain("Select account");
+  expect(screen.getByTestId("handoff-send").hasAttribute("disabled")).toBe(true);
+  await t.user.keyboard("{Escape}");
+  expect(t.host.window.get(SELECTED_THREAD)).toBe("t1");
+  expect(t.client.callsTo("harnesses.handoff")).toHaveLength(0);
+  expect(t.client.callsTo("thread.prompt")).toHaveLength(0);
+  expect(t.client.callsTo("threads.update")).toHaveLength(0);
+});
+
+// spec: UI-1769, UI-1770
+test("the access command offers a matching mode and requires a separate click, excerpt and send for a linked chat", async () => {
+  const t = accessSetup();
+  t.client.answers.set("harnesses.list", () => ({ profiles: [{ identity: away, offer: grant }] }));
+  expect(t.host.commands.run("thread.access", ["different"])).toBe(false);
+  act(() => {
+    expect(t.host.commands.run("access")).toBe(true);
+  });
+  const choice = await screen.findByTestId("access-choice");
+  expect(choice.textContent).toContain("Full YOLO");
+  expect(choice.textContent).toContain("Away");
+  expect(screen.getByTestId("handoff-access").textContent).toContain("linked chat");
+  expect(screen.getByTestId("handoff-target").textContent).toContain("Select account");
+  expect(screen.queryByTestId("handoff-choice")).toBeNull();
+  await t.user.click(choice);
+  expect(screen.getByTestId("handoff-target").textContent).toContain("Away · Antigravity · local · Mac · Full YOLO");
+  expect(screen.getByRole("alert").textContent).toContain("without asking");
+  expect(screen.getByTestId("handoff-send").hasAttribute("disabled")).toBe(true);
+  await t.user.type(screen.getByRole("textbox"), "Review the plan");
+  expect(t.client.callsTo("harnesses.handoff")).toHaveLength(0);
+  expect(t.host.window.get(SELECTED_THREAD)).toBe("t1");
+  await t.user.click(screen.getByTestId("handoff-send"));
+  expect(t.client.callsTo("harnesses.handoff").map((c) => c.params)).toEqual([
+    { workspaceId: "w1", sourceThreadId: "t1", prompt: "Review the plan", offer: grant, access: "full" },
+  ]);
+  expect(t.client.callsTo("thread.prompt")).toHaveLength(0);
+  expect(t.client.callsTo("threads.update")).toHaveLength(0);
+});
+
+// spec: UI-1769
+test("a full chat can choose supervised access without relabelling the running profile", async () => {
+  const t = accessSetup(away);
+  t.client.answers.set("harnesses.list", () => ({ profiles: [{ identity: maple, offer: grant }] }));
+  await t.user.click(within(await openMore(t.user)).getByTestId("handoff-open"));
+  const choice = await screen.findByTestId("access-choice");
+  expect(choice.textContent).toContain("Supervised");
+  await t.user.click(choice);
+  expect(screen.getByTestId("handoff-target").textContent).toContain("Supervised");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(t.client.callsTo("harnesses.handoff")).toHaveLength(0);
+  expect(screen.getByTestId("harness-account").textContent).toContain("Full YOLO");
+});
+
+// spec: UI-1769
+test("an ambiguous or invalid catalog never selects an access profile", async () => {
+  const t = accessSetup();
+  t.client.answers.set("harnesses.list", () => ({
+    profiles: [
+      { identity: away, offer: grant },
+      { identity: { ...away, id: "Also" }, offer: "a".repeat(64) },
+    ],
+  }));
+  await t.user.click(screen.getByTestId("harness-account"));
+  expect((await screen.findByTestId("handoff-access")).textContent).toContain("Choose a Full YOLO profile");
+  expect(screen.queryByTestId("access-choice")).toBeNull();
+  await t.user.keyboard("{Escape}");
+  t.client.answers.set("harnesses.list", () => ({ profiles: [{ identity: away, offer: "invalid" }] }));
+  await t.user.click(screen.getByTestId("harness-account"));
+  expect((await screen.findByRole("alert")).textContent).toContain("Cannot read the harness list");
+  expect(screen.queryByTestId("handoff-access")).toBeNull();
+  expect(screen.queryByTestId("access-choice")).toBeNull();
+  expect(t.client.callsTo("harnesses.handoff")).toHaveLength(0);
+});
+
 // spec: UI-1768
 test("the header shows a matching profile and harness name once, keeping the account and machine", () => {
   setup(

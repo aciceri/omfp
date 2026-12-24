@@ -19,7 +19,8 @@ const profileTitle = (p: HarnessIdentity) => {
   const harness = harnessNames[p.kind];
   return p.id === harness ? harness : `${p.id} · ${harness}`;
 };
-const profileAccess = (p: HarnessIdentity) => (p.access === "full" ? "Full YOLO" : "Supervised");
+const modeName = (access: HarnessIdentity["access"]) => (access === "full" ? "Full YOLO" : "Supervised");
+const profileAccess = (p: HarnessIdentity) => modeName(p.access);
 const profileScope = (p: HarnessIdentity) =>
   [
     p.tools === "omfp" ? "OMFP tools" : "Native tools only",
@@ -153,6 +154,13 @@ export const shell = {
   },
   handoff: {
     title: "Continue this chat",
+    access: "Access and account",
+    linked: "Changing access starts a linked chat. This chat keeps its profile.",
+    native: "Full YOLO changes approvals. A profile with native tools only still can’t edit OMFP panels.",
+    setup: (mode: HarnessIdentity["access"]) =>
+      `No matching ${modeName(mode)} profile is available for this account here. The owner can add a separate profile with access “${mode}” in harnesses.json.`,
+    pickMode: (mode: HarnessIdentity["access"]) => `Choose a ${modeName(mode)} profile below.`,
+    chooseMode: (p: HarnessIdentity) => `Select ${profileAccess(p)} · ${p.id}`,
     target: "Account or machine",
     another: "Choose the account on arrival",
     peer: (node: string, project: string) => `${node} · ${project}`,

@@ -1178,6 +1178,10 @@
     overflow: auto;
   }
 
+  .omfp-composer__destination .omfp-button[data-access="full"] {
+    color: var(--omfp-warning);
+  }
+
   /* Current turn activity sits immediately over the text box: spinner, elapsed time, intent and the one Abort (UI-1274).
    * The gap under it keeps the Abort button, taller than the text, off the box's border. */
   .omfp-composer__activity {
@@ -1513,6 +1517,7 @@
   /* Account, machine and access must also fit after the menu closes (UI-1745, UI-1751). */
   .omfp-swarm .omfp-select__button,
   .omfp-handoff .omfp-select__button,
+  .omfp-handoff [data-testid="access-choice"],
   .omfp-swarm__recent .omfp-button {
     block-size: auto;
     min-block-size: var(--omfp-ctl-h-sm);

@@ -3,6 +3,7 @@
  * state, `N in background` while background work runs (UI-274), a tools mark for a thread with a tool list (UI-1241), the model as a brain button (its list ends with a login) and a `⋯` popover holding the rest: rename,
  * stop/restart, archive/unarchive/immediate delete (UI-026), the thinking level, context usage and session cost. For
  * the draft thread (UI-023, UI-1763, UI-1766): its placeholder title, Pi model and account with its sign-in source.
+ * Saved access opens a linked chat for review, never a permission change in place (UI-1769, UI-1770).
  * When omp has no model it can use — its start failed saying so, or it lists no
  * model — it offers Log in (UI-388). A forked thread says where it comes from (UI-664). When a failed start's saved
  * model is not among the usable ones, it says so and offers them and Log in; only a pick changes it (UI-751).
@@ -227,24 +228,70 @@ function ProfilePicker({
   );
 }
 
-function ProfileChip({ profile }: { profile: HarnessIdentity }) {
+function ProfileChip({ profile, open }: { profile: HarnessIdentity; open: (() => void) | undefined }) {
   const name = text.profileName(profile);
+  const title = `${name} · ${text.profileInfo(profile)}`;
+  if (open)
+    return (
+      <Button
+        size="sm"
+        className="omfp-thread-header__profile"
+        data-testid="header-access"
+        data-access={profile.access}
+        aria-haspopup="dialog"
+        aria-label={`${strings.shell.handoff.access} · ${name}`}
+        onPress={open}
+      >
+        <span
+          data-testid="harness-account"
+          className="omfp-thread-header__binding"
+          title={`${title} · ${strings.shell.handoff.access}`}
+        >
+          {name}
+        </span>
+        <Icon name="chevron-down" />
+      </Button>
+    );
   return (
     <Chip
       className="omfp-thread-header__profile"
       data-testid="harness-account"
       {...(profile.access === "full" && { tone: "warning" as const })}
-      title={`${name} · ${text.profileInfo(profile)}`}
+      title={title}
     >
       {name}
     </Chip>
   );
 }
 
+/** Keep the same action registered while the phone hides the mode line for the command prompt.
+ * A button from a different thread cannot target this chat. No account is chosen by a command. */
+function useContinuation(summary: ThreadSummary) {
+  const supported = useSupports("harnesses.handoff");
+  const [handoff, setHandoff] = useState<string>();
+  const open = () => setHandoff(summary.id);
+  useCommand({
+    id: "thread.access",
+    aliases: ["access"],
+    title: strings.shell.handoff.access,
+    enabled: (args) =>
+      supported && !!summary.harness && (!args?.length || (args.length === 1 && args[0] === summary.id)),
+    run: open,
+  });
+  return {
+    open: supported ? open : undefined,
+    dialog:
+      supported && handoff === summary.id ? (
+        <HandoffDialog key={summary.id} source={summary} close={() => setHandoff(undefined)} />
+      ) : null,
+  };
+}
+
 /** The header of a thread. It does not read the reducer state, so a streamed delta does not render it again: only
  * {@link SessionCost} follows the thread's events (UI-191). */
 function ThreadHeader({ summary }: { summary: ThreadSummary }): ReactNode {
   const [view, refreshSession] = useHeaderView(summary);
+  const continuation = useContinuation(summary);
   const [modelOpen, setModelOpen] = useState(false);
   usePickModel(summary.id, view, () => setModelOpen(true));
   return (
@@ -258,7 +305,11 @@ function ThreadHeader({ summary }: { summary: ThreadSummary }): ReactNode {
       <HeaderState status={view.status} failure={view.failure} />
       {/* Only while background work runs: the one way to it now that the default view has no Background tab. */}
       <BackgroundBadge threadId={summary.id} />
-      {summary.harness ? <ProfileChip profile={summary.harness} /> : <ApprovalsChip view={view} />}
+      {summary.harness ? (
+        <ProfileChip profile={summary.harness} open={continuation.open} />
+      ) : (
+        <ApprovalsChip view={view} />
+      )}
       <ToolsChip summary={summary} />
       <ModelSelect
         threadId={summary.id}
@@ -267,7 +318,13 @@ function ThreadHeader({ summary }: { summary: ThreadSummary }): ReactNode {
         isOpen={modelOpen}
         onOpenChange={setModelOpen}
       />
-      <More threadId={summary.id} summary={summary} view={view} onChanged={refreshSession} />
+      <More
+        threadId={summary.id}
+        summary={summary}
+        view={view}
+        onChanged={refreshSession}
+        continuation={continuation}
+      />
     </ChatHeader>
   );
 }
@@ -280,6 +337,7 @@ function ThreadHeader({ summary }: { summary: ThreadSummary }): ReactNode {
  */
 export function ThreadMoreButton({ summary, shown }: { summary: ThreadSummary; shown: boolean }): ReactNode {
   const [view, refreshSession] = useHeaderView(summary);
+  const continuation = useContinuation(summary);
   const [moreOpen, setMoreOpen] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
   usePickModel(summary.id, view, () => {
@@ -291,6 +349,7 @@ export function ThreadMoreButton({ summary, shown }: { summary: ThreadSummary; s
   }
   return (
     <More
+      continuation={continuation}
       threadId={summary.id}
       summary={summary}
       view={view}
@@ -387,6 +446,7 @@ function usePickModel(threadId: string, view: HeaderView, open: () => void): voi
 function More({
   threadId,
   summary,
+  continuation,
   view,
   onChanged,
   trigger,
@@ -395,6 +455,7 @@ function More({
   onOpenChange,
 }: SessionProps & {
   summary: ThreadSummary;
+  continuation: ReturnType<typeof useContinuation>;
   /** The button opening it; the header's bordered `⋯` by default. */
   trigger?: ReactNode;
   /** The model selector, where nothing beside the popover shows it. */
@@ -404,9 +465,8 @@ function More({
   onOpenChange?: (open: boolean) => void;
 }): ReactNode {
   const [, setRenaming] = useWindowState(RENAMING_THREAD);
-  const supported = useSupports("harnesses.handoff");
-  const [handoff, setHandoff] = useState<string>();
-  if (handoff === threadId) return <HandoffDialog source={summary} close={() => setHandoff(undefined)} />;
+  const { open, dialog } = continuation;
+  if (dialog) return dialog;
   const menu = (
     <DialogTrigger
       {...(isOpen === undefined ? {} : { isOpen })}
@@ -440,13 +500,13 @@ function More({
             </div>
             <Lifecycle threadId={threadId} archived={view.archived} onDone={close} />
             <ConversationActions threadId={threadId} onDone={close} />
-            {supported && (
+            {open && (
               <Button
                 size="sm"
                 data-testid="handoff-open"
                 onPress={() => {
                   close();
-                  setHandoff(threadId);
+                  open();
                 }}
               >
                 {strings.shell.handoff.title}
@@ -474,14 +534,9 @@ function More({
       </PopoverDialog>
     </DialogTrigger>
   );
-  return supported && trigger ? (
+  return open && trigger ? (
     <>
-      <ModeButton
-        label={strings.shell.handoff.title}
-        icon="git-fork"
-        data-testid="phone-continue"
-        onPress={() => setHandoff(threadId)}
-      />
+      <ModeButton label={strings.shell.handoff.title} icon="git-fork" data-testid="phone-continue" onPress={open} />
       {menu}
     </>
   ) : (

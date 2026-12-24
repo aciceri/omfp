@@ -981,6 +981,44 @@ describe("the composer's bar by pointer and width", () => {
     ]);
   });
 
+  // spec: UI-1770
+  test("a phone opens access for this chat without submitting the draft, and retains a passive badge without a handler", async () => {
+    const { client, flush, host } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+    const harness = {
+      id: "Away",
+      kind: "codex",
+      account: "office",
+      node: "desk",
+      access: "supervised",
+      tools: "native",
+      checksLogin: false,
+    } as const;
+    client.index({ threads: [{ ...summary(THREAD), harness, agentMethods: [] }] });
+    flush();
+    act(() => host.window.set(FRAME_LAYOUT, "mobile"));
+    await userEvent.click(input());
+    await userEvent.keyboard("keep my draft");
+    const pane = within(screen.getByTestId("composer-account"));
+    expect(pane.queryByRole("button")).toBeNull();
+    const seen: (readonly string[])[] = [];
+    let unregister: () => void = () => {};
+    act(() => {
+      unregister = host.commands.register({
+        id: "thread.access",
+        title: "Access",
+        run: (args) => {
+          seen.push(args);
+        },
+      });
+    });
+    await userEvent.click(pane.getByRole("button", { name: /Access.*Supervised/ }));
+    expect(seen).toEqual([[THREAD]]);
+    expect(client.callsTo("thread.prompt")).toHaveLength(0);
+    expect(input().value).toBe("keep my draft");
+    act(unregister);
+    expect(pane.queryByRole("button")).toBeNull();
+  });
+
   // spec: UI-1762
   test("a phone keeps the native destination next to its draft and clears it on a Pi thread", async () => {
     const { client, flush, host } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));

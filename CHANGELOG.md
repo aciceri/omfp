@@ -18,6 +18,8 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 - Choose Pi, Codex, Claude Code or Antigravity for a new conversation. A reply stays with the original session and
   account. To switch, hand off selected text to a new linked thread.
+- On macOS, keep your login home for Keychain and give each Claude profile its own private
+  `claudeConfigDir`. Upgrade the daemon before adding this optional field.
 - Start the daemon with `--no-pi` to use only native profiles. Keep the agent's own tools or
   give Codex and Claude Code access to omfp workspace tools and live plugin changes.
 - Start a swarm with selected accounts on one or more machines. New tasks can use free slots elsewhere.

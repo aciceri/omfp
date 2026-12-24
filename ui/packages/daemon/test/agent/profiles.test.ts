@@ -161,6 +161,64 @@ test("aliases cannot hide different identities or share an SDK store across acco
   expect(() => resolveProfile(f.root, f.project, original.binding)).toThrow(/original/);
 });
 
+// spec: DMN-1730, DMN-1733, DMN-1766, DMN-1807
+test("Claude can keep its login home for Keychain while selecting one private account directory", () => {
+  using f = fixture();
+  const home = f.b.home;
+  const work = join(f.root, "Claude Work");
+  const personal = join(home, ".claude");
+  for (const dir of [work, personal]) mkdirSync(dir, { mode: 0o700 });
+  const office = { ...f.a, home, claudeConfigDir: work };
+  f.write([office, f.b]);
+  const [a, b] = loadProfiles(f.root, f.project);
+  if (!a || !b) throw new Error("Both Claude profiles should be selectable with separate sign-ins.");
+  for (const [profile, store] of [
+    [a, work],
+    [b, personal],
+  ] as const) {
+    const env = profileEnvironment("claude", profile, {
+      HOME: "/wrong",
+      CLAUDE_CONFIG_DIR: "/other",
+      ANTHROPIC_API_KEY: "omit",
+    });
+    expect(env).toEqual({ HOME: home, CLAUDE_CONFIG_DIR: store });
+    expect(Object.isFrozen(env)).toBe(true);
+    expect(JSON.stringify(profile.binding)).not.toContain(f.root);
+  }
+  const saved = readBinding(JSON.stringify(a.binding));
+  f.write([{ ...f.a, home }]);
+  expect(() => resolveProfile(f.root, f.project, saved)).toThrow(/original/);
+  f.write([{ ...office, claudeConfigDir: personal }]);
+  expect(() => resolveProfile(f.root, f.project, saved)).toThrow(/original/);
+  f.write([{ ...office, claudeConfigDir: personal }, f.b]);
+  expect(() => loadProfiles(f.root, f.project)).toThrow(/harnesses.json/);
+  f.write([office]);
+  expect(resolveProfile(f.root, f.project, saved).store).toBe(work);
+  chmodSync(work, 0o750);
+  expect(() => resolveProfile(f.root, f.project, saved)).toThrow(/claudeConfigDir/);
+  rmSync(work, { recursive: true });
+  expect(() => resolveProfile(f.root, f.project, saved)).toThrow(/claudeConfigDir/);
+  symlinkSync(personal, work);
+  expect(() => resolveProfile(f.root, f.project, saved)).toThrow(/claudeConfigDir/);
+});
+
+// spec: DMN-1807
+test("only Claude can request an existing private directory for its config", () => {
+  using f = fixture();
+  chmodSync(f.b.home, 0o700);
+  for (const kind of ["codex", "antigravity"]) {
+    const profile = { ...f.b, kind, login: undefined, sdk: undefined, tools: "native" };
+    f.write([profile]);
+    expect(loadProfiles(f.root, f.project)).toHaveLength(1);
+    f.write([{ ...profile, claudeConfigDir: f.b.home }]);
+    expect(() => loadProfiles(f.root, f.project)).toThrow(/claudeConfigDir/);
+  }
+  for (const claudeConfigDir of ["", null, 33, "./local", join(f.root, "harnesses.json")]) {
+    f.write([{ ...f.a, claudeConfigDir }]);
+    expect(() => loadProfiles(f.root, f.project)).toThrow(/harnesses.json/);
+  }
+});
+
 // spec: ARC-014, DMN-1730, DMN-1733
 test("each installation owns its home and rejects the other harness's tool declarations", () => {
   using f = fixture();

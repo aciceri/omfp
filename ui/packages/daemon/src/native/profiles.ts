@@ -1,4 +1,4 @@
-/** Owned configuration, one daemon and one filesystem. The client can select a grant, never supply one (DMN-1733). */
+/** Owned configuration. The client selects a grant, never supplies a home or store (DMN-1733, DMN-1807). */
 import { createHash } from "node:crypto";
 import { lstatSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
@@ -21,6 +21,7 @@ const Profile = struct({
   access: HarnessAccess,
   tools: HarnessTools,
   home: path,
+  claudeConfigDir: optional(path),
   command: where(arrayOf(field), (cmd) => cmd.length > 0 && cmd.length <= 32 && isAbsolute(cmd[0] ?? "")),
   sdk: optional(path),
   model: optional(field),
@@ -90,7 +91,21 @@ export function machine(configDir: string | undefined, cwd: string): Machine {
       // Follow an intentional store alias once. Pin its resolved destination, including when
       // an existing home is later redirected at a different login.
       const original = profileStore(kind, folder);
-      const entryInfo = lstatSync(original, { throwIfNoEntry: false });
+      const selected = entry.claudeConfigDir ?? original;
+      const entryInfo = lstatSync(selected, { throwIfNoEntry: false });
+      // macOS needs the login home for Keychain. An explicit Claude store cannot fall back to that home's account.
+      if (entry.claudeConfigDir !== undefined) {
+        if (kind !== "claude")
+          throw new RpcFailure(
+            "conflict",
+            "Cannot use harnesses.json. Only Claude Code supports claudeConfigDir. Remove it from the other profiles. No profile was selected.",
+          );
+        if (!entryInfo?.isDirectory() || entryInfo.uid !== process.getuid?.() || (entryInfo.mode & 0o777) !== 0o700)
+          throw new RpcFailure(
+            "conflict",
+            "Cannot use harnesses.json. No profile was selected. Set claudeConfigDir to an existing directory owned by the daemon user with mode 0700. Use the directory itself, without a symlink.",
+          );
+      }
       const privateStorage = installations[kind].privateStorage;
       if (
         privateStorage &&
@@ -102,7 +117,7 @@ export function machine(configDir: string | undefined, cwd: string): Machine {
           "conflict",
           "Cannot use harnesses.json. Antigravity needs a private file store. No profile was selected. Use a home owned by the daemon user with mode 0700 and a local .gemini directory owned by that user.",
         );
-      const store = entryInfo ? realpathSync(original) : original;
+      const store = entryInfo ? realpathSync(selected) : selected;
       const key = `${kind}:${store}`;
       if (homes.has(key) && homes.get(key) !== account) fail();
       homes.set(key, account);
@@ -124,7 +139,7 @@ export function machine(configDir: string | undefined, cwd: string): Machine {
         ...(model && { model }),
         ...(login && { login }),
         ...(organization && { organization }),
-        ...(store !== original && { store }),
+        ...((entry.claudeConfigDir !== undefined || store !== original) && { store }),
       };
       const revision = createHash("sha256")
         .update(JSON.stringify([identity, project, { ...launch, privateStorage }]))
@@ -143,7 +158,7 @@ export function machine(configDir: string | undefined, cwd: string): Machine {
     const reason = reasonOf(error);
     throw new RpcFailure(
       "conflict",
-      "Cannot use harnesses.json. No profile was selected. Check version 1, file ownership, paths, unique IDs and separate account homes.",
+      "Cannot use harnesses.json. No profile was selected. Check version 1, file ownership, paths, unique IDs and separate account directories.",
       { reason },
     );
   }

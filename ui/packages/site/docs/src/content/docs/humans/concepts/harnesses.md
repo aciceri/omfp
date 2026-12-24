@@ -22,7 +22,8 @@ Use `omfp daemon --help` to check the options without opening or migrating the s
    (`@anthropic-ai/claude-agent-sdk`) there too. Use the absolute path to the SDK's JavaScript entry file.
    For Codex use an executable that supports `app-server`. omfp supplies the app-server arguments.
    For Antigravity see [the local CLI setup](#use-antigravity-on-one-machine).
-2. Create the profile's home directory. Sign in with the vendor's own CLI using that directory as
+2. For [Claude on macOS](#use-claude-with-macos-keychain), keep your Mac login home. Otherwise
+   create the profile's home directory. Sign in with the vendor's own CLI using that directory as
    `HOME`. For Claude Code set `CLAUDE_CONFIG_DIR` to its `.claude` subdirectory. For Codex set
    `CODEX_HOME` to its `.codex` subdirectory. Confirm the account in that environment. Keep each
    account's store on its own machine.
@@ -91,6 +92,32 @@ There is no intermediate Pi session for either native harness.
   "workspaces": ["/srv/work/atlas"]
 }
 ```
+
+## Use Claude with macOS Keychain
+
+The browser can say the sign-in succeeded even when Claude Code could not save it.
+If macOS asks to reset the Keychain during this setup, cancel. A temporary `HOME` can
+hide your login Keychain. Keep your usual Mac home and choose a private directory for
+Claude Code instead. Use the same absolute directory for sign-in and for omfp.
+
+For example, create `/Users/lee/.omfp-claude-work` with mode `0700` as the user running
+the daemon. In that user's ordinary terminal, replace the example path and run
+
+```sh
+env CLAUDE_CONFIG_DIR=/Users/lee/.omfp-claude-work claude auth login --claudeai
+env CLAUDE_CONFIG_DIR=/Users/lee/.omfp-claude-work claude auth status
+```
+
+In the Claude profile above, set `home` to `/Users/lee` and add
+`"claudeConfigDir": "/Users/lee/.omfp-claude-work"`. For a personal account use a
+different directory, account label and expected `login`. Use the actual directory
+in both places. A symlink in the last path component is refused. The Mac user can
+still access both directories. Use separate operating system accounts when that matters.
+
+Upgrade the daemon before adding this optional field. Older versions reject the
+unknown setting. Without it the same profiles continue using `home/.claude`.
+Changing a thread's selected directory stops further sends until you restore it.
+Keep the original settings with your backup for rollback.
 
 ## Use Antigravity on one machine
 

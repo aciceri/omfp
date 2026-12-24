@@ -240,6 +240,63 @@ test("a raw client cannot invent an offer, widen access or reuse an offer for a 
   }
 });
 
+// spec: DMN-1794
+test.each(["claude", "codex"] as const)(
+  "%s checks the current profile and sign-in before answering a pending approval",
+  async (kind) => {
+    for (const change of ["revoke", "switch", "refuse", "confirm"] as const) {
+      const f = configured();
+      const profile =
+        kind === "claude"
+          ? { ...f.claude, model: change === "switch" ? "switch-on-approval" : "normal" }
+          : { ...f.codex, command: change === "switch" ? [...f.codex.command, "switch-on-approval"] : f.codex.command };
+      f.write([{ ...profile, access: "supervised" }]);
+      const t = await f.launch();
+      const c = client(t.daemon);
+      try {
+        const workspaceId = (await c.call("workspaces.list", {})).workspaces[0]?.id ?? "";
+        const [seat] = (await c.call("harnesses.list", { workspaceId })).profiles;
+        if (!seat) throw new Error("The approval test needs a supervised profile. None was offered.");
+        const { id } = await c.call("harnesses.create", {
+          workspaceId,
+          offer: seat.offer,
+          access: "supervised",
+          prompt: kind === "codex" ? "approve" : "permission",
+        });
+        c.subscribe(threadTopic(id));
+        await until(c, "a native permission question", (m) => m.thread(id)?.state.interactions.length === 1);
+        const interactionId = c.model.thread(id)?.state.interactions[0]?.id ?? "";
+        if (change === "revoke" || change === "refuse") f.write([]);
+        const answer = () =>
+          c.call("interaction.respond", { threadId: id, interactionId, response: { confirmed: change !== "refuse" } });
+        if (change === "revoke" || change === "switch") {
+          await expect(answer()).rejects.toMatchObject({
+            failure: {
+              error: {
+                code: change === "revoke" ? "conflict" : "unauthorized",
+                message: expect.stringContaining("approval"),
+              },
+            },
+          });
+        } else await answer();
+        await until(c, "the native tool's decision", (m) => m.thread(id)?.state.settled === true);
+        expect(c.model.thread(id)?.state.interactions).toEqual([]);
+        const expected =
+          kind === "claude" ? (change === "confirm" ? "allow" : "deny") : change === "confirm" ? "accept" : "decline";
+        expect(c.model.thread(id)?.state.transcript.at(-1), change).toMatchObject({
+          message: { role: "assistant", content: [{ type: "text", text: expected }] },
+        });
+        await expect(answer()).rejects.toMatchObject({ failure: { error: { code: "already_resolved" } } });
+      } finally {
+        c.close();
+        await t.stop();
+        removeDir(t);
+      }
+    }
+  },
+  40000,
+);
+
 // spec: DMN-1738
 test.each(["codex", "claude"] as const)(
   "a live %s turn installs a board, calls a new tool and follows up without losing its session",

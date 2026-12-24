@@ -95,7 +95,7 @@ There is no intermediate Pi session for either native harness.
 | Setting | What happens |
 | --- | --- |
 | `id`, `node`, `account` | Short public labels. Use 1–63 letters, digits, dots, underscores or hyphens, beginning with a letter or digit. Give each node and each profile a distinct name. Use the same account label for aliases of one sign-in. |
-| `login` | The exact email the SDK must report before a prompt. A missing or mismatched answer stops the send. Omitting this field gives an unchecked local profile. A label alone cannot verify a sign-in. |
+| `login` | The exact email the SDK must report before a prompt or an approval sent by omfp. A missing or mismatched answer stops the send. Omitting this field gives an unchecked local profile. A label alone cannot verify a sign-in. |
 | `organization` | Optional extra check with `login`. Match the exact Claude organization or Codex workspace name reported by the harness. Useful when one email belongs to two organizations. |
 | `slots` | Maximum simultaneous managed turns, 1–32. Node and account limits both apply. Aliases of the same provider and account share the smallest configured limit and must agree on login checks. A busy ordinary thread also consumes capacity. |
 | `model` | Optional model identifier understood by that harness. Omit it to use the harness default. |
@@ -119,6 +119,12 @@ Full YOLO can run commands as the local OS user, change files outside the projec
 Use it only for projects, accounts and machines you trust. Workspace hooks cover calls through omfp.
 The native harness controls its own tools. A profile limits which sessions omfp will launch. It does
 not isolate processes from files, project settings or other programs running as the same user.
+
+An approval dialog can stay open while someone changes a profile. Before omfp sends **Allow** to
+either harness it checks the profile again, including any required sign-in. If the check fails,
+omfp withholds approval and closes the question. You can always refuse. Stopping a turn cancels a
+pending check. Removing a profile cannot undo a command already running or stop a native tool
+that the harness can use without asking omfp.
 
 For Claude Code with **OMFP tools**, use an Agent SDK and CLI pair that supports `setMcpServers`.
 omfp sends the bridge settings through the running session so the tool key stays off the command line.

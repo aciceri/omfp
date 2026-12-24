@@ -86,10 +86,6 @@ test("a late account answer cannot release work and a current answer rechecks th
     "codex",
     {
       login,
-      command: ["unused"],
-      cwd: "/test",
-      env: {},
-      access: "full",
       authorize() {
         grants++;
         if (!allowed) throw new Error("The local grant was withdrawn.");

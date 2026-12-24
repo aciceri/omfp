@@ -4,9 +4,9 @@
  */
 import { pathToFileURL } from "node:url";
 import { type AssistantContent, decode, isObject, type ThreadEvent } from "@omfp/core";
-import type { InteractionAnswer } from "../agent/conversation.ts";
 import { RpcFailure } from "../rpc.ts";
 import { admission, type NativeOptions } from "./account.ts";
+import { Approvals } from "./approvals.ts";
 import { Cards } from "./cards.ts";
 import type { Session, Turn } from "./conversation.ts";
 import { observe, requireTools } from "./readiness.ts";
@@ -77,52 +77,21 @@ const deny = () => ({
   behavior: "deny",
   message: "This tool needs an explicit permission that is unavailable for this turn.",
 });
-class Questions {
-  readonly #pending = new Map<string, (approved: boolean) => void>();
-  constructor(private readonly publish: Publish) {}
-  async ask(name: string, input: unknown, context: unknown) {
-    if (
-      this.#pending.size >= 16 ||
-      !isObject(input) ||
-      !isObject(context) ||
-      !(context.signal instanceof AbortSignal) ||
-      context.signal.aborted
-    )
-      return deny();
-    const summary = JSON.stringify(input);
-    if (summary.length > 8192) return deny();
-    const id = crypto.randomUUID();
-    const answer = Promise.withResolvers<boolean>();
-    this.#pending.set(id, answer.resolve);
-    const abort = () => this.#drop(id);
-    context.signal.addEventListener("abort", abort, { once: true });
-    this.publish({
-      kind: "interaction",
-      request: { method: "confirm", id, title: `Allow Claude to use ${name}?`, message: summary },
-    });
-    try {
-      return (await answer.promise) ? { behavior: "allow", updatedInput: input } : deny();
-    } finally {
-      context.signal.removeEventListener("abort", abort);
-    }
-  }
-  answer({ interactionId: id, response, resolution }: InteractionAnswer) {
-    const resolve = this.#pending.get(id);
-    if (!resolve)
-      throw new RpcFailure("already_resolved", "That Claude approval has ended. Check for a newer question.");
-    this.#pending.delete(id);
-    this.publish({ kind: "interaction_resolved", id, resolution });
-    resolve("confirmed" in response && response.confirmed === true);
-  }
-  #drop(id: string) {
-    const resolve = this.#pending.get(id);
-    if (!resolve) return;
-    this.#pending.delete(id);
-    this.publish({ kind: "interaction_cancelled", id });
-    resolve(false);
-  }
-  clear() {
-    for (const id of this.#pending.keys()) this.#drop(id);
+async function ask(questions: Approvals, name: string, input: unknown, context: unknown) {
+  if (!isObject(input) || !isObject(context) || !(context.signal instanceof AbortSignal) || context.signal.aborted)
+    return deny();
+  const summary = JSON.stringify(input);
+  if (summary.length > 8192) return deny();
+  const answer = Promise.withResolvers<boolean>();
+  const cancel = questions.ask(`Allow Claude to use ${name}?`, summary, (decision) =>
+    answer.resolve(decision === "allow"),
+  );
+  if (!cancel) return deny();
+  context.signal.addEventListener("abort", cancel, { once: true });
+  try {
+    return (await answer.promise) ? { behavior: "allow", updatedInput: input } : deny();
+  } finally {
+    context.signal.removeEventListener("abort", cancel);
   }
 }
 
@@ -193,11 +162,11 @@ export async function openClaude(
   const id = resume ?? crypto.randomUUID();
   const full = options.access === "full";
   const mode = full ? "bypassPermissions" : "default";
-  const questions = new Questions(publish);
   const prompts = new Prompts(id);
   let active: Turn | undefined;
   let query: Query;
   const check = admission("claude", options, async () => query.accountInfo?.());
+  const questions = new Approvals(check, publish);
   const resources = new NativeResources();
   try {
     const sdk: unknown = await import(pathToFileURL(options.sdk).href);
@@ -215,7 +184,7 @@ export async function openClaude(
         settingSources: ["user", "project", "local"],
         includePartialMessages: true,
         canUseTool: async (name: string, input: unknown, context: unknown) =>
-          full || !active || active.signal.aborted ? deny() : questions.ask(name, input, context),
+          full || !active || active.signal.aborted ? deny() : ask(questions, name, input, context),
       },
     });
     const close = isObject(candidate) ? candidate.close : undefined;
@@ -263,9 +232,7 @@ export async function openClaude(
       prompts.put();
       await resources.close();
     },
-    async answer(request: InteractionAnswer) {
-      questions.answer(request);
-    },
+    answer: questions.answer,
     async run(message: Message, turn: Turn) {
       if (options.bridge) await requireTools("claude", turn.signal, async () => query.mcpServerStatus?.());
       const uuid = crypto.randomUUID();

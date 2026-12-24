@@ -3,9 +3,9 @@
  * with the turn that accepted the input. A successful interrupt request is not a terminal event.
  */
 import { isObject, type ThreadEvent } from "@omfp/core";
-import type { InteractionAnswer } from "../agent/conversation.ts";
 import { RpcFailure } from "../rpc.ts";
 import { admission, type NativeOptions } from "./account.ts";
+import { Approvals, type Decision } from "./approvals.ts";
 import { Cards } from "./cards.ts";
 import type { Session, Turn } from "./conversation.ts";
 import { requireTools } from "./readiness.ts";
@@ -28,7 +28,6 @@ class Running {
   readonly done = Promise.withResolvers<Finished>();
   readonly cards: Cards;
   readonly #completed = new Set<string>();
-  readonly #questions = new Map<string, string | number>();
   readonly #early: Incoming[] = [];
   #id: string | undefined;
   #ended = false;
@@ -39,7 +38,7 @@ class Running {
     private readonly threadId: string,
     private readonly full: boolean,
     private readonly turn: Turn,
-    private readonly publish: Publish,
+    private readonly questions: Approvals,
   ) {
     this.cards = new Cards("codex", turn);
   }
@@ -59,31 +58,13 @@ class Running {
     if (this.#ended) return;
     this.#ended = true;
     clearTimeout(this.#interruptDeadline);
-    this.#clear();
+    this.questions.clear();
     this.done.resolve(reason);
-  }
-
-  #clear() {
-    for (const id of this.#questions.keys()) this.publish({ kind: "interaction_cancelled", id });
-    this.#questions.clear();
-  }
-
-  answer({ interactionId, response, resolution }: InteractionAnswer) {
-    const id = this.#questions.get(interactionId);
-    if (id === undefined)
-      throw new RpcFailure(
-        "already_resolved",
-        "That Codex approval is no longer waiting. Check this thread for a newer request.",
-      );
-    const confirmed = "confirmed" in response && response.confirmed === true;
-    this.rpc.send({ id, result: { decision: confirmed ? "accept" : "decline" } });
-    this.#questions.delete(interactionId);
-    this.publish({ kind: "interaction_resolved", id: interactionId, resolution });
   }
 
   interrupt() {
     if (this.#ended) return;
-    this.#clear();
+    this.questions.clear();
     // A receipt only acknowledges the request. Retire a peer that never sends its terminal notification.
     this.#interruptDeadline = setTimeout(() => {
       this.end("lost");
@@ -117,35 +98,23 @@ class Running {
     if (id !== undefined) {
       const isCommand = method === "item/commandExecution/requestApproval";
       const isWrite = method === "item/fileChange/requestApproval";
-      if (
-        (!isCommand && !isWrite) ||
-        typeof params.itemId !== "string" ||
-        this.turn.signal.aborted ||
-        this.#questions.size >= 16
-      ) {
+      if ((!isCommand && !isWrite) || typeof params.itemId !== "string" || this.turn.signal.aborted) {
         reject(this.rpc, id);
         return;
       }
+      const decide = (answer: Decision) => {
+        if (answer !== "cancel") this.rpc.send({ id, result: { decision: answer === "allow" ? "accept" : "decline" } });
+      };
       if (this.full) {
-        this.rpc.send({ id, result: { decision: "accept" } });
+        void this.questions.automatic(decide).catch(() => this.end("lost"));
         return;
       }
       const message = isCommand ? params.command : (params.grantRoot ?? params.reason);
       if (typeof message !== "string" || message.length === 0 || message.length > 8192) {
-        this.rpc.send({ id, result: { decision: "decline" } });
+        decide("deny");
         return;
       }
-      const key = crypto.randomUUID();
-      this.#questions.set(key, id);
-      this.publish({
-        kind: "interaction",
-        request: {
-          method: "confirm",
-          id: key,
-          title: isCommand ? "Allow this Codex command?" : "Allow this Codex file change?",
-          message,
-        },
-      });
+      this.questions.ask(isCommand ? "Allow this Codex command?" : "Allow this Codex file change?", message, decide);
       return;
     }
     if (method === "item/agentMessage/delta") {
@@ -256,6 +225,7 @@ export async function openCodex(options: NativeOptions, resume: string | undefin
     options,
     async () => (await rpc.ask("account/read", { refreshToken: false })).account,
   );
+  const questions = new Approvals(check, publish);
   const full = options.access === "full";
   const policy = full ? "never" : "on-request";
   let id: string;
@@ -345,7 +315,7 @@ export async function openCodex(options: NativeOptions, resume: string | undefin
     id,
     close: rpc.close,
     async run(input: Message, turn: Turn) {
-      const running = new Running(rpc, id, full, turn, publish);
+      const running = new Running(rpc, id, full, turn, questions);
       const interrupt = () => running.interrupt();
       try {
         const accepted = await send(turn.signal, () => {
@@ -374,6 +344,7 @@ export async function openCodex(options: NativeOptions, resume: string | undefin
       } finally {
         turn.signal.removeEventListener("abort", interrupt);
         active = undefined;
+        questions.clear();
         running.cards.close();
       }
     },
@@ -387,9 +358,6 @@ export async function openCodex(options: NativeOptions, resume: string | undefin
       });
       if (result.turnId !== expectedTurnId) throw lost("steer");
     },
-    async answer(answer: InteractionAnswer) {
-      if (!active) throw new RpcFailure("already_resolved", "The Codex turn has ended. Check for a newer question.");
-      active.answer(answer);
-    },
+    answer: questions.answer,
   };
 }

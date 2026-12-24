@@ -83,6 +83,19 @@ test("Codex can report readiness separately from the tool list, only for this th
   }
 }, 20000);
 
+// spec: DMN-1794
+test("an unattended Codex approval still belongs to the account that accepted the turn", async () => {
+  const { agent, events, requests, settled, close } = await setup(true, undefined, "switch-on-approval");
+  try {
+    await agent.say({ text: "approve", when: "alone" });
+    await settled.next();
+    expect(requests.pending).toBe(0);
+    expect(JSON.stringify(events)).toContain("decline");
+  } finally {
+    await close();
+  }
+});
+
 // spec: DMN-1731
 test("Codex keeps the native thread on resume, filters old turns and duplicates, streams and interrupts the matching turn", async () => {
   const { agent, events, settled, session, close } = await setup(true);

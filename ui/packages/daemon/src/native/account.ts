@@ -23,7 +23,11 @@ export interface NativeOptions extends Invocation {
 }
 
 /** A local label selects a profile. Only the installed agent can report its active sign-in (DMN-1733). */
-export function admission(kind: HarnessKind, options: NativeOptions, account: () => Promise<unknown>) {
+export function admission(
+  kind: HarnessKind,
+  options: Pick<NativeOptions, "login" | "organization" | "authorize">,
+  account: () => Promise<unknown>,
+) {
   return async <T>(send: () => T, signal?: AbortSignal) => {
     const active = options.login === undefined ? undefined : await observe(signal, account);
     if (signal?.aborted)

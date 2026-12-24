@@ -85,7 +85,10 @@ export function query({ prompt, options }: { prompt: AsyncIterable<unknown>; opt
         writeFileSync(join(options.cwd, "..", "peers.json"), JSON.stringify({ version: 1, imports: [], exports: [] }));
       return {
         organization: options.model === "moved" && logins > 1 ? "Other" : "Studio",
-        email: options.model === "personal" ? "personal@example.invalid" : "approved@example.invalid",
+        email:
+          options.model === "personal" || (options.model === "switch-on-approval" && logins > 2)
+            ? "personal@example.invalid"
+            : "approved@example.invalid",
       };
     },
     initializationResult: async () => ({ commands: [], models: [] }),

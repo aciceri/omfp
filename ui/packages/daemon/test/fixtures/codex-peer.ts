@@ -42,13 +42,17 @@ for await (const line of console) {
       initialized = true;
       break;
     case "account/read":
+      logins++;
       if (tools && bridge === "startup-withdrawn")
         event("mcpServer/startupStatus/updated", { name: "omfp", status: "cancelled" });
       result({
         account: {
           type: "chatgpt",
-          email: "approved@example.invalid",
-          workspaceName: process.argv.includes("moved") && ++logins > 1 ? "Other" : "Studio",
+          email:
+            process.argv.includes("switch-on-approval") && logins > 2
+              ? "another@example.invalid"
+              : "approved@example.invalid",
+          workspaceName: process.argv.includes("moved") && logins > 1 ? "Other" : "Studio",
         },
       });
       break;

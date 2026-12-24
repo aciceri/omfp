@@ -63,7 +63,7 @@ async function expectLayout(journey: Journey, width: number, busy = false): Prom
     const box = form.getBoundingClientRect();
     const issues = [];
     const check = (ok, message) => { if (!ok) issues.push(message); };
-    const ids = ['attach-files', 'live-mic', ...(busy ? ['send-alternative'] : []), 'send'];
+    const ids = ['attach-files', ...(form.dataset.draft ? ['swarm-launch'] : []), 'live-mic', ...(busy ? ['send-alternative'] : []), 'send'];
     const field = form.querySelector('textarea');
     const fieldBox = field.getBoundingClientRect();
     const fits = (rect, container) => rect.left >= container.left - 1 && rect.right <= container.right + 1;
@@ -314,5 +314,57 @@ test(
 test(
   "360 CSS px: phone composers fit their previews, attachments, and one touch-sized action row",
   () => phoneComposers(360),
+  JOURNEY_MS,
+);
+
+// spec: UI-1732, UI-1733
+test(
+  "a narrow phone can start, inspect and reopen a managed thread",
+  async () => {
+    const j = await start("swarm", { folders: ["alpha"] });
+    const cdp = await phone(j, 320);
+    const panel = ".omfp-swarm";
+    const fits = async () => {
+      expect(
+        await j.session.execute(
+          `
+    const dialog = document.querySelector(arguments[0]);
+    return [document.documentElement.scrollWidth <= innerWidth, dialog.scrollWidth <= dialog.clientWidth + 1,
+      [...dialog.querySelectorAll("button,input,textarea")].every(el => {
+        const rect = el.getBoundingClientRect();
+        return rect.left >= 0 && rect.right <= innerWidth;
+      })];`,
+          [panel],
+        ),
+      ).toEqual([true, true, true]);
+    };
+    try {
+      await j.call("threads.create", { workspace: { id: await j.workspaceId("alpha") }, prompt: "hello" });
+      await j.click("[data-testid=area-button][data-area=threads]");
+      await j.click("[data-testid=add-thread]");
+      await j.type(FIELD, "Collect the observations");
+      await j.click("[data-testid=swarm-launch]");
+      await j.element(panel, "Start a swarm");
+      await j.click(".omfp-swarm label", "Full YOLO");
+      await j.click(".omfp-swarm label", "Pi · local daemon");
+      await j.element(panel, "Coordinator");
+      await j.screenshot("settings");
+      await fits();
+      await j.click(".omfp-swarm button", "Start swarm");
+      await j.element(panel, "Done");
+      await j.screenshot("activity");
+      await fits();
+      await j.click(".omfp-swarm button", "Open thread");
+      await j.gone(panel);
+      await j.element("[data-testid=message]", "you said Collect the observations");
+      await j.gone(FIELD);
+      await j.click("[data-testid=swarm-open]");
+      await j.element(panel, "Done");
+      await j.keys(Keys.escape);
+      await j.gone(panel);
+    } finally {
+      cdp.close();
+    }
+  },
   JOURNEY_MS,
 );

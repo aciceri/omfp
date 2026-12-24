@@ -1340,6 +1340,7 @@
   }
 
   .omfp-composer[data-phone] .omfp-compose__actions {
+    gap: var(--omfp-s1);
     flex-wrap: nowrap;
   }
 
@@ -1448,6 +1449,7 @@
 @layer omfp-widgets {
   .omfp-modal:has(.omfp-swarm) {
     inline-size: min(var(--omfp-measure), 94%);
+    scroll-padding-block-end: calc(2 * var(--omfp-touch));
   }
   .omfp-swarm {
     overflow-wrap: anywhere;
@@ -1490,6 +1492,9 @@
     flex-flow: row wrap;
     gap: var(--omfp-s3);
     align-items: center;
+  }
+  .omfp-swarm__access > :first-child {
+    flex-basis: 100%;
   }
   .omfp-swarm p,
   .omfp-swarm small {

@@ -29,6 +29,7 @@ export const swarm = {
   auto: "Balance across the pool",
   tasks: "Initial tasks",
   hint: "The coordinator gets your goal first. New tasks can use any selected account unless pinned.",
+  missing: "This task’s account is no longer selected. Choose where it should run.",
   invalid: "Check the task text and limits. Each message needs 1–8,192 characters.",
   stale: "The selected accounts changed. Review the current profiles before starting.",
   failed: "The run may have started. Try again with the same settings or check recent runs.",
@@ -53,7 +54,7 @@ export const swarm = {
   parent: (id: string) => `Requested by ${id}`,
   needs: (ids: readonly string[]) => `Depends on ${ids.join(", ")}`,
   count: (n: number, total: number, slots: number) =>
-    `${n} of ${total} tasks complete · ${slots} active slot${slots === 1 ? "" : "s"}`,
+    `${n} of ${total} task${total === 1 ? "" : "s"} complete · up to ${slots} at once`,
   queued: "One instruction is queued for the next turn.",
   reason: {
     question: "This action needs input. Guide the agent around it or stop this task.",

@@ -146,3 +146,34 @@ test("a reopened run shows task placement, sends guidance at the observed revisi
   await user.click(await panel.findByRole("button", { name: "Stop swarm" }));
   expect(client.callsTo("swarms.control")[2]?.params).toEqual({ runId: "batch", action: "stop" });
 });
+
+// spec: UI-1732
+test("changing permission or removing an account cannot put pinned work back into the general pool", async () => {
+  const { client, user } = setup();
+  await user.click(await screen.findByRole("button", { name: "Swarm" }));
+  const panel = within(await screen.findByRole("dialog"));
+  act(() => client.callsTo("harnesses.list").at(-1)?.resolve({ profiles: offers }));
+  await user.click(panel.getByRole("radio", { name: "Full YOLO" }));
+  const work = await panel.findByRole("checkbox", { name: /Work.*office/ });
+  const home = panel.getByRole("checkbox", { name: /Home.*personal/ });
+  await user.click(work);
+  await user.click(home);
+  await user.click(panel.getByRole("button", { name: "Add task" }));
+  await user.type(panel.getByRole("textbox", { name: "Task 1" }), "Check the queue");
+  await user.click(panel.getByRole("button", { name: /Run on/ }));
+  await user.click(await screen.findByRole("option", { name: /Work.*office/ }));
+  const submit = panel.getByRole("button", { name: "Start swarm" }) as HTMLButtonElement;
+  expect(submit.disabled).toBe(false);
+  await user.click(work);
+  expect(submit.disabled).toBe(true);
+  expect(panel.getByRole("alert").textContent).toContain("no longer selected");
+  await user.click(panel.getByRole("radio", { name: "Supervised" }));
+  await user.click(panel.getByRole("checkbox", { name: /Pi · local daemon/ }));
+  expect(submit.disabled).toBe(true);
+  await user.click(panel.getByRole("radio", { name: "Full YOLO" }));
+  await user.click(work);
+  await user.click(submit);
+  expect(client.callsTo("swarms.start").at(-1)?.params).toMatchObject({
+    tasks: [{ id: "lead" }, { id: "task-1", on: "Work" }],
+  });
+});

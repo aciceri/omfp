@@ -20,7 +20,7 @@ import { Recent, Run } from "./run.tsx";
 
 const text = strings.swarm;
 const head = strings.shell.header;
-type Work = Readonly<{ goal: string; on?: string }>;
+type Work = Readonly<{ goal: string; pin?: string }>;
 
 function choices(profiles: readonly HarnessOption[], access: string) {
   const names = new Set(["pi"]);
@@ -60,9 +60,11 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
   const menu = pool.map((p) => ({ id: p.name, label: p.label }));
   const lead = pool[0];
   const stale = pool.length !== picked.length;
+  const destination = (t: Work) => pool.find((p) => p.offer === t.pin)?.name;
+  const missing = (t: Work) => t.pin !== undefined && !destination(t);
   const valid = Object.values(limits).every((v) => /^\d{1,2}$/.test(v));
   const candidate =
-    lead && !stale && valid
+    lead && !stale && !tasks.some(missing) && valid
       ? readPlan({
           version: 1,
           requestId: "pending",
@@ -74,7 +76,12 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
           pool: pool.map(({ name, offer }) => ({ name, offer })),
           tasks: [
             { id: "lead", on: lead.name, goal },
-            ...tasks.map((item, i) => ({ id: `task-${i + 1}`, parent: "lead", ...item })),
+            ...tasks.map((item, i) => ({
+              id: `task-${i + 1}`,
+              parent: "lead",
+              goal: item.goal,
+              ...(item.pin && { on: destination(item) }),
+            })),
           ],
         })
       : undefined;
@@ -122,7 +129,6 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
             onChange={(mode) => {
               setAccess(mode);
               setPicked([]);
-              setTasks(tasks.map((t) => ({ goal: t.goal })));
             }}
           >
             <Radio value="supervised">{text.supervised}</Radio>
@@ -204,12 +210,17 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
                 <Select
                   label={text.destination}
                   items={[{ id: "", label: text.auto }, ...menu]}
-                  selectedKey={item.on ?? ""}
+                  selectedKey={missing(item) ? null : (destination(item) ?? "")}
                   isDisabled={sending}
-                  onSelectionChange={(name) =>
-                    setTasks(tasks.map((t) => (t !== item ? t : name ? { ...t, on: String(name) } : { goal: t.goal })))
-                  }
+                  onSelectionChange={(name) => {
+                    const profile = pool.find((p) => p.name === name);
+                    if (name === "" || profile)
+                      setTasks(
+                        tasks.map((t) => (t !== item ? t : profile ? { ...t, pin: profile.offer } : { goal: t.goal })),
+                      );
+                  }}
                 />
+                {missing(item) && <p role="alert">{text.missing}</p>}
               </div>
             ))}
             <div className="omfp-swarm__row">
@@ -227,7 +238,7 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
               )}
             </div>
           </section>
-          {lead && !candidate && !stale && <p>{text.invalid}</p>}
+          {lead && !candidate && !stale && !tasks.some(missing) && <p>{text.invalid}</p>}
           {error && <p role="alert">{error}</p>}
         </>
       )}

@@ -26,6 +26,30 @@ function repositoryOf(files: Record<string, string>): string {
 /** Two mutants: `+` of `next`, which the tests below check, and `-` of `previous`, which none does. */
 const STEPS = "export const next = (n: number) => n + 1;\nexport const previous = (n: number) => n - 1;\n";
 
+// spec: TST-137
+test("invalid limits cannot give untested mutants a passing score", async () => {
+  const root = repositoryOf({ "steps.ts": STEPS });
+  const file = ["--file", "steps.ts", "--test", "steps.test.ts"];
+  for (const [command, flag, value] of [
+    ["mutate", "--jobs", "auto"],
+    ["mutate", "--jobs", "1.5"],
+    ["mutate", "--timeout", "Infinity"],
+    ["mutate", "--timeout", "2147484"],
+    ["mutate-gate", "--jobs", "0"],
+    ["mutate-gate", "--jobs", "auto"],
+  ] as const) {
+    const path = join(import.meta.dir, "..", "src", `${command}.ts`);
+    const args = command === "mutate" ? file : [];
+    const run = Bun.spawnSync([process.execPath, path, ...args, flag, value], { cwd: root });
+    expect(run.exitCode).toBe(2);
+    expect(run.stderr.toString()).toContain(flag);
+    expect(run.stdout.toString()).toBe("");
+  }
+  const options = { root, file: "steps.ts", tests: ["steps.test.ts"], jobs: 1, timeoutMs: 0 };
+  await expect(mutate({ ...options, jobs: Number.NaN })).rejects.toThrow("--jobs");
+  await expect(mutate({ ...options, timeoutMs: -1 })).rejects.toThrow("--timeout");
+});
+
 const shown = (source: string) =>
   mutants(source).map((mutant) => `${mutant.line}: ${mutant.original} → ${mutant.replacement || "(dropped)"}`);
 
@@ -76,6 +100,10 @@ test("each mutant runs the tests in a sandbox: killed when a test fails, survive
   // `n >= 10` returns 10 for 10 as well: no test tells them apart, so that mutant survives.
   expect(result?.mutants.map((mutant) => mutant.original)).toEqual([">", "+"]);
   expect(result?.outcomes).toEqual(["survived", "killed"]);
+  expect(Object.isFrozen(result)).toBe(true);
+  expect(Object.isFrozen(result?.mutants)).toBe(true);
+  expect(Object.isFrozen(result?.mutants[0])).toBe(true);
+  expect(Object.isFrozen(result?.outcomes)).toBe(true);
   expect(readFileSync(join(root, "clamp.ts"), "utf8")).toBe(source);
   // Three `bun test` runs: room for a loaded machine, beyond bun:test's 5 s default.
 }, 60_000);

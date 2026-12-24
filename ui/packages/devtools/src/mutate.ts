@@ -51,12 +51,12 @@ const OPERATORS: Record<string, string> = {
 
 /** One change to the source: `replacement` in place of `source.slice(start, end)`. */
 export interface Mutant {
-  start: number;
-  end: number;
-  original: string;
-  replacement: string;
+  readonly start: number;
+  readonly end: number;
+  readonly original: string;
+  readonly replacement: string;
   /** 1-based line of the change in the source. */
-  line: number;
+  readonly line: number;
 }
 
 /** The source with `mutant` applied. */
@@ -74,7 +74,7 @@ export function loaderOf(path: string): "ts" | "tsx" | "js" | "jsx" {
  * The mutants of `source` (loaded as `loader`): one per mutable operator or boolean outside comments, strings and
  * regular expressions, whose JavaScript differs from the original's and transpiles.
  */
-export function mutants(source: string, loader: "ts" | "tsx" | "js" | "jsx" = "ts"): Mutant[] {
+export function mutants(source: string, loader: "ts" | "tsx" | "js" | "jsx" = "ts"): readonly Mutant[] {
   const transpiler = new Bun.Transpiler({ loader });
   const javascript = (code: string) => {
     try {
@@ -96,29 +96,50 @@ export function mutants(source: string, loader: "ts" | "tsx" | "js" | "jsx" = "t
     if (/^[<>]=?$/.test(text) && !spaced) continue;
     const mutant = { start: token.start, end: token.end, original: text, replacement, line: line(token.start) };
     const mutated = javascript(applyMutant(source, mutant));
-    if (mutated !== undefined && mutated !== original) found.push(mutant);
+    if (mutated !== undefined && mutated !== original) found.push(Object.freeze(mutant));
   }
-  return found;
+  return Object.freeze(found);
 }
 
 /** How one mutant's run ended: a test failed, every test passed, or the run was stopped at its time limit. */
 export type Outcome = "killed" | "survived" | "timeout";
 
 /** How many of `outcomes` are of each kind. */
-export function tally(outcomes: Outcome[]): Record<Outcome, number> {
+export function tally(outcomes: readonly Outcome[]): Record<Outcome, number> {
   const count = (kind: Outcome) => outcomes.filter((outcome) => outcome === kind).length;
   return { killed: count("killed"), survived: count("survived"), timeout: count("timeout") };
 }
 
-interface Options {
+interface Limits {
+  readonly jobs: number;
+  readonly timeoutMs: number;
+}
+
+interface Options extends Limits {
   /** The `ui/` folder the tests run in. */
-  root: string;
+  readonly root: string;
   /** The source to mutate, relative to `root`. */
-  file: string;
+  readonly file: string;
   /** The tests, relative to `root`. */
   readonly tests: readonly string[];
-  jobs: number;
-  timeoutMs: number;
+}
+
+/** NaN jobs would start no tests at all. An overflowing timer can stop a test immediately. */
+function invalidLimits({ jobs, timeoutMs }: Limits): string | undefined {
+  if (!Number.isSafeInteger(jobs) || jobs < 1)
+    return "No tests ran. Set --jobs to a positive whole number that can be represented exactly.";
+  if (!Number.isFinite(timeoutMs) || timeoutMs < 0 || timeoutMs > 2_147_483_647)
+    return "No tests ran. Set --timeout between 0 and 2147483.647 seconds. Zero selects automatic timing.";
+  return undefined;
+}
+
+/** The two mutation commands use the same limits and exit status for a usage error. */
+export function cliLimits(jobs: string, seconds = "0"): Limits {
+  const limits = { jobs: Number(jobs), timeoutMs: seconds.trim() === "" ? Number.NaN : Number(seconds) * 1000 };
+  const reason = invalidLimits(limits);
+  if (reason === undefined) return Object.freeze(limits);
+  console.error(reason);
+  process.exit(2);
 }
 
 /**
@@ -168,7 +189,9 @@ async function runTests(options: Options, root: string): Promise<{ code: number 
 export async function mutate(
   options: Options,
   onOutcome: (mutant: Mutant, outcome: Outcome) => void = () => {},
-): Promise<{ mutants: Mutant[]; outcomes: Outcome[] } | undefined> {
+): Promise<{ readonly mutants: readonly Mutant[]; readonly outcomes: readonly Outcome[] } | undefined> {
+  const invalid = invalidLimits(options);
+  if (invalid !== undefined) throw new RangeError(invalid);
   const source = readFileSync(join(options.root, options.file), "utf8");
   const all = mutants(source, loaderOf(options.file));
   const outcomes: Outcome[] = [];
@@ -200,7 +223,12 @@ export async function mutate(
   } finally {
     for (const root of sandboxes) rmSync(dirname(root), { recursive: true, force: true });
   }
-  return { mutants: all, outcomes };
+  // Jobs finish out of order. An array with a hole can still have the expected length.
+  const finished = outcomes.reduce((n) => n + 1, 0);
+  if (finished !== all.length || outcomes.length !== all.length) {
+    throw new Error(`Expected one result per mutant. Got ${finished} for ${all.length}. No score. Rerun the tests.`);
+  }
+  return Object.freeze({ mutants: all, outcomes: Object.freeze(outcomes) });
 }
 
 if (import.meta.main) {
@@ -220,7 +248,7 @@ if (import.meta.main) {
   }
   const root = process.cwd();
   const file = relative(root, resolve(values.file));
-  const options = { root, file, tests, jobs: Number(values.jobs), timeoutMs: Number(values.timeout) * 1000 };
+  const options = { root, file, tests, ...cliLimits(values.jobs, values.timeout) };
   const lines = readFileSync(file, "utf8").split("\n");
   const result = await mutate(options, (mutant, outcome) => {
     if (outcome !== "survived") return;

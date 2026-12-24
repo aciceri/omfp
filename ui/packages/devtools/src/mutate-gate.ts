@@ -16,7 +16,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { mutate, tally } from "./mutate.ts";
+import { cliLimits, mutate, type Outcome, tally } from "./mutate.ts";
 
 /**
  * A module under the gate: its source and tests (relative to `ui/`), its minimum score in percent, and how many
@@ -106,9 +106,9 @@ export const TARGETS = Object.freeze(
 );
 
 /** The share of `outcomes` that are not survivors, in percent (100 without mutants). */
-export function score(outcomes: string[]): number {
+export function score(outcomes: readonly Outcome[]): number {
   if (outcomes.length === 0) return 100;
-  return (outcomes.filter((outcome) => outcome !== "survived").length * 100) / outcomes.length;
+  return (outcomes.filter((outcome) => outcome === "killed" || outcome === "timeout").length * 100) / outcomes.length;
 }
 
 /**
@@ -117,7 +117,7 @@ export function score(outcomes: string[]): number {
  * the slowest share short without splitting a target.
  */
 export function shard(targets: readonly Target[], index: number, count: number): readonly Target[] {
-  const totals = Array.from({ length: count }, () => 0);
+  const totals = Array.from({ length: Math.min(count, targets.length) }, () => 0);
   const owner = new Map<Target, number>();
   for (const target of [...targets].sort((a, b) => b.seconds - a.seconds)) {
     const least = totals.indexOf(Math.min(...totals));
@@ -130,7 +130,7 @@ export function shard(targets: readonly Target[], index: number, count: number):
 /** `--shard`'s `i/n`; `undefined` unless it is two numbers with 1 ≤ i ≤ n. */
 export function parseShard(spec: string): { index: number; count: number } | undefined {
   const [, index = 0, count = 0] = /^(\d+)\/(\d+)$/.exec(spec)?.map(Number) ?? [];
-  return index < 1 || index > count ? undefined : { index, count };
+  return !Number.isSafeInteger(count) || index < 1 || index > count ? undefined : { index, count };
 }
 
 /**
@@ -182,5 +182,5 @@ if (import.meta.main) {
     process.exit(2);
   }
   const targets = shard(TARGETS, share.index, share.count);
-  process.exitCode = (await gate(targets, { root: process.cwd(), jobs: Number(values.jobs) })) ? 0 : 1;
+  process.exitCode = (await gate(targets, { root: process.cwd(), ...cliLimits(values.jobs) })) ? 0 : 1;
 }

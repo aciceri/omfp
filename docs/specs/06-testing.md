@@ -91,6 +91,7 @@ written, and workers the tests start load the mutant too), and fails on a mutant
 | TST-134 | Before any mutant of a module runs, the mutation tester MUST run the module's unmutated tests once in each of its jobs, all at once, and give no outcomes when one of those runs fails, which fails the module in the gate: tests that fail under the load the mutants run in would count as a kill of every mutant. A mutant's time limit comes from the slowest of those runs. |
 | TST-135 | A mutant's run MUST end at its first failing test (`bun test --bail`): a mutant that one test fails and another would wait on is killed, not timed out. The gate's report MUST give, for each module, the mutants a failing test killed, those whose run was stopped at its time limit and the survivors apart. |
 | TST-136 | The mutation gate MUST exercise swarm scheduling and control decisions. Each module has a 100% floor. Any surviving change fails its shard. Report timeouts separately as in TST-135. |
+| TST-137 | The mutation commands MUST reject invalid job counts, time limits and shard coordinates before running any test or reporting a score. A job count must be a positive safe integer. Time limits must fit the timer, with zero selecting the automatic limit. A completed run MUST have one outcome per mutant. |
 
 ## Continuous integration
 

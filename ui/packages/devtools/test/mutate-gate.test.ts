@@ -39,11 +39,13 @@ test("the slowest module gets a shard of its own when the others fill the rest",
   expect([1, 2, 3].map((index) => files(shard(targets, index, 3)))).toEqual([["b"], ["c", "e"], ["a", "d"]]);
 });
 
-// spec: TST-121
+// spec: TST-121, TST-137
 test("--shard takes i/n with 1 ≤ i ≤ n and nothing else", () => {
   expect(parseShard("2/3")).toEqual({ index: 2, count: 3 });
   expect(parseShard("1/1")).toEqual({ index: 1, count: 1 });
-  for (const wrong of ["0/2", "3/2", "1", "a/b", "1/2/3", ""]) expect(parseShard(wrong)).toBeUndefined();
+  for (const wrong of ["0/2", "3/2", "1", "a/b", "1/2/3", "", "1/9007199254740992"])
+    expect(parseShard(wrong)).toBeUndefined();
+  expect(shard(TARGETS, Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER)).toEqual([]);
 });
 
 // spec: TST-121, TST-134, TST-135

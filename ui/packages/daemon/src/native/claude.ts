@@ -3,13 +3,13 @@
  * profile. The SDK owns conversation history and native tools. Raw SDK exceptions never leave this worker.
  */
 import { pathToFileURL } from "node:url";
-import { type AssistantContent, isObject, type ThreadEvent } from "@omfp/core";
+import { type AssistantContent, decode, isObject, type ThreadEvent } from "@omfp/core";
 import type { InteractionAnswer } from "../agent/conversation.ts";
 import { RpcFailure } from "../rpc.ts";
 import { admission, type NativeOptions } from "./account.ts";
 import { Cards } from "./cards.ts";
 import type { Session, Turn } from "./conversation.ts";
-import { requireTools } from "./readiness.ts";
+import { observe, requireTools } from "./readiness.ts";
 import { lost } from "./requests.ts";
 import { NativeResources } from "./resources.ts";
 
@@ -18,12 +18,20 @@ type Publish = (event: ThreadEvent) => void;
 
 interface Query {
   accountInfo?(): Promise<unknown>;
+  setMcpServers?(servers: {
+    readonly omfp: NonNullable<NativeOptions["bridge"]> & { readonly type: "stdio" };
+  }): Promise<unknown>;
   mcpServerStatus?(): Promise<unknown>;
   initializationResult(): Promise<unknown>;
   setPermissionMode(mode: string): Promise<void>;
   interrupt(): Promise<unknown>;
   next(): Promise<IteratorResult<unknown>>;
 }
+const Added = decode.struct({
+  added: decode.bounded(decode.oneOf(["omfp"]), 1, 1),
+  removed: decode.bounded(decode.str, 0),
+  errors: decode.exact(decode.struct({})),
+});
 function isQuery(value: unknown): value is Query {
   return (
     isObject(value) &&
@@ -201,7 +209,6 @@ export async function openClaude(
         env: { ...options.env },
         pathToClaudeCodeExecutable: options.command[0],
         permissionMode: mode,
-        ...(options.bridge && { mcpServers: { omfp: { type: "stdio", ...options.bridge } } }),
         ...(full ? { allowDangerouslySkipPermissions: true } : {}),
         ...(resume ? { resume } : { sessionId: id }),
         ...(options.model ? { model: options.model } : {}),
@@ -231,6 +238,23 @@ export async function openClaude(
         "Claude Code could not prepare this session and its access mode. No prompt was sent. Check the installed Agent SDK, CLI and profile settings.",
       ),
     );
+  }
+  // Some SDKs put launch-time MCP configuration on the command line. Send the private
+  // environment over the running session's control channel only (DMN-1784).
+  const { bridge } = options;
+  if (bridge) {
+    const added = await observe(undefined, async () =>
+      decode.decodeOrUndefined(Added, await query.setMcpServers?.({ omfp: { type: "stdio", ...bridge } })),
+    );
+    if (!added) {
+      prompts.put();
+      return resources.failed(
+        new RpcFailure(
+          "unsupported",
+          "Claude Code could not confirm the OMFP tool connection. No prompt was sent. Check the SDK and CLI for setMcpServers support, or choose native tools only.",
+        ),
+      );
+    }
   }
   return {
     id,

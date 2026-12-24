@@ -118,6 +118,10 @@ Use it only for projects, accounts and machines you trust. Workspace hooks cover
 The native harness controls its own tools. A profile limits which sessions omfp will launch. It does
 not isolate processes from files, project settings or other programs running as the same user.
 
+For Claude Code with **OMFP tools**, use an Agent SDK and CLI pair that supports `setMcpServers`.
+omfp sends the bridge settings through the running session so the tool key stays off the command line.
+If the pair cannot add the server, update them together or choose **Native tools only**.
+
 A local agent with the bridge can call `omfp_catalog`, then `omfp_call` with the activation it just read.
 If a tool changed, fetch the catalog again. In a managed turn the catalog includes `task` and `task_wait`.
 With `omfp_eval`, a named plugin can stage a new method, tool, widget or view. Failed preparation

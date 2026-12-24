@@ -160,7 +160,23 @@ test("Stop during a withheld identity answer withdraws queued messages and start
   }
 }, 2500);
 
-// spec: DMN-1765
+// spec: DMN-1784
+test("only a private, confirmed Claude tool registration can start a bridged thread", async () => {
+  const pure = await setup("full", undefined, "legacy");
+  await pure.session.close();
+  const bridge = openBridge(async () => "unused");
+  try {
+    for (const model of ["legacy", "foreign", "refused", "replaced", "noanswer"]) {
+      const result: unknown = await setup("full", undefined, model, undefined, bridge).catch((cause: unknown) => cause);
+      expect(result).toMatchObject({ code: "unsupported", message: expect.stringContaining("setMcpServers") });
+      expect(JSON.stringify(result)).not.toContain("private SDK failure");
+    }
+  } finally {
+    await bridge.close();
+  }
+});
+
+// spec: DMN-1765, DMN-1784
 test("the SDK must still offer every tool before a follow-up enters the conversation", async () => {
   const bridge = openBridge(async () => "unused");
   try {

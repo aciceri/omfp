@@ -17,6 +17,8 @@ type Options = {
   canUseTool(name: string, input: unknown, params: unknown): Promise<{ behavior: string }>;
 };
 export function query({ prompt, options }: { prompt: AsyncIterable<unknown>; options: Options }) {
+  if (options.mcpServers !== undefined)
+    throw new Error("Claude launch options must never carry a private tool environment.");
   const session_id = options.sessionId ?? options.resume;
   if (!session_id || Boolean(options.sessionId) === Boolean(options.resume))
     throw new Error("Missing session identity");
@@ -86,10 +88,19 @@ export function query({ prompt, options }: { prompt: AsyncIterable<unknown>; opt
         email: options.model === "personal" ? "personal@example.invalid" : "approved@example.invalid",
       };
     },
-    initializationResult: async () => {
-      tools = await connectTools(options.mcpServers);
-      return { commands: [], models: [] };
-    },
+    initializationResult: async () => ({ commands: [], models: [] }),
+    setMcpServers:
+      options.model === "legacy"
+        ? undefined
+        : async (servers: unknown) => {
+            if (options.model === "foreign") return { added: ["other"], removed: [], errors: {} };
+            if (options.model === "refused")
+              return { added: ["omfp"], removed: [], errors: { omfp: "private SDK failure" } };
+            if (options.model === "replaced") return { added: ["omfp"], removed: ["another"], errors: {} };
+            if (options.model === "noanswer") throw new Error("private SDK failure");
+            tools = await connectTools(servers);
+            return { added: ["omfp"], removed: [], errors: {} };
+          },
     mcpServerStatus: async () => {
       if (!tools) throw new Error("A pure thread has no tool service.");
       if (options.model === "unreachable") throw new Error("private diagnostic");

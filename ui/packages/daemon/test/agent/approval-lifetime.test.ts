@@ -9,14 +9,14 @@ function fixture(deliver?: (decision: Decision) => void) {
   const events: ThreadEvent[] = [];
   const sent: Decision[] = [];
   const account = Promise.withResolvers<unknown>();
-  let probes = 0,
-    allowed = true;
+  let probes = 0;
+  let problem: RpcFailure | undefined;
   const check = admission(
     "claude",
     {
       login: "original@example.invalid",
       authorize() {
-        if (!allowed) throw new RpcFailure("conflict", "The test workspace has withdrawn the profile.");
+        if (problem) throw problem;
       },
     },
     () => {
@@ -33,12 +33,15 @@ function fixture(deliver?: (decision: Decision) => void) {
     const question = events.at(-1);
     if (!cancel || question?.kind !== "interaction")
       throw new Error("The new test edit has no approval question. Cannot exercise the pending action.");
-    const answer = {
-      interactionId: question.request.id,
-      response: { confirmed: true },
-      resolution: { client: "window", by: "client" as const },
+    return {
+      cancel,
+      answer: (confirmed = true) =>
+        queue.answer({
+          interactionId: question.request.id,
+          response: { confirmed },
+          resolution: { client: "window", by: "client" },
+        }),
     };
-    return { cancel, answer: () => queue.answer(answer) };
   }
   return {
     queue,
@@ -46,14 +49,42 @@ function fixture(deliver?: (decision: Decision) => void) {
     sent,
     events,
     probes: () => probes,
-    revoke() {
-      allowed = false;
+    revoke(code = "conflict") {
+      problem = new RpcFailure(code, "The test workspace cannot verify the profile.");
     },
-    signIn() {
-      account.resolve({ email: "original@example.invalid" });
+    signIn(email = "original@example.invalid") {
+      account.resolve({ email });
     },
   };
 }
+
+// spec: DMN-1794
+test("a refusal ends the question even when no account can be checked", async () => {
+  const f = fixture();
+  const q = f.ask();
+  f.revoke();
+  const denial = q.answer(false);
+  expect(f.probes()).toBe(0);
+  await denial;
+  expect(f.sent).toEqual(["deny"]);
+  expect(f.events.at(-1)?.kind).toBe("interaction_resolved");
+  await expect(q.answer()).rejects.toMatchObject({ code: "already_resolved" });
+});
+
+// spec: DMN-1794
+test("a changed login denies supervised and unattended decisions, with an explanation for the window", async () => {
+  const f = fixture();
+  const supervised = f.ask().answer();
+  const unattended = f.queue.automatic((decision) => f.sent.push(decision));
+  f.signIn("other@example.invalid");
+  await expect(supervised).rejects.toMatchObject({
+    code: "unauthorized",
+    details: { stage: "approval", reason: "sign-in" },
+  });
+  await unattended;
+  expect(f.sent).toEqual(["deny", "deny"]);
+  expect(f.events.map((e) => e.kind)).toEqual(["interaction", "interaction_cancelled"]);
+});
 
 // spec: DMN-1794
 test.each(["stop", "withdraw", "revoke", "complete"] as const)(
@@ -127,20 +158,27 @@ test("a failed delivery of the answer cannot spend a second decision", async () 
 });
 
 // spec: DMN-1794
-test("a missing grant and a failed refusal both reach the owner without provider text", async () => {
-  const f = fixture(() => {
-    throw new RpcFailure("thread_failed", "private fixture detail");
-  });
-  const q = f.ask();
-  f.revoke();
-  f.signIn();
-  const result = await q.answer().catch((error: unknown) => error);
-  expect(result).toMatchObject({
-    code: "conflict",
-    message: expect.stringMatching(/approval.*refusal/),
-    details: { stage: "approval", reason: "profile", refusal: "thread_failed" },
-  });
-  expect(JSON.stringify(result)).not.toContain("private fixture detail");
-  expect(f.sent).toEqual(["deny"]);
-  await expect(q.answer()).rejects.toMatchObject({ code: "already_resolved" });
-});
+test.each([
+  ["conflict", "thread_failed", "conflict", "profile", "thread_failed"],
+  ["conflict", "limit_reached", "conflict", "profile", "limit_reached"],
+  ["unexpected_grant_code", "unexpected_delivery_code", "thread_failed", "unavailable", "unavailable"],
+] as const)(
+  "a grant failure (%s) and a failed refusal (%s) reach the owner without private details",
+  async (grant, delivery, code, reason, refusal) => {
+    const f = fixture(() => {
+      throw new RpcFailure(delivery, "private fixture detail");
+    });
+    const q = f.ask();
+    f.revoke(grant);
+    f.signIn();
+    const result = await q.answer().catch((error: unknown) => error);
+    expect(result).toMatchObject({
+      code,
+      message: expect.stringMatching(/approval.*refusal/),
+      details: { stage: "approval", reason, refusal },
+    });
+    expect(JSON.stringify(result)).not.toContain("private fixture detail");
+    expect(f.sent).toEqual(["deny"]);
+    await expect(q.answer()).rejects.toMatchObject({ code: "already_resolved" });
+  },
+);

@@ -1,5 +1,5 @@
 /**
- * The mutation gate (TST-121, TST-136, `just mutants-gate`): every mutant of each module below runs that module's tests
+ * The mutation gate (TST-121, TST-136, TST-140, `just mutants-gate`): every mutant of each module runs its tests
  * (`mutate.ts`), and a module fails when its score, the share of its mutants the tests kill (a timeout counts as
  * killed), falls under its floor. A floor of 100 means no surviving mutant; lower floors are where the tests are not
  * strong enough yet, and only ever go up. Prints each module's score, how many of its mutants a failing test killed,
@@ -39,12 +39,18 @@ const swarmTests = ["packages/daemon/test/swarm/schedule.test.ts", "packages/dae
  * (kernel), files 58.99% (`files.ts`) and 86.66% (`select.ts`), the scheduler 81.53% (`cron.ts`), 50% (`clock.ts`) and
  * 55.89% (`declared.ts`). The RPC, event log and registry tests now kill 54/55, 12/12 and 15/17 respectively.
  * Raise a floor whenever its tests kill more. The seconds are each module's share of the unsharded gate in CI run 47105656843
- * (2026-12-03), with initial estimates from local runs for the two swarm modules. Remeasure when a run changes much.
+ * (2026-12-03), with local estimates for swarm and native approvals. Remeasure when a run changes much.
  */
 const modules: readonly Target[] = [
   { file: "packages/core/src/reducer.ts", tests: ["packages/core/test"], min: 65, seconds: 23 },
   { file: "packages/daemon/src/swarm/schedule.ts", tests: swarmTests, min: 100, seconds: 12 },
   { file: "packages/daemon/src/swarm/control.ts", tests: swarmTests, min: 100, seconds: 8 },
+  {
+    file: "packages/daemon/src/native/approvals.ts",
+    tests: ["packages/daemon/test/agent/approval-lifetime.test.ts"],
+    min: 100,
+    seconds: 12,
+  },
   {
     file: "packages/daemon/src/rpc.ts",
     first: "packages/daemon/test/kernel/rpc.test.ts",

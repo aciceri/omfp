@@ -1,4 +1,4 @@
-/** The mutation gate's shards and coverage of swarm decisions (TST-121, TST-136). */
+/** The mutation gate's shards, swarm decisions and tool approvals (TST-121, TST-136, TST-140). */
 
 import { expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -9,16 +9,20 @@ import { gate, parseShard, score, shard, TARGETS, type Target } from "../src/mut
 const target = (file: string, seconds: number): Target => ({ file, tests: [], min: 0, seconds });
 const files = (targets: readonly Target[]) => targets.map((each) => each.file);
 
-// spec: TST-136
-test("the gate requires every scheduling and control mutation to be caught", () => {
+// spec: TST-136, TST-140
+test("the gate requires every scheduling, control and native approval mutation to be caught", () => {
   expect(Object.isFrozen(TARGETS)).toBe(true);
-  for (const name of ["schedule", "control"]) {
-    const file = `packages/daemon/src/swarm/${name}.ts`;
+  for (const [source, suite] of [
+    ["swarm/schedule", "swarm/schedule"],
+    ["swarm/control", "swarm/schedule"],
+    ["native/approvals", "agent/approval-lifetime"],
+  ] as const) {
+    const file = `packages/daemon/src/${source}.ts`;
     const target = TARGETS.find((t) => t.file === file);
     expect(target?.min).toBe(100);
     expect(Object.isFrozen(target)).toBe(true);
     expect(Object.isFrozen(target?.tests)).toBe(true);
-    expect(target?.tests).toContain("packages/daemon/test/swarm/schedule.test.ts");
+    expect(target?.tests).toContain(`packages/daemon/test/${suite}.test.ts`);
   }
 });
 

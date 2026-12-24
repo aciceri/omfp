@@ -101,12 +101,16 @@ of the two executables. Set `OMFP_TEST_CLAUDE_SDK` to the SDK's JavaScript entry
 bun test --timeout 120000 packages/daemon/test/agent/installed-*.test.ts packages/daemon/test/kernel/installed.test.ts
 ```
 
-These tests use temporary homes and scripted HTTP responses on loopback. They exercise session
-resume and a five-thread run with Pi disabled and one slot. Codex installs a tool. Both agents call
-it, and the test checks which thread received each result. A second exercise runs Claude with
-two homes and two local endpoints. It makes each account busy in turn, checks where a new task
-starts and verifies that a pinned task waits. These tests cover the installed software. They do
-not check subscription login, provider availability or model quality.
+These tests use temporary homes and scripted HTTP responses on loopback. Both installations must
+refuse a required sign-in they cannot confirm. With sign-in checks off for the local fixture, each
+must resume a conversation, call a workspace tool, stop an active request, return a waiting draft
+and continue the conversation without sending that draft.
+
+A five-thread run uses one slot with Pi disabled. Codex installs a tool. Both agents call it, and
+the test checks which thread received each result. Another exercise runs Claude with two homes and
+two local endpoints. It makes each account busy in turn, checks where a new task starts and verifies
+that a pinned task waits. These tests leave successful subscription login, provider availability and
+model quality untested.
 
 | Tests under `daemon/test/` | Evidence to add |
 | --- | --- |

@@ -1,0 +1,106 @@
+import { expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { SwarmPlan, swarmStatus } from "@omfp/protocol";
+import { Store } from "../../src/kernel/store.ts";
+import { RunBook } from "../../src/swarm/book.ts";
+import { acknowledgeStop, control, recover } from "../../src/swarm/control.ts";
+import { decide, finish } from "../../src/swarm/schedule.ts";
+
+const plan = SwarmPlan({
+  version: 1,
+  workspaceId: "f".repeat(26),
+  requestId: "ask-once",
+  access: "full",
+  depth: 2,
+  slots: 1,
+  retries: 1,
+  pool: [{ name: "local", offer: "pi" }],
+  tasks: [
+    { id: "lead", goal: "report" },
+    { id: "write", parent: "lead", goal: "change" },
+  ],
+});
+function enroll() {
+  return [{ member: { kind: "pi", name: "local" } }] as const;
+}
+function file() {
+  const dir = mkdtempSync(join(tmpdir(), "run-receipts-"));
+  return {
+    path: join(dir, "receipts.sqlite"),
+    [Symbol.dispose]() {
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+function open(path: string) {
+  const store = new Store(path);
+  return {
+    store,
+    book: new RunBook(store),
+    [Symbol.dispose]() {
+      store.close();
+    },
+  };
+}
+function restart(path: string, runId: string) {
+  using connection = open(path);
+  const receipt = connection.book.get(runId);
+  return connection.book.save(
+    receipt,
+    recover(receipt.view, () => false),
+  );
+}
+
+// spec: DMN-1740
+test("only one start can claim a request and only one dispatcher can claim a revision", () => {
+  using f = file();
+  using a = open(f.path);
+  using b = open(f.path);
+  const first = a.book.start(plan, enroll);
+  const { runId } = first.view;
+  expect(
+    b.book.start(plan, () => {
+      throw new Error("a retry reached enrollment");
+    }),
+  ).toEqual(first);
+  expect(() => a.book.start({ ...plan, access: "supervised" }, enroll)).toThrow(/different/);
+  expect(a.book.active()).toEqual([first]);
+  const dispatch = decide(
+    first.view,
+    [{ name: "local", account: "default", node: "host", slots: 1, nodeSlots: 1 }],
+    [],
+    { threadId: "first", now: 1, until: 10 },
+  );
+  if (!dispatch?.ticket) throw new Error("The new run did not get its first dispatch.");
+  a.book.save(first, dispatch.run);
+  expect(() => b.book.save(first, dispatch.run)).toThrow(/changed/);
+  const lost = restart(f.path, runId);
+  expect(swarmStatus(lost.view)).toBe("uncertain");
+  expect(finish(lost.view, dispatch.ticket, { kind: "done", text: "late" }, 3)).toBe(lost.view);
+  const stop = b.book.save(lost, control(lost.view, { action: "stop", runId }));
+  expect(restart(f.path, runId)).toEqual(stop);
+  const final = a.book.save(stop, acknowledgeStop(stop.view, "first", 1));
+  expect(swarmStatus(final.view)).toBe("stopped");
+  expect(b.book.active()).toEqual([]);
+  expect(restart(f.path, runId)).toEqual(final);
+  expect(a.book.start(plan, enroll)).toEqual(final);
+  expect(b.book.list(plan.workspaceId)).toEqual([{ runId, status: "stopped", coordinator: "lead" }]);
+  expect(b.book.list("a".repeat(26))).toEqual([]);
+});
+
+// spec: DMN-1740
+test("an unreadable or transplanted receipt cannot dispatch and never includes raw prompts in the error", () => {
+  using f = file();
+  using a = open(f.path);
+  const first = a.book.start(plan, enroll);
+  const damaged = JSON.stringify({ ...first, view: { ...first.view, workspaceId: "e".repeat(26) } });
+  const stoppedWithPending = JSON.stringify({ ...first, view: { ...first.view, mode: "stopped" } });
+  for (const value of [damaged, stoppedWithPending, "private text", JSON.stringify({ ...first, bindings: [] })]) {
+    a.store.db.query("UPDATE swarms SET snapshot=?").run(value);
+    expect(() => a.book.get(first.view.runId)).toThrow(/unreadable/);
+    expect(() => a.book.active()).toThrow(/unreadable/);
+    expect(() => a.book.get(first.view.runId)).not.toThrow(/private text|change|report/);
+  }
+});

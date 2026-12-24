@@ -130,6 +130,9 @@ export const SwarmView = where(
     for (const { task } of run.jobs) if (task.parent) children.set(task.parent, (children.get(task.parent) ?? 0) + 1);
     for (const { task, attempt, refusals, seen, step } of run.jobs) {
       const n = children.get(task.id) ?? 0;
+      if (run.mode === "stopped" && !["done", "failed", "stopped", "stopping"].includes(step.kind)) return false;
+      if (step.kind === "waiting" && seen === n) return false;
+      if (step.kind === "done" && seen !== n) return false;
       if (seen > n || refusals > attempt || (step.kind === "working" && (step.through < seen || step.through > n)))
         return false;
       if (step.at) {
@@ -148,7 +151,10 @@ export const SwarmView = where(
 );
 export type SwarmView = decode.Of<typeof SwarmView>;
 
-export function swarmStatus(run: SwarmView) {
+const status = oneOf(["running", "paused", "stopping", "stopped", "uncertain", "blocked", "done", "incomplete"]);
+export const SwarmSummary = exact(struct({ runId: ProfileName, coordinator: ProfileName, status }));
+export type SwarmSummary = decode.Of<typeof SwarmSummary>;
+export function swarmStatus(run: SwarmView): SwarmSummary["status"] {
   const has = (kind: SwarmStep["kind"]) => run.jobs.some((j) => j.step.kind === kind);
   if (has("stopping")) return "stopping";
   if (has("uncertain")) return "uncertain";

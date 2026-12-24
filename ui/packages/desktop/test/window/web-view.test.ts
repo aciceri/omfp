@@ -1137,6 +1137,12 @@ test("guest media requests open omfp's modal, remember Allow, and obey an explic
       const target = [...(${modal}?.querySelectorAll('button,label') ?? [])].find(
         (element) => element.textContent.trim() === ${JSON.stringify(label)});
       if (!target || target.disabled) return false;
+      // Electron can report a DOM hit while the dialog is still entering after
+      // fullscreen video. Wait for finite transitions on the button and its ancestors.
+      for (let el = target; el; el = el.parentElement) {
+        if (el.getAnimations().some(a => a.playState === "running" &&
+            Number.isFinite(a.effect?.getComputedTiming().endTime))) return false;
+      }
       const box = target.getBoundingClientRect();
       const x = box.x + box.width / 2;
       const y = box.y + box.height / 2;
@@ -1157,6 +1163,10 @@ test("guest media requests open omfp's modal, remember Allow, and obey an explic
     await startCapture("video");
     await open("camera");
     expect(await window.evaluate("document.fullscreenElement")).toBeNull();
+    await until("the native window to leave video fullscreen", () => nativeFullscreenIs(false));
+    await until("the guest to leave video fullscreen", () =>
+      page.evaluate<boolean>("document.fullscreenElement === null"),
+    );
     expect(await window.evaluate<string>(`${modal}.textContent`)).toContain(origin);
     expect(await window.evaluate<boolean>(`${modal}.querySelector('input[type="checkbox"]').checked`)).toBe(false);
     await click("Block");

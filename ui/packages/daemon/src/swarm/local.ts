@@ -6,7 +6,7 @@ import { activity } from "@omfp/core";
 import type { HarnessIdentity, SwarmPosition } from "@omfp/protocol";
 import type { Permit } from "../agent/tasks.ts";
 import { lastAssistantText } from "../features/agents/wait.ts";
-import { rememberApprovalMode } from "../features/approvals.ts";
+import { grantedMode, rememberApprovalMode } from "../features/approvals.ts";
 import { agentsNow, rememberWorkspaceChoice } from "../features/auth/models.ts";
 import { agentJobsOf } from "../features/jobs.ts";
 import { hasPendingWork } from "../features/lifecycle.ts";
@@ -75,13 +75,15 @@ function acquire(k: KernelContext, entry: Receipt, ticket: Ticket): ThreadRuntim
     if (!profile || profile.binding.identity.access !== access || profile.binding.identity.id !== seat.identity.id)
       return;
   }
+  const mode = access === "full" ? "yolo" : "always-ask";
   const thread = k.threads.get(at.threadId);
   if (thread) {
     if (
       thread.row.swarmId !== runId ||
       thread.row.workspaceId !== workspaceId ||
       thread.row.archivedAt !== null ||
-      thread.row.harness?.revision !== profile?.binding.revision
+      thread.row.harness?.revision !== profile?.binding.revision ||
+      grantedMode(k, thread) !== mode
     )
       return;
     return thread;
@@ -106,7 +108,7 @@ function acquire(k: KernelContext, entry: Receipt, ticket: Ticket): ThreadRuntim
     }),
   });
   if (!profile) {
-    rememberApprovalMode(k, created.id, access === "full" ? "yolo" : "always-ask");
+    rememberApprovalMode(k, created.id, mode);
     rememberWorkspaceChoice(k, created.id, agentsNow(k, workspaceId));
   }
   return created;

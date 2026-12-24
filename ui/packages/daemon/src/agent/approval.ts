@@ -17,6 +17,8 @@ export const ApprovalDecision = exact(
   struct({
     mode: approvalModeValue,
     decision: ToolDecision,
+    /** Session grants expire on any change, including changing away and back between calls. */
+    revision: optional(decode.int),
     reason: optional(str),
     readOnly: optional((value: unknown) => (value === true ? (true as const) : decode.fail())),
   }),

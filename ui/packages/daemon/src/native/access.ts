@@ -88,10 +88,13 @@ export class ToolAccess {
   }
   async #execute(thread: ThreadRuntime, tool: Invocation, id: string, signal: AbortSignal) {
     const ws = thread.workspace;
+    const permit = thread.permit;
     const guard = () => {
       if (
         signal.aborted ||
         !thread.authorized ||
+        thread.permit !== permit ||
+        thread.workspace !== ws ||
         thread.hostState !== "running" ||
         thread.state.settled ||
         this.binding.identity.tools !== "omfp"
@@ -104,10 +107,10 @@ export class ToolAccess {
       const value = await ws.callHost(WorkspaceMethods.toolCatalog, null, undefined, guard);
       guard();
       const menu = catalog(value);
-      if (!thread.permit) return JSON.stringify(menu);
+      if (!permit) return JSON.stringify(menu);
       return JSON.stringify({
         activation: menu.activation,
-        pool: thread.permit.pool,
+        pool: permit.pool,
         tools: [...taskTools, ...menu.tools.filter((tool) => !taskTools.some((t) => t.name === tool.name))],
       });
     }
@@ -126,7 +129,7 @@ export class ToolAccess {
     const ask = decision === "allow" ? undefined : decision.ask;
     if (this.binding.identity.access === "full") {
       if (ask !== undefined) {
-        thread.permit?.requireInput?.();
+        permit?.requireInput?.();
         throw denied();
       }
     } else if (!(await this.#confirm(thread, before, signal, ask))) throw denied();
@@ -153,7 +156,7 @@ export class ToolAccess {
       const menu = catalog(await ws.callHost(WorkspaceMethods.toolCatalog, null, undefined, guard));
       guard();
       if (menu.activation !== activation) throw denied();
-      return callTask(thread.permit, tool.input.name, tool.input.args);
+      return callTask(permit, tool.input.name, tool.input.args);
     }
     const run: ToolRun = {
       activation,

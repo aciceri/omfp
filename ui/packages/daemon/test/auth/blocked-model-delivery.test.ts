@@ -3,11 +3,12 @@
 import { expect, spyOn, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
+import { MODEL_APPLIED_NOTICE, STORED_CHOICE_METHOD } from "../../src/agent/model-choice.ts";
 import { Children, Jobs, Models } from "../../src/agent/operations.ts";
 import { type BackgroundEnded, type BackgroundNotice, JOB_MESSAGE } from "../../src/features/jobs/contract.ts";
 import type { ThreadHostContext } from "../../src/pi/feature.ts";
 import { backgroundFeature } from "../../src/pi/features/background.ts";
-import { MODEL_APPLIED_NOTICE, models, STORED_CHOICE_METHOD } from "../../src/pi/features/models.ts";
+import { models } from "../../src/pi/features/models.ts";
 import type { Delivery } from "../../src/pi/features/subagents/contract.ts";
 import { subagentsFeature } from "../../src/pi/features/subagents.ts";
 import { bindThreadSession, createThreadSession } from "../../src/pi/session.ts";

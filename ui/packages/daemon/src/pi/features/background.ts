@@ -15,6 +15,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { JobOutput, JobOutputParams } from "@omfp/protocol";
 import { Type } from "typebox";
+import { MODEL_APPLIED_NOTICE } from "../../agent/model-choice.ts";
 import { Jobs } from "../../agent/operations.ts";
 import { serve } from "../../capability.ts";
 import {
@@ -33,7 +34,7 @@ import {
   RESULT_CHARS,
 } from "../../features/jobs/contract.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
-import { isModelBlocked, MODEL_APPLIED_NOTICE, requireUsableModel } from "./models.ts";
+import { isModelBlocked, requireUsableModel } from "./models.ts";
 
 /** `job_wait`'s default and longest wait. */
 const WAIT_DEFAULT_MS = 300_000;

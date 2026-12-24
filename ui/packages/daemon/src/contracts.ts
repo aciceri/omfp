@@ -366,7 +366,11 @@ export interface ToolCancel {
 }
 
 /** A pi thinking level, the keys of a model's `thinkingLevelMap` and `samplingParamsByThinkingLevel`. */
-export type DeclaredThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+export const THINKING_LEVELS = Object.freeze(["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const);
+export type DeclaredThinkingLevel = (typeof THINKING_LEVELS)[number];
+export function isLevel(level: string): level is DeclaredThinkingLevel {
+  return THINKING_LEVELS.some((l) => l === level);
+}
 
 /** How pi sends the thinking level to a declared model, a subset of pi's `openai-completions` compat. */
 export type DeclaredThinkingFormat =

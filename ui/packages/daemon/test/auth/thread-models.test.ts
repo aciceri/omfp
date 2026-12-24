@@ -9,16 +9,16 @@ import { fileURLToPath } from "node:url";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
 import { type AgentSession, SessionManager } from "@earendil-works/pi-coding-agent";
 import { type AvailableModels, threadTopic } from "@omfp/protocol";
-import { type ModelChoiceState, Models } from "../../src/agent/operations.ts";
-import type { KernelContext } from "../../src/kernel/context.ts";
-import type { ThreadHostContext } from "../../src/pi/feature.ts";
 import {
-  models,
   RECOVERED_CHOICE_METHOD,
   STORED_CHOICE_METHOD,
   type StoredModelChoice,
   SUCCESSOR_CHOICE_METHOD,
-} from "../../src/pi/features/models.ts";
+} from "../../src/agent/model-choice.ts";
+import { type ModelChoiceState, Models } from "../../src/agent/operations.ts";
+import type { KernelContext } from "../../src/kernel/context.ts";
+import type { ThreadHostContext } from "../../src/pi/feature.ts";
+import { models } from "../../src/pi/features/models.ts";
 import { DEFAULT_MODEL, extraProviders } from "../../src/pi/models.ts";
 import { createThreadSession } from "../../src/pi/session.ts";
 import { Endpoint } from "../../src/rpc.ts";

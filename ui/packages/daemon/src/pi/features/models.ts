@@ -9,34 +9,21 @@
  */
 
 import { clampThinkingLevel } from "@earendil-works/pi-ai/compat";
-import type { AgentSession } from "@earendil-works/pi-coding-agent";
+import {
+  RECOVERED_CHOICE_METHOD,
+  STORED_CHOICE_METHOD,
+  type StoredModelChoice,
+  SUCCESSOR_CHOICE_METHOD,
+} from "../../agent/model-choice.ts";
 import { type ModelChoiceState, Models } from "../../agent/operations.ts";
 import { serve } from "../../capability.ts";
+import { isLevel } from "../../contracts.ts";
 import { RpcFailure } from "../../rpc.ts";
 import { isBuiltinModelProvider } from "../../workspace/model-providers.ts";
 import { contextUsage } from "../context-usage.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
 import { newestFamilySuccessor } from "../model-family.ts";
 import { modelInfo, UNAVAILABLE_MODEL, usableModels } from "../models.ts";
-
-/** Thread host → kernel: the thread's stored choice, `StoredModelChoice | null`. */
-export const STORED_CHOICE_METHOD = "models.thread_choice";
-
-/** Thread host → kernel: keep a removed built-in choice recovered from the session when no model was stored. */
-export const RECOVERED_CHOICE_METHOD = "models.recovered_choice";
-
-/** Thread host → kernel: compare and replace the saved choice during host startup; answers whether it committed. */
-export const SUCCESSOR_CHOICE_METHOD = "models.successor_choice";
-
-/** Kernel → thread host: an explicit model selection has been saved and may now resume deferred work. */
-export const MODEL_APPLIED_NOTICE = "models.applied";
-
-/** What the kernel keeps of a thread's choice; `null` fields were never set. */
-export interface StoredModelChoice {
-  provider: string | null;
-  modelId: string | null;
-  thinkingLevel: string | null;
-}
 
 /** The choice this host could not restore. Cleared on a successful replacement. */
 const blockedModels = new WeakMap<ThreadHostContext, { id: string; thinkingLevel: string | null }>();
@@ -245,13 +232,4 @@ function current(host: ThreadHostContext): ModelChoiceState {
     model: isModelBlocked(host) || session.model === undefined ? null : modelInfo(session.model),
     thinkingLevel: session.thinkingLevel,
   };
-}
-
-type ThinkingLevel = Parameters<AgentSession["setThinkingLevel"]>[0];
-
-const LEVELS: readonly string[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] satisfies ThinkingLevel[];
-
-/** Whether `level` is one of pi's thinking levels. */
-export function isLevel(level: string): level is ThinkingLevel {
-  return LEVELS.includes(level);
 }

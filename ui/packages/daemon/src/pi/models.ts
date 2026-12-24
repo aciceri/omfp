@@ -7,7 +7,7 @@
 
 import { join } from "node:path";
 import type { Api, Model, Provider } from "@earendil-works/pi-ai";
-import { ModelRuntime } from "@earendil-works/pi-coding-agent";
+import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { AvailableModel } from "@omfp/protocol";
 import type { DeclaredModelProvider } from "../contracts.ts";
 
@@ -44,6 +44,7 @@ export async function createModelRuntime(
   agentDir: string,
   declarations: readonly DeclaredModelProvider[] = [],
 ): Promise<ModelRuntime> {
+  const { ModelRuntime } = await import("@earendil-works/pi-coding-agent");
   const runtime = await ModelRuntime.create({ authPath: authFile(agentDir), modelsPath: null, refreshOnCreate: false });
   for (const provider of extraProviders) runtime.registerNativeProvider(provider);
   const existing = new Set(runtime.getProviders().map(({ id }) => id));

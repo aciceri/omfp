@@ -6,6 +6,7 @@ import { isObject, type ThreadEvent } from "@omfp/core";
 import type { InteractionAnswer } from "../agent/conversation.ts";
 import { RpcFailure } from "../rpc.ts";
 import { admission, type NativeOptions } from "./account.ts";
+import { Cards } from "./cards.ts";
 import type { Session, Turn } from "./conversation.ts";
 import { requireTools } from "./readiness.ts";
 import { type Incoming, lost, requests } from "./requests.ts";
@@ -24,6 +25,7 @@ function inputs({ text, images }: Message) {
 
 class Running {
   readonly done = Promise.withResolvers<Finished>();
+  readonly cards: Cards;
   readonly #completed = new Set<string>();
   readonly #questions = new Map<string, string | number>();
   readonly #early: Incoming[] = [];
@@ -37,7 +39,9 @@ class Running {
     private readonly full: boolean,
     private readonly turn: Turn,
     private readonly publish: Publish,
-  ) {}
+  ) {
+    this.cards = new Cards("codex", turn);
+  }
 
   get id() {
     return this.#id;
@@ -180,31 +184,39 @@ class Running {
       item.type === "collabAgentToolCall" ||
       item.type === "webSearch"
     ) {
-      const toolName = typeof item.tool === "string" ? item.tool : item.type;
-      const common = { toolName, toolCallId: item.id };
-      if (!complete)
+      const name = typeof item.tool === "string" ? item.tool : item.type;
+      const call = this.cards.start(
+        item.id,
+        name,
+        item.type === "commandExecution" && typeof item.command === "string" ? item.command : undefined,
+      );
+      if (call)
         this.turn.emit({
-          type: "tool_execution_start",
-          ...common,
-          args: typeof item.command === "string" ? { command: item.command } : {},
-        });
-      else
-        this.turn.emit({
-          type: "tool_execution_end",
-          ...common,
-          isError: item.status === "failed" || item.status === "declined",
-          result: {
-            content: [
-              {
-                type: "text",
-                text:
-                  typeof item.aggregatedOutput === "string"
-                    ? item.aggregatedOutput
-                    : String(item.status ?? "completed"),
-              },
-            ],
+          type: "message_end",
+          message: {
+            role: "assistant",
+            provider: "codex",
+            timestamp: Date.now(),
+            content: [call],
+            stopReason: "toolUse",
           },
         });
+      if (complete) {
+        const { status } = item;
+        const outcome =
+          status === "failed" || status === "interrupted" || status === "declined"
+            ? status
+            : status === "completed" || item.type === "webSearch"
+              ? "completed"
+              : "unknown";
+        this.cards.finish(
+          item.id,
+          outcome,
+          item.type === "commandExecution" && typeof item.aggregatedOutput === "string"
+            ? item.aggregatedOutput
+            : undefined,
+        );
+      }
     }
   }
 }
@@ -321,6 +333,7 @@ export async function openCodex(options: NativeOptions, resume: string | undefin
       } finally {
         turn.signal.removeEventListener("abort", interrupt);
         active = undefined;
+        running.cards.close();
       }
     },
     async steer(input: Message, signal: AbortSignal) {

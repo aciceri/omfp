@@ -150,7 +150,8 @@ async function turn(
     if (step?.type === "message_end" && step.message.role === "assistant") answered = true;
     if (step?.type !== "agent_settled" || hasPendingWork(k, thread)) return;
     const last = thread.state.transcript.findLast((row) => row.message.role === "assistant")?.message;
-    if (step.aborted || !answered || !last || last.stopReason === "aborted") interrupted();
+    if (step.aborted || !answered || !last || last.stopReason === "aborted" || last.stopReason === "toolUse")
+      interrupted();
     else if (last.stopReason === "error")
       ended.resolve({ kind: thread.row.harness ? "uncertain" : "failed", reason: "failed" });
     else if (question) ended.resolve({ kind: "blocked", reason: "question" });

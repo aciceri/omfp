@@ -151,6 +151,11 @@ trust_level="trusted"
           if (n === 2) {
             expect(resumed).toBe(true);
             expect(received).toBe(true);
+            const cards = events
+              .map(activity)
+              .flatMap((e) => (e?.type === "message_end" && e.message.role === "toolResult" ? [e.message] : []));
+            expect(cards).toMatchObject([{ toolName: "codex.omfp_catalog", isError: false }]);
+            expect(JSON.stringify(cards)).not.toContain("omfp-live-catalog");
           }
           expect(calls).toBe(n);
           const replies = events

@@ -38,6 +38,18 @@ export function query({ prompt, options }: { prompt: AsyncIterable<unknown>; opt
       yield { type: "system", subtype: "init", session_id, cwd: options.cwd, permissionMode: options.permissionMode };
       if (text === "lost") return;
       if (text === "wait") await interrupted.promise;
+      if (text === "native-agent") {
+        const call = { type: "tool_use", name: "Agent", id: "native-id", input: { prompt: "private-agent-prompt" } };
+        yield { type: "assistant", session_id, message: { content: [call] } };
+        yield {
+          type: "assistant",
+          session_id,
+          parent_tool_use_id: call.id,
+          message: { content: [{ type: "text", text: "private-child-text" }] },
+        };
+        const result = { type: "tool_result", tool_use_id: call.id, content: "private-child-report" };
+        yield { type: "user", session_id, message: { content: [result, result] } };
+      }
       const reply =
         (typeof text === "string" ? patchResponse(options.cwd, text) : undefined) ??
         (typeof text === "string" && text.startsWith("tool:") && tools

@@ -127,7 +127,7 @@ test("without either Pi package a native thread changes a rule and keeps its ses
     await until(
       c,
       "a resumed native session",
-      (m) => m.thread(id)?.state.transcript.length === 4 && m.thread(id)?.state.settled === true,
+      (m) => m.thread(id)?.state.transcript.length === 6 && m.thread(id)?.state.settled === true,
     );
     expect(c.model.thread(id)?.state.session?.session_id).toBe(sessionId);
     expect(JSON.stringify(c.model.thread(id)?.state.transcript.at(-1))).toContain("reply follow");

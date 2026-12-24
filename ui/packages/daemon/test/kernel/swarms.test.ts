@@ -77,9 +77,13 @@ for (const slots of [1, 2]) {
       await until(
         c,
         "the coordinator's transcript",
-        (m) => m.thread(coordinator.threadId)?.state.transcript.length === 4,
+        (m) => m.thread(coordinator.threadId)?.state.transcript.length === 8,
       );
-      const turns = JSON.stringify(c.model.thread(coordinator.threadId)?.state.transcript);
+      const transcript = c.model.thread(coordinator.threadId)?.state.transcript;
+      const calls = transcript?.flatMap(({ message }) => (message.role === "toolResult" ? [message.toolCallId] : []));
+      expect(calls).toHaveLength(2);
+      expect(new Set(calls).size).toBe(2);
+      const turns = JSON.stringify(transcript);
       expect(turns).toContain("queue");
       expect(turns).toContain("panel");
       expect(turns).not.toContain(t.dir);
@@ -205,6 +209,35 @@ test("one slot carries a Codex coordinator, Claude and Pi writers and two dynami
     removeDir(t);
   }
 }, 30000);
+
+// spec: DMN-1776, AGT-547
+test("a native tool without a final agent answer cannot complete its assigned task", async () => {
+  const f = configured();
+  const t = await f.launch();
+  const c = client(t.daemon);
+  try {
+    const plan = await planFor(c, 1);
+    const { runId } = await c.call("swarms.start", {
+      ...plan,
+      tasks: [{ id: "owner", goal: "incomplete-tool", on: "Home" }],
+    });
+    const run = await waitFor(c, runId, (v) => ["uncertain", "done"].includes(swarmStatus(v)));
+    expect(swarmStatus(run)).toBe("uncertain");
+    const thread = run.jobs[0]?.step.at?.threadId;
+    if (!thread) throw new Error("Missing the native thread under inspection.");
+    c.subscribe(threadTopic(thread));
+    await until(c, "a terminal tool status", (m) => m.thread(thread)?.state.transcript.length === 3);
+    const state = c.model.thread(thread)?.state;
+    expect(state?.transcript.at(-1)?.message).toMatchObject({ role: "toolResult", isError: true });
+    expect(state?.tools[0]?.status).toBe("failed");
+    expect(JSON.stringify(state?.transcript)).not.toContain("pwd");
+    expect((await c.call("threads.list", {})).threads).toHaveLength(1);
+  } finally {
+    c.close();
+    await t.stop();
+    removeDir(t);
+  }
+}, 20000);
 
 // spec: PRT-647, AGT-542
 test("a shared turn allowance survives a restart and an explicit increase finishes exactly the remaining work", async () => {

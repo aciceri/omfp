@@ -8,7 +8,7 @@ for (const [kind, answer] of [
   ["claude", "resumed"],
   ["codex", "reply follow"],
 ] as const) {
-  // spec: PRT-639, DMN-1735
+  // spec: PRT-639, DMN-1735, DMN-1776
   test(`a ${kind} thread starts and resumes without any Pi worker, including cold reads`, async () => {
     const f = configured();
     let t = await f.launch();
@@ -27,7 +27,7 @@ for (const [kind, answer] of [
         workspaceId,
         offer: profile.offer,
         access: "full",
-        prompt: "start",
+        prompt: "native-agent",
       });
       expect(saved.harness).toEqual(profile.identity);
       expect(saved.agentMethods).toEqual([
@@ -37,12 +37,25 @@ for (const [kind, answer] of [
       ]);
       const threadId = saved.id;
       c.subscribe(threadTopic(threadId));
-      await until(
-        c,
-        "initial native reply",
-        (m) => m.thread(threadId)?.state.transcript.length === 2 && m.thread(threadId)?.state.settled === true,
-      );
-      const id = c.model.thread(threadId)?.state.session?.session_id;
+      await until(c, "initial native reply", (m) => {
+        const state = m.thread(threadId)?.state;
+        return !!state?.settled && state.transcript.length >= 2;
+      });
+      const live = c.model.thread(threadId)?.state;
+      const transcript = live?.transcript.map((t) => t.message);
+      const name = kind === "codex" ? "codex.spawnAgent" : "claude.Agent";
+      const call = live?.tools[0]?.tool_call_id;
+      expect(live?.tools).toHaveLength(1);
+      expect(call).toBeTruthy();
+      expect(transcript).toMatchObject([
+        { role: "user" },
+        { role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id: call, name }] },
+        { role: "toolResult", toolCallId: call, toolName: name, isError: false },
+        { role: "assistant", content: [{ type: "text", text: "started" }] },
+      ]);
+      expect(JSON.stringify(live)).not.toContain("private-");
+      expect((await c.call("threads.list", {})).threads).toHaveLength(1);
+      const id = live?.session?.session_id;
       expect(id).toBeTruthy();
       c.close();
       await t.stop();
@@ -53,8 +66,9 @@ for (const [kind, answer] of [
       await until(
         c,
         "native history without launch",
-        (m) => m.index.threads.has(threadId) && m.thread(threadId)?.state.transcript.length === 2,
+        (m) => m.index.threads.has(threadId) && m.thread(threadId)?.state.transcript.length === 4,
       );
+      expect(c.model.thread(threadId)?.state.transcript.map((t) => t.message)).toEqual(transcript);
       expect(c.model.index.threads.get(threadId)?.harness).toEqual(profile.identity);
       expect(c.model.thread(threadId)?.state.session?.session_id).toBe(id);
       await expect(c.call("thread.models", { threadId })).rejects.toThrow(/does not offer/);
@@ -68,13 +82,15 @@ for (const [kind, answer] of [
       await until(
         c,
         "native follow-up",
-        (m) => m.thread(threadId)?.state.transcript.length === 4 && m.thread(threadId)?.state.settled === true,
+        (m) =>
+          m.thread(threadId)?.state.transcript.length === (kind === "codex" ? 8 : 6) &&
+          m.thread(threadId)?.state.settled === true,
       );
       expect(JSON.stringify(c.model.thread(threadId)?.state.transcript.at(-1))).toContain(answer);
       expect(c.model.thread(threadId)?.state.session?.session_id).toBe(id);
       f.write([]);
       await expect(c.call("thread.prompt", { threadId, text: "revoked" })).rejects.toThrow(/original/);
-      expect(c.model.thread(threadId)?.state.transcript.length).toBe(4);
+      expect(c.model.thread(threadId)?.state.transcript.length).toBe(kind === "codex" ? 8 : 6);
     } finally {
       c.close();
       await t.stop();
@@ -319,7 +335,7 @@ test("a linked handoff starts a fresh session with chosen text only, and the ori
     await until(
       c,
       "new native turn",
-      (m) => m.thread(fresh.id)?.state.transcript.length === 2 && m.thread(fresh.id)?.state.settled === true,
+      (m) => m.thread(fresh.id)?.state.transcript.length === 4 && m.thread(fresh.id)?.state.settled === true,
     );
     const transcript = JSON.stringify(c.model.thread(fresh.id)?.state.transcript);
     expect(transcript).toContain(request.prompt);

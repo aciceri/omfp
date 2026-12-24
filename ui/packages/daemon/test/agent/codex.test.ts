@@ -64,7 +64,9 @@ test("Codex keeps the native thread on resume, filters old turns and duplicates,
     const updates = events.map(activity);
     expect(updates.filter((e) => e?.type === "tool_execution_end")).toHaveLength(1);
     expect(updates.filter((e) => e?.type === "message_update")).toHaveLength(1);
-    expect(updates.filter((e) => e?.type === "message_end")).toHaveLength(2);
+    expect(
+      updates.filter((e) => e?.type === "message_end").map((e) => e?.type === "message_end" && e.message.role),
+    ).toEqual(["user", "assistant", "toolResult", "assistant"]);
     expect(JSON.stringify(events)).not.toContain("cross-thread");
     await say("hang");
     await agent.say({ text: "steer", when: "into-turn" });

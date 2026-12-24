@@ -3,10 +3,11 @@
  * profile. The SDK owns conversation history and native tools. Raw SDK exceptions never leave this worker.
  */
 import { pathToFileURL } from "node:url";
-import { isObject, type ThreadEvent } from "@omfp/core";
+import { type AssistantContent, isObject, type ThreadEvent } from "@omfp/core";
 import type { InteractionAnswer } from "../agent/conversation.ts";
 import { RpcFailure } from "../rpc.ts";
 import { admission, type NativeOptions } from "./account.ts";
+import { Cards } from "./cards.ts";
 import type { Session, Turn } from "./conversation.ts";
 import { requireTools } from "./readiness.ts";
 import { lost } from "./requests.ts";
@@ -119,7 +120,7 @@ class Questions {
   }
 }
 
-function output(turn: Turn, frame: Record<string, unknown>, tools: Map<string, string>) {
+function output(turn: Turn, frame: Record<string, unknown>, tools: Cards) {
   if (frame.parent_tool_use_id != null) return;
   if (frame.type === "stream_event" && isObject(frame.event)) {
     const event = frame.event;
@@ -143,20 +144,12 @@ function output(turn: Turn, frame: Record<string, unknown>, tools: Map<string, s
   if (!isObject(frame.message) || !Array.isArray(frame.message.content)) return;
   const blocks = frame.message.content.filter(isObject);
   if (frame.type === "assistant") {
-    const content = blocks.flatMap((block) =>
-      block.type === "text" && typeof block.text === "string" ? [{ type: "text" as const, text: block.text }] : [],
-    );
+    const content: AssistantContent[] = [];
     for (const block of blocks) {
-      if (
-        block.type !== "tool_use" ||
-        typeof block.id !== "string" ||
-        typeof block.name !== "string" ||
-        tools.has(block.id)
-      )
-        continue;
-      if (tools.size >= 4096) throw lost("tool limit");
-      tools.set(block.id, block.name);
-      turn.emit({ type: "tool_execution_start", toolName: block.name, toolCallId: block.id });
+      if (block.type === "text" && typeof block.text === "string") content.push({ type: "text", text: block.text });
+      if (block.type !== "tool_use" || typeof block.id !== "string" || typeof block.name !== "string") continue;
+      const call = tools.start(block.id, block.name);
+      if (call) content.push(call);
     }
     turn.emit({
       type: "message_end",
@@ -165,7 +158,7 @@ function output(turn: Turn, frame: Record<string, unknown>, tools: Map<string, s
         content,
         provider: "claude",
         timestamp: Date.now(),
-        stopReason: tools.size ? "toolUse" : "stop",
+        stopReason: content.some((block) => block.type === "toolCall") ? "toolUse" : "stop",
       },
     });
   }
@@ -173,16 +166,15 @@ function output(turn: Turn, frame: Record<string, unknown>, tools: Map<string, s
     for (const block of blocks) {
       const toolCallId = block.tool_use_id;
       if (block.type !== "tool_result" || typeof toolCallId !== "string") continue;
-      const toolName = tools.get(toolCallId);
-      if (!toolName) continue;
-      tools.delete(toolCallId);
-      turn.emit({
-        type: "tool_execution_end",
-        toolName,
+      tools.finish(
         toolCallId,
-        isError: block.is_error === true,
-        ...(typeof block.content === "string" ? { result: { content: [{ type: "text", text: block.content }] } } : {}),
-      });
+        block.is_error === true
+          ? "failed"
+          : block.is_error === undefined || block.is_error === false
+            ? "completed"
+            : "unknown",
+        typeof block.content === "string" ? block.content : undefined,
+      );
     }
   }
 }
@@ -264,7 +256,7 @@ export async function openClaude(
           if (isObject(receipt) && Array.isArray(receipt.still_queued) && receipt.still_queued.includes(uuid)) fail();
         }, fail);
       };
-      const tools = new Map<string, string>();
+      const tools = new Cards("claude", turn);
       try {
         await check(() => {
           active = turn;
@@ -308,6 +300,7 @@ export async function openClaude(
         turn.signal.removeEventListener("abort", interrupt);
         questions.clear();
         active = undefined;
+        tools.close();
       }
     },
   };

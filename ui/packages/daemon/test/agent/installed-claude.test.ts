@@ -124,6 +124,11 @@ test.skipIf(!binary || !sdk)(
           if (n === 2) {
             expect(resumed).toBe(true);
             expect(received).toBe(true);
+            const cards = events
+              .map(activity)
+              .flatMap((e) => (e?.type === "message_end" && e.message.role === "toolResult" ? [e.message] : []));
+            expect(cards).toMatchObject([{ toolName: "claude.mcp__omfp__omfp_catalog", isError: false }]);
+            expect(JSON.stringify(cards)).not.toContain("omfp-live-catalog");
           }
         } finally {
           await session.close();

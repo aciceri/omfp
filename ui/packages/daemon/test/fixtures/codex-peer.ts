@@ -115,6 +115,28 @@ for await (const line of console) {
         event("turn/completed", { turn: { id: turnId, status: "failed", error: { message: "sensitive diagnostic" } } });
         break;
       }
+      if (text === "incomplete-tool") {
+        event("item/started", { item: { type: "commandExecution", id: "missing", command: "pwd" } });
+        event("turn/completed", { turn: { id: turnId, status: "completed" } });
+        break;
+      }
+      if (text === "native-agent") {
+        const item = {
+          type: "collabAgentToolCall",
+          id: "native-id",
+          tool: "spawnAgent",
+          receiverThreadIds: ["private-child"],
+          senderThreadId: id,
+          prompt: "private-agent-prompt",
+          agentsStates: { "private-child": { status: "running", message: "private-child-text" } },
+        };
+        event("item/started", { item: { ...item, status: "inProgress" } });
+        event("item/started", { item: { ...item, status: "inProgress" } });
+        event("item/completed", { item: { ...item, status: "completed" } });
+        event("item/completed", { item: { ...item, status: "completed" } });
+        finish("started");
+        break;
+      }
       event("item/started", { item: { type: "commandExecution", id: "pwd", command: "pwd" } });
       event("item/completed", {
         item: { type: "commandExecution", id: "pwd", command: "pwd", status: "completed", aggregatedOutput: "ok" },

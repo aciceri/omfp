@@ -114,7 +114,7 @@ export type {
   SwipeCard as FormCard,
   TextField as FormTextField,
 } from "../vm/form/parse.ts";
-export { handoffAddress, pairedChats, receivedHandoff } from "../vm/handoffs.ts";
+export { canReceiveNote, handoffAddress, pairedChats, receivedHandoff, sameDraft } from "../vm/handoffs.ts";
 export {
   compactionsEnded,
   costLabel,
@@ -344,6 +344,7 @@ export { type FolderRow, type WorkspaceRow, workspaceRow } from "../vm/workspace
 export {
   canSendPrompt,
   closeThread,
+  copyToChat,
   currentWorkspaceId,
   daemonMessage,
   errorMessage,

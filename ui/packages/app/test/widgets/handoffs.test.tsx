@@ -1,10 +1,10 @@
-/** UI-1755, UI-1756, UI-1758, UI-1759. Sending a draft, reviewing it on arrival and following either end of a link. */
+/** UI-1755, UI-1756, UI-1758, UI-1759, UI-1760. Sending a draft, reviewing it on arrival and following either end of a link. */
 import { afterEach, expect, test } from "bun:test";
 import { SendDraft } from "@omfp/protocol";
 import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HandoffWindow } from "../../src/frame/handoffs.tsx";
-import { HANDOFF, SELECTED_THREAD } from "../../src/sdk/index.ts";
+import { draftKey, HANDOFF, SELECTED_THREAD } from "../../src/sdk/index.ts";
 import { HandoffDialog } from "../../src/widgets/header/handoff.tsx";
 import { thread, workspace } from "../support/fixtures.ts";
 import { renderWithHost, testHost } from "../support/host.tsx";
@@ -154,6 +154,121 @@ test("a valid link id cannot select a thread in a different workspace", async ()
   });
   t.flush();
   await screen.findByRole("alert");
+  expect(t.host.window.get(SELECTED_THREAD)).toBe("t1");
+  expect(t.client.callsTo("thread.prompt")).toHaveLength(0);
+});
+
+async function chooseChat(t: ReturnType<typeof showing>) {
+  await t.user.click(await screen.findByTestId("handoff-existing"));
+  await t.user.click(within(screen.getByTestId("handoff-target")).getByRole("button"));
+  await t.user.click(await screen.findByRole("option", { name: /^New/ }));
+}
+
+// spec: UI-1760
+test("take an edited answer to the original composer on arrival without starting, sending or dismissing it", async () => {
+  const t = showing("open");
+  await chooseChat(t);
+  expect(screen.getByTestId("handoff-dialog").textContent).toContain("Supervised");
+  const input = screen.getByRole("textbox");
+  await t.user.clear(input);
+  await t.user.type(input, "!show me");
+  await t.user.click(screen.getByRole("button", { name: "Copy into chat" }));
+  await waitFor(() => expect(t.host.window.get(SELECTED_THREAD)).toBe("t2"));
+  expect(t.host.window.get(draftKey("t2"))).toEqual({ text: "From another chat\n\n!show me", images: [], pastes: [] });
+  expect(t.host.window.get(HANDOFF)).toBeUndefined();
+  expect(t.client.callsTo("handoffs.open")).toHaveLength(2);
+  for (const method of ["handoffs.dismiss", "handoffs.start", "thread.prompt", "harnesses.handoff"] as const)
+    expect(t.client.callsTo(method)).toHaveLength(0);
+});
+
+// spec: UI-1760
+test("an existing text, paste or image wins even if it arrives during the return trip", async () => {
+  const t = showing("open");
+  await chooseChat(t);
+  for (const old of [
+    { text: "my draft", images: [], pastes: [] },
+    { text: "", images: [], pastes: [{ id: 1, text: "my paste" }] },
+    { text: "", images: [{ type: "image", mimeType: "image/png", data: "data" }], pastes: [] },
+  ] as const) {
+    t.client.answers.set("handoffs.open", () => {
+      t.host.window.set(draftKey("t2"), old);
+      return incoming;
+    });
+    await t.user.click(screen.getByTestId("handoff-send"));
+    await screen.findByText(/already has a draft/);
+    expect(t.host.window.get(draftKey("t2"))).toEqual(old);
+    expect(t.host.window.get(SELECTED_THREAD)).toBe("t1");
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe(incoming.prompt);
+    t.host.window.reset(draftKey("t2"));
+  }
+  expect(t.client.callsTo("thread.prompt")).toHaveLength(0);
+});
+
+// spec: UI-1760
+test("a replaced review grant leaves both chats untouched", async () => {
+  const t = showing("open");
+  await chooseChat(t);
+  t.client.answers.set("handoffs.open", () => ({ ...incoming, grant: "a".repeat(64) }));
+  await t.user.click(screen.getByTestId("handoff-send"));
+  await screen.findByRole("alert");
+  expect(t.host.window.get(SELECTED_THREAD)).toBe("t1");
+  expect(t.host.window.get(draftKey("t2")).text).toBe("");
+  expect(t.client.callsTo("handoffs.start")).toHaveLength(0);
+});
+
+// spec: UI-1760
+test("local copies stay inside the project, exclude managed, read-only and archived chats", async () => {
+  const t = showing("send");
+  t.client.index({
+    workspaces: [workspace("w1", []), workspace("w2", [])],
+    threads: [
+      source,
+      created,
+      thread("t3", "Foreign", "w2"),
+      thread("t4", "Archive", "w1", { archivedAt: 4 }),
+      thread("t5", "Managed", "w1", { swarmId: "run" }),
+      thread("t6", "Automatic", "w1", { readOnly: true }),
+    ],
+  });
+  t.flush();
+  await t.user.click(screen.getByTestId("handoff-existing"));
+  await t.user.click(within(screen.getByTestId("handoff-target")).getByRole("button"));
+  const choice = await screen.findByRole("option", { name: /^New/ });
+  expect(screen.getAllByRole("option")).toHaveLength(1);
+  await t.user.click(choice);
+  await t.user.type(screen.getByRole("textbox"), "Please compare");
+  await t.user.click(screen.getByTestId("handoff-send"));
+  await waitFor(() => expect(t.host.window.get(SELECTED_THREAD)).toBe("t2"));
+  expect(t.host.window.get(draftKey("t2")).text).toEndWith("Please compare");
+  for (const method of ["handoffs.open", "handoffs.send", "harnesses.handoff", "thread.prompt"] as const)
+    expect(t.client.callsTo(method)).toHaveLength(0);
+});
+
+// spec: UI-1760
+test("a change from supervised to unrestricted during pickup prevents copying", async () => {
+  const t = showing("open");
+  await chooseChat(t);
+  t.client.answers.set("handoffs.open", () => {
+    t.client.index({ workspaces: [workspace("w1", [])], threads: [source, { ...created, approvalMode: "yolo" }] });
+    return incoming;
+  });
+  await t.user.click(screen.getByTestId("handoff-send"));
+  await screen.findByText(/Nothing was copied/);
+  expect(t.host.window.get(draftKey("t2")).text).toBe("");
+  expect(t.host.window.get(SELECTED_THREAD)).toBe("t1");
+  expect(t.client.callsTo("thread.prompt")).toHaveLength(0);
+});
+
+// spec: UI-1760
+test("a disconnected review leaves the local chat alone and names the failed check", async () => {
+  const t = showing("open");
+  await chooseChat(t);
+  t.client.answers.set("handoffs.open", () => {
+    throw new Error("transport stopped");
+  });
+  await t.user.click(screen.getByTestId("handoff-send"));
+  await screen.findByText(/Could not confirm the draft/);
+  expect(t.host.window.get(draftKey("t2")).text).toBe("");
   expect(t.host.window.get(SELECTED_THREAD)).toBe("t1");
   expect(t.client.callsTo("thread.prompt")).toHaveLength(0);
 });

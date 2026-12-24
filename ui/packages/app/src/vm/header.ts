@@ -21,9 +21,9 @@ import { strings } from "../strings/index.ts";
 import { needsLogin } from "./login.ts";
 import { displayTitle, isArchived, type ThreadStatus, threadStatus } from "./threads.ts";
 
-/** UI-1754. Copy only finished chat text, never the serialized transcript used for replay.
+/** UI-1754, UI-1761. Copy only finished chat text, never the serialized transcript used for replay.
  * Capture the chosen suffix on the click. A later model reply cannot change the approved text. */
-export function handoffExcerpt(entries: ThreadState["transcript"], range: "last" | "recent") {
+export function handoffExcerpt(entries: ThreadState["transcript"], range: "last" | "recent" | "reply") {
   let left = 60_000,
     shortened = false;
   const messages: string[] = [];
@@ -39,6 +39,7 @@ export function handoffExcerpt(entries: ThreadState["transcript"], range: "last"
     )
       continue;
     const user = message.role === "user";
+    if (user && range === "reply") break;
     const content: unknown = message.content;
     const body =
       typeof content === "string" && user
@@ -64,6 +65,7 @@ export function handoffExcerpt(entries: ThreadState["transcript"], range: "last"
         shortened = true;
         break;
       }
+      if (range === "reply") break;
       left = room - body.length;
     }
     if (user && range === "last") break;

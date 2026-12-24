@@ -1,25 +1,30 @@
-/** UI-1739, UI-1754, UI-1755. A user sends one edited excerpt to another account or a paired inbox. */
+/** UI-1739, UI-1754, UI-1755, UI-1760, UI-1761. A user sends one edited excerpt to another account or a paired inbox. */
 import type { Handoff, HandoffIndex, HarnessIdentity, OpenHandoff, ThreadSummary } from "@omfp/protocol";
 import { Button, Dialog, Select, TextArea } from "omfp/kit";
 import {
+  canReceiveNote,
+  copyToChat,
   daemonMessage,
   decodeHarnesses,
+  HANDOFF,
   handoffAddress,
   handoffExcerpt,
   handoffThreadId,
   mayHaveRun,
   pairedChats,
   receivedHandoff,
+  sameDraft,
   strings,
   useCall,
   useConnection,
+  useHost,
   useSupports,
   useThread,
   useThreadActions,
   useThreads,
   useWorkspace,
 } from "omfp/sdk";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 const { handoff: text, header } = strings.shell;
 type Local = Readonly<{
@@ -30,6 +35,7 @@ type Local = Readonly<{
   access: Handoff["access"];
 }>;
 type Target = HandoffIndex["targets"][number];
+type Chat = Readonly<{ id: string; label: string; meta: string; thread: ThreadSummary }>;
 type Route = Readonly<{ id: string; label: string; meta: string; target: Target }>;
 type Incoming = Extract<OpenHandoff, { kind: "draft" }>;
 type Props = ({ source: ThreadSummary; incoming?: never } | { incoming: Incoming; source?: never }) & {
@@ -101,7 +107,7 @@ export function HandoffDialog({ source, incoming, close }: Props) {
   );
   const links = pairs.error === undefined && !pairs.refreshing ? pairedChats(pairs.data) : undefined;
   const local = list.error === undefined ? decodeHarnesses(list.data) : undefined;
-  const choices: (Local | Route)[] =
+  const accounts: (Local | Route)[] =
     local?.profiles.map(({ offer, identity }) => ({
       id: offer,
       label: header.profileName(identity),
@@ -110,24 +116,45 @@ export function HandoffDialog({ source, incoming, close }: Props) {
       access: identity.access,
     })) ?? [];
   if (useSupports("threads.create"))
-    choices.push(
+    accounts.push(
       { id: "pi-supervised", label: text.piSupervised, access: "supervised" },
       { id: "pi-full", label: text.piFull, access: "full" },
     );
   for (const target of links?.targets ?? [])
-    choices.push({
+    accounts.push({
       id: `to-${target.offer}`,
       target,
       label: text.peer(target.node, target.project),
       meta: text.another,
     });
+  const host = useHost();
+  const threads = useThreads();
+  const [existing, setExisting] = useState(false);
+  const targets = useMemo(() => {
+    const options: Chat[] = [];
+    for (const thread of threads.values()) {
+      if (!canReceiveNote(thread, workspaceId, source?.id)) continue;
+      if (!existing) return { available: true, chats: [] };
+      const meta = thread.harness
+        ? header.profileName(thread.harness)
+        : (thread.approvalMode ?? "yolo") === "yolo"
+          ? text.piFull
+          : thread.approvalMode === "always-ask"
+            ? text.piSupervised
+            : `${header.pi} · ${thread.approvalMode}`;
+      options.push({ id: `chat-${thread.id}`, label: thread.title || thread.id, meta, thread });
+    }
+    return { available: options.length > 0, chats: options.sort((a, b) => b.thread.updatedAt - a.thread.updatedAt) };
+  }, [existing, threads, workspaceId, source?.id]);
+  const { chats } = targets;
+  const choices = existing ? chats : accounts;
   const [picked, pick] = useState<string>();
   const [prompt, edit] = useState(incoming?.prompt ?? "");
   const conversation = useThread(source?.id);
   const [note, setNote] = useState<string>();
   const [discard, setDiscard] = useState(false);
   const [attempt, setAttempt] = useState<Readonly<{ id: string; target: Target; prompt: string; sent: boolean }>>();
-  function insert(range: "last" | "recent") {
+  function insert(range: "last" | "recent" | "reply") {
     if (!conversation || prompt || sending || unknown) return;
     const excerpt = handoffExcerpt(conversation.state.transcript, range);
     edit(excerpt.text);
@@ -146,6 +173,30 @@ export function HandoffDialog({ source, incoming, close }: Props) {
     setSending(true);
     setError(undefined);
     try {
+      if ("thread" in selected) {
+        if (incoming) {
+          const page = host.window.get(HANDOFF);
+          const fresh = await call("handoffs.open", { id: incoming.id });
+          if (
+            !page ||
+            page === "inbox" ||
+            page.id !== incoming.id ||
+            host.window.get(HANDOFF) !== page ||
+            !sameDraft(fresh, incoming)
+          ) {
+            setError(text.changed);
+            return;
+          }
+        }
+        const copied = copyToChat(host, selected.thread, prompt, source?.id);
+        if (copied !== "copied") {
+          setError(text[copied]);
+          return;
+        }
+        close();
+        actions.select(selected.thread.id);
+        return;
+      }
       if ("target" in selected) {
         if (!source) return;
         const { target } = selected;
@@ -177,7 +228,8 @@ export function HandoffDialog({ source, incoming, close }: Props) {
       close();
       actions.select(id);
     } catch (cause) {
-      if (route) setError(mayHaveRun(cause) ? text.retryDraft : daemonMessage(cause));
+      if ("thread" in selected) setError(text.recheck);
+      else if (route) setError(mayHaveRun(cause) ? text.retryDraft : daemonMessage(cause));
       else if (mayHaveRun(cause)) setUnknown(true);
       else setError(daemonMessage(cause));
     } finally {
@@ -237,11 +289,35 @@ export function HandoffDialog({ source, incoming, close }: Props) {
               ))}
             </div>
           ) : null}
+          {(existing || targets.available) && (
+            <Button
+              data-testid="handoff-existing"
+              size="sm"
+              variant="quiet"
+              isDisabled={sending || unknown}
+              onPress={() => {
+                setExisting(!existing);
+                pick(undefined);
+                setError(undefined);
+                setDiscard(false);
+              }}
+            >
+              {existing ? text.newChat : text.existing}
+            </Button>
+          )}
           <Select
-            label={links?.targets.length ? text.target : text.destination}
+            label={existing ? text.chat : links?.targets.length ? text.target : text.destination}
             data-testid="handoff-target"
             wrapOptions
-            placeholder={header.chooseAccount}
+            placeholder={existing ? text.chooseChat : header.chooseAccount}
+            {...(existing &&
+              chats.length > 8 && {
+                search: {
+                  label: text.searchChat,
+                  results: (query: string) =>
+                    chats.filter((c) => `${c.label} ${c.meta}`.toLowerCase().includes(query.trim().toLowerCase())),
+                },
+              })}
             selectedKey={selected?.id ?? null}
             items={choices}
             isDisabled={sending || unknown || choices.length === 0}
@@ -251,16 +327,23 @@ export function HandoffDialog({ source, incoming, close }: Props) {
               setDiscard(false);
             }}
           />
-          {pairs.error !== undefined || (pairs.data !== undefined && !pairs.refreshing && !links) ? (
+          {!existing && (pairs.error !== undefined || (pairs.data !== undefined && !pairs.refreshing && !links)) ? (
             <p role="alert">{text.noLinks}</p>
           ) : null}
-          {list.error !== undefined || (list.data !== undefined && !local) ? (
+          {!existing && (list.error !== undefined || (list.data !== undefined && !local)) ? (
             <p role="alert">{header.profileError}</p>
           ) : null}
           {selected && "profile" in selected && selected.profile && (
             <p data-testid="handoff-choice">{header.profileScope(selected.profile)}</p>
           )}
-          {route ? (
+          {existing ? (
+            <>
+              {selected && "thread" in selected && <p>{selected.meta}</p>}
+              <p>
+                {text.place} {incoming && text.keep}
+              </p>
+            </>
+          ) : route ? (
             <>
               <strong>{route.origin}</strong>
               <p>{text.destinationScope}</p>
@@ -277,6 +360,14 @@ export function HandoffDialog({ source, incoming, close }: Props) {
           {!prompt && conversation?.state.transcript.length ? (
             <>
               <div className="omfp-handoff__context">
+                <Button
+                  size="sm"
+                  isDisabled={sending || unknown}
+                  onPress={() => insert("reply")}
+                  data-testid="handoff-reply"
+                >
+                  {text.reply}
+                </Button>
                 <Button
                   size="sm"
                   isDisabled={sending || unknown}
@@ -303,6 +394,7 @@ export function HandoffDialog({ source, incoming, close }: Props) {
             value={prompt}
             onChange={(value) => {
               edit(value);
+              setDiscard(false);
               if (!value) setNote(undefined);
             }}
             isReadOnly={sending || unknown}
@@ -336,7 +428,7 @@ export function HandoffDialog({ source, incoming, close }: Props) {
               onPress={() => void send()}
               data-testid="handoff-send"
             >
-              {route ? text.sendDraft : text.send}
+              {existing ? text.copyChat : route ? text.sendDraft : text.send}
             </Button>
           </div>
         </>

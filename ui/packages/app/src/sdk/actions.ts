@@ -5,10 +5,11 @@
 
 import { CallError, effectUnknown } from "@omfp/client";
 import { compactNumber } from "@omfp/kit";
-import { type CloseJobs, INDEX_TOPIC, type RunInfo } from "@omfp/protocol";
+import { type CloseJobs, INDEX_TOPIC, type RunInfo, type ThreadSummary } from "@omfp/protocol";
 import { useMemo } from "react";
 import { strings } from "../strings/index.ts";
 import { isSkippedCompaction, tokensBefore } from "../vm/compaction.ts";
+import { canReceiveNote } from "../vm/handoffs.ts";
 import { createdThreadId } from "../vm/header.ts";
 import { expandPastes } from "../vm/paste.ts";
 import { adoptDraft, dropDraft } from "../vm/tab-choices.ts";
@@ -268,6 +269,39 @@ export function useCanSendPrompt(workspaceId?: string): boolean {
         indexLive(snapshot) &&
         (workspaceId === undefined || snapshot.index.workspaces.has(workspaceId))),
   );
+}
+
+/** UI-1760. Recheck the live chat and its local composer after any wait for the other machine's draft.
+ * A heading makes a leading shell command or slash command part of the message. */
+export function copyToChat(host: OmfpHost, selected: ThreadSummary, note: string, sourceId?: string) {
+  const {
+    window,
+    client: { model },
+  } = host;
+  const { workspaceId, id } = selected;
+  const current = model.index.threads.get(id);
+  if (
+    window.get(WORKSPACE_APP) !== undefined ||
+    model.connection.kind !== "connected" ||
+    model.topic(INDEX_TOPIC)?.sync.kind !== "live" ||
+    !model.index.workspaces.has(workspaceId) ||
+    (sourceId !== undefined && model.index.threads.get(sourceId)?.workspaceId !== workspaceId) ||
+    !current ||
+    !canReceiveNote(current, workspaceId, sourceId) ||
+    current.createdAt !== selected.createdAt ||
+    current.approvalMode !== selected.approvalMode ||
+    JSON.stringify(current.harness) !== JSON.stringify(selected.harness)
+  )
+    return "changed";
+  const slot = draftKey(id);
+  const draft = window.get(slot);
+  if (draft.text !== "" || draft.images.length || draft.pastes.length) return "occupied";
+  window.set(
+    slot,
+    Object.freeze({ text: strings.shell.handoff.heading(note), images: Object.freeze([]), pastes: Object.freeze([]) }),
+  );
+  window.set(FOCUS_COMPOSER, id);
+  return "copied";
 }
 
 /** Drops what the window keeps for a thread that is archived or deleted: selection, draft, open editors (UI-026). */

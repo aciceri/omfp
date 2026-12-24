@@ -304,7 +304,7 @@ test("only the chosen identity, access, workspace and link can select a handoff 
   expect(handoffThreadId({ ...reply, approvalMode: "always-ask" }, supervised, undefined)).toBe("fresh");
 });
 
-// spec: UI-1754
+// spec: UI-1754, UI-1761
 test("handoff text is an editable snapshot of the last exchange or of recent conversation", () => {
   const transcript: ThreadState["transcript"] = [
     { message_id: null, message: { role: "user", content: "Earlier" } },
@@ -351,6 +351,13 @@ test("handoff text is an editable snapshot of the last exchange or of recent con
       },
     },
   ];
+  expect(handoffExcerpt(transcript, "reply")).toEqual({ text: "Assistant\nNow\nready", shortened: false });
+  expect(
+    handoffExcerpt(
+      [...transcript, { message_id: null, message: { role: "user", content: "Another question" } }],
+      "reply",
+    ).text,
+  ).toBe("");
   const last = handoffExcerpt(transcript, "last");
   expect(last).toEqual({ text: "You\nNew\n\nAssistant\nNow\nready", shortened: false });
   expect(handoffExcerpt(transcript, "recent").text).toBe(`You\nEarlier\n\nAssistant\nBefore\n\n${last.text}`);

@@ -50,10 +50,17 @@ function welcomed(): boolean {
 }
 
 describe("the first run", () => {
-  // spec: UI-1737
+  // spec: UI-1737, UI-1765
   test("a Pi login never hides a draft that could run with a native account", () => {
-    const { host } = setup(0);
+    const { host, client } = setup(0);
     expect(welcomed()).toBe(true);
+    const why = screen.getByTestId("welcome-why").textContent;
+    expect(why).toMatch(/Pi.*provider/);
+    expect(why).toMatch(/Claude Code.*Codex.*Antigravity.*CLI sign-ins/);
+    expect(why).toContain("without a Pi login");
+    expect(why).toContain("+ thread");
+    expect(why).toContain("Harness and account");
+    expect(client.callsTo("auth.login")).toHaveLength(0);
     act(() => host.window.set(DRAFT_THREAD, { workspaceId: "w1" }));
     expect(welcomed()).toBe(false);
   });
@@ -67,7 +74,7 @@ describe("the first run", () => {
 
   // spec: UI-500
   test("without a usable model and no thread selected, the main area welcomes and says why instead of the view", () => {
-    setup(0);
+    setup(0, ["auth.status", "auth.login", "threads.create"]);
     expect(welcomed()).toBe(true);
     const welcome = screen.getByTestId("welcome");
     expect(welcome.querySelector("h1")?.textContent).toBe("Welcome to omfp");
@@ -118,7 +125,7 @@ describe("the first run", () => {
       providers: [{ id: "anthropic", name: "Anthropic (Claude Pro/Max)", available: true, authenticated: false }],
     }));
     const button = screen.getByTestId("welcome-login");
-    expect(button.textContent).toBe("Log in to a provider");
+    expect(button.textContent).toBe("Log in to a Pi provider");
     expect(button.dataset.variant).toBe("primary");
 
     await test.user.click(button);

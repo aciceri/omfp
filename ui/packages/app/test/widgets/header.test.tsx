@@ -228,9 +228,9 @@ describe("omfp:header", () => {
     expect(options.map((option) => option.textContent)).toEqual([
       "Opus (anthropic)",
       "Haiku (anthropic)",
-      "Log in to a provider…",
+      "Log in to a Pi provider…",
     ]);
-    await user.click(screen.getByRole("option", { name: "Log in to a provider…" }));
+    await user.click(screen.getByRole("option", { name: "Log in to a Pi provider…" }));
     expect(host.window.get(LOGIN)).toEqual({ providerId: undefined });
     expect(client.callsTo("thread.set_model")).toEqual([]);
   });
@@ -596,7 +596,7 @@ describe("omfp:header", () => {
     const more = await openMore(user);
     expect(within(more).getByTestId("process-action").dataset.action).toBe("restart");
     const login = within(more).getByTestId("header-login");
-    expect(login.textContent).toBe("Log in");
+    expect(login.textContent).toBe("Pi login");
     await user.click(login);
     expect(host.window.get(LOGIN)).toEqual({ providerId: undefined });
     cleanup();
@@ -671,7 +671,7 @@ describe("omfp:header", () => {
     client.index({ workspaces: [workspace("w1")], threads: [thread("t1", "checkout", "w1")] });
     flush();
     const login = await screen.findByTestId("models-login");
-    expect(screen.getByTestId("no-models").textContent).toBe("No modelsLog in");
+    expect(screen.getByTestId("no-models").textContent).toBe("No modelsPi login");
     await userEvent.setup().click(login);
     expect(host.window.get(LOGIN)).toEqual({ providerId: undefined });
 
@@ -1013,6 +1013,29 @@ describe("one meaning of job in the header", () => {
       "1 background command runs: show them",
     );
   });
+});
+
+// spec: UI-388, UI-1764
+test("a native thread mentioning /login keeps its own sign-in instructions and never offers a Pi login", async () => {
+  const t = setup(
+    thread("t1", "checkout", "w1", {
+      harness: {
+        id: "Work",
+        account: "work",
+        node: "laptop",
+        access: "full",
+        kind: "codex",
+        tools: "native",
+        checksLogin: true,
+      },
+      process: { state: "failed", message: "Run /login in the native client" },
+      agentMethods: [],
+    }),
+  );
+  const dialog = await openMore(t.user);
+  expect(dialog.textContent).toContain("Codex CLI");
+  expect(within(dialog).queryAllByTestId("header-login")).toHaveLength(0);
+  expect(t.client.callsTo("auth.providers")).toHaveLength(0);
 });
 
 // spec: UI-1739

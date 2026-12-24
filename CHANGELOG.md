@@ -18,6 +18,8 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 - Choose Pi, Codex, Claude Code or Antigravity for a new conversation. A reply stays with the original session and
   account. To switch, hand off selected text to a new linked thread.
+- See which sign-in each harness uses before choosing an account. The provider picker and
+  `:login` are for Pi. Claude Code, Codex and Antigravity each use their own CLI profile.
 - On macOS, keep your login home for Keychain and give each Claude profile its own private
   `claudeConfigDir`. Upgrade the daemon before adding this optional field.
 - Start the daemon with `--no-pi` to use only native profiles. Keep the agent's own tools or

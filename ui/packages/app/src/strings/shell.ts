@@ -7,6 +7,13 @@ const harnessNames = { claude: "Claude Code", codex: "Codex", antigravity: "Anti
   string
 >;
 
+/** A profile names a sign-in source, not a result of checking that sign-in (UI-1763). */
+const profileSignIn = Object.freeze({
+  claude: "Claude Agent SDK · Claude Code CLI sign-in",
+  codex: "Codex app-server · Codex CLI sign-in",
+  antigravity: "agy acp · Antigravity CLI sign-in",
+} satisfies Record<HarnessIdentity["kind"], string>);
+
 const profileTitle = (p: HarnessIdentity) => `${p.id} · ${harnessNames[p.kind]}`;
 const profileAccess = (p: HarnessIdentity) => (p.access === "full" ? "Full YOLO" : "Supervised");
 const profileScope = (p: HarnessIdentity) =>
@@ -217,17 +224,22 @@ export const shell = {
     modelPlaceholder: "Model…",
     profile: "Harness and account",
     chooseAccount: "Select account",
-    noProfiles: "No accounts for this workspace",
+    noProfiles: "No native profiles for this workspace",
+    setupProfiles:
+      "Choose a separate profile on this machine for Claude Code, Codex or Antigravity. Use that profile’s CLI sign-in, then add the profile to harnesses.json.",
     pi: "Pi",
+    piSignIn: "Use :login in omfp to sign in to a provider.",
     profileTitle,
     profileLocation: (p: HarnessIdentity) => `${p.account} on ${p.node}`,
     profileAccess,
     profileName: (p: HarnessIdentity) => [profileTitle(p), p.account, p.node, profileAccess(p)].join(" · "),
     profileScope,
     profileInfo: (p: HarnessIdentity) =>
-      [profileScope(p), p.access === "full" ? "Unattended access as the local user" : "Harness permissions"].join(
-        " · ",
-      ),
+      [
+        profileSignIn[p.kind],
+        profileScope(p),
+        p.access === "full" ? "Unattended access as the local user" : "Harness permissions",
+      ].join(" · "),
     staleProfile: "Unavailable. Choose a current profile.",
     profileError: "Cannot read the harness list. Refresh the profiles before choosing an account.",
     searchModels: "Search models",
@@ -256,10 +268,10 @@ export const shell = {
     more: "More thread actions",
     moreTitle: "Thread",
     /** Log in beside a failed start that says omp needs a login, and in an empty model list (UI-387, UI-388). */
-    logIn: "Log in",
+    logIn: "Pi login",
     logInHint: "pi has no model it can use: log in to a provider",
     /** The model list's last entry (UI-030). */
-    logInAnother: "Log in to a provider…",
+    logInAnother: "Log in to a Pi provider…",
     noModels: "No models",
     /** The saved model of a thread whose omp could not start, absent from the usable models (UI-751). */
     unavailableOption: (model: string) => `${model} (unavailable)`,
@@ -935,16 +947,21 @@ export const shell = {
   },
   /** Logging in to a provider (UI-380..UI-389). */
   login: {
-    logIn: "Log in",
+    logIn: "Pi login",
+    noProviderLogin:
+      "This window cannot sign in to a provider. Check the selected profile in its CLI on the machine that runs it.",
     /** An error toast's text when omp needs a login (UI-451); omp's own output goes under Details. */
     noModel: "No model available: log in to a provider.",
     noCredential: (provider: string) => `No credential for ${provider}: log in to use its models.`,
     details: "Details",
     /** The provider picker (UI-382). */
-    pickerTitle: "Log in to a provider",
-    pickerLabel: "Providers",
-    loadingProviders: "Asking pi which providers it can log in to…",
-    noProviders: "pi offers no provider to log in to",
+    pickerTitle: "Log in to a Pi provider",
+    pickerLabel: "Pi providers",
+    providerLabel: "Pi provider",
+    nativeSignIn:
+      "Claude Agent SDK, Codex app-server and Antigravity (agy acp) use separate CLI sign-ins. Select + thread to choose a profile.",
+    loadingProviders: "Asking Pi which providers it can log in to…",
+    noProviders: "Pi offers no provider to log in to",
     providersFailed: (message: string) => `Could not list the providers: ${message}`,
     authenticated: "logged in",
     unavailable: "not available here",
@@ -974,7 +991,9 @@ export const shell = {
   welcome: {
     title: "Welcome to omfp",
     why: "pi, the agent behind omfp, has no model it can use yet. Log in to a provider to start your first thread.",
-    logIn: "Log in to a provider",
+    withProfiles:
+      "Claude Code, Codex and Antigravity use separate CLI sign-ins and work without a Pi login. Select + thread, then choose a profile from the Pi menu (Harness and account). To use Pi, log in to a provider.",
+    logIn: "Log in to a Pi provider",
     keysBefore: "Or add an API key, like ",
     /** An entry of the file, which is JSON. */
     keysExample: '{ "google": { "type": "api_key", "key": "…" } }',
@@ -1125,8 +1144,8 @@ export const shell = {
     toggleThreads: "Focus threads (wide); show or hide threads (narrow)",
     /** `threads.collapse` (UI-985). */
     collapseThreads: "Hide or show the left column",
-    login: "Log in to a provider (:login [<provider>]; without one, pick it)",
-    logout: "Log out of a provider (:logout <provider>)",
+    login: "Log in to a Pi provider (:login [<provider>])",
+    logout: "Log out of a Pi provider (:logout <provider>)",
     messages: "Show the notices and toasts that went by (newest first)",
     /** `:model` (UI-980). */
     pickModel: "Pick the thread's model (opens the header's model list)",

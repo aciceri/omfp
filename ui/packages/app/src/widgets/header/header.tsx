@@ -2,8 +2,8 @@
  * `omfp:header`, the selected thread's header (UI-030, UI-202): one row with the title (rename in place), the process
  * state, `N in background` while background work runs (UI-274), a tools mark for a thread with a tool list (UI-1241), the model as a brain button (its list ends with a login) and a `⋯` popover holding the rest: rename,
  * stop/restart, archive/unarchive/immediate delete (UI-026), the thinking level, context usage and session cost. For
- * the draft thread (UI-023): its
- * placeholder title and the model. When omp has no model it can use — its start failed saying so, or it lists no
+ * the draft thread (UI-023, UI-1763): its placeholder title, account with its sign-in source and the Pi model.
+ * When omp has no model it can use — its start failed saying so, or it lists no
  * model — it offers Log in (UI-388). A forked thread says where it comes from (UI-664). When a failed start's saved
  * model is not among the usable ones, it says so and offers them and Log in; only a pick changes it (UI-751).
  */
@@ -177,8 +177,7 @@ function ProfilePicker({
   const profiles = catalog?.profiles ?? [];
   const stale = harness !== undefined && !profiles.some((p) => p.offer === harness.offer);
   const failed = error !== undefined || (data !== undefined && !catalog);
-  if (pi && !profiles.length && !harness && !failed) return null;
-  const empty = !pi && !profiles.length && data !== undefined;
+  const empty = catalog !== undefined && !profiles.length && !failed;
   return (
     <Select
       label={text.profile}
@@ -188,10 +187,9 @@ function ProfilePicker({
       className="omfp-thread-header__profile"
       isDisabled={creating || (!pi && data === undefined && !failed)}
       items={[
-        ...(pi ? [{ id: "pi", label: text.pi, ...(failed && { meta: text.profileError }) }] : []),
-        ...(!pi && (failed || empty)
-          ? [{ id: "unavailable", label: failed ? text.profileError : text.noProfiles, isDisabled: true }]
-          : []),
+        ...(pi ? [{ id: "pi", label: text.pi, meta: text.piSignIn }] : []),
+        ...(failed ? [{ id: "unavailable", label: text.profileError, isDisabled: true }] : []),
+        ...(empty ? [{ id: "empty", label: text.noProfiles, meta: text.setupProfiles, isDisabled: true }] : []),
         ...(stale
           ? [
               {
@@ -208,7 +206,7 @@ function ProfilePicker({
           meta: text.profileInfo(p.identity),
         })),
       ]}
-      placeholder={empty ? text.noProfiles : text.chooseAccount}
+      placeholder={text.chooseAccount}
       selectedKey={harness?.offer ?? (pi ? "pi" : null)}
       onOpenChange={(open) => {
         if (open && supported) refresh();
@@ -346,17 +344,32 @@ function useHeaderView(summary: ThreadSummary): [HeaderView, () => void] {
   return [headerView(summary, details), refreshSession];
 }
 
-/** `thread.pickModel` (`:model`, omp's `/model`, UI-980): `open` shows the model list; without a model, logs in. */
+/** The model picker also serves Pi drafts, which have no thread id yet. Only Pi can use a provider login. */
+function usePiLogin(threadId?: string): boolean {
+  const offered = useSupports("auth.login");
+  const pi = useSnapshot(({ index }) => {
+    if (threadId === undefined) return true;
+    const thread = index.threads.get(threadId);
+    return thread !== undefined && !thread.harness;
+  });
+  return offered && pi;
+}
+
+/** `thread.pickModel` (`:model`, omp's `/model`, UI-980) opens the list or, for Pi with no models, the provider picker. */
 function usePickModel(threadId: string, view: HeaderView, open: () => void): void {
   const host = useHost();
+  const canLogIn = usePiLogin(threadId);
   useCommand({
     id: "thread.pickModel",
     title: strings.shell.commands.pickModel,
     aliases: ["model"],
-    enabled: () => supports(host, "thread.set_model", threadId) && supports(host, "thread.models", threadId),
+    enabled: () =>
+      (!view.noModels || canLogIn) &&
+      supports(host, "thread.set_model", threadId) &&
+      supports(host, "thread.models", threadId),
     run: () => {
       if (view.noModels) {
-        requestLogin(host);
+        if (canLogIn) requestLogin(host);
       } else {
         open();
       }
@@ -851,7 +864,14 @@ function ModelSelect({
     }
   };
   return (
-    <ModelPicker {...view} disabled={pending} isOpen={isOpen} onOpenChange={onOpenChange} onSelectionChange={onModel} />
+    <ModelPicker
+      {...view}
+      threadId={threadId}
+      disabled={pending}
+      isOpen={isOpen}
+      onOpenChange={onOpenChange}
+      onSelectionChange={onModel}
+    />
   );
 }
 
@@ -861,6 +881,7 @@ const LOGIN_ITEM = "omfp:login";
 /** The same usable-model control before and after daemon thread creation; a saved model omp cannot use shows as the
  * selection, marked unavailable and not pickable (UI-751). Its last entry logs in to another provider. */
 function ModelPicker({
+  threadId,
   model,
   models,
   noModels,
@@ -869,6 +890,7 @@ function ModelPicker({
   isOpen,
   onOpenChange,
 }: Pick<HeaderView, "model" | "models" | "noModels"> & {
+  threadId?: string;
   onSelectionChange: (key: Key | null) => void;
   disabled?: boolean;
   /** Open, when the caller controls it (`thread.pickModel`). */
@@ -876,19 +898,22 @@ function ModelPicker({
   onOpenChange?: (open: boolean) => void;
 }): ReactNode {
   const host = useHost();
+  const canLogIn = usePiLogin(threadId);
   if (noModels) {
     return (
       <span className="omfp-thread-header__no-models" data-testid="no-models">
         {text.noModels}
-        <Button
-          size="sm"
-          variant="primary"
-          aria-description={text.logInHint}
-          onPress={() => requestLogin(host)}
-          data-testid="models-login"
-        >
-          {text.logIn}
-        </Button>
+        {canLogIn && (
+          <Button
+            size="sm"
+            variant="primary"
+            aria-description={text.logInHint}
+            onPress={() => requestLogin(host)}
+            data-testid="models-login"
+          >
+            {text.logIn}
+          </Button>
+        )}
       </span>
     );
   }
@@ -900,7 +925,7 @@ function ModelPicker({
       ...(option.note === undefined ? {} : { meta: option.note }),
       ...(option.unavailable === true ? { isDisabled: true } : {}),
     })),
-    { id: LOGIN_ITEM, label: text.logInAnother },
+    ...(canLogIn ? [{ id: LOGIN_ITEM, label: text.logInAnother }] : []),
   ];
   return (
     <Select
@@ -918,7 +943,7 @@ function ModelPicker({
       selectedKey={model ?? null}
       onSelectionChange={(key) => {
         if (key === LOGIN_ITEM) {
-          requestLogin(host);
+          if (canLogIn) requestLogin(host);
         } else {
           onSelectionChange(key);
         }
@@ -1014,9 +1039,10 @@ function SessionCost({ threadId }: { threadId: string }): ReactNode {
 function ProcessAction({ threadId, view, onDone }: { threadId: string; view: HeaderView; onDone?: () => void }) {
   const actions = useThreadActions();
   const host = useHost();
+  const canLogIn = usePiLogin(threadId);
   return (
     <>
-      {view.login && (
+      {canLogIn && view.login && (
         <Button
           size="sm"
           variant="primary"

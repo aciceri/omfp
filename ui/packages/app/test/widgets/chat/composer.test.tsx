@@ -210,8 +210,8 @@ describe("composer", () => {
         .getAllByTestId("slash-suggestion")
         .map((item) => [item.textContent, item.getAttribute("aria-disabled")]),
     ).toEqual([
-      ["/login [<provider>] Log in to a provider (:login)", null],
-      ["/logout [<provider>] Log out of a provider (:logout)", null],
+      ["/login [<provider>] Log in to a Pi provider (:login)", null],
+      ["/logout [<provider>] Log out of a Pi provider (:logout)", null],
     ]);
     await userEvent.keyboard("{Tab}");
     expect(input().value).toBe("/login ");

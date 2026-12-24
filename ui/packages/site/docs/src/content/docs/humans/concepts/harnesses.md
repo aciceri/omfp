@@ -5,6 +5,8 @@ sidebar:
   order: 6
 ---
 
+*AI-assisted guide by OpenAI Codex (GPT-6). Reasoning effort unavailable.*
+
 A **harness** runs the conversation. It remembers the session, calls the model and operates its own
 tools. Pi comes with omfp. To use an existing Codex, Claude Code or Antigravity installation, give its local daemon
 a **profile**. A profile says which installation, sign-in, project folders and permissions to use.
@@ -13,6 +15,23 @@ For example, start a Claude thread on Work. [Open it from a phone](../continuing
 your next message still uses the same work sign-in. To ask another account, send an edited part
 of the conversation to a new thread here or on Home. To balance new tasks automatically,
 [start a swarm](../swarms/) with the eligible accounts.
+
+## Which sign-in do I need?
+
+Choose **+ thread** in your workspace and open **Harness and account**. If the
+button says **Pi**, that is the current selection. Check the machine and profile
+before you sign in. Choosing a profile in the picker does not sign you in.
+
+| What runs the thread | Where to sign in |
+| --- | --- |
+| Pi | Use `:login` in omfp and choose a provider. The daemon keeps this login for Pi. |
+| Claude Code | Sign in with the Claude Code CLI in the chosen profile. The Claude Agent SDK uses that profile. |
+| Codex | Sign in with the Codex CLI in the chosen profile. Its app-server runs the thread. |
+| Antigravity | Sign in with the Antigravity CLI in the chosen profile. omfp uses `agy acp`. |
+
+For example, logging in to Anthropic through Pi leaves Claude Code's sign-in
+unchanged. A native thread can start without any Pi login. With `--no-pi`,
+choose a native profile before sending.
 
 ## Start with one local account
 
@@ -34,6 +53,13 @@ Use `omfp daemon --help` to check the options without opening or migrating the s
 4. Open the project as an omfp workspace. Create a thread. In its header, choose **Harness and account**.
    Check the account, node, access and tool policy before sending. With no native profiles, Pi stays
    the default. To run only native profiles, start `omfp daemon --no-pi`.
+
+Before starting a Codex login, check which profile your terminal uses. A new
+login can replace the credentials in that profile and interrupt other sessions.
+For a test, start with a new private home and a separate `CODEX_HOME` on the
+machine that will run Codex. Keep your regular terminal's settings unchanged.
+Check the account and workspace on the vendor page. A profile label alone
+cannot confirm the account.
 
 Here is Work's `harnesses.json`. Replace the paths, node, account labels and sign-in email. Use the
 actual absolute project path after resolving symlinks. The first entry alone is enough for supervised
@@ -261,5 +287,3 @@ stops, and inspect uncertain sends and Git updates first. Shut down the current 
 upgraded directory for its receipts. Start the older binary with `--data` pointing to the untouched
 pre-upgrade copy. Restoring a database cannot reverse filesystem changes, remote pushes or provider
 activity.
-
-*AI-assisted guide by OpenAI Codex (GPT-6). Reasoning effort unavailable.*

@@ -36,7 +36,7 @@ const NO_DEFAULT =
 
 const ANTHROPIC = { providerId: "anthropic", name: "Anthropic (Claude Pro/Max)" };
 
-function setup() {
+function setup(methods?: readonly string[]) {
   const base = testHost(undefined, {
     importer: () => new Promise<unknown>(() => {}),
     reportTimers: new ManualTimers(),
@@ -46,7 +46,7 @@ function setup() {
   base.client.answers.set("windows.answer", () => ({}));
   base.client.answers.set("auth.login_cancel", () => ({ providerId: "anthropic" }));
   const test = renderWithHost(<Frame registry={registry} now={() => 0} />, base);
-  test.client.connected();
+  test.client.connected(methods);
   test.client.index({ workspaces: [workspace("w1")], threads: [thread("t1", "checkout", "w1")] });
   test.flush();
   return { ...test, user: userEvent.setup() };
@@ -77,6 +77,34 @@ async function settle(action: () => void): Promise<void> {
 }
 
 describe("logging in", () => {
+  // spec: UI-1764, UI-382, UI-386
+  test("the login command and picker identify Pi before the provider list arrives", async () => {
+    const t = setup();
+    expect(t.host.commands.resolve("login")?.title).toContain("Pi provider");
+    expect(t.host.commands.resolve("logout")?.title).toContain("Pi provider");
+    run(t, "login");
+    const picker = await screen.findByTestId("login-picker");
+    expect(within(picker).getByRole("heading").textContent).toBe("Log in to a Pi provider");
+    expect(picker.getAttribute("aria-describedby")).toBe(within(picker).getByText(/separate CLI sign-ins/).id);
+    expect(picker.textContent).toMatch(
+      /Claude Agent SDK.*Codex app-server.*Antigravity.*agy acp.*separate CLI sign-ins/,
+    );
+    expect(picker.textContent).toContain("+ thread");
+    expect(t.client.callsTo("auth.login")).toHaveLength(0);
+    await t.user.click(within(picker).getByTestId("login-picker-cancel"));
+    expect(t.client.callsTo("harnesses.create")).toHaveLength(0);
+  });
+
+  // spec: UI-1764
+  test("a Pi-only window does not send people to a native profile selector it cannot display", async () => {
+    const t = setup(["auth.login", "auth.providers", "threads.create"]);
+    run(t, "login");
+    const picker = await screen.findByTestId("login-picker");
+    expect(picker.textContent).toContain("Pi provider");
+    expect(picker.textContent).not.toContain("CLI sign-ins");
+    expect(picker.hasAttribute("aria-describedby")).toBe(false);
+  });
+
   // spec: UI-382, UI-383
   test(":login opens the provider picker, which lists omp's providers and starts the login of the picked one", async () => {
     const test = setup();
@@ -113,12 +141,13 @@ describe("logging in", () => {
     expect(test.host.window.get(ERRORS).map(({ text }) => text)).toEqual([]);
   });
 
-  // spec: UI-382, UI-386, UI-389
+  // spec: UI-382, UI-386, UI-389, UI-1764
   test(":login <provider> starts at once; :login and :logout complete the provider ids", async () => {
     const test = setup();
     run(test, "login anthropic");
     expect(test.client.callsTo("auth.login").map((call) => call.params)).toEqual([{ providerId: "anthropic" }]);
     expect(screen.queryAllByTestId("login-picker").length).toBe(0);
+    expect(screen.getByTestId("login-progress").textContent).toContain("Pi provider");
 
     // The first completion asks for the providers; once they are known the `:` line completes them.
     expect(completions("login ", test.host.commands.list())).toEqual([]);
@@ -206,7 +235,7 @@ describe("logging in", () => {
     expect(screen.queryAllByTestId("login-picker").length).toBe(0);
   });
 
-  // spec: UI-380
+  // spec: UI-380, UI-1764
   test("a login_url request opens the page and shows its toast with Open, Copy and the instructions until the login ends", async () => {
     const test = setup();
     const opened: unknown[][] = [];
@@ -234,6 +263,7 @@ describe("logging in", () => {
       expect(opened).toEqual([[url, "_blank", "noopener"]]);
       const toast = screen.getByTestId("opened-url-toast");
       expect([toast.dataset.url, toast.dataset.login]).toEqual([url, "true"]);
+      expect(toast.textContent).toContain("Pi provider");
       expect(toast.textContent).toContain("Log in to Anthropic (Claude Pro/Max) at claude.ai");
       expect(within(toast).getByTestId("login-instructions").textContent).toBe("Paste the code the page shows");
       // Popup blockers can reject the asynchronous open. The focused paste dialog must offer the same URL:
@@ -344,7 +374,7 @@ describe("logging in", () => {
     }
   });
 
-  // spec: UI-1606
+  // spec: UI-1606, UI-1764
   test("a login_input request asks for the code: Enter answers it, Escape or Cancel answers null and cancels the login", async () => {
     const test = setup();
     run(test, "login anthropic");
@@ -352,6 +382,7 @@ describe("logging in", () => {
     request(test, "i1", { ...asked, placeholder: "code#state" });
     const dialog = await screen.findByTestId("login-input-dialog");
     expect(within(dialog).getByRole("heading").textContent).toBe("Log in to Anthropic (Claude Pro/Max)");
+    expect(dialog.textContent).toContain("Pi provider");
     const field = within(dialog).getByTestId("login-input");
     expect([field.getAttribute("placeholder"), document.activeElement === field]).toEqual(["code#state", true]);
     await test.user.type(field, "abc#xyz{Enter}");
@@ -583,6 +614,18 @@ describe("logging in", () => {
     expect(test.host.window.get(ERRORS).map(({ text }) => text)).toEqual(["Usage: :logout <provider>"]);
   });
 
+  // spec: UI-387, UI-1764
+  test("a native-only daemon cannot fix a login failure through Pi", () => {
+    const t = setup(["harnesses.create", "harnesses.list"]);
+    act(() => reportError(t.host, new Error(NO_DEFAULT)));
+    const toast = within(screen.getByTestId("error"));
+    expect(toast.queryAllByTestId("error-login")).toHaveLength(0);
+    expect(toast.getByText(/profile.*CLI/i).textContent).not.toContain("Pi");
+    expect(toast.getByTestId("error-details").getAttribute("aria-expanded")).toBe("false");
+    expect(t.client.callsTo("auth.providers")).toHaveLength(0);
+    expect(t.client.callsTo("auth.login")).toHaveLength(0);
+  });
+
   // spec: UI-381, UI-387, UI-451
   test("an error toast with omp's no-model stderr says so in short, keeps omp's words under Details and offers Log in", async () => {
     const test = setup();
@@ -612,7 +655,9 @@ describe("logging in", () => {
     );
     expect(other?.querySelector(".omfp-toast__text")?.textContent).toBe("git failed");
     expect(other !== undefined && within(other).queryAllByTestId("error-login").length).toBe(0);
-    await test.user.click(within(needing as HTMLElement).getByTestId("error-login"));
+    const login = within(needing as HTMLElement).getByTestId("error-login");
+    expect(login.textContent).toBe("Pi login");
+    await test.user.click(login);
     await screen.findByTestId("login-picker");
     expect(test.host.window.get(ERRORS).map(({ text }) => text)).toEqual(["git failed"]);
     expect(test.client.callsTo("auth.providers").length).toBe(1);

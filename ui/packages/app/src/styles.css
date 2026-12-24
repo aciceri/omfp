@@ -210,7 +210,7 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
+    justify-content: safe center;
     gap: var(--omfp-s3);
     min-block-size: 0;
     padding: var(--omfp-s6) var(--omfp-s4);
@@ -357,6 +357,32 @@
   .omfp-login__picker .omfp-dialog__message {
     display: flex;
     flex-direction: column;
+  }
+
+  /* Leave room for a full provider row between the profile hint and Cancel on a short phone (UI-382). */
+  @media (max-height: 26rem) {
+    .omfp-login__picker {
+      padding: var(--omfp-s2);
+      gap: var(--omfp-s1);
+    }
+
+    .omfp-login__picker .omfp-dialog__body {
+      gap: var(--omfp-s1);
+    }
+  }
+
+  .omfp-login__scope {
+    margin: 0 0 var(--omfp-s2);
+    font-size: var(--omfp-fs-xs);
+    overflow-wrap: anywhere;
+  }
+
+  .omfp-login__context {
+    display: block;
+    margin-block-end: var(--omfp-s1);
+    color: var(--omfp-on-surface-variant);
+    font-size: var(--omfp-fs-xs);
+    font-weight: var(--omfp-fw-strong);
   }
 
   /* The provider's sign-in notice (UI-1607), independent of the progress text. */
@@ -652,6 +678,11 @@
     min-inline-size: min(10rem, 40%);
   }
 
+  /* Keep the account control usable next to a Pi login on a narrow draft (UI-1763). */
+  .omfp-thread-header[data-draft="true"] .omfp-chat-header__title {
+    min-inline-size: 0;
+  }
+
   .omfp-thread-header
     .omfp-chat-header__top
     > :not(.omfp-chat-header__title, .omfp-thread-header__editor, .omfp-thread-header__profile) {
@@ -687,6 +718,10 @@
   .omfp-thread-header__profile {
     max-inline-size: min(55%, 37rem);
     min-inline-size: 0;
+  }
+
+  .omfp-thread-header[data-draft="true"] .omfp-thread-header__profile {
+    flex-shrink: 0;
   }
 
   .omfp-thread-header__profile :is(.omfp-select__button, .omfp-chip__label) {

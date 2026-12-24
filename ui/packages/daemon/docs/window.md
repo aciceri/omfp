@@ -1,5 +1,7 @@
 # The omfp window
 
+*AI-assisted update to the sign-in instructions by OpenAI Codex (GPT-6). Reasoning effort unavailable.*
+
 What the user sees around the widgets, so you can point at it ("press `Space v`", "pick Review in the mode line"),
 with the default flavor loaded (omfp://docs/flavor): its slots hold the left column (`omfp:threads`), the mode line's
 view tabs (`omfp:views`) and the phone's bar (`omfp:areas`), and most keys below are its. Without it the window is the
@@ -103,11 +105,16 @@ Threads/View mode restores the last draft `Ctrl-c` cleared. Readline keys (`Ctrl
 
 ## Logging in
 
-pi needs a model it can use. omfp keeps its own credentials on the daemon's host (`<data-dir>/pi-agent/auth.json`),
-shared by every omfp window and thread, never with standalone pi. `:login` and the **Log in** buttons in the welcome
+Choose the harness first. **Pi** uses `:login` in omfp. For a native thread, choose **+ thread** in the
+workspace and open **Harness and account**. Claude Code (Claude Agent SDK), Codex (app-server) and
+Antigravity (`agy acp`) each use the selected CLI profile on that machine. Sign in separately in that
+profile. Starting a new login in your ordinary CLI can interrupt other sessions using it.
+
+omfp keeps its own Pi credentials on the daemon's host (`<data-dir>/pi-agent/auth.json`).
+These are shared by the daemon's Pi threads and windows, never with standalone pi. `:login` and the **Log in** buttons in the welcome
 screen and model picker open the provider picker. `:login anthropic` skips the picker. The provider's page opens in
 a new tab; if a dialog asks for a code or callback URL, paste it there. A running thread can use a saved login on
-its next prompt or model change without a restart. `:logout <provider>` removes omfp's stored credentials.
+its next prompt or model change without a restart. `:logout <provider>` removes omfp's stored Pi credentials for that provider.
 
 A provider without a browser login asks for its API key: `:login google` takes a Gemini API key. The picker lists these
 after the browser logins, with the key's name.

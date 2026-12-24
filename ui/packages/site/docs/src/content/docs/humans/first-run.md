@@ -11,7 +11,7 @@ login. Each native profile uses its own CLI home.
 
 ## Logging in
 
-For Pi, choose **Log in to a provider** or configure a compatible endpoint. Pi threads on this
+For Pi, choose **Log in to a Pi provider** or configure a compatible endpoint. Pi threads on this
 daemon share logins in `<data>/pi-agent/auth.json`. Standalone Pi uses its own `~/.pi/agent`.
 
 - `:login` opens the provider picker (`:login anthropic` skips it); finish in the browser, or paste the code the

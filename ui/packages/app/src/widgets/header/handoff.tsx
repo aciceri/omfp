@@ -117,8 +117,8 @@ export function HandoffDialog({ source, incoming, close }: Props) {
     })) ?? [];
   if (useSupports("threads.create"))
     accounts.push(
-      { id: "pi-supervised", label: text.piSupervised, access: "supervised" },
-      { id: "pi-full", label: text.piFull, access: "full" },
+      { id: "pi-supervised", label: text.piSupervised, meta: header.piSignIn, access: "supervised" },
+      { id: "pi-full", label: text.piFull, meta: header.piSignIn, access: "full" },
     );
   for (const target of links?.targets ?? [])
     accounts.push({

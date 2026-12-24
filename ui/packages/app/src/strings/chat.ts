@@ -279,8 +279,8 @@ export const chat = {
     slash: {
       /** A routed builtin's description in the suggestions, by pi's name (UI-976, UI-978). */
       routed: {
-        login: "Log in to a provider (:login)",
-        logout: "Log out of a provider (:logout)",
+        login: "Log in to a Pi provider (:login)",
+        logout: "Log out of a Pi provider (:logout)",
         model: "Pick the thread's model in the header (:model)",
         compact: "Compact the conversation (:compact), focused on what follows",
         fork: "Fork this conversation into a new thread",

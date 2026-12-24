@@ -1,5 +1,5 @@
 /**
- * The first run (UI-500..UI-504, UI-1737): on a fresh install Pi may have no model it can use until
+ * The first run (UI-500..UI-504, UI-1737, UI-1765): on a fresh install Pi may have no model it can use until
  * the user logs in. The window asks the daemon how many models omp can use (`auth.status`, PRT-140) and follows the
  * count on the `index` topic (PRT-141); with none and no thread selected, the main area welcomes the user and offers
  * the login instead of a view of empty panels. With usable models, or while the count is unknown, nothing changes.
@@ -83,11 +83,12 @@ function useKeys(): { file: string | undefined; checking: boolean; none: boolean
   return { file, checking, none, check };
 }
 
-/** The welcome (UI-500, UI-501): why nothing can start yet, the login that fixes it, and the file an API key goes in with the check that finds it (PRT-140). */
+/** The welcome (UI-500, UI-501, UI-1765): Pi provider setup and the route to a separate CLI profile where offered. */
 export function Welcome(): ReactNode {
   const host = useHost();
   const [run] = useWindowState(LOGIN_RUN);
   const canLogIn = useSupports("auth.login");
+  const native = useSupports("harnesses.create");
   const keys = useKeys();
   return (
     <section className="omfp-welcome" data-testid="welcome" aria-labelledby="omfp-welcome-title">
@@ -96,7 +97,7 @@ export function Welcome(): ReactNode {
         {text.title}
       </h1>
       <p className="omfp-welcome__why" data-testid="welcome-why">
-        {text.why}
+        {native ? text.withProfiles : text.why}
       </p>
       {canLogIn && (
         <Button

@@ -468,14 +468,14 @@
   "commands": [
     {
       "id": "auth.login",
-      "title": "Log in to a provider (:login [<provider>]; without one, pick it)",
+      "title": "Log in to a Pi provider (:login [<provider>])",
       "aliases": [
         "login"
       ]
     },
     {
       "id": "auth.logout",
-      "title": "Log out of a provider (:logout <provider>)",
+      "title": "Log out of a Pi provider (:logout <provider>)",
       "aliases": [
         "logout"
       ]

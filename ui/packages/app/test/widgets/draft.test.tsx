@@ -48,6 +48,58 @@ function setup(methods?: readonly string[]) {
 }
 
 describe("draft thread", () => {
+  // spec: UI-1763, UI-1731, UI-1745
+  test("the account menu distinguishes Pi providers from each profile's CLI sign-in before selecting", async () => {
+    const { client, user, host } = setup();
+    const local = { node: "desk", account: "work", access: "supervised", tools: "native", checksLogin: false } as const;
+    const profiles = [
+      { offer: "a".repeat(64), identity: { ...local, id: "One", kind: "claude", checksLogin: true } },
+      { offer: "b".repeat(64), identity: { ...local, id: "Two", kind: "codex" } },
+      { offer: "c".repeat(64), identity: { ...local, id: "Three", kind: "antigravity" } },
+    ] as const;
+    await act(async () => client.callsTo("harnesses.list")[0]?.resolve({ profiles }));
+    const picker = within(screen.getByTestId("harness-select")).getByRole("button");
+    await user.click(picker);
+    const option = (name: RegExp) => screen.getByRole("option", { name });
+    expect(option(/^Pi/).textContent).toMatch(/:login.*provider/);
+    expect(option(/One.*Claude Code/).textContent).toMatch(/Claude Agent SDK.*Claude Code CLI sign-in/);
+    expect(option(/Two.*Codex/).textContent).toMatch(/Codex app-server.*Codex CLI sign-in/);
+    const agy = option(/Three.*Antigravity/);
+    expect(agy.textContent).toMatch(/agy acp.*Antigravity CLI sign-in.*Login unchecked/);
+    await user.click(agy);
+    expect(screen.getByTestId("draft-account").textContent).toContain("agy acp");
+    expect(screen.queryByTestId("model-select")).toBeNull();
+    await user.click(picker);
+    await user.click(option(/^Pi/));
+    expect(screen.queryByTestId("draft-account")).toBeNull();
+    expect(host.window.get(DRAFT_THREAD)).toEqual({ workspaceId: "w1" });
+    expect(client.callsTo("auth.login")).toHaveLength(0);
+    expect(client.callsTo("harnesses.create")).toHaveLength(0);
+  });
+
+  // spec: UI-1763, UI-1737
+  test("an empty catalog explains native profile setup without offering unavailable accounts or requiring Pi", async () => {
+    for (const pi of [false, true]) {
+      const { client, user } = setup([
+        "harnesses.create",
+        "harnesses.list",
+        ...(pi ? ["threads.create", "auth.login", "auth.models"] : []),
+      ]);
+      await act(async () => client.callsTo("harnesses.list")[0]?.resolve({ profiles: [] }));
+      await user.click(within(screen.getByTestId("harness-select")).getByRole("button"));
+      const help = screen.getByRole("option", { name: /No native profiles/ });
+      expect(help.getAttribute("aria-disabled")).toBe("true");
+      expect(help.textContent).toMatch(
+        /separate profile.*this machine.*Claude Code.*Codex.*Antigravity.*profile.s CLI.*harnesses\.json/,
+      );
+      expect(screen.queryAllByRole("option", { name: /^Pi/ })).toHaveLength(pi ? 1 : 0);
+      if (!pi) expect(screen.getByRole("listbox").textContent).not.toContain(":login");
+      expect(client.callsTo("auth.login")).toHaveLength(0);
+      expect(client.callsTo("harnesses.create")).toHaveLength(0);
+      cleanup();
+    }
+  });
+
   // spec: UI-1737
   test("without Pi a draft waits for an explicit account and sends no implicit fallback", async () => {
     const { client, user, host } = setup(["harnesses.create", "harnesses.list", "swarms.start"]);

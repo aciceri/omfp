@@ -2,9 +2,12 @@
 import { expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { Commit } from "@omfp/protocol";
 import { exchange } from "../../src/peer/channel.ts";
 import { Peers } from "../../src/peer/pool.ts";
-import type { Command } from "../../src/peer/protocol.ts";
+import { Checkout, type Command } from "../../src/peer/protocol.ts";
+import { Staging } from "../../src/swarm/git.ts";
+import { git, initialize, repository } from "../swarm/repository.ts";
 import { enroll, permitWorker } from "./enrolled.ts";
 import { configured, waitFor } from "./profiles.ts";
 import { client, removeDir } from "./support.ts";
@@ -145,6 +148,78 @@ test("only live peer offers for this project and direction leave the daemon", as
     removeDir(work);
   }
 }, 20000);
+
+// spec: DMN-1761
+test("only enrolled staging can exchange a worker commit and the reviewer receives that exact checkout", async () => {
+  using repo = repository();
+  const profiles = configured();
+  let worker = await profiles.launch();
+  const permit = permitWorker(worker);
+  const call = (cmd: Command) => exchange(permit.outgoing(worker), "work", cmd);
+  try {
+    const cwd = worker.workspaces[0];
+    if (!cwd) throw new Error("Missing test project");
+    initialize(cwd);
+    const staging = join(repo.root, "staging.git");
+    git(repo.root, "init", "--bare", "--initial-branch=main", staging);
+    const transfer = new Staging(repo.cwd, repo.scratch, new AbortController().signal, () => {}, staging);
+    await transfer.share(repo.base, repo.base);
+    const writer = Checkout({ base: repo.base, start: repo.base, role: "writer" });
+    const ticket = { run: "origin", task: "queue", thread: "worker", attempt: 1 };
+    const request = {
+      action: "send",
+      ticket,
+      checkout: writer,
+      until: Date.now() + 60_000,
+      text: "write queue",
+    } as const;
+    const before = await call({ action: "offer" });
+    if (before.kind !== "seat") throw new Error("Missing worker");
+    expect(await call({ ...request, grant: before.seat.revision })).toEqual({ kind: "declined" });
+    enroll(worker, [], [{ ...permit.incoming, staging }]);
+    const current = await call({ action: "offer" });
+    if (current.kind !== "seat" || !current.seat.staging) throw new Error("Missing staging capability");
+    const grant = current.seat.revision;
+    async function run(cmd: Extract<Command, { action: "send" }>) {
+      expect(await call(cmd)).toEqual({ kind: "working" });
+      const start = performance.now();
+      while (performance.now() - start < 15_000) {
+        const reply = await call({ action: "read", ticket: cmd.ticket });
+        if (reply.kind !== "working") return reply;
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      throw new Error("Timed out waiting for the peer checkout");
+    }
+    const result = await run({ ...request, grant });
+    if (result.kind !== "done" || !result.commit)
+      throw new Error(`The worker did not report its commit. Result ${result.kind}.`);
+    const commit = Commit(result.text);
+    expect(result.commit).toBe(commit);
+    await transfer.receive(repo.base, commit);
+    expect(git(repo.cwd, "show", `${commit}:queue`)).toBe("queue");
+    await worker.stop();
+    worker = await profiles.launch();
+    expect(await call({ action: "read", ticket })).toEqual(result);
+    expect(await call({ ...request, grant })).toEqual(result);
+    const reviewer = Checkout({ role: "reviewer", start: commit, base: repo.base });
+    expect(await call({ ...request, grant, checkout: reviewer, ticket: { ...ticket, attempt: 2 } })).toEqual({
+      kind: "declined",
+    });
+    const verdict = await run({
+      ...request,
+      grant,
+      text: "review queue",
+      checkout: reviewer,
+      ticket: { ...ticket, thread: "other", task: "review" },
+    });
+    expect(verdict).toEqual({ kind: "done", text: `APPROVE ${commit}`, commit });
+    expect(git(repo.target.destination, "rev-parse", "HEAD")).toBe(repo.base);
+    expect(git(staging, "for-each-ref", "refs/heads/")).toBe("");
+  } finally {
+    await worker.stop();
+    removeDir(worker);
+  }
+}, 30000);
 
 // spec: DMN-1760
 test("private staging requires both ends to opt in and never exposes a Git destination", async () => {

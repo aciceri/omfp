@@ -18,6 +18,12 @@ export function commit(dir: string, file: string, value: string) {
   git(dir, "commit", "-m", `Test ${file}`);
   return Commit(git(dir, "rev-parse", "HEAD"));
 }
+export function initialize(cwd: string) {
+  git(cwd, "init", "--initial-branch=main");
+  git(cwd, "config", "user.name", "Test");
+  git(cwd, "config", "user.email", "test@example.invalid");
+  git(cwd, "config", "commit.gpgsign", "false");
+}
 export function repository() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "omfp-repository-")));
   const cwd = join(root, "source"),
@@ -25,10 +31,7 @@ export function repository() {
     scratch = join(root, "private");
   mkdirSync(cwd);
   git(root, "init", "--bare", "--initial-branch=main", destination);
-  git(cwd, "init", "--initial-branch=main");
-  git(cwd, "config", "user.name", "Test");
-  git(cwd, "config", "user.email", "test@example.invalid");
-  git(cwd, "config", "commit.gpgsign", "false");
+  initialize(cwd);
   const base = commit(cwd, "base", "base");
   const advance = () => git(cwd, "push", destination, "HEAD:refs/heads/main");
   advance();

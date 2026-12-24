@@ -3,7 +3,7 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Commit, SwarmPlan, swarmStatus, threadTopic } from "@omfp/protocol";
 import { lastAssistantText } from "../../src/features/agents/wait.ts";
-import { git, repository } from "../swarm/repository.ts";
+import { git, initialize, repository } from "../swarm/repository.ts";
 import { configured, waitFor } from "./profiles.ts";
 import { client, RawSocket, removeDir, until } from "./support.ts";
 
@@ -279,10 +279,7 @@ test("Git delivery across Pi, Codex and Claude checks both reviews and moves one
   try {
     const cwd = t.workspaces[0];
     if (!cwd) throw new Error("This test needs the first enrolled workspace.");
-    git(cwd, "init", "--initial-branch=main");
-    git(cwd, "config", "user.name", "Test");
-    git(cwd, "config", "user.email", "test@example.invalid");
-    git(cwd, "config", "commit.gpgsign", "false");
+    initialize(cwd);
     const config = join(t.dir, "integrations.json");
     const write = (suite: string) =>
       writeFileSync(

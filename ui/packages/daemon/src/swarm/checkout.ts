@@ -1,14 +1,24 @@
 /** DMN-1749. Dispatch, profile eligibility and workspace plugins stay in the enrolled project.
  * The CLI, working tools and agent jobs receive only this thread's checkout as their default directory. */
 import { join } from "node:path";
+import type { SwarmTask } from "@omfp/protocol";
 import type { Permit } from "../agent/tasks.ts";
 import type { KernelContext } from "../kernel/context.ts";
+import { workerGrant } from "../peer/enrollment.ts";
+import { Checkout, matches } from "../peer/protocol.ts";
 import { RpcFailure } from "../rpc.ts";
-import type { Receipt } from "./book.ts";
-import { Git } from "./git.ts";
+import { lease, type Receipt } from "./book.ts";
+import { Git, Staging } from "./git.ts";
 import { current, type Outcome, type Ticket } from "./schedule.ts";
 import type { Targets } from "./targets.ts";
 
+export function assignment({ view, incoming }: Receipt, task: SwarmTask) {
+  if (!view.target) return incoming?.request.checkout;
+  const { base } = view.target;
+  const role = task.role ?? "coordinator";
+  const start = role === "reviewer" ? view.jobs.find((j) => j.task.id === task.parent)?.commit : base;
+  return start && (role !== "reviewer" || start !== base) ? Checkout({ role, base, start }) : undefined;
+}
 export function checkouts(k: KernelContext, targets: Targets) {
   function project({ view, delivery }: Receipt) {
     if (!view.target || !delivery)
@@ -36,6 +46,22 @@ export function checkouts(k: KernelContext, targets: Targets) {
       },
     );
   }
+  function staging(entry: Receipt, permit: Permit) {
+    const worker = lease(entry),
+      revision = entry.bindings[0]?.revision;
+    const cwd = k.workspaces.require(entry.view.workspaceId).path;
+    const destination = worker && revision && workerGrant(k.paths.configDir, cwd, revision, worker)?.staging;
+    const check = () => {
+      if (!permit.current())
+        throw new RpcFailure(
+          "conflict",
+          "The peer checkout grant changed. No further Git action was sent. Check the existing assignment.",
+        );
+    };
+    return destination
+      ? new Staging(cwd, join(k.paths.dataDir, "checkouts"), permit.signal, check, destination)
+      : undefined;
+  }
   async function run(
     entry: Receipt,
     ticket: Ticket,
@@ -44,15 +70,18 @@ export function checkouts(k: KernelContext, targets: Targets) {
   ): Promise<Outcome> {
     const { view } = entry;
     const job = current(view, ticket);
-    if (!view.target) return turn(permit, "");
     if (!job || !permit.current()) return { kind: "refused", reason: "grant" };
+    const spec = assignment(entry, job.task);
+    if (!spec) return view.target ? { kind: "failed", reason: "dependency" } : turn(permit, "");
     const { threadId } = ticket.at;
-    const { role, parent } = job.task;
-    const start = role === "reviewer" ? view.jobs.find((j) => j.task.id === parent)?.commit : view.target.base;
-    if (!start) return { kind: "failed", reason: "dependency" };
-    const repo = integration(entry, permit.signal);
+    const { role, start, base } = spec;
+    const repo = view.target ? integration(entry, permit.signal) : staging(entry, permit);
+    if (!repo) return { kind: "refused", reason: "grant" };
     const resume = !!k.threads.get(threadId);
-    if (!resume && role !== "reviewer") await repo.fetch();
+    if (!resume) {
+      if (repo instanceof Staging) await repo.receive(base, start);
+      else if (role !== "reviewer") await repo.fetch();
+    }
     const directory = await repo.checkout(threadId, start, resume);
     if (!permit.current()) return { kind: "refused", reason: "grant" };
     const brief =
@@ -60,12 +89,15 @@ export function checkouts(k: KernelContext, targets: Targets) {
         ? `Review commit ${start} in this checkout. Leave it unchanged. To approve, put APPROVE ${start} alone on the first line. Otherwise explain the findings.`
         : role === "writer"
           ? `Commit your changes on the assigned branch and leave a clean tree. Each final commit needs a reviewer child. Start a new reviewer if you edit after review. Base ${start}.`
-          : `Checked delivery to ${view.target.name} / ${view.target.branch}, starting at ${start}. Only writer commits approved by their own reviewer children can be published. The daemon runs ${view.target.suite} and pushes after the final turn.`;
+          : !view.target
+            ? `Coordinate the work starting at ${start}. The originating daemon owns the final review, checks and push.`
+            : `Checked delivery to ${view.target.name} / ${view.target.branch}, starting at ${start}. Only writer commits approved by their own reviewer children can be published. The daemon runs ${view.target.suite} and pushes after the final turn.`;
     const result = await turn(Object.freeze({ ...permit, directory }), brief);
-    if (result.kind !== "done" || !role || !permit.current()) return result;
+    if (result.kind !== "done" || role === "coordinator" || !permit.current()) return result;
     await repo.checkout(threadId, start, true);
     const commit = await repo.head(directory, start);
-    if ((role === "reviewer") !== (commit === start)) return { kind: "failed", reason: "failed" };
+    if (!matches(spec, commit)) return { kind: "failed", reason: "failed" };
+    if (repo instanceof Staging && role === "writer") await repo.share(base, commit);
     return { ...result, commit };
   }
   return { project, integration, run };

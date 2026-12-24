@@ -1,5 +1,6 @@
 /** DMN-1756. Drive both halves of a lost response at a controlled clock. */
 import { expect, test } from "bun:test";
+import { Commit } from "@omfp/protocol";
 import { ManualClock } from "../../src/features/jobs/clock.ts";
 import type { exchange } from "../../src/peer/channel.ts";
 import { Seat } from "../../src/peer/enrollment.ts";
@@ -127,4 +128,10 @@ test("a lost result never turns a later refusal into permission to reassign", as
   expect((await late).kind).toBe("uncertain");
   await stopped.next();
   expect(stopped.actions()).toEqual(["offer", "send"]);
+});
+
+// spec: DMN-1761
+test("a plain conversation cannot smuggle a commit into publication", async () => {
+  const f = fixture(ready, { kind: "done", text: "success", commit: Commit("a".repeat(40)) });
+  expect((await f.send()).kind).toBe("uncertain");
 });

@@ -15,9 +15,9 @@ import type { KernelContext } from "../kernel/context.ts";
 import type { ThreadRuntime } from "../kernel/threads.ts";
 import { refusedBeforeSend } from "../native/conversation.ts";
 import { type LocalProfile, machine } from "../native/profiles.ts";
-import { type WorkerLease, workerGrant } from "../peer/enrollment.ts";
+import { workerGrant } from "../peer/enrollment.ts";
 import { RpcFailure } from "../rpc.ts";
-import type { Receipt } from "./book.ts";
+import { lease, type Receipt } from "./book.ts";
 import { checkouts } from "./checkout.ts";
 import type { Fleet } from "./dispatch.ts";
 import { type Capacity, current, inbox, type Outcome, type Ticket } from "./schedule.ts";
@@ -39,14 +39,6 @@ function capacity(k: KernelContext, cwd: string, entry?: Receipt) {
     if (!(error instanceof RpcFailure)) throw error;
     return undefined;
   }
-}
-function lease({ incoming }: Receipt): WorkerLease | undefined {
-  if (!incoming) return;
-  const {
-    channel,
-    request: { grant, until },
-  } = incoming;
-  return Object.freeze({ channel, grant, until });
 }
 function available(k: KernelContext, entry: Receipt) {
   const { view, bindings } = entry;

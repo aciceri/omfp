@@ -16,7 +16,8 @@ import {
 } from "@omfp/protocol";
 import type { FeatureStore } from "../kernel/context.ts";
 import { ulid } from "../kernel/ids.ts";
-import { Incoming } from "../peer/protocol.ts";
+import type { WorkerLease } from "../peer/enrollment.ts";
+import { Incoming, matches } from "../peer/protocol.ts";
 import { RpcFailure } from "../rpc.ts";
 import { begin } from "./schedule.ts";
 
@@ -36,7 +37,10 @@ const Receipt = where(
   ),
   ({ view, bindings, delivery, incoming }) =>
     view.received === incoming?.source &&
-    (!incoming || (!bindings[0]?.peer && incoming.request.ticket.task === view.jobs[0]?.task.id)) &&
+    (!incoming ||
+      (!bindings[0]?.peer &&
+        incoming.request.ticket.task === view.jobs[0]?.task.id &&
+        (view.jobs[0].step.kind !== "done" || matches(incoming.request.checkout, view.jobs[0].commit)))) &&
     !!view.target === !!delivery &&
     bindings.length === view.pool.length &&
     bindings.every(({ name, revision, peer }, i) => {
@@ -55,6 +59,14 @@ const Receipt = where(
     }),
 );
 export type Receipt = decode.Of<typeof Receipt>;
+export function lease({ incoming }: Receipt): WorkerLease | undefined {
+  if (!incoming) return;
+  const {
+    channel,
+    request: { grant, until },
+  } = incoming;
+  return Object.freeze({ channel, grant, until });
+}
 export type Enrollment =
   | { readonly member: Extract<SwarmMember, { kind: "pi" }> }
   | {

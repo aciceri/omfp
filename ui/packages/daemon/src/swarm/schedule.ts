@@ -239,7 +239,7 @@ export function finish(run: SwarmView, ticket: Ticket, outcome: Outcome, now: nu
           ? { kind: "queued", at }
           : { kind: "done", at, text: outcome.text.slice(0, 8192) };
     if (job.task.role && !outcome.commit) return skip(run, job, { kind: "failed", reason: "failed", at });
-    return replace(run, { ...consumed, step, ...(job.task.role && { commit: outcome.commit }) });
+    return replace(run, { ...consumed, step, ...(outcome.commit && { commit: outcome.commit }) });
   }
   const step = { ...outcome, at };
   return outcome.kind === "failed" ? skip(run, job, step) : replace(run, { ...job, step });

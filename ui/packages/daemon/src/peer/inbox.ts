@@ -18,7 +18,7 @@ function result(view: SwarmView): Reply {
     case "queued":
       return { kind: "working" };
     case "done":
-      return { kind: "done", text: step.text };
+      return { kind: "done", text: step.text, ...(view.jobs[0]?.commit && { commit: view.jobs[0].commit }) };
     case "failed":
       return { kind: "failed" };
     case "stopped":
@@ -79,10 +79,12 @@ export class Inbox {
       if (cmd.action === "read") return result(entry.view);
       if (cmd.ticket.attempt === prior.request.ticket.attempt)
         return digest(prior.request) === digest(cmd) ? result(entry.view) : { kind: "declined" };
-      if (result(entry.view).kind !== "done") return { kind: "declined" };
+      if (result(entry.view).kind !== "done" || JSON.stringify(cmd.checkout) !== JSON.stringify(prior.request.checkout))
+        return { kind: "declined" };
     }
     if (cmd.action !== "send" || cmd.grant !== revision || cmd.until <= now || cmd.until > now + lease + 60_000)
       return { kind: "declined" };
+    if (cmd.checkout && !rule.staging) return { kind: "declined" };
     if (busy()) return { kind: "busy" };
     const incoming = Incoming({ source: rule.source, project: rule.project, channel, request: cmd });
     if (entry) return result(this.owner.follow(entry, incoming));

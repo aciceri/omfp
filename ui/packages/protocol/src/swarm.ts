@@ -188,7 +188,8 @@ export const SwarmView = where(
     const children = new Map<string, number>();
     for (const { task } of run.jobs) if (task.parent) children.set(task.parent, (children.get(task.parent) ?? 0) + 1);
     for (const { task, attempt, refusals, seen, step, note, commit } of run.jobs) {
-      if (commit && (!task.role || !step.at || commit.length !== run.target?.base.length)) return false;
+      if (commit && (!step.at || (!run.received && (!task.role || commit.length !== run.target?.base.length))))
+        return false;
       if (task.role && (step.kind === "done" || step.kind === "waiting") && !commit) return false;
       const n = children.get(task.id) ?? 0;
       if (run.mode === "stopped" && !["done", "failed", "stopped", "stopping"].includes(step.kind)) return false;

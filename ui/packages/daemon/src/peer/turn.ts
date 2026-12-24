@@ -8,7 +8,7 @@ import type { Outcome } from "../swarm/schedule.ts";
 import { exchange } from "./channel.ts";
 import { accepts } from "./enrollment.ts";
 import type { Route } from "./pool.ts";
-import { type Claim, Command, type Reply } from "./protocol.ts";
+import { type Checkout, type Claim, Command, matches, type Reply } from "./protocol.ts";
 
 interface Turn {
   readonly route: Route;
@@ -16,6 +16,7 @@ interface Turn {
   readonly permit: Pick<Permit, "current" | "signal">;
   readonly clock: Clock;
   readonly until: number;
+  readonly checkout?: Checkout;
 }
 export type RemoteTurn = Turn &
   ({ readonly mode: "observe" } | { readonly mode: "start"; readonly grant: string; readonly prompt: () => string });
@@ -60,6 +61,7 @@ export async function remoteTurn(turn: RemoteTurn, request = exchange): Promise<
     if (!offer) return { kind: "refused", reason: "unavailable" };
     if (offer.kind !== "seat" || !accepts(rule, offer.seat) || offer.seat.revision !== turn.grant || !valid())
       return grant;
+    if (turn.checkout && (!offer.seat.staging || !rule.staging)) return grant;
     if (offer.busy) return { kind: "refused", reason: "busy" };
     const send = decode.decodeOrUndefined(Command, {
       action: "send",
@@ -67,6 +69,7 @@ export async function remoteTurn(turn: RemoteTurn, request = exchange): Promise<
       ticket,
       until,
       text: turn.prompt(),
+      ...(turn.checkout && { checkout: turn.checkout }),
     });
     if (!send) return { kind: "failed", reason: "failed" };
     if (!valid()) return grant;
@@ -84,7 +87,7 @@ export async function remoteTurn(turn: RemoteTurn, request = exchange): Promise<
   while (valid()) {
     switch (reply?.kind) {
       case "done":
-        return reply;
+        return matches(turn.checkout, reply.commit) ? reply : uncertain;
       case "failed":
         return { kind: "failed", reason: "failed" };
       case "stopped":

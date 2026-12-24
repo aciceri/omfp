@@ -6,6 +6,7 @@
 
 import type { ThreadEvent, ThreadState } from "@omfp/core";
 import type { AgentQueueMode, JobDefinition, ThreadSummary, WorkspaceBinding } from "@omfp/protocol";
+import type { ChildAgent } from "./agent/subagents.ts";
 import type { DeclaredSettings } from "./workspace/settings.ts";
 
 // ── Thread host: one pi session ──────────────────────────────────────────────────────────────────────────────────
@@ -87,15 +88,6 @@ export interface SessionRetry {
 export interface SessionQueue {
   steering: AgentQueueMode;
   followUp: AgentQueueMode;
-}
-
-/** The agent kind a child thread runs (AGT-385, AGT-422), fixed when `task` created it. */
-export interface ChildAgent {
-  name: string;
-  /** Appended to pi's system prompt: the kind's prompt and the `task` call's shared context. */
-  prompt: string;
-  /** pi tool names: its whole tool set; `null` keeps a thread's own. */
-  tools: string[] | null;
 }
 
 /** What a thread host's `init` answers. */

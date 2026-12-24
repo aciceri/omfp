@@ -34,20 +34,21 @@
  */
 
 import { dirname, join } from "node:path";
-import { activity, isObject, type JsonObject, type ThreadEvent, type ThreadState, wireEvent } from "@omfp/core";
-import type { ChildAgent } from "../contracts.ts";
-import type { CallContext, KernelContext } from "../kernel/context.ts";
-import { Params } from "../kernel/errors.ts";
-import type { ThreadRuntime } from "../kernel/threads.ts";
+import { activity, decode, isObject, type JsonObject, type ThreadEvent, type ThreadState, wireEvent } from "@omfp/core";
 import {
+  ChildAgent,
   type Delivery,
   type RunningChildren,
   type StartAnswer,
-  type StartItem,
+  StartParams,
   SubagentKernelMethods,
   type UserAgentsDir,
   type WaitAnswer,
-} from "../pi/features/subagents/contract.ts";
+  WaitParams,
+} from "../agent/subagents.ts";
+import type { CallContext, KernelContext } from "../kernel/context.ts";
+import { Params } from "../kernel/errors.ts";
+import type { ThreadRuntime } from "../kernel/threads.ts";
 import { RpcFailure } from "../rpc.ts";
 import { lastAssistantText, SettledTimes, WaitCancels } from "./agents/wait.ts";
 import { approvalMode, rememberApprovalMode } from "./approvals.ts";
@@ -210,7 +211,10 @@ export function sharesLocal(k: KernelContext, rootId: string): boolean {
 export function childRole(k: KernelContext, thread: ThreadRuntime) {
   const child = registries.get(k)?.children.get(thread.id);
   if (!child) return undefined;
-  return { agent: child.agent, localDir: join(dirname(dirname(thread.sessionDir)), child.rootId, "sessions", "local") };
+  return Object.freeze({
+    agent: child.agent,
+    localDir: join(dirname(dirname(thread.sessionDir)), child.rootId, "sessions", "local"),
+  });
 }
 
 /** What the kernel knows of the run of a child a `task` started: when it began, when it ended, its model requests. */
@@ -328,25 +332,31 @@ class Subagents {
 
   /** Creates one child per task of the `task` call and sends each its task (AGT-380, AGT-422). */
   async start(caller: string, raw: unknown): Promise<StartAnswer> {
-    const params = new Params(SubagentKernelMethods.start, raw);
-    const toolCallId = params.string("toolCallId");
-    const tasks = params.raw("tasks");
-    if (!Array.isArray(tasks) || tasks.length === 0) throw params.invalid("`tasks` must be a non-empty array");
+    const input = decode.decodeOrUndefined(StartParams, raw);
+    if (!input)
+      throw new RpcFailure(
+        "bad_request",
+        "No children started. Supply one to 64 distinct task names, nonempty tasks, resolved roles and valid model, effort and budget choices.",
+      );
+    const { toolCallId, tasks } = input;
+    const source = this.k.threads.require(caller);
+    if (source.row.harness || source.row.swarmId)
+      throw new RpcFailure(
+        "unauthorized",
+        "Only an independent Pi thread can start this kind of child. No agent started. Use managed delegation for a swarm.",
+      );
     // The default model of children whose parent has no choice stored (DMN-1362); read before the parent is checked,
     // so nothing happens to it between the check and its children.
-    const agents = await creationAgents(this.k, this.k.threads.require(caller).row.workspaceId, {
+    const agents = await creationAgents(this.k, source.row.workspaceId, {
       kind: "agent",
       threadId: caller,
     });
     const parent = this.k.threads.require(caller);
-    if (parent.row.swarmId)
-      throw new RpcFailure(
-        "unauthorized",
-        "This thread belongs to a swarm. No agent started. Use its managed task tool.",
-      );
+    if (parent !== source)
+      throw new RpcFailure("conflict", "The parent changed. No children started. Retry from the current thread.");
     checkChildDepth(parent);
     const mode = approvalMode(this.k, parent.id);
-    const started = (tasks as StartItem[]).map((item) => {
+    const started = tasks.map((item) => {
       const thread = this.k.threads.create({
         workspaceId: parent.row.workspaceId,
         ...(item.title === undefined ? {} : { title: item.title }),
@@ -425,13 +435,13 @@ class Subagents {
 
   /** `task_wait` (AGT-383). */
   async wait(caller: string, raw: unknown): Promise<WaitAnswer> {
-    const params = new Params(SubagentKernelMethods.wait, raw);
-    const rawIds = params.raw("ids");
-    if (rawIds !== undefined && (!Array.isArray(rawIds) || !rawIds.every((id) => typeof id === "string"))) {
-      throw params.invalid("`ids` must be an array of strings");
-    }
-    const ids = rawIds as string[] | undefined;
-    const waitId = params.optionalString("waitId");
+    const input = decode.decodeOrUndefined(WaitParams, raw);
+    if (!input)
+      throw new RpcFailure(
+        "bad_request",
+        "No results were consumed. Check the wait ID and child names or omit the list to wait for all children.",
+      );
+    const { ids, waitId } = input;
     const matches = (child: Child) => ids === undefined || ids.includes(child.threadId) || ids.includes(child.key);
     const mine = [...this.children.values()].filter((child) => child.parentId === caller && matches(child));
     const pending = mine.filter((child) => child.status !== null && !child.delivered);
@@ -490,7 +500,7 @@ class Subagents {
         rootId: row.rootId ?? rootOf(this.k, thread).id,
         toolCallId: row.toolCallId,
         key: row.key,
-        agent: JSON.parse(row.agent) as ChildAgent,
+        agent: ChildAgent(JSON.parse(row.agent)),
         task: row.task,
         startedAt: row.startedAt,
         status: row.status,

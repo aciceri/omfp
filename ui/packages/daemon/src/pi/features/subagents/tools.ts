@@ -12,12 +12,8 @@ import type { Model } from "@earendil-works/pi-ai";
 import type { AgentSession, ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { decode, type JsonObject } from "@omfp/core";
 import { Type } from "typebox";
-import { taskMethod, taskTools } from "../../../agent/tasks.ts";
-import type { ThreadHostContext } from "../../feature.ts";
-import { toolAllowlist } from "../../tool-names.ts";
-import { callKernel, textResult } from "../tools/common.ts";
-import { type AgentDefinition, DEFAULT_AGENT, discoverAgents } from "./agents.ts";
 import {
+  CHILD_BATCH_LIMIT,
   type StartAnswer,
   type StartItem,
   type StartParams,
@@ -25,7 +21,12 @@ import {
   SubagentKernelMethods,
   type UserAgentsDir,
   type WaitAnswer,
-} from "./contract.ts";
+} from "../../../agent/subagents.ts";
+import { taskMethod, taskTools } from "../../../agent/tasks.ts";
+import type { ThreadHostContext } from "../../feature.ts";
+import { toolAllowlist } from "../../tool-names.ts";
+import { callKernel, textResult } from "../tools/common.ts";
+import { type AgentDefinition, DEFAULT_AGENT, discoverAgents } from "./agents.ts";
 
 /** Name of the tool that starts subagents. */
 export const TASK_TOOL = "task";
@@ -71,7 +72,7 @@ const taskParameters = Type.Object({
         }),
       ),
     }),
-    { description: "One subagent per item, all running in parallel." },
+    { maxItems: CHILD_BATCH_LIMIT, description: "One subagent per item, all running in parallel." },
   ),
 });
 

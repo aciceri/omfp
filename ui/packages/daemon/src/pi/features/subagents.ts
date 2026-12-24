@@ -6,11 +6,11 @@
  */
 
 import { Children } from "../../agent/operations.ts";
+import { RESULT_MESSAGE } from "../../agent/subagents.ts";
 import { serve } from "../../capability.ts";
 import { promptFailureEvent } from "../adapter.ts";
 import type { ThreadFeature } from "../feature.ts";
 import { requireUsableModel } from "./models.ts";
-import { RESULT_MESSAGE } from "./subagents/contract.ts";
 import { installSubagentTools } from "./subagents/tools.ts";
 
 export const subagentsFeature: ThreadFeature = {

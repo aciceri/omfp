@@ -121,7 +121,7 @@ export async function createThreadSession(
     settingsManager,
     resourceLoader,
     sessionManager,
-    tools: allowed ?? init.agent?.tools ?? [...SEARCH_TOOLS, ...(codemode ? [CODEMODE_TOOL] : [])],
+    tools: [...(allowed ?? init.agent?.tools ?? [...SEARCH_TOOLS, ...(codemode ? [CODEMODE_TOOL] : [])])],
   });
   return { session, ready: { sessionId: session.sessionId, sessionFile, resumed } };
 }

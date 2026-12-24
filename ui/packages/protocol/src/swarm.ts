@@ -1,6 +1,6 @@
 /** A task can wait for an earlier sibling, never an ancestor that is waiting for it (PRT-640). */
 import { decode } from "@omfp/core";
-import { HarnessAccess, Offer, ProfileName } from "./harness.ts";
+import { HarnessAccess, HarnessIdentity, Offer, ProfileName } from "./harness.ts";
 
 const { bounded, exact, int, optional, str, struct, where } = decode;
 export const SwarmVersion: decode.Decoder<1> = (raw) => (raw === 1 ? 1 : decode.fail());
@@ -62,3 +62,99 @@ export const SwarmPlan = where(
   ({ tasks, depth, pool }) => new Set(pool.map((p) => p.offer)).size === pool.length && validTasks(tasks, depth, pool),
 );
 export type SwarmPlan = decode.Of<typeof SwarmPlan>;
+
+const { oneOf, tagged } = decode;
+const count = where(int, (n) => n >= 0);
+export const SwarmMember = tagged("kind", {
+  pi: exact(struct({ kind: oneOf(["pi"]), name: ProfileName })),
+  native: exact(struct({ kind: oneOf(["native"]), name: ProfileName, identity: exact(HarnessIdentity) })),
+});
+export type SwarmMember = decode.Of<typeof SwarmMember>;
+const position = exact(struct({ member: ProfileName, threadId: ProfileName }));
+export type SwarmPosition = decode.Of<typeof position>;
+const reason = oneOf([
+  "busy",
+  "grant",
+  "question",
+  "dependency",
+  "unavailable",
+  "failed",
+  "expired",
+  "interrupted",
+  "stopped",
+]);
+export type SwarmReason = decode.Of<typeof reason>;
+const step = tagged("kind", {
+  queued: exact(struct({ kind: oneOf(["queued"]), at: optional(position) })),
+  working: exact(struct({ kind: oneOf(["working"]), at: position, until: count, through: count })),
+  waiting: exact(struct({ kind: oneOf(["waiting"]), at: position })),
+  stopping: exact(struct({ kind: oneOf(["stopping"]), at: position })),
+  stopped: exact(struct({ kind: oneOf(["stopped"]), at: optional(position) })),
+  done: exact(struct({ kind: oneOf(["done"]), at: position, text: where(str, (s) => s.length <= 8192) })),
+  failed: exact(struct({ kind: oneOf(["failed"]), at: optional(position), reason })),
+  blocked: exact(struct({ kind: oneOf(["blocked"]), at: optional(position), reason })),
+  uncertain: exact(struct({ kind: oneOf(["uncertain"]), at: position, reason })),
+});
+export type SwarmStep = decode.Of<typeof step>;
+const job = exact(struct({ task: SwarmTask, attempt: count, refusals: count, seen: count, step }));
+export type SwarmJob = decode.Of<typeof job>;
+export const SwarmView = where(
+  exact(
+    struct({
+      version: SwarmVersion,
+      runId: ProfileName,
+      workspaceId: SwarmWorkspace,
+      access: HarnessAccess,
+      depth: SwarmDepth,
+      slots: SwarmSlots,
+      retries: SwarmRetries,
+      revision: count,
+      epoch: count,
+      mode: oneOf(["running", "paused", "stopped"]),
+      pool: bounded(SwarmMember, 32, 1),
+      jobs: bounded(job, 64, 1),
+    }),
+  ),
+  (run) => {
+    if (
+      !validTasks(
+        run.jobs.map((j) => j.task),
+        run.depth,
+        run.pool,
+      )
+    )
+      return false;
+    const members = new Set(run.pool.map((p) => p.name));
+    const threads = new Set<string>();
+    const children = new Map<string, number>();
+    for (const { task } of run.jobs) if (task.parent) children.set(task.parent, (children.get(task.parent) ?? 0) + 1);
+    for (const { task, attempt, refusals, seen, step } of run.jobs) {
+      const n = children.get(task.id) ?? 0;
+      if (seen > n || refusals > attempt || (step.kind === "working" && (step.through < seen || step.through > n)))
+        return false;
+      if (step.at) {
+        if (
+          !attempt ||
+          !members.has(step.at.member) ||
+          (task.on && step.at.member !== task.on) ||
+          threads.has(step.at.threadId)
+        )
+          return false;
+        threads.add(step.at.threadId);
+      } else if (attempt) return false;
+    }
+    return run.pool.every((member) => member.kind === "pi" || member.identity.access === run.access);
+  },
+);
+export type SwarmView = decode.Of<typeof SwarmView>;
+
+export function swarmStatus(run: SwarmView) {
+  const has = (kind: SwarmStep["kind"]) => run.jobs.some((j) => j.step.kind === kind);
+  if (has("stopping")) return "stopping";
+  if (has("uncertain")) return "uncertain";
+  if (run.mode === "stopped") return "stopped";
+  if (has("blocked")) return "blocked";
+  if (!has("queued") && !has("working") && !has("waiting"))
+    return has("failed") || has("stopped") ? "incomplete" : "done";
+  return run.mode;
+}

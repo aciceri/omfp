@@ -1,3 +1,4 @@
+/** Match a selected target to the operator's current grant (DMN-1747, PRT-643). */
 import { expect, test } from "bun:test";
 import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

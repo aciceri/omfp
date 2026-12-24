@@ -1,6 +1,5 @@
-// The rules of a conversation (agent/conversation.ts), held to both hosts that answer it: the thread host with pi and
-// a scripted model, and the tests' own host without pi. What differs is how each is brought to a turn that stays open.
-// What is asked, and what must follow, is the same.
+// DMN-1723. A thread asks the same of Pi, a native harness and a scripted host.
+// Only the setup that keeps a turn open varies between implementations.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";

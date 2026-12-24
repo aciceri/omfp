@@ -1,3 +1,4 @@
+/** Exercise worktrees, private object exchange and conditional pushes against real Git (DMN-1746, DMN-1759). */
 import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";

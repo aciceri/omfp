@@ -1,4 +1,4 @@
-// The files of a window module's graph (features/widgets/graph.ts) when a declared path cannot be looked at.
+// DMN-1716. The files of a window module's graph (features/widgets/graph.ts) when a declared path cannot be looked at.
 
 import { expect, test } from "bun:test";
 import { tmpdir } from "node:os";

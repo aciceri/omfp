@@ -1,4 +1,4 @@
-/** A window selects accounts once. All subsequent dispatches consume that run's original grants. */
+/** PRT-641, DMN-1742. A window selects accounts once. All subsequent dispatches consume that run's original grants. */
 import { decode } from "@omfp/core";
 import { ProfileName, SwarmControl, SwarmPlan, SwarmWorkspace } from "@omfp/protocol";
 import type { Binding } from "../agent/binding.ts";

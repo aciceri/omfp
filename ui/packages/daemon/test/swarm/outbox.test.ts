@@ -1,3 +1,4 @@
+/** Check exclusive publication and recovery without resending (DMN-1748, PRT-645, DMN-1773). */
 import { expect, test } from "bun:test";
 import { Commit, SwarmPlan, swarmStatus } from "@omfp/protocol";
 import { ManualClock } from "../../src/features/jobs/clock.ts";

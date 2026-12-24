@@ -1,4 +1,4 @@
-// The decoders of structs said once (decode.ts): the type of what is decoded comes from the fields that decode it.
+// PRT-637. The decoders of structs said once (decode.ts): the type of what is decoded comes from the fields that decode it.
 
 import { expect, test } from "bun:test";
 import { decode } from "../src/index.ts";

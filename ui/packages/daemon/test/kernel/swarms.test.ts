@@ -1,3 +1,4 @@
+/** Managed turns across live workers, windows and restarts (PRT-641, AGT-535, DMN-1742, DMN-1749). */
 import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";

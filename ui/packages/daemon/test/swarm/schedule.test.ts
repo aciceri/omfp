@@ -1,3 +1,4 @@
+/** Explore task order, capacity, recovery and budgets (AGT-530 to AGT-534, AGT-537, AGT-540, AGT-542, PRT-647). */
 import { expect, test } from "bun:test";
 import { SwarmControl, SwarmDelegation, SwarmPlan, SwarmView, swarmStatus as status, swarmSpend } from "@omfp/protocol";
 import { acknowledgeStop, control, delegate, recover } from "../../src/swarm/control.ts";

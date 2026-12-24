@@ -1,4 +1,4 @@
-/** Operator settings are bounded regular files owned by the daemon user or root. */
+/** DMN-1733, DMN-1747, DMN-1751. Operator settings are bounded regular files owned by the daemon user or root. */
 import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { decode, isObject } from "@omfp/core";

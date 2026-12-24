@@ -2,8 +2,14 @@
 
 AI-assisted updates to the agent contracts by OpenAI Codex (GPT-6). Reasoning effort unavailable.
 
-Agents get the same power as the user (D-17): every protocol method as a tool, live eval in the workspace host (D-30),
-subagents (`task`), background jobs with `wait`, `ask` answered through a card, and the `omfp_*` tools.
+Ordinary Pi threads have OMFP tools for workspace changes, subagents, questions and jobs. The Pi rules below,
+including AGT-380, AGT-382 to AGT-384 and AGT-420 to AGT-424, describe that path. Native profiles use their
+own tools. A local profile can also request a bridge to the workspace catalog and live eval (DMN-1738).
+
+In a managed run the dispatcher owns child creation, result delivery and stopping (AGT-530 to AGT-546).
+Pi and local agents with the bridge can request more work through `task`. Pure native and remote agents can
+work on assigned tasks without acquiring the bridge. A thread marked `readOnly` rejects direct window input.
+That flag says nothing about whether the agent can write files.
 
 | ID | Requirement |
 | --- | --- |

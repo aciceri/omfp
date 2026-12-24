@@ -2,11 +2,15 @@
 
 AI-assisted updates to the agent contracts by OpenAI Codex (GPT-6). Reasoning effort unavailable.
 
-omfp runs on a TypeScript daemon: windows (web and the Electron desktop shell) talk only to the daemon over
-WebSocket; the daemon runs pi in process. Its **kernel** (main thread) serves the protocol, routes methods, keeps the
-store and supervises **hosts**, workers it can kill and restart in milliseconds: one per thread, holding that thread's
-pi session, and one per workspace, running its `.omfp/init.ts` and live evals as cordis plugins (D-23, D-24, D-28,
-D-29). Everything that is not kernel ships as a replaceable default or as an example.
+The window connects to a TypeScript daemon over WebSocket. The kernel routes methods, keeps the store and
+supervises workers. One worker hosts each running thread. Its harness owns the conversation and the native
+session ID. Pi runs in the worker. Codex uses app-server and Claude Code uses the Agent SDK. A separate worker
+per workspace runs `.omfp/init.ts` and live Cordis plugins (D-23, D-24, D-28, D-29).
+
+The workspace can change how agents work together while their sessions stay open. The daemon owns the run's
+limits, task order, approvals, stop decisions and publication receipts. Its scheduler can hand a new task to
+another enrolled node. A continuation always goes back to its original account and thread. A handoff opens a
+fresh thread with a summary the user selects.
 
 | ID | Requirement |
 | --- | --- |

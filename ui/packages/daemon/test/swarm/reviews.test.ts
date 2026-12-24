@@ -1,3 +1,4 @@
+/** Bind verdicts and dependency reports to the reviewed commit (AGT-538, AGT-543, PRT-644, DMN-1752). */
 import { expect, test } from "bun:test";
 import { Commit, reviewed, SwarmPlan, SwarmView, swarmStatus } from "@omfp/protocol";
 import { RequestBody } from "../../src/peer/protocol.ts";

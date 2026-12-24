@@ -1,3 +1,4 @@
+/** Drive the dispatcher through completion, cancellation and lost writes (DMN-1741, AGT-536, DMN-1768). */
 import { expect, test } from "bun:test";
 import { SwarmPlan, swarmStatus } from "@omfp/protocol";
 import type { Permit } from "../../src/agent/tasks.ts";

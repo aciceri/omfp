@@ -1,4 +1,4 @@
-// Capabilities (capability.ts): what one side of a port asks of the other is declared once; the side that answers and
+// DMN-1722, DMN-1724. Capabilities (capability.ts): what one side of a port asks of the other is declared once; the side that answers and
 // the side that asks are both made from that declaration.
 
 import { expect, test } from "bun:test";

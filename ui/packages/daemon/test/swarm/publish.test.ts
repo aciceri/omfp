@@ -1,3 +1,4 @@
+/** Run checks against a moving target and reconcile the exact commit (DMN-1745, PRT-642). */
 import { expect, test } from "bun:test";
 import { Commit, Publication, type Tested } from "@omfp/protocol";
 import { type Integration, observe, publish } from "../../src/swarm/publish.ts";

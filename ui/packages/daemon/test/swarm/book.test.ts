@@ -1,3 +1,4 @@
+/** Durable dispatch, duplicate requests and recovery from the saved revision (DMN-1740). */
 import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

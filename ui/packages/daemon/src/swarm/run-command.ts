@@ -1,4 +1,4 @@
-/** Bound Git metadata. Build output and the user's command line can contain secrets, so neither enters a run receipt. */
+/** DMN-1746. Bound Git metadata. Build output and the user's command line can contain secrets, so neither enters a run receipt. */
 import { isObject } from "@omfp/core";
 import { RpcFailure } from "../rpc.ts";
 

@@ -1,3 +1,4 @@
+/** A disposable Git workspace and its upstream for delivery tests (DMN-1746, DMN-1759). */
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

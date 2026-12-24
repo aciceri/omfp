@@ -1,3 +1,4 @@
+/** Launch, follow and report a run from a window (UI-1732 to UI-1738, UI-1740). */
 import { afterEach, expect, test } from "bun:test";
 import { SwarmPlan } from "@omfp/protocol";
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";

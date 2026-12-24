@@ -1,3 +1,4 @@
+/** Check plans and allowances at the protocol boundary (PRT-640, PRT-647). */
 import { expect, test } from "bun:test";
 import { decode } from "@omfp/core";
 import { SwarmPlan, SwarmTask } from "@omfp/protocol";

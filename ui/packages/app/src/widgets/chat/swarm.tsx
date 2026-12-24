@@ -270,6 +270,7 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
             ) : null}
             {!!pool.length && (
               <Select
+                wrapOptions
                 label={text.coordinator}
                 items={menu}
                 selectedKey={automatic ? "" : (lead?.name ?? null)}
@@ -394,6 +395,7 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
                   {target && (local.length > 0 || !!repair) && (
                     <>
                       <Select
+                        wrapOptions
                         label={text.repairOn}
                         items={[
                           { id: "", label: text.noRepair },
@@ -429,6 +431,7 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
                 {(["pin", "reviewer"] as const).map((key) =>
                   key === "reviewer" && !delivery ? null : (
                     <Select
+                      wrapOptions
                       key={key}
                       label={key === "pin" ? text.destination : text.reviewOn}
                       items={menu}

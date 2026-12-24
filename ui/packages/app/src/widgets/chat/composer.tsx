@@ -360,6 +360,12 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
       onDrop={images.onDrop}
       onKeyDownCapture={(event) => keyDown(event, { busy: false, send, leave })}
     >
+      {draft.harness && (
+        <p className="omfp-account" data-testid="draft-account" data-access={draft.harness.identity.access}>
+          <strong>{strings.shell.header.profileName(draft.harness.identity)}</strong>{" "}
+          {strings.shell.header.profileInfo(draft.harness.identity)}
+        </p>
+      )}
       <KitComposer mode={insert ? "insert" : "normal"}>
         {field({
           keys: "Enter Alt+Enter Escape Tab ArrowRight",

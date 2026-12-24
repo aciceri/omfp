@@ -71,11 +71,15 @@ describe("draft thread", () => {
     expect(await threadActions(host).sendDraft()).toBe(false);
     expect((screen.getByTestId("send") as HTMLButtonElement).disabled).toBe(true);
     const picker = within(await screen.findByTestId("harness-select")).getByRole("button");
-    expect(picker.textContent).toContain("Choose an account");
+    expect(picker.textContent).toContain("Select account");
+    expect(screen.queryByTestId("draft-account")).toBeNull();
     await user.click(picker);
     await screen.findByRole("option", { name: /Work.*office/ });
     expect(screen.queryByRole("option", { name: "Pi" })).toBeNull();
     await user.click(screen.getByRole("option", { name: /Work.*office/ }));
+    const destination = screen.getByTestId("draft-account");
+    expect(destination.textContent).toContain("Work · Claude Code · office · desk · Full YOLO");
+    expect(destination.textContent).toContain("Native tools only · Login check required");
     await user.click(screen.getByTestId("send"));
     expect(client.callsTo("harnesses.create")[0]?.params).toEqual({
       workspaceId: "w1",

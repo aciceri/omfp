@@ -182,6 +182,7 @@ function ProfilePicker({
       label={text.profile}
       hideLabel
       data-testid="harness-select"
+      wrapOptions
       className="omfp-thread-header__profile"
       isDisabled={creating}
       items={[
@@ -441,7 +442,9 @@ function More({
             {/* Where the popover stands in for the header (a phone's mode line), it shows the approval mode and the
                 tools mark too (UI-1241). */}
             {summary.harness ? (
-              <ProfileChip profile={summary.harness} />
+              <p className="omfp-account" data-testid="harness-account" data-access={summary.harness.access}>
+                <strong>{text.profileName(summary.harness)}</strong> {text.profileInfo(summary.harness)}
+              </p>
             ) : (
               model !== undefined && <ApprovalsChip view={view} />
             )}

@@ -389,3 +389,49 @@ test(
   },
   JOURNEY_MS,
 );
+
+// spec: UI-1745
+test(
+  "320 CSS px: read the account, node, tools and access before sending",
+  async () => {
+    const j = await start("phone-accounts", { folders: ["alpha"], model: { native: "alpha" } });
+    const cdp = await phone(j, 320);
+    const fits = async (selector: string) => {
+      const clipped = await j.session.execute(
+        `const elements = [...document.querySelectorAll(arguments[0])];
+         if (!elements.length) return ["no matching element"];
+         return elements.filter(el => {
+          const box = el.getBoundingClientRect();
+          return !box.width || box.left < 0 || box.right > innerWidth || el.scrollWidth > el.clientWidth + 1;
+        }).map(el => el.className);`,
+        [selector],
+      );
+      expect(clipped).toEqual([]);
+    };
+    try {
+      await j.click("[data-testid=area-button][data-area=threads]");
+      await j.click("[data-testid=add-thread]");
+      await j.element("[data-testid=harness-select] button", "Select account");
+      await fits("[data-testid=harness-select] .omfp-select__value");
+      await j.click("[data-testid=harness-select] button");
+      await j.element("[role=option]", "Unattended access as the local user");
+      await j.screenshot("choices");
+      await fits("[role=option] :is(.omfp-option__label,.omfp-option__meta)");
+      await j.click("[role=option]", "Work · Claude Code");
+      await j.element("[data-testid=draft-account]", "business · local · Full YOLO");
+      await j.screenshot("selected");
+      await fits("[data-testid=draft-account], [data-testid=harness-select] button");
+      await expectLayout(j, 320);
+      await j.type(FIELD, "First message");
+      await j.click(SEND);
+      await j.element("[data-testid=message]", "started");
+      await j.click("[data-testid=header-more]");
+      await j.element("[data-testid=header-more-dialog]", "business · local · Full YOLO");
+      await fits("[data-testid=header-more-dialog] [data-testid=harness-account]");
+      await j.screenshot("thread");
+    } finally {
+      cdp.close();
+    }
+  },
+  JOURNEY_MS,
+);

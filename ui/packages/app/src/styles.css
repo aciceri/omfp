@@ -652,7 +652,9 @@
     min-inline-size: min(10rem, 40%);
   }
 
-  .omfp-thread-header .omfp-chat-header__top > :not(.omfp-chat-header__title, .omfp-thread-header__editor) {
+  .omfp-thread-header
+    .omfp-chat-header__top
+    > :not(.omfp-chat-header__title, .omfp-thread-header__editor, .omfp-thread-header__profile) {
     flex: none;
   }
 
@@ -666,8 +668,29 @@
     vertical-align: bottom;
   }
 
+  .omfp-account {
+    margin: 0 0 var(--omfp-s2);
+    overflow-wrap: anywhere;
+    font-size: var(--omfp-fs-xs);
+    color: var(--omfp-on-surface-variant);
+  }
+
+  .omfp-account strong {
+    display: block;
+    color: var(--omfp-on-surface);
+  }
+
+  .omfp-account:where([data-access="full"]) strong {
+    color: var(--omfp-warning);
+  }
+
   .omfp-thread-header__profile {
-    max-inline-size: min(45vw, 37rem);
+    max-inline-size: min(55%, 37rem);
+    min-inline-size: 0;
+  }
+
+  .omfp-thread-header__profile :is(.omfp-select__button, .omfp-chip__label) {
+    max-inline-size: 100%;
     min-inline-size: 0;
     overflow: hidden;
     white-space: nowrap;

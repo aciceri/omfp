@@ -89,6 +89,7 @@ export function HandoffDialog({ source, close }: { source: ThreadSummary; close:
       <Select
         label={text.destination}
         data-testid="handoff-target"
+        wrapOptions
         placeholder={header.chooseAccount}
         selectedKey={selected?.id ?? null}
         items={choices}

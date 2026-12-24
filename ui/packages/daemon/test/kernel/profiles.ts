@@ -9,7 +9,7 @@ import { type client, testDaemon, testDaemonPaths } from "./support.ts";
 export function installProfiles(dir: string, workspace: string) {
   const home = join(dir, "home"),
     work = join(dir, "work");
-  for (const path of [home, work]) mkdirSync(path);
+  for (const path of [home, work]) mkdirSync(path, { mode: 0o700 });
   const common = {
     command: [process.execPath],
     workspaces: [workspace],

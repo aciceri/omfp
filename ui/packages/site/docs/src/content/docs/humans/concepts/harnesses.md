@@ -94,13 +94,24 @@ There is no intermediate Pi session for either native harness.
 
 ## Use Antigravity on one machine
 
-Install Google's `agy` CLI and choose a separate home. For this example set `HOME` to
-`/srv/work/agy-user` and `GEMINI_HOME` to `/srv/work/agy-user/.gemini` when signing in.
-Use the same binary and directories as the daemon. If your account supports the CLI's personal
-sign-in, the command in that environment is
-`/opt/agents/agy acp --gemini-dir /srv/work/agy-user/.gemini --app-data-dir antigravity-acp --login`.
-The CLI owns the sign-in. omfp never opens a login page or sends a Google key. For CLI settings and
-auth methods see <https://antigravity.google/docs/ide/extensions/acp/>.
+Install Google's `agy` CLI. Create a separate home owned by the daemon user with mode `0700`.
+Keep its `.gemini` directory under that home. The CLI can save sign-in data to disk, so keep
+the whole home private, outside your project, shared folders and sync services.
+
+If your account supports personal sign-in, run this once as the daemon user. Replace the paths
+with your own. Use a CLI that supports profile-local file storage.
+
+```sh
+env HOME=/srv/work/agy-user GEMINI_HOME=/srv/work/agy-user/.gemini \
+  AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 AGY_ACP_FORCE_FILE_STORAGE=1 AGY_CLI_DISABLE_AUTO_UPDATE=true \
+  /opt/agents/agy acp --gemini-dir /srv/work/agy-user/.gemini --app-data-dir antigravity-acp --disable-telemetry --login
+```
+
+omfp requests the same storage settings on every launch. The CLI owns sign-in. If you previously
+used the system keychain, sign in again in this profile. An earlier preview's saved Antigravity
+thread keeps its history but cannot switch storage silently. Start a new thread after checking
+the account. Update the CLI yourself when needed. For supported authentication methods see
+<https://antigravity.google/docs/ide/extensions/acp/>.
 
 Add the following entry to the `profiles` array after updating both the window and daemon.
 

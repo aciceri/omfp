@@ -17,6 +17,7 @@ interface Launch {
 interface Installation {
   readonly directory: string;
   readonly variable: string;
+  readonly privateStorage?: Readonly<Record<string, string>>;
   readonly accepts: (profile: Launch) => boolean;
   readonly organization?: string;
   readonly steer: boolean;
@@ -45,6 +46,11 @@ export const installations = Object.freeze({
   antigravity: installation({
     directory: ".gemini",
     variable: "GEMINI_HOME",
+    privateStorage: Object.freeze({
+      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+      AGY_ACP_FORCE_FILE_STORAGE: "1",
+      AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+    }),
     accepts: ({ command, sdk, login, model, tools }) =>
       command.length === 1 && sdk === undefined && login === undefined && model === undefined && tools === "native",
     steer: false,

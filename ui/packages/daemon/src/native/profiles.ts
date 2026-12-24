@@ -85,11 +85,24 @@ export function machine(configDir: string | undefined, cwd: string): Machine {
       if (names.has(id) || !installations[kind].accepts(entry)) fail();
       names.add(id);
       const folder = realpathSync(home);
-      if (!statSync(folder).isDirectory()) fail();
+      const owner = statSync(folder);
+      if (!owner.isDirectory()) fail();
       // Follow an intentional store alias once. Pin its resolved destination, including when
       // an existing home is later redirected at a different login.
       const original = profileStore(kind, folder);
-      const store = lstatSync(original, { throwIfNoEntry: false }) === undefined ? original : realpathSync(original);
+      const entryInfo = lstatSync(original, { throwIfNoEntry: false });
+      const privateStorage = installations[kind].privateStorage;
+      if (
+        privateStorage &&
+        (owner.uid !== process.getuid?.() ||
+          (owner.mode & 0o077) !== 0 ||
+          (entryInfo && (!entryInfo.isDirectory() || entryInfo.uid !== owner.uid)))
+      )
+        throw new RpcFailure(
+          "conflict",
+          "Cannot use harnesses.json. Antigravity needs a private file store. No profile was selected. Use a home owned by the daemon user with mode 0700 and a local .gemini directory owned by that user.",
+        );
+      const store = entryInfo ? realpathSync(original) : original;
       const key = `${kind}:${store}`;
       if (homes.has(key) && homes.get(key) !== account) fail();
       homes.set(key, account);
@@ -114,7 +127,7 @@ export function machine(configDir: string | undefined, cwd: string): Machine {
         ...(store !== original && { store }),
       };
       const revision = createHash("sha256")
-        .update(JSON.stringify([identity, project, launch]))
+        .update(JSON.stringify([identity, project, { ...launch, privateStorage }]))
         .digest("hex");
       const binding = Object.freeze({ version: 1, identity, revision });
       eligible.push(Object.freeze({ binding, slots: limits.get(`${kind}:${account}`) ?? slots, ...launch }));
@@ -126,6 +139,7 @@ export function machine(configDir: string | undefined, cwd: string): Machine {
       ...(config.defaultFullSwarmsIn?.includes(project) && { defaultSwarmAccess: "full" as const }),
     });
   } catch (error) {
+    if (error instanceof RpcFailure) throw error;
     const reason = reasonOf(error);
     throw new RpcFailure(
       "conflict",

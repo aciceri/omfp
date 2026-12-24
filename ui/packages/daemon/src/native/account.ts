@@ -58,7 +58,7 @@ export function profileEnvironment(
   { home, store = profileStore(kind, home) }: { readonly home: string; readonly store?: string },
   source: Readonly<Record<string, string | undefined>> = process.env,
 ) {
-  const env: Record<string, string> = { HOME: home };
+  const env: Record<string, string> = { ...installations[kind].privateStorage, HOME: home };
   for (const key of [
     "PATH",
     "LANG",

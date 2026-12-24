@@ -1,6 +1,7 @@
 // Profile selection is local to the daemon and to an exact workspace (DMN-1733).
 import { expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readBinding } from "../../src/agent/binding.ts";
@@ -169,7 +170,7 @@ test("each installation owns its home and rejects the other harness's tool decla
   const map = Object.fromEntries(names.map((name) => [name, {}]));
   const claude = { status: "connected", tools: list };
   const codex = { runtimeStatus: "connected", tools: map };
-  const env = { CLAUDE_CONFIG_DIR: "unselected", CODEX_HOME: "unselected" };
+  const env = { CLAUDE_CONFIG_DIR: "unselected", CODEX_HOME: "unselected", AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" };
   expect(profileEnvironment("claude", { home }, env)).toEqual({ HOME: home, CLAUDE_CONFIG_DIR: join(home, ".claude") });
   expect(profileEnvironment("codex", { home }, env)).toEqual({ HOME: home, CODEX_HOME: join(home, ".codex") });
   expect(installations.claude.state(claude, names)).toBe("ready");
@@ -180,10 +181,11 @@ test("each installation owns its home and rejects the other harness's tool decla
   expect(Object.isFrozen(installations)).toBe(true);
 });
 
-// spec: DMN-1795, PRT-653
+// spec: DMN-1795, DMN-1804, PRT-653
 test("Antigravity takes one local executable, its own store and no unverifiable account claims", () => {
   using f = fixture();
   const agy = { ...f.a, kind: "antigravity", sdk: undefined, login: undefined, command: ["/opt/agy"] };
+  chmodSync(agy.home, 0o700);
   f.write([agy]);
   const [profile] = loadProfiles(f.root, f.project);
   if (!profile) throw new Error("A configured local Antigravity account should be selectable.");
@@ -194,8 +196,18 @@ test("Antigravity takes one local executable, its own store and no unverifiable 
       GEMINI_API_KEY: "omit",
       GEMINI_HOME: "/other",
       GOOGLE_APPLICATION_CREDENTIALS: "omit",
+      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "0",
+      AGY_ACP_FORCE_FILE_STORAGE: "0",
+      AGY_CLI_DISABLE_AUTO_UPDATE: "false",
+      SSH_CONNECTION: "not-an-auth-method",
     }),
-  ).toEqual({ HOME: agy.home, GEMINI_HOME: join(agy.home, ".gemini") });
+  ).toEqual({
+    HOME: agy.home,
+    GEMINI_HOME: join(agy.home, ".gemini"),
+    AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1",
+    AGY_ACP_FORCE_FILE_STORAGE: "1",
+    AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+  });
   for (const change of [{ tools: "omfp" }, { checksLogin: true }]) {
     expect(() => readBinding(JSON.stringify({ ...profile.binding, identity: { ...identity, ...change } }))).toThrow(
       /binding/,
@@ -211,4 +223,26 @@ test("Antigravity takes one local executable, its own store and no unverifiable 
     f.write([{ ...agy, ...change }]);
     expect(() => loadProfiles(f.root, f.project)).toThrow(/harnesses.json/);
   }
+});
+
+// spec: DMN-1804
+test("Antigravity refuses a previous storage policy, a shared directory or a redirected file store", () => {
+  using f = fixture();
+  const home = f.a.home;
+  const command = ["/opt/agy"];
+  f.write([{ ...f.a, kind: "antigravity", sdk: undefined, login: undefined, command }]);
+  chmodSync(home, 0o700);
+  const [profile] = loadProfiles(f.root, f.project);
+  if (!profile) throw new Error("Missing private Antigravity profile");
+  const { identity } = profile.binding;
+  const revision = createHash("sha256")
+    .update(JSON.stringify([identity, f.project, { home, command }]))
+    .digest("hex");
+  expect(() => resolveProfile(f.root, f.project, { version: 1, identity, revision })).toThrow(/original/);
+  chmodSync(home, 0o750);
+  expect(() => resolveProfile(f.root, f.project, profile.binding)).toThrow(/private|owner.only/);
+  chmodSync(home, 0o700);
+  expect(resolveProfile(f.root, f.project, profile.binding)).toEqual(profile);
+  symlinkSync(f.b.home, join(home, ".gemini"));
+  expect(() => loadProfiles(f.root, f.project)).toThrow(/private|owner.only/);
 });

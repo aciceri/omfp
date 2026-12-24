@@ -7,10 +7,13 @@ const home = process.env.GEMINI_HOME;
 if (
   !home ||
   home !== `${process.env.HOME}/.gemini` ||
+  process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE !== "1" ||
+  process.env.AGY_ACP_FORCE_FILE_STORAGE !== "1" ||
+  process.env.AGY_CLI_DISABLE_AUTO_UPDATE !== "true" ||
   JSON.stringify(args) !==
     JSON.stringify(["acp", "--gemini-dir", home, "--app-data-dir", "antigravity-acp", "--disable-telemetry"])
 )
-  throw new Error("The agent must run in its own home, with CLI permissions enabled.");
+  throw new Error("The agent needs its own file store, fixed CLI version and ordinary permission checks.");
 const sessionId = "ag-native";
 const send = (packet: object) => console.log(JSON.stringify({ jsonrpc: "2.0", ...packet }));
 const update = (update: object, target = sessionId) =>

@@ -108,6 +108,7 @@ export const swarm = {
   queued: "One instruction is queued for the next turn.",
   reason: {
     question: "This action needs input. Guide the agent around it or stop this task.",
+    budget: "The shared allowance is too low for the next turn. Raise the limit or stop the run.",
     busy: "The account stayed busy. Try Resume after capacity frees up.",
     grant: "The original account is unavailable. Restore its grant before resuming.",
     dependency: "A prerequisite did not succeed. This task did not run.",

@@ -51,6 +51,31 @@ export function validTasks(
   return true;
 }
 
+/** PRT-647. Amounts are positive whole units. A price is the owner's estimate for one OMFP turn. */
+const amount = where(int, (n) => n > 0 && n <= 1_000_000_000);
+const SwarmBudget = decode.tagged("unit", {
+  turns: exact(struct({ unit: decode.oneOf(["turns"]), limit: amount })),
+  estimatedUsdCents: exact(
+    struct({
+      unit: decode.oneOf(["estimatedUsdCents"]),
+      limit: amount,
+      prices: bounded(exact(struct({ member: ProfileName, perTurn: amount })), 32, 1),
+    }),
+  ),
+});
+export type SwarmBudget = decode.Of<typeof SwarmBudget>;
+
+function priced(pool: readonly { readonly name: string }[], budget?: SwarmBudget) {
+  if (budget?.unit !== "estimatedUsdCents") return true;
+  const names = new Set(budget.prices.map((p) => p.member));
+  return names.size === budget.prices.length && names.size === pool.length && pool.every((p) => names.has(p.name));
+}
+
+export function priceFor(budget: SwarmBudget | undefined, member: string) {
+  if (budget?.unit !== "estimatedUsdCents") return 1;
+  return budget.prices.find((p) => p.member === member)?.perTurn ?? decode.fail();
+}
+
 export const SwarmPlan = where(
   exact(
     struct({
@@ -61,12 +86,14 @@ export const SwarmPlan = where(
       slots: SwarmSlots,
       depth: SwarmDepth,
       retries: SwarmRetries,
+      budget: optional(SwarmBudget),
       pool: bounded(seat, 32, 1),
       tasks: bounded(SwarmTask, 64, 1),
       target: optional(SwarmTarget),
     }),
   ),
-  ({ tasks, depth, pool, access, target }) =>
+  ({ tasks, depth, pool, access, target, budget }) =>
+    priced(pool, budget) &&
     (!target || (access === "full" && depth >= 2)) &&
     new Set(pool.map((p) => p.offer)).size === pool.length &&
     validTasks(tasks, depth, pool, target),
@@ -83,6 +110,7 @@ export type SwarmMember = decode.Of<typeof SwarmMember>;
 const position = exact(struct({ member: ProfileName, threadId: ProfileName }));
 export type SwarmPosition = decode.Of<typeof position>;
 const reason = oneOf([
+  "budget",
   "busy",
   "grant",
   "question",
@@ -120,6 +148,16 @@ const job = exact(
   }),
 );
 export type SwarmJob = decode.Of<typeof job>;
+
+/** Charge a claim when recorded and release it only for confirmed non-admission. No second balance to reconcile. */
+export function swarmSpend(run: { readonly jobs: readonly SwarmJob[]; readonly budget?: SwarmBudget }) {
+  let total = 0;
+  for (const { attempt, refusals, step } of run.jobs) {
+    if (step.at) total += (attempt - refusals) * priceFor(run.budget, step.at.member);
+  }
+  return total;
+}
+
 /** AGT-538. Each writer needs at least one independent child reviewing exactly its final commit. */
 export function reviewed({ jobs, target }: { readonly jobs: readonly SwarmJob[]; readonly target?: SwarmTarget }) {
   if (!target || jobs.some((j) => j.step.kind !== "done")) return;
@@ -147,6 +185,7 @@ export const SwarmView = where(
       depth: SwarmDepth,
       slots: SwarmSlots,
       retries: SwarmRetries,
+      budget: optional(SwarmBudget),
       revision: count,
       epoch: count,
       mode: oneOf(["running", "paused", "stopped"]),
@@ -178,6 +217,7 @@ export const SwarmView = where(
         run.pool[0]?.kind !== "native")
     )
       return false;
+    if (!priced(run.pool, run.budget) || (run.received && run.budget)) return false;
     if (run.target && (run.access !== "full" || run.depth < 2)) return false;
     if (run.publication) {
       if (!run.target || run.jobs.some((j) => j.step.kind !== "done")) return false;
@@ -193,6 +233,9 @@ export const SwarmView = where(
       if (task.role && (step.kind === "done" || step.kind === "waiting") && !commit) return false;
       const n = children.get(task.id) ?? 0;
       if (run.mode === "stopped" && !["done", "failed", "stopped", "stopping"].includes(step.kind)) return false;
+      if (attempt === refusals && ["working", "waiting", "uncertain", "stopping", "done"].includes(step.kind))
+        return false;
+      if (step.kind === "blocked" && step.reason === "budget" && !run.budget) return false;
       if (step.kind === "working" && step.guided && !note) return false;
       if (step.kind === "waiting" && seen === n) return false;
       if (step.kind === "done" && seen !== n) return false;
@@ -209,6 +252,7 @@ export const SwarmView = where(
         threads.add(step.at.threadId);
       } else if (attempt) return false;
     }
+    if (run.budget && swarmSpend(run) > run.budget.limit) return false;
     return run.pool.every((member) => member.kind === "pi" || member.identity.access === run.access);
   },
 );
@@ -242,6 +286,7 @@ export function swarmStatus(run: SwarmView): SwarmSummary["status"] {
 }
 
 export const SwarmControl = tagged("action", {
+  extend: exact(struct({ action: oneOf(["extend"]), runId: ProfileName, revision: count, limit: amount })),
   inspect: exact(struct({ action: oneOf(["inspect"]), runId: ProfileName })),
   steer: exact(
     struct({ action: oneOf(["steer"]), runId: ProfileName, taskId: ProfileName, revision: count, text: SwarmGoal }),

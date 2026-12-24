@@ -77,3 +77,32 @@ test("a missing grant, out-of-bounds work or ambiguous dependency cannot broaden
   ])
     expect(() => SwarmPlan({ ...input, ...change })).toThrow(decode.Invalid);
 });
+
+// spec: PRT-647
+test("a budget names its unit and prices every approved account exactly once", () => {
+  const turns = { unit: "turns", limit: 5 } as const;
+  expect(SwarmPlan({ ...input, budget: turns }).budget).toEqual(turns);
+  const a = { member: "desk", perTurn: 3 },
+    b = { member: "laptop", perTurn: 6 };
+  const budget = { unit: "estimatedUsdCents", limit: 27, prices: [a, b] };
+  const plan = SwarmPlan({ ...input, budget });
+  a.perTurn = 500;
+  expect(plan.budget).toMatchObject({ prices: [{ member: "desk", perTurn: 3 }, b] });
+  expect(Object.isFrozen(plan.budget)).toBe(true);
+  for (const invalid of [
+    null,
+    {},
+    { unit: "tokens", limit: 3 },
+    { ...turns, prices: [] },
+    { ...turns, limit: 0 },
+    { ...turns, limit: 1.5 },
+    { ...turns, limit: 1000000001 },
+    { ...budget, prices: [a] },
+    { ...budget, prices: [b, b] },
+    { ...budget, prices: [b, { ...a, member: "elsewhere" }] },
+    { ...budget, prices: [a, { ...b, perTurn: 0 }] },
+    { ...budget, prices: [a, { ...b, perTurn: Infinity }] },
+  ]) {
+    expect(decode.decodeOrUndefined(SwarmPlan, { ...input, budget: invalid })).toBeUndefined();
+  }
+});

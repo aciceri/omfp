@@ -29,6 +29,21 @@ export function control(run: SwarmView, request: SwarmControl) {
     throw new RpcFailure("conflict", "A stopped run cannot dispatch again. Start a new run for unfinished work.");
   }
   switch (request.action) {
+    case "extend": {
+      if (run.revision !== request.revision)
+        throw new RpcFailure("conflict", "The run changed. Its allowance stayed the same. Refresh before raising it.");
+      if (!run.budget || request.limit <= run.budget.limit)
+        throw new RpcFailure(
+          "bad_request",
+          "The new limit must be higher than this run's existing allowance. Nothing changed. Check the amount and unit.",
+        );
+      const jobs = run.jobs.map((job) =>
+        job.step.kind === "blocked" && job.step.reason === "budget"
+          ? { ...job, step: { kind: "queued", ...(job.step.at && { at: job.step.at }) } }
+          : job,
+      );
+      return SwarmView({ ...run, revision: run.revision + 1, budget: { ...run.budget, limit: request.limit }, jobs });
+    }
     case "steer": {
       if (run.revision !== request.revision)
         throw new RpcFailure(
@@ -60,7 +75,7 @@ export function control(run: SwarmView, request: SwarmControl) {
     case "resume": {
       const jobs = run.jobs.map((job): SwarmJob => {
         const { step } = job;
-        if (step.kind !== "blocked" || step.reason === "question") return job;
+        if (step.kind !== "blocked" || step.reason === "question" || step.reason === "budget") return job;
         return { ...job, step: { kind: "queued", ...(step.at && { at: step.at }) } };
       });
       return run.mode === "running" && jobs.every((j, i) => j === run.jobs[i]) ? run : change(run, jobs, "running");

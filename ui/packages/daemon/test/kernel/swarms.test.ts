@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Commit, SwarmPlan, swarmStatus, threadTopic } from "@omfp/protocol";
+import { Commit, SwarmPlan, swarmSpend, swarmStatus, threadTopic } from "@omfp/protocol";
 import { lastAssistantText } from "../../src/features/agents/wait.ts";
 import { git, initialize, repository } from "../swarm/repository.ts";
 import { configured, waitFor } from "./profiles.ts";
@@ -182,6 +182,42 @@ test("one slot carries a Codex coordinator, Claude and Pi writers and two dynami
     expect(result.jobs[2]?.step).toMatchObject({ kind: "done", at: { member: "pi" } });
     expect(result.jobs[4]?.task.parent).toBe("panel");
     expect((await c.call("threads.list", {})).threads).toHaveLength(5);
+  } finally {
+    c.close();
+    await t.stop();
+    removeDir(t);
+  }
+}, 30000);
+
+// spec: PRT-647, AGT-542
+test("a shared turn allowance survives a restart and an explicit increase finishes exactly the remaining work", async () => {
+  const f = configured();
+  let t = await f.launch();
+  let c = client(t.daemon);
+  try {
+    const plan = SwarmPlan({ ...(await planFor(c)), budget: { unit: "turns", limit: 3 } });
+    const { runId } = await c.call("swarms.start", plan);
+    const paused = await waitFor(
+      c,
+      runId,
+      (v) => v.jobs.filter((j) => j.step.kind === "blocked" && j.step.reason === "budget").length === 2,
+    );
+    expect(swarmSpend(paused)).toBe(3);
+    expect((await c.call("threads.list", {})).threads).toHaveLength(3);
+    c.close();
+    await t.stop();
+    t = await f.launch();
+    c = client(t.daemon);
+    expect(await c.call("swarms.start", plan)).toEqual(paused);
+    expect(await c.call("swarms.control", { runId, action: "resume" })).toEqual(paused);
+    await expect(c.call("swarms.start", { ...plan, budget: { unit: "turns", limit: 8 } })).rejects.toThrow();
+    const extension = { runId, action: "extend", revision: paused.revision, limit: 8 } as const;
+    const raised = await c.call("swarms.control", extension);
+    expect(raised.budget).toEqual({ unit: "turns", limit: 8 });
+    await expect(c.call("swarms.control", extension)).rejects.toThrow(/changed/);
+    const done = await waitFor(c, runId, (v) => swarmStatus(v) === "done");
+    expect(swarmSpend(done)).toBe(8);
+    expect(done.jobs.map((job) => job.attempt)).toEqual([2, 2, 2, 1, 1]);
   } finally {
     c.close();
     await t.stop();

@@ -5,6 +5,7 @@
  */
 import {
   type Commit,
+  priceFor,
   type SwarmJob,
   type SwarmMember,
   type SwarmPlan,
@@ -13,6 +14,7 @@ import {
   type SwarmStep,
   type SwarmTask,
   SwarmView,
+  swarmSpend,
 } from "@omfp/protocol";
 
 export interface Capacity {
@@ -54,6 +56,7 @@ export function begin(runId: string, plan: SwarmPlan, pool: readonly SwarmMember
     access,
     pool,
     ...(plan.target && { target: plan.target }),
+    ...(plan.budget && { budget: plan.budget }),
     mode: "running",
     revision: 0,
     epoch: 1,
@@ -139,6 +142,7 @@ export function decide(
   if (run.mode !== "running" || clock.until <= clock.now || run.jobs.filter((j) => holds(j.step)).length >= run.slots)
     return;
   const byId = new Map(run.jobs.map((j) => [j.task.id, j]));
+  const remaining = run.budget ? run.budget.limit - swarmSpend(run) : Infinity;
   const ready = seats
     .filter((s) => s.slots > 0 && s.nodeSlots > 0)
     .map((s) => ({ seat: s, used: (s.retryAt ?? 0) > clock.now ? 1 : pressure(s, load) }))
@@ -159,11 +163,16 @@ export function decide(
       job.attempt === job.refusals &&
       ready.some(({ seat }) => seat.name === step.at?.member && (seat.retryAt ?? 0) > clock.now);
     const pinned = task.on ?? (unstarted ? undefined : step.at?.member);
-    const eligible = ready.find(
+    const choices = ready.filter(
       ({ seat }) => (!pinned || pinned === seat.name) && run.pool.some((p) => p.name === seat.name),
     );
-    if (!eligible)
-      return Object.freeze({ run: replace(run, { ...job, step: { ...step, kind: "blocked", reason: "grant" } }) });
+    const eligible = choices.find(({ seat }) => priceFor(run.budget, seat.name) <= remaining);
+    if (!eligible) {
+      // A claim may still be refused before dispatch and release its reservation.
+      if (choices.length && run.jobs.some((j) => j.step.kind === "working")) continue;
+      const reason = choices.length ? "budget" : "grant";
+      return Object.freeze({ run: replace(run, { ...job, step: { ...step, kind: "blocked", reason } }) });
+    }
     if (eligible.used >= 1) continue;
     const at =
       step.at?.member === eligible.seat.name

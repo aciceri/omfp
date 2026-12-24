@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { SwarmControl, SwarmDelegation, SwarmPlan, SwarmView, swarmStatus as status } from "@omfp/protocol";
+import { SwarmControl, SwarmDelegation, SwarmPlan, SwarmView, swarmStatus as status, swarmSpend } from "@omfp/protocol";
 import { acknowledgeStop, control, delegate, recover } from "../../src/swarm/control.ts";
 import { begin, type Capacity, decide, finish, inbox, occupancy, type Ticket } from "../../src/swarm/schedule.ts";
 
@@ -13,7 +13,7 @@ const tasks = [
   { id: "review-a", parent: "queue", goal: "Review queue" },
   { id: "review-b", parent: "panel", goal: "Review panel" },
 ];
-function start(slots: number) {
+function start(slots: number, budget?: SwarmPlan["budget"]) {
   const plan = SwarmPlan({
     version: 1,
     workspaceId: "a".repeat(26),
@@ -22,6 +22,7 @@ function start(slots: number) {
     slots,
     depth: 2,
     retries: 1,
+    ...(budget && { budget }),
     pool: [
       { name: "work", offer: "pi" },
       { name: "home", offer: "b".repeat(64) },
@@ -285,4 +286,56 @@ test("returning parents keep their conversation even after a busy refusal with a
   expect(decide(refused, blocked, [], { threadId: "new", now: 9, until: 20 })).toBeUndefined();
   const next = decide(refused, blocked, [], { threadId: "new", now: 10, until: 20 });
   expect(next?.ticket?.at).toEqual(first.ticket.at);
+});
+
+// spec: PRT-647, AGT-542
+test("parallel siblings reserve from one allowance, returning parents need it too and only the owner can raise it", () => {
+  const first = active(start(2, { unit: "turns", limit: 2 }));
+  expect(swarmSpend(first.run)).toBe(1);
+  const next = active(done(first.run, first.ticket));
+  expect(swarmSpend(next.run)).toBe(2);
+  expect(pick(next.run)).toBeUndefined();
+  const complete = done(next.run, next.ticket);
+  const blocked = pick(complete)?.run;
+  if (!blocked) throw new Error("Missing refusal when out of turns");
+  expect(blocked.jobs[2]?.step).toEqual({ kind: "blocked", reason: "budget" });
+  expect(control(blocked, { runId: "run", action: "resume" })).toBe(blocked);
+  expect(() => SwarmView({ ...blocked, budget: { unit: "turns", limit: 1 } })).toThrow();
+  const extension = SwarmControl({ action: "extend", runId: "run", revision: blocked.revision, limit: 8 });
+  const extended = control(blocked, extension);
+  expect(() => control(extended, extension)).toThrow(/changed/);
+  expect(() => control(blocked, { action: "extend", runId: "run", revision: blocked.revision, limit: 2 })).toThrow(
+    /higher/,
+  );
+  let run = SwarmView(JSON.parse(JSON.stringify(extended)));
+  for (let i = 0; i < 6; i++) {
+    const turn = active(run);
+    run = done(turn.run, turn.ticket);
+  }
+  expect(status(run)).toBe("done");
+  expect(swarmSpend(run)).toBe(8);
+  expect(run.jobs.at(0)?.attempt).toBe(2);
+});
+
+// spec: AGT-542
+test("confirmed refusals release the estimate, cheaper eligible work fits and a lost outcome still counts", () => {
+  const initial = start(2, {
+    unit: "estimatedUsdCents",
+    limit: 15,
+    prices: [
+      { member: "work", perTurn: 10 },
+      { member: "home", perTurn: 4 },
+    ],
+  });
+  const first = active(initial);
+  const retry = finish(first.run, first.ticket, { kind: "refused", reason: "busy" }, 2);
+  expect(swarmSpend(retry)).toBe(0);
+  const accepted = active(retry);
+  const next = active(done(accepted.run, accepted.ticket));
+  expect(next.ticket.at.member).toBe("home");
+  expect(swarmSpend(next.run)).toBe(14);
+  const recovered = recover(next.run, () => false);
+  expect(swarmSpend(recovered)).toBe(14);
+  expect(swarmSpend(control(recovered, { action: "stop", runId: "run" }))).toBe(14);
+  expect(pick(recovered)?.run.jobs[2]?.step.kind).toBe("blocked");
 });

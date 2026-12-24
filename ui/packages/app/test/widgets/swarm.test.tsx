@@ -190,7 +190,7 @@ test("changing permission or removing an account cannot put pinned work back int
   });
 });
 
-// spec: UI-1734, UI-1736
+// spec: UI-1734, UI-1736, UI-1740
 test.each(["local", "remote"])(
   "choose a %s reviewer for an explicit branch and inspect a lost reply",
   async (location) => {
@@ -275,7 +275,7 @@ test.each(["local", "remote"])(
         step: {
           kind: "done",
           at: { threadId: `id${i}`, member: task.on ?? "Work" },
-          text: i === 2 ? `APPROVE ${commit}` : "ok",
+          text: i === 2 ? `APPROVE ${commit}\nChecked empty selection.` : "ok",
         },
       })),
       publication: { kind: "unconfirmed", from: target.base, commit: candidate },
@@ -285,8 +285,39 @@ test.each(["local", "remote"])(
     expect(requestId).toBeTruthy();
     act(() => call?.resolve(view));
     expect(await panel.findByText(candidate)).toBeTruthy();
+    const show = panel.queryByRole("button", { name: "Show report" });
+    if (!show) throw new Error("Missing the checked delivery report");
+    await user.click(show);
+    const report = () => (panel.getByRole("textbox", { name: "Run report" }) as HTMLTextAreaElement).value;
+    expect(report()).toContain("Push unconfirmed");
+    expect(report()).not.toContain("Push confirmed");
+    expect(report()).toContain("fast passed");
+    expect(report()).toContain(candidate);
+    expect(report()).toContain("review-1");
+    expect(report()).toContain("personal");
+    expect(report()).toContain("> Checked empty selection.");
+    expect(report()).not.toContain(target.offer);
+    expect(report()).not.toContain("Test dispatch");
     await user.click(panel.getByRole("button", { name: "Inspect branch" }));
-    expect(client.callsTo("swarms.control").at(-1)?.params).toEqual({ runId: "batch", action: "inspect" });
+    const inspection = client.callsTo("swarms.control").at(-1);
+    expect(inspection?.params).toEqual({ runId: "batch", action: "inspect" });
+    act(() => inspection?.resolve({ ...view, revision: 6, publication: { ...view.publication, kind: "confirmed" } }));
+    await waitFor(() => expect(report()).toContain("Push confirmed"));
+    expect(report()).toContain("batch · revision 6");
+    await user.click(panel.getByRole("button", { name: "Copy report" }));
+    expect(await navigator.clipboard.readText()).toBe(report());
+    const clipboard = navigator.clipboard;
+    const write = clipboard.writeText;
+    clipboard.writeText = async () => {
+      throw new Error("unavailable");
+    };
+    try {
+      await user.click(panel.getByRole("button", { name: "Copy report" }));
+      expect(panel.getByText(/Select the report and copy it manually/)).toBeTruthy();
+      expect(report()).toContain(candidate);
+    } finally {
+      clipboard.writeText = write;
+    }
   },
 );
 
@@ -359,12 +390,12 @@ test("refreshing a remote seat cannot silently redirect a selected coordinator",
   expect(submit.disabled).toBe(false);
   await user.click(panel.getByRole("button", { name: "Refresh remote accounts" }));
   expect(submit.disabled).toBe(true);
-  act(() =>
+  await act(async () => {
     client
       .callsTo("swarms.offers")
       .at(-1)
-      ?.resolve({ profiles: [{ ...remote, offer: "e".repeat(64) }], unavailable: 0 }),
-  );
+      ?.resolve({ profiles: [{ ...remote, offer: "e".repeat(64) }], unavailable: 0 });
+  });
   expect(submit.disabled).toBe(true);
   expect(panel.getByRole("alert").textContent).toContain("accounts changed");
   expect(client.callsTo("swarms.start")).toHaveLength(0);

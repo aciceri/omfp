@@ -1474,6 +1474,10 @@
     white-space: normal;
     text-align: start;
   }
+  .omfp-swarm__report textarea {
+    max-block-size: min(40dvh, calc(48 * var(--omfp-s2)));
+    overflow: auto;
+  }
   .omfp-swarm__result {
     white-space: pre-wrap;
   }

@@ -14,6 +14,7 @@ import {
   useThreadActions,
 } from "omfp/sdk";
 import { useEffect, useState } from "react";
+import { Report } from "./report.tsx";
 
 const text = strings.swarm;
 export function Recent({ workspaceId, open }: { workspaceId: string; open: (id: string) => void }) {
@@ -225,6 +226,7 @@ export function Run({ runId, threadId, close, initial }: Props) {
           )}
         </section>
       )}
+      <Report key={runId} run={run} />
       <div className="omfp-swarm__recent">
         {run.jobs.map((j) => (
           <Button

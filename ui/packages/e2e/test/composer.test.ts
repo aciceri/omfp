@@ -317,7 +317,7 @@ test(
   JOURNEY_MS,
 );
 
-// spec: UI-1732, UI-1733, UI-1738, UI-1739
+// spec: UI-1732, UI-1733, UI-1738, UI-1739, UI-1740
 test(
   "a narrow phone can start, inspect and reopen a managed thread",
   async () => {
@@ -357,6 +357,11 @@ test(
       await j.element(panel, "1 of 3 turns");
       await j.screenshot("activity");
       await fits();
+      await j.click(".omfp-swarm button", "Show report");
+      await j.element(panel, "Copy report");
+      await j.screenshot("report");
+      await fits();
+      await j.click(".omfp-swarm button", "Hide report");
       await j.click(".omfp-swarm button", "Open thread");
       await j.gone(panel);
       await j.element("[data-testid=message]", "you said Collect the observations");

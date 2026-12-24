@@ -21,7 +21,7 @@ export interface Capacity {
   readonly slots: number;
   readonly nodeSlots: number;
 }
-type Usage = Pick<Capacity, "node" | "account">;
+export type Usage = Pick<Capacity, "node" | "account">;
 
 export type Ticket = Readonly<{
   runId: string;
@@ -135,7 +135,10 @@ export function decide(
   if (run.mode !== "running" || clock.until <= clock.now || run.jobs.filter((j) => holds(j.step)).length >= run.slots)
     return;
   const byId = new Map(run.jobs.map((j) => [j.task.id, j]));
-  const ready = seats.map((s) => ({ seat: s, used: pressure(s, load) })).sort((a, b) => a.used - b.used);
+  const ready = seats
+    .filter((s) => s.slots > 0 && s.nodeSlots > 0)
+    .map((s) => ({ seat: s, used: pressure(s, load) }))
+    .sort((a, b) => a.used - b.used);
   for (const job of run.jobs) {
     const { task, step } = job;
     if (step.kind !== "queued" && step.kind !== "waiting") continue;

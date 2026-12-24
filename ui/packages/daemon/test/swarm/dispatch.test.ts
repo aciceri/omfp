@@ -1,0 +1,136 @@
+import { expect, test } from "bun:test";
+import { SwarmPlan, swarmStatus } from "@omfp/protocol";
+import { ManualClock } from "../../src/features/jobs/clock.ts";
+import { Store } from "../../src/kernel/store.ts";
+import { RunBook } from "../../src/swarm/book.ts";
+import { Dispatcher, type Fleet, type Permit } from "../../src/swarm/dispatch.ts";
+import type { Outcome, Ticket } from "../../src/swarm/schedule.ts";
+
+const plan = SwarmPlan({
+  version: 1,
+  requestId: "one",
+  workspaceId: "b".repeat(26),
+  access: "full",
+  slots: 1,
+  depth: 2,
+  retries: 1,
+  pool: [{ name: "work", offer: "pi" }],
+  tasks: [{ id: "coordinator", goal: "report" }],
+});
+const grants = () => [{ member: { name: "work", kind: "pi" } }] as const;
+const work = { name: "work", node: "local", account: "office", slots: 1, nodeSlots: 2 };
+function fixture(offline = false) {
+  const store = new Store(":memory:");
+  const book = new RunBook(store);
+  const clock = new ManualClock(1);
+  const calls: { ticket: Ticket; permit: Permit; reply: (o: Outcome) => void }[] = [];
+  const confirmed = Promise.withResolvers<boolean>();
+  const errors: unknown[] = [];
+  const interrupted: string[] = [];
+  let current = [work];
+  const fleet: Fleet = {
+    available: () => current,
+    otherUsage: () => [],
+    run: async (receipt, ticket, permit) => {
+      const held = book.get(ticket.runId);
+      expect(held.view.revision).toBe(receipt.view.revision);
+      const ack = Promise.withResolvers<Outcome>();
+      calls.push({ ticket, permit, reply: ack.resolve });
+      return ack.promise;
+    },
+    halt: async (receipt, at) => {
+      interrupted.push(swarmStatus(book.get(receipt.view.runId).view));
+      expect(calls[0]?.ticket.at.threadId).toBe(at.threadId);
+      if (offline && interrupted.length === 1) return false;
+      return confirmed.promise;
+    },
+  };
+  const dispatch = new Dispatcher(book, fleet, clock, (e) => errors.push(e));
+  return {
+    book,
+    clock,
+    calls,
+    confirmed,
+    errors,
+    interrupted,
+    dispatch,
+    revoke() {
+      current = [];
+    },
+    [Symbol.dispose]() {
+      dispatch.close();
+      store.close();
+    },
+  };
+}
+const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+// spec: DMN-1741
+test("persist before send, rotate competing runs and hold a disconnected stop until acknowledgement", async () => {
+  using f = fixture();
+  const a = f.dispatch.start(plan, grants);
+  const b = f.dispatch.start({ ...plan, requestId: "two" }, grants);
+  await turn();
+  expect(f.calls).toHaveLength(1);
+  const first = f.calls[0];
+  if (!first) throw new Error("The first run never reached its agent.");
+  expect(first.permit.current()).toBe(true);
+  f.dispatch.control({ runId: a.runId, action: "stop" });
+  expect(first.permit.current()).toBe(false);
+  expect(first.permit.signal.aborted).toBe(true);
+  expect(f.interrupted).toEqual(["stopping"]);
+  first.reply({ kind: "done", text: "stale" });
+  await turn();
+  expect(f.calls).toHaveLength(1);
+  expect(swarmStatus(f.book.get(a.runId).view)).toBe("stopping");
+  f.confirmed.resolve(true);
+  await turn();
+  expect(swarmStatus(f.book.get(a.runId).view)).toBe("stopped");
+  const second = f.calls[1];
+  if (!second) throw new Error("The next run did not inherit released capacity.");
+  expect(second.ticket.runId).toBe(b.runId);
+  second.reply({ kind: "done", text: "ok" });
+  await turn();
+  expect(swarmStatus(f.book.get(b.runId).view)).toBe("done");
+  expect(f.errors).toEqual([]);
+});
+
+// spec: DMN-1741
+test("revoked work cannot start and expiry withdraws an in-flight grant even without a reply", async () => {
+  using f = fixture();
+  const a = f.dispatch.start(plan, grants);
+  await turn();
+  const first = f.calls[0];
+  if (!first) throw new Error("The dispatcher never reached its agent.");
+  f.revoke();
+  const b = f.dispatch.start({ ...plan, requestId: "two" }, grants);
+  await turn();
+  expect(swarmStatus(f.book.get(b.runId).view)).toBe("blocked");
+  expect(first.permit.current()).toBe(false);
+  f.clock.set(first.ticket.until);
+  expect(first.permit.signal.aborted).toBe(true);
+  expect(swarmStatus(f.book.get(a.runId).view)).toBe("uncertain");
+  first.reply({ kind: "done", text: "late" });
+  await turn();
+  expect(swarmStatus(f.book.get(a.runId).view)).toBe("uncertain");
+  expect(f.calls).toHaveLength(1);
+  expect(f.errors).toEqual([]);
+});
+
+// spec: DMN-1741
+test("after a disconnect the existing stop retries the cancellation, never the task", async () => {
+  using f = fixture(true);
+  const a = f.dispatch.start(plan, grants);
+  await turn();
+  f.dispatch.control({ runId: a.runId, action: "stop" });
+  await turn();
+  expect(f.interrupted).toHaveLength(1);
+  expect(swarmStatus(f.book.get(a.runId).view)).toBe("stopping");
+  f.confirmed.resolve(true);
+  f.clock.advance(5000);
+  await turn();
+  expect(f.interrupted).toHaveLength(2);
+  expect(swarmStatus(f.book.get(a.runId).view)).toBe("stopped");
+  expect(f.calls).toHaveLength(1);
+  expect(f.errors).toEqual([]);
+});

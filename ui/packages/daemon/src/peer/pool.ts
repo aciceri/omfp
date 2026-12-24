@@ -2,6 +2,7 @@
  * the receiver's revision without copying its token, server address or login. */
 import { createHmac } from "node:crypto";
 import { HarnessCatalog } from "@omfp/protocol";
+import { type Clock, systemClock } from "../features/jobs/clock.ts";
 import { secret } from "../kernel/ids.ts";
 import { machine } from "../native/profiles.ts";
 import { RpcFailure } from "../rpc.ts";
@@ -23,7 +24,20 @@ export class Peers {
   readonly #epoch = secret();
   readonly #seen = new Map<string, Offered>();
   readonly #pending = new Map<string, Promise<HarnessCatalog>>();
-  constructor(private readonly dir: string | undefined) {}
+  readonly #busy = new Map<string, number>();
+  constructor(
+    private readonly dir: string | undefined,
+    private readonly clock: Clock = systemClock,
+  ) {}
+
+  defer(key: string) {
+    const now = this.clock.now();
+    for (const [id, until] of this.#busy) if (until <= now) this.#busy.delete(id);
+    if (this.#busy.size < 256) this.#busy.set(key, now + 2_000);
+  }
+  retryAt(key: string) {
+    return this.#busy.get(key) ?? 0;
+  }
 
   routes(cwd: string) {
     const rules = importSeats(this.dir, cwd);
@@ -68,7 +82,8 @@ export class Peers {
     const profiles = seats.flatMap((item) => {
       if (!item || !current.has(item.key)) return [];
       const { key, seat, offer, busy } = item;
-      this.#seen.delete(offer);
+      if (busy) this.defer(key);
+      else this.#busy.delete(key);
       if (this.#seen.size >= 256) {
         const oldest = this.#seen.keys().next();
         if (!oldest.done) this.#seen.delete(oldest.value);

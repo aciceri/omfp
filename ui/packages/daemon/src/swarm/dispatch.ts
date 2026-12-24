@@ -168,6 +168,7 @@ export class Dispatcher {
     for (const [entry, seats] of pool) {
       const now = this.clock.now();
       const until = Math.min(entry.incoming?.request.until ?? Infinity, now + lease);
+      for (const seat of seats) if (seat.retryAt && seat.retryAt > now) earliest = Math.min(earliest, seat.retryAt);
       if (entry.incoming && entry.view.jobs[0]?.step.kind === "queued") {
         if (until <= now) {
           this.control({ action: "stop", runId: entry.view.runId });

@@ -41,14 +41,14 @@ type Offers = (
 export function installSwarms(k: KernelContext, offers: Offers) {
   const book = new RunBook(k.store);
   const targets = new Targets(k.paths.configDir);
-  const peers = new Peers(k.paths.configDir);
+  const clock = k.options.clock ?? systemClock;
+  const peers = new Peers(k.paths.configDir, clock);
   const project = (raw: unknown, call: CallContext) => {
     const { workspaceId } = input(call, decode.exact(decode.struct({ workspaceId: SwarmWorkspace })), raw);
     return k.workspaces.require(workspaceId).path;
   };
   k.methods.define("swarms.targets", (raw, call) => targets.list(project(raw, call)));
   k.methods.define("swarms.offers", (raw, call) => peers.list(project(raw, call)));
-  const clock = k.options.clock ?? systemClock;
   const fleet = withPeers(localFleet(k, targets), peers, (id) => k.workspaces.get(id)?.path, clock);
   const dispatch = new Dispatcher(book, fleet, clock, (cause) => {
     const code = cause instanceof RpcFailure ? cause.code : "internal";

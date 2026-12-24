@@ -268,3 +268,21 @@ test("an instruction arriving mid-turn stays queued once, without replay on a st
   expect(finished.jobs[0]?.note).toBeUndefined();
   expect(pick(finished)).toBeUndefined();
 });
+
+// spec: AGT-540
+test("returning parents keep their conversation even after a busy refusal with an idle alternative", () => {
+  const base = start(1);
+  const two = SwarmView({
+    ...base,
+    jobs: base.jobs.slice(0, 2).map((job, i) => (i ? job : { ...job, task: { id: "lead", goal: "delegate" } })),
+  });
+  const first = active(two);
+  const child = active(done(first.run, first.ticket));
+  const result = active(done(child.run, child.ticket));
+  expect(result.ticket.at).toEqual(first.ticket.at);
+  const refused = finish(result.run, result.ticket, { kind: "refused", reason: "busy" }, 2);
+  const blocked = [{ ...work, retryAt: 10 }, home];
+  expect(decide(refused, blocked, [], { threadId: "new", now: 9, until: 20 })).toBeUndefined();
+  const next = decide(refused, blocked, [], { threadId: "new", now: 10, until: 20 });
+  expect(next?.ticket?.at).toEqual(first.ticket.at);
+});

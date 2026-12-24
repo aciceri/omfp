@@ -186,3 +186,38 @@ test("both ends can restart with an unobserved reply and the original request is
   expect(link.actions().filter((a) => a === "send")).toHaveLength(1);
   expect((await f.other.call("threads.list", {})).threads).toHaveLength(1);
 }, 30000);
+
+// spec: AGT-540
+test("a busy peer can yield an unstarted task but never a pinned conversation", async () => {
+  await using f = await pair();
+  const { plan, ui, other } = f;
+  const [workspace] = (await other.call("workspaces.list", {})).workspaces;
+  if (!workspace) throw new Error("Missing test project");
+  const workspaceId = workspace.id;
+  const [choice] = (await other.call("harnesses.list", { workspaceId })).profiles;
+  if (!choice) throw new Error("Missing Home account");
+  const remote = {
+    ...plan,
+    workspaceId,
+    requestId: "lock",
+    pool: [{ name: "Home", offer: choice.offer }],
+    tasks: [{ id: "hold", goal: "wait", on: "Home" }],
+  };
+  const lock = await other.call("swarms.start", remote);
+  await waitFor(other, lock.runId, (v) => v.jobs[0]?.step.kind === "working");
+  const preferHome = { ...plan, pool: [...plan.pool].reverse(), tasks: [{ id: "move", goal: "new task" }] };
+  const moving = await ui.call("swarms.start", preferHome);
+  const moved = await waitFor(ui, moving.runId, (v) => swarmStatus(v) === "done" || swarmStatus(v) === "blocked");
+  expect(moved.jobs[0]).toMatchObject({ attempt: 2, refusals: 1, step: { kind: "done", at: { member: "Work" } } });
+  expect(f.link.actions().filter((a) => a === "send")).toHaveLength(0);
+  const locked = await ui.call("swarms.start", {
+    ...preferHome,
+    requestId: "pinned",
+    tasks: [{ id: "stay", goal: "new task", on: "Home" }],
+  });
+  expect((await ui.call("swarms.get", { runId: locked.runId })).jobs[0]?.step.kind).toBe("queued");
+  await other.call("swarms.control", { runId: lock.runId, action: "stop" });
+  const stayed = await waitFor(ui, locked.runId, (v) => swarmStatus(v) === "done");
+  expect(stayed.jobs[0]?.step.at?.member).toBe("Home");
+  expect(f.link.actions().filter((a) => a === "send")).toHaveLength(1);
+}, 30000);

@@ -21,6 +21,7 @@ export interface Capacity {
   readonly account: string;
   readonly slots: number;
   readonly nodeSlots: number;
+  readonly retryAt?: number;
 }
 export type Usage = Pick<Capacity, "node" | "account">;
 
@@ -140,7 +141,7 @@ export function decide(
   const byId = new Map(run.jobs.map((j) => [j.task.id, j]));
   const ready = seats
     .filter((s) => s.slots > 0 && s.nodeSlots > 0)
-    .map((s) => ({ seat: s, used: pressure(s, load) }))
+    .map((s) => ({ seat: s, used: (s.retryAt ?? 0) > clock.now ? 1 : pressure(s, load) }))
     .sort((a, b) => a.used - b.used);
   for (const job of run.jobs) {
     const { task, step } = job;
@@ -152,14 +153,22 @@ export function decide(
     const dependents = children(run, task.id);
     // A predeclared subtree is launched only after its parent's first turn.
     if (step.kind === "waiting" && dependents.some((j) => !terminal(j.step))) continue;
-    const pinned = step.at?.member ?? task.on;
+    // A confirmed refusal before the first accepted turn leaves no conversation to move (AGT-540).
+    const unstarted =
+      step.kind === "queued" &&
+      job.attempt === job.refusals &&
+      ready.some(({ seat }) => seat.name === step.at?.member && (seat.retryAt ?? 0) > clock.now);
+    const pinned = task.on ?? (unstarted ? undefined : step.at?.member);
     const eligible = ready.find(
       ({ seat }) => (!pinned || pinned === seat.name) && run.pool.some((p) => p.name === seat.name),
     );
     if (!eligible)
       return Object.freeze({ run: replace(run, { ...job, step: { ...step, kind: "blocked", reason: "grant" } }) });
     if (eligible.used >= 1) continue;
-    const at = step.at ?? Object.freeze({ member: eligible.seat.name, threadId: clock.threadId });
+    const at =
+      step.at?.member === eligible.seat.name
+        ? step.at
+        : Object.freeze({ member: eligible.seat.name, threadId: clock.threadId });
     const attempt = job.attempt + 1,
       until = clock.until;
     const through = batch(dependents, job.seen);

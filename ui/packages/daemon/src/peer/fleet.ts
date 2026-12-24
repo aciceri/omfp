@@ -36,7 +36,7 @@ export function withPeers(
         seats.map((s, i) => {
           const peer = entry.bindings[i]?.peer;
           return peer && keys.has(peer.key) && !entry.delivery
-            ? Object.freeze({ ...s, slots: peer.slots, nodeSlots: peer.nodeSlots })
+            ? Object.freeze({ ...s, slots: peer.slots, nodeSlots: peer.nodeSlots, retryAt: peers.retryAt(peer.key) })
             : s;
         }),
       );
@@ -55,11 +55,13 @@ export function withPeers(
       if (!route || !pin.revision || entry.delivery)
         return observe ? { kind: "uncertain", reason: "grant" } : { kind: "refused", reason: "grant" };
       const args = { route, ticket: { run, thread, task, attempt }, permit, clock, until };
-      return remoteTurn(
+      const outcome = await remoteTurn(
         observe
           ? { ...args, mode: "observe" }
           : { ...args, mode: "start", grant: pin.revision, prompt: () => message(entry.view, claim) },
       );
+      if (outcome.kind === "refused" && outcome.reason === "busy") peers.defer(route.key);
+      return outcome;
     },
     async halt(entry, at, attempt) {
       const pin = entry.bindings.find((b) => b.name === at.member);

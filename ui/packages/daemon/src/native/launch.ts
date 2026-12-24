@@ -21,7 +21,10 @@ export function nativeHarness(threadId: string, binding: Binding, configDir: str
   const owner = (sessionDir: string) => ({ threadId, sessionDir, revision: binding.revision });
   return {
     entry: new URL("../hosts/native.ts", import.meta.url),
-    initial: offer(Object.values(Queue).map((operation) => operation.name)),
+    initial: offer(
+      Object.values(Queue).map((operation) => operation.name),
+      binding.identity.kind === "codex",
+    ),
     ...(binding.identity.tools === "omfp" && { tools: new ToolAccess(binding, configDir) }),
     create: (dir) => createJournal(owner(dir)),
     async history(dir) {

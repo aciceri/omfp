@@ -505,12 +505,7 @@ export class ThreadRuntime {
           harness.tools?.attach(endpoint, this);
         },
         accept: (value) => {
-          const available = offered(value);
-          if (this.row.harness && available === complete)
-            throw new RpcFailure(
-              "internal",
-              "A native host must report its operations. No prompt was sent. Check the worker version.",
-            );
+          const available = offered(value, harness.initial);
           this.#offer = this.row.swarmId ? managed(available) : available;
         },
         started: () => {

@@ -38,7 +38,8 @@ const controls = {
 const names = Object.values(Operations).map(({ name }) => name);
 const known = new Set(names);
 export function readyWithOperations(endpoint: Endpoint, ready: ThreadReady, takesDuringTurn = false) {
-  return { ...ready, takesDuringTurn, operations: names.filter((name) => endpoint.handles(name)) };
+  const operations = Object.freeze(names.filter((name) => endpoint.handles(name)));
+  return Object.freeze({ ...ready, takesDuringTurn, operations });
 }
 
 export function offer(operations: readonly string[], takesDuringTurn = false) {
@@ -51,6 +52,7 @@ export function offer(operations: readonly string[], takesDuringTurn = false) {
   if (takesDuringTurn) methods.push("thread.steer");
   return Object.freeze({
     methods: Object.freeze(methods),
+    supports: (name: string) => active.has(name),
     has: (key: Operation) => active.has(Operations[key].name),
     require(name: string) {
       if (known.has(name) && !active.has(name))
@@ -70,21 +72,33 @@ export function managed(available: ReturnType<typeof offer>) {
   return offer(keys.filter(available.has).map((key) => Operations[key].name));
 }
 
-/** Older custom thread hosts did not report handlers. An explicit empty offer never inherits that default. */
-export function offered(reply: unknown) {
-  if (!isObject(reply) || !("operations" in reply)) return complete;
+/** Only a legacy host with the complete contract can omit discovery. A worker can always offer less. */
+export function offered(reply: unknown, initial: ReturnType<typeof offer>) {
+  const invalid = () =>
+    new RpcFailure(
+      "internal",
+      "The agent reported an invalid startup or operations outside its adapter's contract. No prompt was sent. Check the worker version.",
+    );
+  if (
+    !isObject(reply) ||
+    typeof reply.sessionId !== "string" ||
+    typeof reply.sessionFile !== "string" ||
+    typeof reply.resumed !== "boolean"
+  )
+    throw invalid();
+  if (initial === complete && !("operations" in reply) && !("takesDuringTurn" in reply)) return complete;
   const { operations: list, takesDuringTurn } = reply;
   if (
     (takesDuringTurn !== undefined && typeof takesDuringTurn !== "boolean") ||
+    (takesDuringTurn === true && !initial.methods.includes("thread.steer")) ||
     !Array.isArray(list) ||
-    list.length > names.length ||
-    !list.every((v: unknown) => typeof v === "string" && known.has(v)) ||
-    new Set(list).size !== list.length
-  ) {
-    throw new RpcFailure(
-      "internal",
-      "The agent must report each known operation at most once. Its list was invalid. The worker cannot take requests. Check the host version.",
-    );
+    list.length > names.length
+  )
+    throw invalid();
+  const installed = new Set<string>();
+  for (const name of list) {
+    if (typeof name !== "string" || installed.has(name) || !initial.supports(name)) throw invalid();
+    installed.add(name);
   }
-  return offer(list, takesDuringTurn === true);
+  return offer([...installed], takesDuringTurn === true);
 }

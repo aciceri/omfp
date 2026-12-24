@@ -255,6 +255,7 @@ export { type SlashRoute, slashAction, slashLineCommands, withSlashCommand } fro
 export {
   isSwarmSuspended,
   readPlan,
+  readStartedSwarm,
   readSwarm,
   readSwarmAmount,
   readSwarmList,

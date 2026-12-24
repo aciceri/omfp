@@ -14,7 +14,7 @@ import {
   useIndex,
   useThreadActions,
 } from "omfp/sdk";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Report } from "./report.tsx";
 
 const text = strings.swarm;
@@ -43,7 +43,7 @@ export function Recent({ workspaceId, open }: { workspaceId: string; open: (id: 
   );
 }
 
-export function RunButton({ runId, threadId }: { runId: string; threadId: string }) {
+export function RunButton({ runId, threadId, workspaceId }: { runId: string; threadId: string; workspaceId: string }) {
   const [open, setOpen] = useState(false);
   const close = () => setOpen(false);
   return (
@@ -54,7 +54,7 @@ export function RunButton({ runId, threadId }: { runId: string; threadId: string
       <span>{text.id(runId)}</span>
       {open && (
         <Dialog isOpen onOpenChange={setOpen} className="omfp-swarm" title={text.board}>
-          <Run runId={runId} threadId={threadId} close={close} />
+          <Run runId={runId} threadId={threadId} workspaceId={workspaceId} close={close} />
           <div className="omfp-dialog__actions">
             <Button onPress={close}>{text.close}</Button>
           </div>
@@ -66,16 +66,24 @@ export function RunButton({ runId, threadId }: { runId: string; threadId: string
 
 interface Props {
   runId: string;
+  workspaceId: string;
   threadId?: string;
   close: () => void;
   initial?: SwarmView;
 }
-export function Run({ runId, threadId, close, initial }: Props) {
+function newer(current: SwarmView | undefined, reply: SwarmView | undefined) {
+  return reply && (!current || reply.revision > current.revision) ? reply : current;
+}
+
+export function Run({ runId, threadId, workspaceId, close, initial }: Props) {
   const { data, error, refresh, refreshing } = useCall("swarms.get", { runId });
   const [accepted, setAccepted] = useState(initial);
-  const latest = readSwarm(data);
-  const run = accepted && (!latest || accepted.revision > latest.revision) ? accepted : latest;
-  const valid = run?.runId === runId && (!data || latest?.runId === runId);
+  const latest = useMemo(() => readSwarm(data, { runId, workspaceId }), [data, runId, workspaceId]);
+  const run = newer(accepted, latest);
+  const valid = run?.runId === runId && run.workspaceId === workspaceId && (data === undefined || !!latest);
+  useEffect(() => {
+    if (latest) setAccepted((previous) => newer(previous, latest));
+  }, [latest]);
   const [problem, setProblem] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [selected, setSelected] = useState<string>();
@@ -99,9 +107,9 @@ export function Run({ runId, threadId, close, initial }: Props) {
     setBusy(true);
     setProblem(undefined);
     try {
-      const reply = readSwarm(await call("swarms.control", command));
-      if (!reply || reply.runId !== runId || reply.revision < (run?.revision ?? 0)) throw new Error(text.unreadable);
-      setAccepted(reply);
+      const reply = readSwarm(await call("swarms.control", command), { runId, workspaceId });
+      if (!reply || reply.revision < (run?.revision ?? 0)) throw new Error(text.unconfirmedChange);
+      setAccepted((previous) => newer(previous, reply));
       if (error) refresh();
       if (command.action === "steer") setNote("");
       if (command.action === "extend") setIncrease("");

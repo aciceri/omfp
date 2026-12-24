@@ -44,7 +44,8 @@ For a button that compacts a thread, call `useSupports("thread.compact", threadI
 | `swarmRequestId()` | A fresh ID for a new plan. Keep it with that plan if the acknowledgement gets lost. |
 | `readPlan(value)` | Parses a proposed run, including access, pool, task graph and limits. For checked delivery, optional `repairOn` names a selected local account for one repair attempt. Omit it to stop on a merge conflict or failed check. |
 | `readSwarmList(value)` | Reads the recent summaries in a page of `swarms.list`. |
-| `readSwarm(value)` | Reads one run from `swarms.get`, `swarms.start` or `swarms.control`. |
+| `readStartedSwarm(value, plan, options)` | Checks a launch reply against the requested plan and the local and remote profiles from `decodeHarnesses`. A retry may include later children. An unconfirmed run may have started. Keep its request ID. |
+| `readSwarm(value, scope?)` | Reads a run. Pass `{ workspaceId, runId }` when reading or controlling a specific run. |
 | `readSwarmAmount(input)` | Reads a positive whole number of turns or estimated US cents. Returns `undefined` for invalid input. |
 | `swarmSpend(run)` | Counts reserved and consumed turns or the owner's estimated cost in cents. A confirmed refusal releases its reservation. Provider bills can differ. |
 | `isSwarmSuspended(error, runId)` | After a failed `swarms.get`, show Stop only for a suspension naming this run. Refresh after the stop. |

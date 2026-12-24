@@ -8,7 +8,7 @@ import {
   errorMessage,
   expandPastes,
   readPlan,
-  readSwarm,
+  readStartedSwarm,
   readSwarmAmount,
   readTargets,
   strings,
@@ -173,16 +173,9 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
     setSending(true);
     setError(undefined);
     try {
-      const response = readSwarm(await call("swarms.start", request));
-      if (
-        !response ||
-        response.workspaceId !== draft.workspaceId ||
-        response.access !== request.access ||
-        JSON.stringify(response.budget) !== JSON.stringify(request.budget) ||
-        response.repairOn !== request.repairOn ||
-        response.target?.offer !== request.target?.offer
-      )
-        throw new Error(text.failed);
+      const offered = [...(profiles?.profiles ?? []), ...(peers?.profiles ?? [])];
+      const response = readStartedSwarm(await call("swarms.start", request), request, offered);
+      if (!response) throw new Error(text.failed);
       setRun({ runId: response.runId, initial: response });
     } catch (cause) {
       setError(errorMessage(cause));
@@ -201,7 +194,7 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
       data-testid="swarm-dialog"
     >
       {run ? (
-        <Run key={run.runId} {...run} close={close} />
+        <Run key={run.runId} workspaceId={draft.workspaceId} {...run} close={close} />
       ) : (
         <>
           <Recent workspaceId={draft.workspaceId} open={(runId) => setRun({ runId })} />

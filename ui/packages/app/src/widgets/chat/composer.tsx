@@ -158,7 +158,7 @@ export function ComposerWidget(_props: WidgetProps) {
       )}
       <QueueChips threadId={threadId} state={state} />
       {summary?.swarmId ? (
-        <RunButton key={threadId} threadId={threadId} runId={summary.swarmId} />
+        <RunButton key={threadId} workspaceId={summary.workspaceId} threadId={threadId} runId={summary.swarmId} />
       ) : summary?.readOnly === true ? (
         <ReadOnlyNote threadId={threadId} parentId={summary.parentThreadId} abortable={canAbort(state)} />
       ) : held ? (

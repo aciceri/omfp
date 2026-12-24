@@ -1,7 +1,7 @@
 /** Launch, follow and report a run from a window (UI-1732 to UI-1738, UI-1740). */
 import { afterEach, expect, test } from "bun:test";
 import { CallError } from "@omfp/client";
-import { SwarmPlan } from "@omfp/protocol";
+import { SwarmPlan, SwarmView } from "@omfp/protocol";
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DRAFT_MESSAGE, threadActions } from "../../src/sdk/index.ts";
@@ -152,6 +152,85 @@ test("a draft authorises exactly the selected accounts, chooses full access expl
 test("older daemons with no managed launch do not show the control", () => {
   setup(true);
   expect(screen.queryByRole("button", { name: "Swarm" })).toBeNull();
+});
+
+// spec: UI-1748
+test("a well-formed reply for another account, goal or limit cannot take over a launch", async () => {
+  const { client, user } = setup();
+  await user.click(await screen.findByRole("button", { name: "Swarm" }));
+  const panel = within(await screen.findByRole("dialog"));
+  act(() => client.callsTo("harnesses.list").at(-1)?.resolve({ profiles: offers }));
+  await user.click(panel.getByRole("radio", { name: "Full YOLO" }));
+  await user.click(panel.getByRole("checkbox", { name: /Work.*office/ }));
+  const submit = panel.getByRole("button", { name: "Start swarm" });
+  await user.click(submit);
+  const { tasks, requestId, ...plan } = SwarmPlan(client.callsTo("swarms.start")[0]?.params);
+  const view = SwarmView({
+    ...plan,
+    runId: "batch",
+    revision: 0,
+    epoch: 1,
+    mode: "running",
+    pool: [{ kind: "native", name: "Work", identity: offers[0]?.identity }],
+    jobs: tasks.map((task) => ({ task, attempt: 0, refusals: 0, seen: 0, step: { kind: "queued" } })),
+  });
+  const wrong = [
+    SwarmView({ ...view, pool: [{ kind: "native", name: "Work", identity: offers[1]?.identity }] }),
+    SwarmView({ ...view, jobs: view.jobs.map((job) => ({ ...job, task: { ...job.task, goal: "Other" } })) }),
+    SwarmView({ ...view, slots: 3 }),
+  ];
+  for (const reply of wrong) {
+    act(() => client.callsTo("swarms.start").at(-1)?.resolve(reply));
+    await panel.findByText(/run may have started/i);
+    expect(client.callsTo("swarms.get")).toHaveLength(0);
+    await user.click(submit);
+    expect(client.callsTo("swarms.start").at(-1)?.params).toMatchObject({ requestId });
+  }
+  act(() => client.callsTo("swarms.start").at(-1)?.resolve(view));
+  await panel.findByRole("button", { name: "Pause" });
+});
+
+test("reopening a swarm rejects another workspace and never regresses a displayed revision", async () => {
+  const { client, user } = setup();
+  await user.click(await screen.findByRole("button", { name: "Swarm" }));
+  const panel = within(await screen.findByRole("dialog"));
+  act(() =>
+    client
+      .callsTo("swarms.list")
+      .at(-1)
+      ?.resolve({ runs: [{ runId: "batch", coordinator: "lead", status: "running" }] }),
+  );
+  await user.click(await panel.findByRole("button", { name: /lead.*batch/ }));
+  const receipt = SwarmView({
+    version: 1,
+    runId: "batch",
+    workspaceId: id,
+    access: "supervised",
+    slots: 1,
+    depth: 0,
+    retries: 0,
+    revision: 2,
+    epoch: 1,
+    mode: "paused",
+    pool: [{ name: "pi", kind: "pi" }],
+    jobs: [{ task: { id: "lead", goal: "read" }, attempt: 0, refusals: 0, seen: 0, step: { kind: "queued" } }],
+  });
+  const answer = (view: SwarmView) => act(async () => client.callsTo("swarms.get").at(-1)?.resolve(view));
+  await answer(SwarmView({ ...receipt, workspaceId: "b".repeat(26) }));
+  await panel.findByText(/could not be verified/);
+  expect(panel.queryByRole("button", { name: "Stop swarm" })).toBeNull();
+  const refresh = async () => user.click(await panel.findByRole("button", { name: "Refresh" }));
+  await refresh();
+  await answer(receipt);
+  await panel.findByRole("button", { name: "Resume" });
+  await refresh();
+  await answer(SwarmView({ ...receipt, revision: 1, mode: "running" }));
+  await user.click(panel.getByRole("button", { name: "Resume" }));
+  const cmd = client.callsTo("swarms.control")[0];
+  expect(cmd?.params).toEqual({ runId: "batch", action: "resume" });
+  act(() => cmd?.resolve(SwarmView({ ...receipt, workspaceId: "b".repeat(26), revision: 3, mode: "running" })));
+  await panel.findByText(/may have taken effect/i);
+  expect(panel.queryByRole("button", { name: "Pause" })).toBeNull();
 });
 
 // spec: UI-1733
@@ -332,9 +411,9 @@ test.each(["local", "remote"])(
       revision: 5,
       epoch: 1,
       mode: "running",
-      pool: (peer ? [office, remote] : offers).map((p) => ({
-        name: p.identity.id,
-        identity: p.identity,
+      pool: plan.pool.map(({ name, offer }) => ({
+        name,
+        identity: (peer ? [office, remote] : offers).find((p) => p.offer === offer)?.identity,
         kind: "native",
       })),
       jobs: plan.tasks.map((task, i) => ({

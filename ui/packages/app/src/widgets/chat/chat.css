@@ -16,12 +16,23 @@
   }
 
   /* The empty chat (UI-161): no border, 20vh from the top. */
+  /* Its space above gives way first, then its text: a phone's keyboard leaves no room for either, and `vh` does not
+   * change with it, so a fixed space pushed the composer out of sight (UI-1865). */
   .omfp-chat__empty {
+    display: flex;
+    flex-direction: column;
     flex: 1 1 auto;
-    padding: 20vh var(--omfp-gutter) 0;
+    min-block-size: 0;
+    overflow: clip;
+    padding-inline: var(--omfp-gutter);
     font-size: var(--omfp-fs-sm);
     text-align: center;
     color: var(--omfp-on-surface-variant);
+  }
+
+  .omfp-chat__empty::before {
+    content: "";
+    flex: 0 1 20vh;
   }
 
   /* Thread header (UI-030): the kit's chat header (UI-171, UI-443) laid out in the view's gutter. */

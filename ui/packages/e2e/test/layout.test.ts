@@ -2,6 +2,7 @@
 // a time with its bottom bar of areas and the mode line.
 
 import { afterEach, expect, test } from "bun:test";
+import { phone } from "./phone.ts";
 import { JOURNEY_MS, start, stopJourneys } from "./support.ts";
 
 afterEach(stopJourneys);
@@ -49,6 +50,30 @@ test(
     );
     expect(fits).toBe(true);
     await journey.screenshot("chat");
+  },
+  JOURNEY_MS,
+);
+
+// spec: UI-1865
+test(
+  "phone: above an iPhone's keyboard, over a page that keeps its height, a new thread's composer stays whole",
+  async () => {
+    const journey = await start("phone-keyboard", { folders: ["alpha"], size: { width: 500, height: 844 } });
+    const touch = await phone(journey, 402, { mobile: true, height: 654 });
+    try {
+      await journey.click("[data-testid=area-button][data-area=threads]");
+      await journey.click("[data-testid=add-thread]");
+      await journey.element("[data-testid=draft-empty]");
+      const whole = await journey.session.execute(`
+        // As the visual viewport has it on an iPhone 17 Pro.
+        document.documentElement.style.setProperty("--vvh", "363px");
+        const at = (css) => document.querySelector(css).getBoundingClientRect();
+        return at("[data-testid=draft-thread-view] .omfp-compose").bottom <= at("[data-testid=area-bar]").top;`);
+      expect(whole).toBe(true);
+      await journey.screenshot("draft");
+    } finally {
+      touch.close();
+    }
   },
   JOURNEY_MS,
 );

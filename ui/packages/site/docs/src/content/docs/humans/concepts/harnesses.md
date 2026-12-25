@@ -119,6 +119,34 @@ There is no intermediate Pi session for either native harness.
 }
 ```
 
+## Use a profile in every workspace
+
+List a folder in `workspacesIn` to offer a profile in every workspace directly inside it, including
+the ones you create later. Use the resolved path. `workspaces` still adds single projects.
+
+`prefer` sets the order of the account menu. A new chat starts on the first profile its workspace may
+use. An entry in `overlays` puts other profiles first in one workspace. Neither gives a profile access
+to a workspace.
+
+```json
+{
+  "version": 1,
+  "node": "work",
+  "prefer": ["office", "codex-work"],
+  "overlays": [{ "workspace": "/Users/lee/.omfp/atlas", "prefer": ["codex-work"] }],
+  "profiles": [
+    {
+      "id": "office",
+      "kind": "claude",
+      "workspacesIn": ["/Users/lee/.omfp"]
+    }
+  ]
+}
+```
+
+The profile is shortened here. Keep its other fields. A full access profile in `workspacesIn` runs
+without asking in every one of those workspaces.
+
 ## Use Claude with macOS Keychain
 
 The browser can say the sign-in succeeded even when Claude Code could not save it.

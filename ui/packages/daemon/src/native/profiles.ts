@@ -1,7 +1,7 @@
-/** Owned configuration. The client selects a grant, never supplies a home or store (DMN-1733, DMN-1807, DMN-1816). */
+/** Owned configuration. The client selects a grant, never supplies a home or store (DMN-1733, DMN-1807, DMN-1816, DMN-2030, DMN-2031). */
 import { createHash } from "node:crypto";
 import { lstatSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { dirname, isAbsolute } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { decode } from "@omfp/core";
 import { HarnessAccess, type HarnessIdentity, HarnessKind, HarnessTools, ProfileName } from "@omfp/protocol";
@@ -43,8 +43,15 @@ const Profile = struct({
   organization: optional(label),
   checkedWorker: optional(Worker),
   slots: where(int, (n) => n > 0 && n <= 32),
-  workspaces: where(arrayOf(path), (w) => w.length > 0 && w.length <= 256),
+  workspaces: optional(where(arrayOf(path), (w) => w.length > 0 && w.length <= 256)),
+  workspacesIn: optional(where(arrayOf(path), (w) => w.length > 0 && w.length <= 16)),
 });
+/** Profile IDs, first choice first (DMN-2031). */
+const Prefer = where(
+  arrayOf(ProfileName),
+  (ids) => ids.length > 0 && ids.length <= 64 && new Set(ids).size === ids.length,
+);
+const Overlay = exact(struct({ workspace: path, prefer: Prefer }));
 
 const Config = exact(
   struct({
@@ -53,6 +60,10 @@ const Config = exact(
     slots: optional(where(int, (n) => n > 0 && n <= 32)),
     profiles: where(arrayOf(exact(Profile)), (p) => p.length <= 64),
     defaultFullSwarmsIn: optional(decode.bounded(path, 256)),
+    prefer: optional(Prefer),
+    overlays: optional(
+      where(arrayOf(Overlay), (all) => all.length <= 256 && new Set(all.map((o) => o.workspace)).size === all.length),
+    ),
   }),
 );
 export interface LocalProfile {
@@ -76,6 +87,8 @@ interface Machine {
   readonly defaultSwarmAccess?: "full";
   readonly slots: number;
   readonly profiles: readonly LocalProfile[];
+  /** The profile a new chat starts on: the first of the workspace's order that it may use (DMN-2031). */
+  readonly preferred?: string;
 }
 const local: Machine = Object.freeze({ node: "local", slots: 32, profiles: Object.freeze([]) });
 export function machine(configDir: string | undefined, cwd: string): Machine {
@@ -121,7 +134,8 @@ export function machine(configDir: string | undefined, cwd: string): Machine {
     const workerStores = new Map<string, string>();
     const project = realpathSync(cwd);
     for (const entry of config.profiles) {
-      const { id, kind, account, access, home, command, sdk, model, slots, workspaces, checkedWorker } = entry;
+      const { id, kind, account, access, home, command, sdk, model, slots, workspaces, workspacesIn, checkedWorker } =
+        entry;
       if (names.has(id)) invalidWorker("id");
       if (!installations[kind].accepts(entry)) fail();
       names.add(id);
@@ -170,7 +184,9 @@ export function machine(configDir: string | undefined, cwd: string): Machine {
         if (workerStores.has(provider) && workerStores.get(provider) !== store) invalidWorker("store");
         workerStores.set(provider, store);
       }
-      if (!workspaces.includes(project)) continue;
+      if (!workspaces && !workspacesIn) fail();
+      // Both sides are resolved paths: a link inside a covered folder cannot bring in a project from elsewhere.
+      if (!workspaces?.includes(project) && !workspacesIn?.includes(dirname(project))) continue;
       // Only the worker acquires the login check. The original launch keeps its exact saved grant.
       for (const seat of checkedWorker ? [entry, checkedWorker] : [entry]) {
         const { id, login, organization } = seat;
@@ -210,9 +226,26 @@ export function machine(configDir: string | undefined, cwd: string): Machine {
         );
       }
     }
+    const overlay = config.overlays?.find((o) => o.workspace === project)?.prefer ?? [];
+    for (const id of [...(config.prefer ?? []), ...(config.overlays ?? []).flatMap((o) => o.prefer)])
+      if (!names.has(id))
+        throw new RpcFailure(
+          "conflict",
+          `Cannot use harnesses.json. A prefer list names ${id}, which is not a profile. No profile was selected.`,
+        );
+    // The overlay goes ahead of the baseline order. Profiles in neither keep their order in the file.
+    const order = [...new Set([...overlay, ...(config.prefer ?? [])])];
+    const rank = ({ binding }: LocalProfile) => {
+      const at = order.indexOf(binding.identity.id);
+      return at < 0 ? order.length : at;
+    };
+    eligible.sort((a, b) => rank(a) - rank(b));
+    const first = eligible[0];
+    const preferred = first && rank(first) < order.length ? first.binding.identity.id : undefined;
     return Object.freeze({
       node: config.node,
       slots: config.slots ?? 32,
+      ...(preferred && { preferred }),
       profiles: Object.freeze(eligible),
       ...(config.defaultFullSwarmsIn?.includes(project) && { defaultSwarmAccess: "full" as const }),
     });

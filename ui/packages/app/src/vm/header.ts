@@ -87,6 +87,11 @@ export function decodeHarnesses(value: unknown) {
   return Object.freeze(catalog);
 }
 
+/** The account the owner's configuration starts a new chat on (UI-2050). */
+export function defaultHarness(catalog: HarnessCatalog | undefined) {
+  return catalog?.profiles.find((p) => p.offer === catalog.defaultOffer);
+}
+
 /** A new writable thread on the selected account. A source exists only for a handoff (UI-1739, UI-1749). */
 export function createdThreadId(
   value: unknown,

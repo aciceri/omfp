@@ -41,6 +41,7 @@ import {
   decodeModels,
   decodeSession,
   decodeThinkingLevels,
+  defaultHarness,
   draftKey,
   FOCUS_COMPOSER,
   FRAME_LAYOUT,
@@ -50,6 +51,7 @@ import {
   isBlank,
   MODEL_CHANGING,
   modelOption,
+  NO_DEFAULT_ACCOUNT,
   NO_DETAILS,
   RENAMING_THREAD,
   REVEAL_WIDGET,
@@ -68,6 +70,7 @@ import {
   threadLaunchPath,
   threadMark,
   threadTools,
+  undecided,
   useBackgroundBadge,
   useCall,
   useCommand,
@@ -209,6 +212,16 @@ function ProfilePicker({
   const loading = refreshing && data === undefined;
   const failed = !loading && (error !== undefined || (data !== undefined && !catalog));
   const empty = catalog !== undefined && !profiles.length && !failed;
+  const [open, setOpen] = useState(false);
+  const preset = defaultHarness(catalog);
+  const [, setNoDefault] = useWindowState(NO_DEFAULT_ACCOUNT);
+  const none = catalog !== undefined && !failed && preset === undefined;
+  useEffect(() => setNoDefault(none ? workspaceId : undefined), [none, workspaceId, setNoDefault]);
+  // A new draft takes the composer's focus, so an open menu keeps its place until it closes (UI-2050).
+  useEffect(() => {
+    if (preset === undefined || open || creating || !undecided(draft)) return;
+    setDraft((current) => (current === draft ? { workspaceId, harness: preset } : current));
+  }, [preset, open, creating, draft, workspaceId, setDraft]);
   return (
     <Select
       label={text.profile}
@@ -241,6 +254,7 @@ function ProfilePicker({
       placeholder={text.chooseAccount}
       selectedKey={harness?.offer ?? (pi ? "pi" : null)}
       onOpenChange={(open) => {
+        setOpen(open);
         if (open && supported && !refreshing) refresh();
       }}
       onSelectionChange={(key) => {
@@ -251,7 +265,7 @@ function ProfilePicker({
             ? current
             : selected
               ? { workspaceId, harness: selected }
-              : { workspaceId },
+              : { workspaceId, pi: true },
         );
       }}
     />

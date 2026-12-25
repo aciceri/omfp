@@ -33,7 +33,8 @@ function slowPngFile(): { file: File; release: () => void; read: Promise<ArrayBu
   return { file, release: () => gate.resolve(), read };
 }
 
-function setup(methods?: readonly string[]) {
+/** `accounts: false` leaves the account request to the test. Otherwise the daemon has none, so Pi takes the draft. */
+function setup(methods?: readonly string[], { accounts = methods === undefined } = {}) {
   const clock = new ManualClock(0);
   const test = renderWithHost(
     <ClockContext value={clock}>
@@ -41,6 +42,7 @@ function setup(methods?: readonly string[]) {
       <ChatWidget />
     </ClockContext>,
   );
+  if (accounts) test.client.answers.set("harnesses.list", () => ({ profiles: [] }));
   test.client.connected(methods);
   test.client.index({
     workspaces: [{ ...workspace("w1", [folder("w1", "fe")]), name: "checkout" }],
@@ -51,10 +53,66 @@ function setup(methods?: readonly string[]) {
   return { ...test, clock, user: userEvent.setup() };
 }
 
+describe("the configured default account (UI-2050)", () => {
+  const identity = {
+    id: "Claude",
+    kind: "claude",
+    node: "desk",
+    account: "work",
+    access: "full",
+    tools: "omfp",
+    checksLogin: false,
+  } as const;
+  const claude = { offer: "a".repeat(64), identity };
+  const codex = { offer: "b".repeat(64), identity: { ...identity, id: "Codex", kind: "codex" } } as const;
+  const catalog = { profiles: [claude, codex], defaultOffer: claude.offer };
+
+  // spec: UI-2050
+  test("a new chat starts on it, a choice by hand stays, and another workspace starts on its own", async () => {
+    const { client, user, host } = setup(undefined, { accounts: false });
+    await act(async () => client.callsTo("harnesses.list")[0]?.resolve(catalog));
+    expect(host.window.get(DRAFT_THREAD)).toEqual({ workspaceId: "w1", harness: claude });
+    expect(screen.getByTestId("draft-account").textContent).toContain("Claude");
+    await user.click(within(screen.getByTestId("harness-select")).getByRole("button"));
+    await user.click(screen.getByRole("option", { name: /^Pi/ }));
+    expect(host.window.get(DRAFT_THREAD)).toEqual({ workspaceId: "w1", pi: true });
+    act(() => threadActions(host).openDraft("w1"));
+    expect(host.window.get(DRAFT_THREAD)).toEqual({ workspaceId: "w1", pi: true });
+    act(() => threadActions(host).openDraft("w2"));
+    expect(host.window.get(DRAFT_THREAD)).toEqual({ workspaceId: "w2" });
+  });
+
+  // spec: UI-2050
+  test("a message sent before the accounts load goes to the default, never to Pi", async () => {
+    const { client, user } = setup(undefined, { accounts: false });
+    await user.type(screen.getByTestId("composer-input"), "hello{Enter}");
+    expect(client.callsTo("threads.create")).toHaveLength(0);
+    await act(async () => {
+      for (const call of client.callsTo("harnesses.list")) call.resolve(catalog);
+    });
+    expect(client.callsTo("threads.create")).toHaveLength(0);
+    expect(client.callsTo("harnesses.create").map((c) => c.params)).toEqual([
+      { workspaceId: "w1", offer: claude.offer, access: "full", prompt: "hello" },
+    ]);
+  });
+
+  // spec: UI-2050
+  test("a message stays in the box when the accounts cannot be read", async () => {
+    const { client, user, host } = setup(undefined, { accounts: false });
+    await user.type(screen.getByTestId("composer-input"), "hello{Enter}");
+    await act(async () => {
+      for (const call of client.callsTo("harnesses.list")) call.reject(new Error("offline"));
+    });
+    expect(client.callsTo("threads.create")).toHaveLength(0);
+    expect(host.window.get(DRAFT_MESSAGE).text).toBe("hello");
+    expect(host.window.get(ERRORS)).not.toHaveLength(0);
+  });
+});
+
 describe("draft thread", () => {
   // spec: UI-1763, UI-1731, UI-1745
   test("the account menu distinguishes Pi providers from each profile's CLI sign-in before selecting", async () => {
-    const { client, user, host } = setup();
+    const { client, user, host } = setup(undefined, { accounts: false });
     const local = { node: "desk", account: "work", access: "supervised", tools: "native", checksLogin: false } as const;
     const profiles = [
       { offer: "a".repeat(64), identity: { ...local, id: "One", kind: "claude", checksLogin: true } },
@@ -76,7 +134,7 @@ describe("draft thread", () => {
     await user.click(picker);
     await user.click(option(/^Pi/));
     expect(screen.queryByTestId("draft-account")).toBeNull();
-    expect(host.window.get(DRAFT_THREAD)).toEqual({ workspaceId: "w1" });
+    expect(host.window.get(DRAFT_THREAD)).toEqual({ workspaceId: "w1", pi: true });
     expect(client.callsTo("auth.login")).toHaveLength(0);
     expect(client.callsTo("harnesses.create")).toHaveLength(0);
   });
@@ -207,7 +265,7 @@ describe("draft thread", () => {
   });
   // spec: UI-1731, PRT-639
   test("a native draft selects one account and sends no Pi model or fallback on a stale offer", async () => {
-    const { client, host, user } = setup();
+    const { client, host, user } = setup(undefined, { accounts: false });
     const identity = {
       id: "Work",
       kind: "claude",

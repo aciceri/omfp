@@ -24,6 +24,8 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
   single-bar draft header on phones, and rarely-clicked controls (view picker, messages button, side-panel toggle
   `side.toggle`/`:side`, draft swarm button, desktop header approval/tools chips) tucked into the universal command
   palette and `⋯` popover.
+- Offer a harness profile in every workspace with `workspacesIn` in `harnesses.json`, new workspaces included. `prefer`
+  orders the account menu and picks the profile a new chat starts on. `overlays` changes that order per workspace.
 - Ways of working, such as DevOps and FinOps: `ctx.modi.define` in your `init.ts` gives each its own views and keys over
   the same threads and data. Switch in the command palette, on each device on its own, or open one with
   `omfp desktop --modus <id>`. Agents, scripts and jobs switch a window with `windows.run`.

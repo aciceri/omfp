@@ -129,6 +129,7 @@ export {
   decodeModels,
   decodeSession,
   decodeThinkingLevels,
+  defaultHarness,
   type HeaderView,
   handoffExcerpt,
   handoffThreadId,
@@ -516,6 +517,7 @@ export {
   LOGIN,
   type LoginRequest,
   MODEL_CHANGING,
+  NO_DEFAULT_ACCOUNT,
   OPEN_BACKGROUND_JOB,
   OPEN_JOB,
   type OpenBackgroundJobRequest,
@@ -530,6 +532,7 @@ export {
   SUCCESSES,
   type Success,
   ZEN_MODE,
+  undecided,
 } from "./keys.ts";
 export { type Mcp, type McpOptions, mcpText, useMcp, useMcpTool } from "./mcp.ts";
 export { callUser, callWorkspace, onThreadSignal, useDeclaresMethod, useMethod } from "./methods.ts";

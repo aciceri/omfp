@@ -53,6 +53,8 @@ export const HarnessOption = struct({
 export type HarnessOption = Readonly<decode.Of<typeof HarnessOption>>;
 export const HarnessCatalog = struct({
   defaultSwarmAccess: decode.optional(HarnessAccess),
+  /** The offer a new chat starts on (PRT-730). */
+  defaultOffer: decode.optional(Offer),
   profiles: decode.bounded(HarnessOption, 64),
   unavailable: decode.optional(where(decode.int, (n) => n >= 0 && n <= 32)),
 });

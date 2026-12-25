@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { readBinding } from "../../src/agent/binding.ts";
 import { profileEnvironment } from "../../src/native/account.ts";
 import { installations } from "../../src/native/installations.ts";
-import { boundProfile, loadProfiles, resolveProfile } from "../../src/native/profiles.ts";
+import { boundProfile, loadProfiles, machine, resolveProfile } from "../../src/native/profiles.ts";
 
 function fixture() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "harness-profiles-")));
@@ -43,8 +43,8 @@ function fixture() {
     project,
     a,
     b,
-    write(profiles: unknown[], version = 1) {
-      writeFileSync(join(root, "harnesses.json"), JSON.stringify({ version, node: "alpha", profiles }));
+    write(profiles: unknown[], version = 1, rest: object = {}) {
+      writeFileSync(join(root, "harnesses.json"), JSON.stringify({ version, node: "alpha", profiles, ...rest }));
     },
     [Symbol.dispose]() {
       rmSync(root, { recursive: true, force: true });
@@ -402,4 +402,65 @@ test("Antigravity refuses a previous storage policy, a shared directory or a red
   expect(resolveProfile(f.root, f.project, profile.binding)).toEqual(profile);
   symlinkSync(f.b.home, join(home, ".gemini"));
   expect(() => loadProfiles(f.root, f.project)).toThrow(/private|owner.only/);
+});
+
+// spec: DMN-2030
+test("a baseline profile covers the folders directly inside its root, new ones too, and moves no saved grant", () => {
+  using f = fixture();
+  const { workspaces: _, ...open } = f.a;
+  const ids = (cwd: string) => loadProfiles(f.root, cwd).map((p) => p.binding.identity.id);
+  f.write([f.a]);
+  const [listed] = loadProfiles(f.root, f.project);
+  f.write([{ ...open, workspacesIn: [f.root] }, f.b]);
+  expect(ids(f.project)).toEqual(["Work", "Home"]);
+  expect(loadProfiles(f.root, f.project)[0]?.binding).toEqual(listed?.binding as never);
+  const fresh = join(f.root, "fresh");
+  const nested = join(fresh, "nested");
+  mkdirSync(nested, { recursive: true });
+  expect(ids(fresh)).toEqual(["Work"]);
+  expect(ids(nested)).toEqual([]);
+  expect(ids(f.root)).toEqual([]);
+  symlinkSync(nested, join(f.root, "link"));
+  expect(ids(join(f.root, "link"))).toEqual([]);
+  for (const bad of [open, { ...open, workspacesIn: [] }, { ...open, workspacesIn: ["relative"] }]) {
+    f.write([bad]);
+    expect(() => loadProfiles(f.root, f.project)).toThrow(/harnesses\.json/);
+  }
+});
+
+// spec: DMN-2031
+test("the baseline order picks the first profile and a workspace overlay goes ahead of it", () => {
+  using f = fixture();
+  const other = join(f.root, "other");
+  mkdirSync(other);
+  const both = [f.project, other];
+  const profiles = [
+    { ...f.a, workspaces: both },
+    { ...f.b, workspaces: both },
+  ];
+  const read = (cwd: string) => {
+    const { profiles, preferred } = machine(f.root, cwd);
+    return [preferred, ...profiles.map((p) => p.binding.identity.id)];
+  };
+  f.write(profiles);
+  expect(read(f.project)).toEqual([undefined, "Work", "Home"]);
+  f.write(profiles, 1, { prefer: ["Home"] });
+  expect(read(f.project)).toEqual(["Home", "Home", "Work"]);
+  f.write(profiles, 1, { prefer: ["Home"], overlays: [{ workspace: other, prefer: ["Work"] }] });
+  expect(read(f.project)).toEqual(["Home", "Home", "Work"]);
+  expect(read(other)).toEqual(["Work", "Work", "Home"]);
+  // A preference never grants: the next eligible profile takes its place.
+  f.write([f.a, { ...f.b, workspaces: [other] }], 1, { prefer: ["Home", "Work"] });
+  expect(read(f.project)).toEqual(["Work", "Work"]);
+  f.write([f.a, { ...f.b, workspaces: [other] }], 1, { prefer: ["Home"] });
+  expect(read(f.project)).toEqual([undefined, "Work"]);
+  for (const rest of [
+    { prefer: ["Typo"] },
+    { prefer: ["Home", "Home"] },
+    { overlays: [{ workspace: other, prefer: ["Typo"] }] },
+    { overlays: [1, 2].map(() => ({ workspace: other, prefer: ["Home"] })) },
+  ]) {
+    f.write(profiles, 1, rest);
+    expect(() => machine(f.root, f.project)).toThrow(/harnesses\.json/);
+  }
 });

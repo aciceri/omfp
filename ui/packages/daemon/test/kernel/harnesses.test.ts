@@ -52,6 +52,30 @@ test("only the chosen workspace suggests unattended swarms and the suggestion ch
   }
 });
 
+// spec: PRT-730
+test("the catalog names the offer a new chat starts on, only when the owner set an order", async () => {
+  const f = configured();
+  const t = await f.launch();
+  const c = client(t.daemon);
+  try {
+    const [work] = (await c.call("workspaces.list", {})).workspaces;
+    if (!work) throw new Error("Missing test workspace");
+    const read = () => c.call("harnesses.list", { workspaceId: work.id });
+    expect(await read()).not.toHaveProperty("defaultOffer");
+    writeFileSync(
+      join(t.dir, "harnesses.json"),
+      JSON.stringify({ version: 1, node: "local", profiles: [f.claude, f.codex], prefer: ["Home"] }),
+    );
+    const { profiles, defaultOffer } = await read();
+    expect(profiles.map((p) => p.identity.id)).toEqual(["Home", "Work"]);
+    expect(defaultOffer).toBe(profiles[0]?.offer as string);
+  } finally {
+    c.close();
+    await t.stop();
+    removeDir(t);
+  }
+});
+
 // spec: PRT-639, DMN-1735, DMN-1776, PRT-656, DMN-1796
 test.each([
   ["claude", "resumed"],

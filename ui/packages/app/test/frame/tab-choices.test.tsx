@@ -53,6 +53,7 @@ function setup(storage = new MemoryStorage()) {
     storage,
   });
   base.client.answers.set("widgets.report", () => ({}));
+  base.client.answers.set("harnesses.list", () => ({ profiles: [] }));
   const test = renderWithHost(<Frame registry={STUBS} now={() => 0} />, base);
   test.client.connected();
   test.client.index({
@@ -321,7 +322,7 @@ describe("tabs per thread", () => {
     expect(selectedOf(SIDE_TABS)).toBe("Workspace");
     await click(user, SIDE_TABS, "Background");
     let sent = Promise.resolve(false);
-    act(() => {
+    await act(async () => {
       sent = threadActions(host).sendDraft();
     });
     // The daemon lists the new thread, then answers its creation.
@@ -339,7 +340,7 @@ describe("tabs per thread", () => {
     expect(selectedOf(SIDE_TABS)).toBe("Workspace");
     // Its thread answered before the index lists it: an index change meanwhile keeps the new thread's tabs.
     await click(user, SIDE_TABS, "Background");
-    act(() => {
+    await act(async () => {
       host.window.set(DRAFT_MESSAGE, { text: "again", images: [], pastes: [] });
       sent = threadActions(host).sendDraft();
     });

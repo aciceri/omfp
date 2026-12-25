@@ -11,7 +11,7 @@ import { strings } from "../strings/index.ts";
 import { isSkippedCompaction, tokensBefore } from "../vm/compaction.ts";
 import { isBlank, restoreFailedPrompt } from "../vm/composer.ts";
 import { canReceiveNote } from "../vm/handoffs.ts";
-import { createdThreadId } from "../vm/header.ts";
+import { createdThreadId, decodeHarnesses, defaultHarness } from "../vm/header.ts";
 import { expandPastes } from "../vm/paste.ts";
 import { adoptDraft, dropDraft } from "../vm/tab-choices.ts";
 import { displayTitle, selectionAfterClosing } from "../vm/threads.ts";
@@ -35,10 +35,12 @@ import {
   ERRORS,
   FOCUS_COMPOSER,
   LOGIN,
+  NO_DEFAULT_ACCOUNT,
   RENAMING_THREAD,
   SELECTED_THREAD,
   SUCCESSES,
   TAB_CHOICES,
+  undecided,
   WORKSPACE_APP,
 } from "./keys.ts";
 import { indexLive } from "./launch-cache.ts";
@@ -397,7 +399,11 @@ export function preparePaletteRequest(
   if (!existing) window.set(currentViewChoices(host), dropDraftView);
   window.set(
     DRAFT_THREAD,
-    Object.freeze(profile === "pi" ? { ...existing, workspaceId } : { workspaceId, harness: profile }),
+    Object.freeze(
+      profile === "pi"
+        ? { workspaceId, pi: true, ...(existing?.model !== undefined && { model: existing.model }) }
+        : { workspaceId, harness: profile },
+    ),
   );
   window.set(DRAFT_MESSAGE, Object.freeze({ text, images: Object.freeze([]), pastes: Object.freeze([]) }));
   window.set(SELECTED_THREAD, undefined);
@@ -443,7 +449,7 @@ function openDraft(host: OmfpHost, workspaceId: string): void {
   // A new object each time: the draft's composer takes the focus again.
   window.set(
     DRAFT_THREAD,
-    current?.harness !== undefined && current.workspaceId !== workspaceId
+    (current?.harness !== undefined || current?.pi) && current.workspaceId !== workspaceId
       ? { workspaceId }
       : { ...current, workspaceId },
   );
@@ -465,8 +471,9 @@ async function createFromDraft(
   const { client, window } = host;
   const draft = window.get(DRAFT_THREAD);
   if (draft === undefined || window.get(DRAFT_CREATING)) return;
+  let chosen = draft;
   const available = () =>
-    client.model.supports(draft.harness ? "harnesses.create" : "threads.create") &&
+    client.model.supports(chosen.harness ? "harnesses.create" : "threads.create") &&
     canSendPrompt(host, draft.workspaceId);
   if (!available()) return;
   // Opening the same draft again makes a fresh object for focus. Losing it even briefly ends this submit,
@@ -485,6 +492,26 @@ async function createFromDraft(
   });
   window.set(DRAFT_CREATING, true);
   try {
+    // Sent before the accounts loaded: ask for the default rather than let the message reach Pi (UI-2050).
+    if (
+      undecided(draft) &&
+      window.get(NO_DEFAULT_ACCOUNT) !== draft.workspaceId &&
+      client.model.supports("harnesses.list") &&
+      client.model.supports("harnesses.create")
+    ) {
+      const listed = client
+        .call("harnesses.list", { workspaceId: draft.workspaceId })
+        .then(decodeHarnesses, () => undefined);
+      const catalog = await Promise.race([listed, discarded.promise]);
+      if (!current) return;
+      if (!catalog) {
+        reportError(host, strings.shell.header.profileError);
+        return;
+      }
+      const harness = defaultHarness(catalog);
+      if (harness) chosen = { workspaceId: draft.workspaceId, harness };
+      if (!available()) return;
+    }
     if (reads.length > 0) {
       const attached = await Promise.race([Promise.all(reads), discarded.promise]);
       if (!current || attached === undefined) return;
@@ -500,7 +527,7 @@ async function createFromDraft(
       }
     }
     if (!current) return;
-    return await submitDraft(host, draft, action, created, () => current);
+    return await submitDraft(host, chosen, action, created, () => current);
   } finally {
     stop();
     window.set(DRAFT_CREATING, false);

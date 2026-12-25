@@ -26,13 +26,13 @@ export function installHarnesses(
   function eligible(workspaceId: string, call: CallContext) {
     requireWindow(call);
     const workspace = k.workspaces.require(workspaceId);
-    const { profiles, defaultSwarmAccess } = machine(k.paths.configDir, workspace.path);
+    const { profiles, defaultSwarmAccess, preferred } = machine(k.paths.configDir, workspace.path);
     const offers = profiles.map(({ binding }) => ({
       binding,
       // The window can detect a change without receiving paths, email addresses or a stable fingerprint.
       offer: createHmac("sha256", epoch).update(workspace.id).update(binding.revision).digest("hex"),
     }));
-    return { offers, defaultSwarmAccess };
+    return { offers, defaultSwarmAccess, preferred };
   }
   function selected(workspaceId: string, requested: string, access: string, call: CallContext) {
     const profile = eligible(workspaceId, call).offers.find((p) => p.offer === requested);
@@ -45,8 +45,13 @@ export function installHarnesses(
   }
   installSwarms(k, (workspaceId, call) => eligible(workspaceId, call).offers);
   k.methods.define("harnesses.list", (raw, call): HarnessCatalog => {
-    const { offers, defaultSwarmAccess } = eligible(new Params("harnesses.list", raw).string("workspaceId"), call);
+    const { offers, defaultSwarmAccess, preferred } = eligible(
+      new Params("harnesses.list", raw).string("workspaceId"),
+      call,
+    );
+    const first = offers.find((o) => o.binding.identity.id === preferred);
     return {
+      ...(first && { defaultOffer: first.offer }),
       profiles: offers.map(({ offer, binding }) => ({ offer, identity: binding.identity })),
       ...(defaultSwarmAccess && { defaultSwarmAccess }),
     };

@@ -116,6 +116,7 @@ function setup(props: FrameProps = {}, connect = true, options: { storage?: KeyV
   ] as const satisfies readonly CallMethod[]) {
     base.client.answers.set(method, () => ({}));
   }
+  base.client.answers.set("harnesses.list", () => ({ profiles: [] }));
   let clock = 0;
   const test = renderWithHost(<Frame registry={registry} now={() => clock} {...props} />, base);
   if (connect) {
@@ -1726,7 +1727,7 @@ describe("views of the current workspace", () => {
     flush();
     expect(shownView()).toBe("lean");
     let sent: Promise<boolean> = Promise.resolve(false);
-    act(() => {
+    await act(async () => {
       sent = threadActions(host).sendDraft();
     });
     // Reopening the draft while it is being created keeps its view for the created thread.

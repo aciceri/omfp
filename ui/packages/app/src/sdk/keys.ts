@@ -121,14 +121,23 @@ export const PENDING_TAB = windowKey<PendingTab | undefined>("pendingTab", undef
  * when its first message is sent. One per window. */
 /** A model belongs to the default Pi draft only. A native offer is scoped to one workspace and daemon. */
 export type DraftThread = { readonly workspaceId: string } & (
-  | { readonly model?: string; readonly harness?: never }
-  | { readonly model?: never; readonly harness: HarnessOption }
+  | { readonly model?: string; readonly pi?: true; readonly harness?: never }
+  | { readonly model?: never; readonly pi?: never; readonly harness: HarnessOption }
 );
+
+/** Whether the user has yet to choose: only then may the configured default apply (UI-2050). `pi` records that Pi
+ * was chosen by hand; a chosen Pi model says the same. */
+export function undecided(draft: DraftThread): boolean {
+  return draft.harness === undefined && draft.pi === undefined && draft.model === undefined;
+}
 
 /** Threads whose model change is awaiting acknowledgement; their composers cannot send yet (UI-030). */
 export const MODEL_CHANGING = windowKey<readonly string[]>("modelChanging", []);
 
 export const DRAFT_THREAD = windowKey<DraftThread | undefined>("draftThread", undefined);
+
+/** The workspace whose loaded accounts name no default, so its draft may be sent to Pi without asking (UI-2050). */
+export const NO_DEFAULT_ACCOUNT = windowKey<string | undefined>("draft/noDefaultAccount", undefined);
 
 /** The composer text of the {@link DRAFT_THREAD}; dropped with it. */
 export const DRAFT_MESSAGE = windowKey<Draft>("draft/draftThread", EMPTY_DRAFT);

@@ -514,6 +514,7 @@ export {
   SELECTED_THREAD,
   SUCCESSES,
   type Success,
+  ZEN_MODE,
 } from "./keys.ts";
 export { type Mcp, type McpOptions, mcpText, useMcp, useMcpTool } from "./mcp.ts";
 export { callUser, callWorkspace, onThreadSignal, useDeclaresMethod, useMethod } from "./methods.ts";

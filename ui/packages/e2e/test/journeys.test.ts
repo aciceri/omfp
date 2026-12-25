@@ -92,7 +92,8 @@ test(
       const panel = ".omfp-swarm";
       await j.click("[data-testid=add-thread]");
       await j.type("[data-testid=composer-input]", "Compare both implementations");
-      await j.click("[data-testid=swarm-launch]");
+      await j.click("[data-testid=palette-open]");
+      await j.click("[data-testid=commands-row][data-command='swarm.open']");
       await j.click(".omfp-swarm label", "Full YOLO");
       await j.click(".omfp-swarm label", "Work · Claude Code");
       await j.click(".omfp-swarm label", "Home · Claude Code");

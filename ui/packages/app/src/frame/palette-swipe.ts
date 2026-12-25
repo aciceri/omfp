@@ -77,7 +77,7 @@ export function usePaletteSwipe(ref: RefObject<HTMLElement | null>, phone: boole
         point.clientX < 36 ||
         point.clientX > innerWidth - 36 ||
         !(target instanceof Element) ||
-        !target.closest(".omfp-transcript, .omfp-chat__empty") ||
+        !target.closest(".omfp-frame__main, .omfp-transcript, .omfp-chat__empty") ||
         !free(target)
       )
         return;

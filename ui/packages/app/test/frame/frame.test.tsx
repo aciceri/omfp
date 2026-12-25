@@ -332,8 +332,8 @@ describe("frame", () => {
     expect(edges()).toEqual([true, false]);
   });
 
-  // spec: UI-024, UI-100, UI-303, UI-301
-  test("the left column is the frame's; the default view renders its widgets; even one view has its tab", () => {
+  // spec: UI-024, UI-100, UI-303, UI-301, UI-1985
+  test("the left column is the frame's; the default view renders its widgets; a lone view hides redundant tabs", () => {
     const { client, flush, host } = setup();
     const left = screen.getByTestId("left-column");
     expect(within(left).getByTestId("sidebar")).toBeDefined();
@@ -345,9 +345,7 @@ describe("frame", () => {
     client.views("w1");
     flush();
     expect(shownWidgets()).toEqual(["omfp:header", "omfp:chat", "omfp:canvas"]);
-    expect(screen.getAllByTestId("mode-view").map((tab) => [tab.textContent, tab.dataset.current])).toEqual([
-      ["Default", "true"],
-    ]);
+    expect(screen.queryAllByTestId("mode-view").length).toBe(0);
     expect(screen.queryByTestId("layout-edit")).toBeNull();
     expect(screen.queryByTestId("view-switcher")).toBeNull();
     expect(screen.queryByTestId("safety-net")).toBeNull();
@@ -1495,7 +1493,6 @@ describe("views of the current workspace", () => {
       flush();
       const slots = () => [screen.getByTestId("shell-modeLine"), screen.getByTestId("shell-phoneBar")];
       await waitFor(() => {
-        expect(within(screen.getByTestId("shell-modeLine")).queryAllByTestId("mode-view-pick").length).toBe(1);
         expect(within(screen.getByTestId("shell-phoneBar")).queryAllByTestId("area-bar").length).toBe(1);
         expect(slots().map((slot) => within(slot).getByTestId("widget").dataset.source)).toEqual(["user", "user"]);
       });
@@ -2302,52 +2299,55 @@ describe("responsive frame", () => {
     }
   });
 
-  // spec: UI-1001, UI-1105
-  test("the mode line ends with Hide panel, which hides the view's side panel and its splitter, then Show panel", async () => {
-    const { host, user } = inWorkspace();
-    const toggle = () => screen.getByTestId("side-toggle");
+  // spec: UI-1001, UI-1105, UI-1985
+  test("side.toggle hides the view's side panel and its splitter via the command palette, then shows it again", () => {
+    const { host } = inWorkspace();
+    expect(screen.queryAllByTestId("side-toggle").length).toBe(0);
     const state = () => [
-      toggle().getAttribute("aria-label"),
+      host.commands.resolve("side")?.title,
       shownWidgets().includes("omfp:canvas"),
       screen.queryAllByTestId("splitter").length,
     ];
     expect(state()).toEqual(["Hide panel", true, 1]);
-    await user.click(toggle());
+    act(() => {
+      expect(host.commands.run("side.toggle")).toBe(true);
+    });
     expect(state()).toEqual(["Show panel", false, 0]);
     expect(host.window.get(SIDE_COLLAPSED)).toEqual(["w1/default"]);
     // Kept mounted while hidden.
     expect(screen.getAllByTestId("widget").filter((widget) => widget.dataset.widget === "omfp:canvas").length).toBe(1);
-    await user.click(toggle());
+    act(() => {
+      expect(host.commands.run("side.toggle")).toBe(true);
+    });
     expect(state()).toEqual(["Hide panel", true, 1]);
     expect(host.window.get(SIDE_COLLAPSED)).toEqual([]);
     // A reveal of a widget the hidden panel holds shows the panel; of another instance of it (UI-1105), it does not.
-    await user.click(toggle());
+    act(() => {
+      expect(host.commands.run("side.toggle")).toBe(true);
+    });
     act(() => host.window.set(REVEAL_WIDGET, { reference: "omfp:canvas", nonce: 1, instance: "elsewhere" }));
     expect(host.window.get(SIDE_COLLAPSED)).toEqual(["w1/default"]);
     act(() => host.window.set(REVEAL_WIDGET, { reference: "omfp:canvas", nonce: 2 }));
     expect(state()).toEqual(["Hide panel", true, 1]);
-    // A view without a side panel has no toggle; neither has a phone.
+    // A view without a side panel disables side.toggle; so does a phone.
     cleanup();
-    inWorkspace({ manifest: { default: "work", views: { work: MANIFEST.views.work } } });
-    expect(screen.queryAllByTestId("side-toggle").length).toBe(0);
+    const noSide = inWorkspace({ manifest: { default: "work", views: { work: MANIFEST.views.work } } });
+    expect(noSide.host.commands.run("side.toggle")).toBe(false);
     cleanup();
-    setup();
+    const phone = setup();
     resize(screen.getByTestId("app"), 390);
-    expect(screen.queryAllByTestId("side-toggle").length).toBe(0);
+    expect(phone.host.commands.run("side.toggle")).toBe(false);
   });
 
-  // spec: UI-1003
-  test("on a phone the mode line shows the current view's title, a button opening the view picker, not the tabs", async () => {
-    const { user } = setup();
-    expect(screen.queryAllByTestId("mode-view-pick").length).toBe(0);
+  // spec: UI-1003, UI-1985
+  test("on a phone view switching is tucked into the command palette instead of cluttering the top mode bar", () => {
+    const { host } = setup();
     resize(screen.getByTestId("app"), 390);
     expect(screen.queryAllByTestId("mode-view").length).toBe(0);
-    const pick = screen.getByTestId("mode-view-pick");
-    expect([pick.textContent, pick.getAttribute("aria-label")]).toEqual([
-      "Default",
-      "View: Default. Pick another view",
-    ]);
-    await user.click(pick);
+    expect(screen.queryAllByTestId("mode-view-pick").length).toBe(0);
+    act(() => {
+      expect(host.commands.run("view.pick")).toBe(true);
+    });
     expect(screen.getAllByTestId("view-picker-option").map((option) => option.dataset.id)).toEqual(["default"]);
   });
 });

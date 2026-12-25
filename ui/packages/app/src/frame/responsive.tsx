@@ -270,20 +270,24 @@ export function ShowThreadsButton(): ReactNode {
   );
 }
 
-/** Hide panel / Show panel, at the mode line's end while the view has a side panel `panel` ({@link sideKey}), outside
- * a phone (UI-1001). */
-export function SidePanelButton({ panel }: { panel: string }): ReactNode {
+/** Toggles the view's side panel `panel` ({@link sideKey}) from the command palette or `:side` (UI-1001, UI-1985),
+ * keeping rarely-clicked chrome off the mode line. */
+export function SidePanelCommand({ panel }: { panel: string | undefined }): ReactNode {
   const [collapsed, setCollapsed] = useWindowState(SIDE_COLLAPSED);
-  const hidden = collapsed.includes(panel);
-  return (
-    <ModeButton
-      label={hidden ? text.showPanel : text.hidePanel}
-      icon={hidden ? "panel-right-open" : "panel-right-close"}
-      data-testid="side-toggle"
-      data-collapsed={hidden || undefined}
-      onPress={() => setCollapsed((list) => withSide(list, panel, !hidden))}
-    />
-  );
+  const hidden = panel !== undefined && collapsed.includes(panel);
+  useCommand({
+    id: "side.toggle",
+    aliases: ["side"],
+    title: hidden ? text.showPanel : text.hidePanel,
+    description: strings.shell.commands.toggleSide,
+    enabled: () => panel !== undefined,
+    run: () => {
+      if (panel !== undefined) {
+        setCollapsed((list) => withSide(list, panel, !hidden));
+      }
+    },
+  });
+  return null;
 }
 
 /** The strip of a narrow frame (UI-201): brand, toggle, and the threads needing the user or running. */

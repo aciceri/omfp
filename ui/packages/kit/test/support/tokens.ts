@@ -70,19 +70,22 @@ export const TEXT_SPACING: Readonly<Record<string, string>> = {
 
 /** Layout sizes (UI-128): those that scale with density, and the frame sizes that do not. */
 export const DENSITY_SIZES: Readonly<Record<string, string>> = {
-  "row-h": "1.5rem",
-  "ctl-h": "1.75rem",
-  "ctl-h-sm": "1.4375rem",
-  "msg-gap": "1.25rem",
+  "row-h": "1.375rem",
+  "ctl-h": "1.5rem",
+  "ctl-h-sm": "1.25rem",
+  "msg-gap": "1rem",
 };
 export const FRAME_SIZES: Readonly<Record<string, string>> = {
-  "side-w": "17rem",
-  "bar-h": "2.125rem",
-  "status-h": "1.625rem",
-  gutter: "2rem",
+  "side-w": "16rem",
+  "bar-h": "1.75rem",
+  "status-h": "1.375rem",
+  gutter: "1.25rem",
   measure: "50rem",
   touch: "44px",
-  "areabar-h": "max(var(--omfp-touch), 3rem)",
+  "ctl-touch": "30px",
+  "ctl-touch-sm": "26px",
+  "row-touch": "32px",
+  "areabar-h": "2.125rem",
   "float-w": "24rem",
   "tip-w": "24rem",
   "toast-w": "22rem",

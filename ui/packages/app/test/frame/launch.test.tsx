@@ -534,16 +534,16 @@ describe("a view's app", () => {
       }
     }
     expect(seen).toEqual([
-      // An ordinary window, for comparison.
+      // An ordinary window, for comparison (phone view switching is in the command palette, UI-1985).
       [false, 1400, "web", 1, 0, 1, 0, 1, []],
       [false, 900, "web", 1, 1, 1, 0, 1, []],
-      [false, 390, "web", 1, 0, 0, 1, 1, ["threads", "chat"]],
+      [false, 390, "web", 1, 0, 0, 0, 1, ["threads", "chat"]],
       [true, 1400, "web", 0, 0, 0, 0, 0, []],
       [true, 900, "web", 0, 0, 0, 0, 0, []],
       [true, 390, "web", 0, 0, 0, 0, 0, ["chat"]],
       ["full", 1400, "web", 1, 0, 1, 0, 1, []],
       ["full", 900, "web", 1, 1, 1, 0, 1, []],
-      ["full", 390, "web", 1, 0, 0, 1, 1, ["threads", "chat"]],
+      ["full", 390, "web", 1, 0, 0, 0, 1, ["threads", "chat"]],
     ]);
   });
 

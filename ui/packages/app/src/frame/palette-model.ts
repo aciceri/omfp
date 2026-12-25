@@ -48,8 +48,13 @@ const topics = new Map([
   ],
   ["modus", "modus operandi operating mode profile role way of working switch"],
   ["window.theme", "appearance colors color scheme light dark"],
+  ["window.zen", "zen focus mode distraction free minimal reading fullscreen hide chrome"],
+  ["side.toggle", "side panel canvas hide show toggle collapse split"],
+  ["threads.collapse", "threads sidebar left column hide show toggle collapse"],
+  ["help.messages", "messages notices log history alerts past"],
+  ["view.pick", "switch view layout tabs default"],
 ]);
-const suggestions = ["swarm.open", "thread.access", "thread.new", "window.theme", "palette.customize"];
+const suggestions = ["window.zen", "swarm.open", "thread.access", "thread.new", "window.theme", "palette.customize"];
 function placement(id: string, pinned: boolean, pinnedTargets: ReadonlySet<string>, recent: readonly string[]) {
   if (pinned) return Object.freeze({ section: "pinned", rank: 0 });
   if (!pinnedTargets.has(id)) {

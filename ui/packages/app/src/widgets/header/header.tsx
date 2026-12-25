@@ -95,12 +95,12 @@ export function HeaderWidget(_props: WidgetProps): ReactNode {
   const [draft] = useWindowState(DRAFT_THREAD);
   const [layout] = useWindowState(FRAME_LAYOUT);
   const summary = useThreadSummary(selected);
-  if (selected === undefined && draft !== undefined) {
-    return <DraftHeader draft={draft} />;
-  }
-  // On a phone the mode line carries the thread's title, state and `⋯` (UI-419).
+  // On a phone the mode line carries the thread's (or draft's) title and compact controls (UI-419, UI-1984).
   if (layout === "mobile") {
     return null;
+  }
+  if (selected === undefined && draft !== undefined) {
+    return <DraftHeader draft={draft} />;
   }
   if (summary === undefined) {
     return (
@@ -112,6 +112,30 @@ export function HeaderWidget(_props: WidgetProps): ReactNode {
     );
   }
   return <ThreadHeader key={summary.id} summary={summary} />;
+}
+
+/** Compact draft model + account controls rendered inline in the phone's single top mode bar (UI-1984). */
+export function DraftModeControls({ draft }: { draft: DraftThread }): ReactNode {
+  const [, setDraft] = useWindowState(DRAFT_THREAD);
+  const pi = useSupports("threads.create");
+  const supported = useSnapshot((s) => s.methods?.has("harnesses.list") === true && s.methods.has("harnesses.create"));
+  const [creating] = useWindowState(DRAFT_CREATING);
+  return (
+    <span className="omfp-draft-controls" data-testid="draft-mode-controls">
+      {pi && draft.harness === undefined && (
+        <DraftModel
+          model={draft.model}
+          creating={creating}
+          select={(model) =>
+            setDraft((current) => (current && !current.harness ? { workspaceId: current.workspaceId, model } : current))
+          }
+        />
+      )}
+      {(supported || draft.harness) && (
+        <ProfilePicker key={draft.workspaceId} draft={draft} creating={creating} supported={supported} pi={pi} />
+      )}
+    </span>
+  );
 }
 
 function DraftHeader({ draft }: { draft: DraftThread }): ReactNode {
@@ -312,12 +336,7 @@ function ThreadHeader({ summary }: { summary: ThreadSummary }): ReactNode {
       <HeaderState status={view.status} failure={view.failure} />
       {/* Only while background work runs: the one way to it now that the default view has no Background tab. */}
       <BackgroundBadge threadId={summary.id} />
-      {summary.harness ? (
-        <ProfileChip profile={summary.harness} open={continuation.open} />
-      ) : (
-        <ApprovalsChip view={view} />
-      )}
-      <ToolsChip summary={summary} />
+      {summary.harness && <ProfileChip profile={summary.harness} open={continuation.open} />}
       <ModelSelect
         threadId={summary.id}
         view={view}
@@ -522,16 +541,14 @@ function More({
             {!view.archived && <Compaction threadId={threadId} onDone={close} />}
             {model}
             <ThinkingSelect threadId={threadId} view={view} onChanged={onChanged} />
-            {/* Where the popover stands in for the header (a phone's mode line), it shows the approval mode and the
-                tools mark too (UI-1241). */}
             {summary.harness ? (
               <p className="omfp-account" data-testid="harness-account" data-access={summary.harness.access}>
                 <strong>{text.profileName(summary.harness)}</strong> {text.profileInfo(summary.harness)}
               </p>
             ) : (
-              model !== undefined && <ApprovalsChip view={view} />
+              <ApprovalsChip view={view} />
             )}
-            {model !== undefined && <ToolsChip summary={summary} />}
+            <ToolsChip summary={summary} />
             <Chips summary={summary} onDone={close} />
             <div className="omfp-thread-header__actions">
               <Usage threadId={threadId} view={view} />
@@ -541,14 +558,7 @@ function More({
       </PopoverDialog>
     </DialogTrigger>
   );
-  return open && trigger ? (
-    <>
-      <ModeButton label={strings.shell.handoff.title} icon="git-fork" data-testid="phone-continue" onPress={open} />
-      {menu}
-    </>
-  ) : (
-    menu
-  );
+  return menu;
 }
 
 /** Reads thread details while running, otherwise the usable models without starting a thread (shared by the window,

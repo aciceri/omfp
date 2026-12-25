@@ -61,6 +61,11 @@ export const COLOR_SCHEME = windowKey<ColorScheme>("colorScheme", "system", (sto
   stored === "light" || stored === "dark" || stored === "system" ? stored : undefined,
 );
 
+/** Distraction-free Zen layout overlay (UI-1986), persisted per window in `localStorage`; off by default. */
+export const ZEN_MODE = windowKey<boolean>("zen", false, (stored) =>
+  typeof stored === "boolean" ? stored : undefined,
+);
+
 /**
  * The views this window chose (UI-302, UI-367): per thread the view last shown with it, and the view chosen on the
  * draft thread. Kept in `localStorage`, so a reload (and the next window) shows each thread with its view; read it with

@@ -555,13 +555,13 @@
     block-size: calc(var(--vvh, 100%) - 58px);
   }
 
-  /* A phone (UI-205): touch targets of at least `--omfp-touch`, a narrower gutter. */
+  /* A phone (UI-205, UI-1984): compact peripheral bars and controls so meaningful I/O dominates the screen. */
   .omfp-app[data-layout="mobile"] {
-    --omfp-ctl-h: max(var(--omfp-touch), 1.75rem);
-    --omfp-ctl-h-sm: max(var(--omfp-touch), 1.4375rem);
-    --omfp-row-h: max(var(--omfp-touch), 1.5rem);
-    --omfp-bar-h: max(var(--omfp-touch), 2.125rem);
-    --omfp-gutter: var(--omfp-s3);
+    --omfp-ctl-h: max(var(--omfp-ctl-touch), 1.5rem);
+    --omfp-ctl-h-sm: max(var(--omfp-ctl-touch-sm), 1.25rem);
+    --omfp-row-h: max(var(--omfp-row-touch), 1.375rem);
+    --omfp-bar-h: max(var(--omfp-ctl-touch), 1.75rem);
+    --omfp-gutter: var(--omfp-s2);
   }
 
   /* Below the mode line, across the phone (UI-1875): the bottom has the composer, the keyboard and the tab bar. */
@@ -1161,10 +1161,10 @@
     overflow-x: auto;
   }
 
-  /* The chat header (UI-202): one row — title, state, model, `⋯` — and the popover of the rest. */
+  /* The chat header (UI-202, UI-1984): one slim row — title, state, model, `⋯` — and the popover of the rest. */
   .omfp-thread-header {
     gap: 0;
-    padding-block: var(--omfp-s2);
+    padding-block: var(--omfp-s1);
   }
 
   .omfp-thread-header .omfp-chat-header__top {
@@ -2847,12 +2847,12 @@
     }
   }
 
-  /* Touch screens (UI-416): a file tab's close mark is a full touch target (the kit's section toggle is too). */
+  /* Touch screens (UI-416, UI-1984): keep tab close buttons compact so tab strips stay slim. */
   @media (pointer: coarse) {
     .omfp-file-tab__close {
       justify-content: center;
-      min-inline-size: var(--omfp-touch);
-      min-block-size: var(--omfp-touch);
+      min-inline-size: var(--omfp-ctl-h-sm);
+      min-block-size: var(--omfp-ctl-h-sm);
     }
   }
 
@@ -2863,7 +2863,121 @@
   }
 
   .omfp-app[data-layout="mobile"] .omfp-frame__mode {
-    padding-inline-start: var(--omfp-s3);
+    padding-inline-start: var(--omfp-s2);
+  }
+
+  /* Compact inline draft pickers inside the mobile top mode bar (UI-1984). */
+  .omfp-draft-controls {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: var(--omfp-s1);
+  }
+
+  .omfp-draft-controls .omfp-select__button,
+  .omfp-draft-controls .omfp-button {
+    block-size: calc(var(--omfp-bar-h) - 2 * var(--omfp-bw));
+    min-block-size: 0;
+    padding-inline: var(--omfp-s2);
+    font-size: var(--omfp-fs-2xs);
+  }
+
+  .omfp-modeline__segment[data-draft="true"] {
+    font-style: italic;
+    color: var(--omfp-on-surface-variant);
+  }
+
+  /* Zen mode (UI-1986): hide peripheral chrome so meaningful I/O fills the window; keep banners, approvals,
+   * command palette, and active `:cmdline` reachable. */
+  :root[data-zen="true"]
+    .omfp-app
+    :is(
+      .omfp-frame__left,
+      .omfp-strip,
+      .omfp-splitter,
+      .omfp-frame__slot[data-slot="phoneBar"],
+      .omfp-frame__mode:not(:focus-within),
+      .omfp-thread-header:not(:focus-within),
+      .omfp-tabs__list:not(:focus-within),
+      .omfp-view__cell[data-side],
+      .omfp-compose__hints
+    ) {
+    display: none;
+  }
+
+  :root[data-zen="true"] .omfp-app .omfp-transcript__content {
+    padding-block: var(--omfp-s5) var(--omfp-s6);
+  }
+
+  .omfp-zen-controls {
+    display: contents;
+  }
+
+  /* Floating Zen command button (UI-1986): subtle translucent corner pill on touch/phone screens (top-right so it
+   * stays clear of the composer Send button and keyboard); hidden on hover-capable desktops until focused. */
+  .omfp-zen-commands {
+    position: fixed;
+    inset-block-start: max(var(--omfp-s1), env(safe-area-inset-top, 0px));
+    inset-inline-end: max(var(--omfp-s1), env(safe-area-inset-right, 0px));
+    z-index: 30;
+    display: inline-grid;
+    place-items: center;
+    box-sizing: border-box;
+    min-inline-size: var(--omfp-ctl-h);
+    min-block-size: var(--omfp-ctl-h);
+    padding: 0;
+    border: var(--omfp-bw) solid var(--omfp-pop-border);
+    border-radius: 999px;
+    color: var(--omfp-on-surface-variant);
+    background: var(--omfp-pop-bg);
+    box-shadow: var(--omfp-pop-shadow);
+    cursor: pointer;
+    opacity: 0.78;
+    transition:
+      opacity var(--omfp-dur-1) var(--omfp-ease),
+      color var(--omfp-dur-1) var(--omfp-ease);
+  }
+
+  .omfp-zen-commands:hover,
+  .omfp-zen-commands:focus-visible {
+    opacity: 1;
+    color: var(--omfp-primary);
+  }
+
+  @media (hover: hover) {
+    .omfp-app:not([data-layout="mobile"]) .omfp-zen-commands:not(:focus-visible) {
+      inline-size: 1px;
+      block-size: 1px;
+      min-inline-size: 0;
+      min-block-size: 0;
+      padding: 0;
+      border: 0;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+  }
+
+  .omfp-zen-hint {
+    position: fixed;
+    inset-inline-start: 50%;
+    inset-block-end: calc(var(--omfp-s4) + env(safe-area-inset-bottom, 0px));
+    transform: translateX(-50%);
+    z-index: 29;
+    inline-size: max-content;
+    max-inline-size: min(34rem, calc(100vw - 2 * var(--omfp-s4)));
+    margin: 0;
+    padding: var(--omfp-s2) var(--omfp-s3);
+    border: var(--omfp-bw) solid var(--omfp-pop-border);
+    border-radius: var(--omfp-r-card);
+    background: var(--omfp-inverse-surface);
+    color: var(--omfp-inverse-on-surface);
+    font-size: var(--omfp-fs-xs);
+    line-height: var(--omfp-lh-ui);
+    pointer-events: none;
+  }
+
+  .omfp-zen-hint:empty {
+    display: none;
   }
 }
 

@@ -35,7 +35,7 @@ async function expectLayout(journey: Journey, width: number, busy = false): Prom
     const box = form.getBoundingClientRect();
     const issues = [];
     const check = (ok, message) => { if (!ok) issues.push(message); };
-    const ids = ['attach-files', ...(form.dataset.draft ? ['swarm-launch'] : []), 'live-mic', ...(busy ? ['send-alternative'] : []), 'send'];
+    const ids = ['attach-files', 'live-mic', ...(busy ? ['send-alternative'] : []), 'send'];
     const field = form.querySelector('textarea');
     const fieldBox = field.getBoundingClientRect();
     const fits = (rect, container) => rect.left >= container.left - 1 && rect.right <= container.right + 1;
@@ -50,7 +50,7 @@ async function expectLayout(journey: Journey, width: number, busy = false): Prom
       if (!button) { issues.push(id + ' missing'); continue; }
       const r = button.getBoundingClientRect();
       check(fits(r, box) && r.top >= box.top && r.bottom <= Math.min(innerHeight, box.bottom), id + ' is clipped');
-      check(r.width >= 44 && r.height >= 44, id + ' tap target is ' + r.width + ' × ' + r.height);
+      check(r.width >= 26 && r.height >= 26, id + ' tap target is ' + r.width + ' × ' + r.height);
       if (last) {
         check(r.left >= last.right - 1, id + ' is out of order or overlaps');
         check(Math.abs(r.top + r.bottom - last.top - last.bottom) <= 2, id + ' wraps to a different row');
@@ -662,7 +662,8 @@ test(
       await j.click("[data-testid=area-button][data-area=threads]");
       await j.click("[data-testid=add-thread]");
       await j.type(FIELD, "Collect the observations");
-      await j.click("[data-testid=swarm-launch]");
+      await j.click("[data-testid=area-button][data-area=commands]");
+      await j.click("[data-testid=commands-row][data-command='swarm.open']");
       await j.element(panel, "Start a swarm");
       await j.click(".omfp-swarm label", "Full YOLO");
       await j.click(".omfp-swarm label", "Pi · local daemon");
@@ -806,9 +807,7 @@ test(
       await j.element("[data-testid=header-more-dialog]", "business · local · Full YOLO");
       await fits("[data-testid=header-more-dialog] [data-testid=harness-account]");
       await j.screenshot("thread");
-      await j.keys(Keys.escape);
-      await j.gone("[data-testid=header-more-dialog]");
-      await cdp.tap("[data-testid=phone-continue]");
+      await cdp.tap("[data-testid=handoff-open]");
       await j.element("[data-testid=handoff-last]");
       await fits(".omfp-handoff__context button");
       await cdp.tap("[data-testid=handoff-last]");
@@ -824,7 +823,8 @@ test(
       await j.click("[data-testid=area-button][data-area=threads]");
       await j.click("[data-testid=add-thread]");
       await j.type(FIELD, "Check the result");
-      await j.click("[data-testid=swarm-launch]");
+      await j.click("[data-testid=area-button][data-area=commands]");
+      await j.click("[data-testid=commands-row][data-command='swarm.open']");
       await j.click(".omfp-swarm label", "Full YOLO");
       await j.click(".omfp-swarm label", "Work · Claude Code");
       await j.click(".omfp-swarm label", "Home · Codex");

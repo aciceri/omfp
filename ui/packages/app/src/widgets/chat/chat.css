@@ -1243,7 +1243,7 @@
   .omfp-composer-area {
     flex: none;
     overflow: hidden;
-    padding: var(--omfp-s2) var(--omfp-gutter) var(--omfp-s3);
+    padding: var(--omfp-s1) var(--omfp-gutter) var(--omfp-s2);
     scrollbar-gutter: stable;
   }
 
@@ -1354,7 +1354,7 @@
   }
 
   .omfp-compose__field .omfp-textarea {
-    padding: var(--omfp-s3) var(--omfp-s2) var(--omfp-s1);
+    padding: var(--omfp-s2) var(--omfp-s2) var(--omfp-s1);
     font-family: var(--omfp-font-prose);
     font-size: var(--omfp-fs-prose);
     line-height: var(--omfp-lh-prose);
@@ -1449,19 +1449,18 @@
     min-inline-size: 0;
   }
 
-  /* The text's last line and the buttons share a centre: the text area's block padding makes a line as tall as a
-   * button, plus the bar's `s1`. */
+  /* The text's last line and the buttons share a compact baseline on phones (UI-1984). */
   .omfp-composer[data-phone] .omfp-compose > .omfp-compose__bar {
     flex: none;
-    padding-block: var(--omfp-s1);
+    padding: var(--omfp-s1);
     padding-inline-start: 0;
   }
 
   .omfp-composer[data-phone] .omfp-compose__field .omfp-textarea {
-    padding-block: calc(var(--omfp-s1) + (max(var(--omfp-touch), var(--omfp-ctl-h-sm)) - 1lh) / 2);
+    padding-block: var(--omfp-s1);
   }
 
-  @container omfp-phone-composer (max-width: 24rem) {
+  @container omfp-phone-composer (max-width: 18rem) {
     .omfp-composer[data-phone] .omfp-compose > :is(.omfp-compose__ghost-host, .omfp-compose__bar) {
       flex: 1 0 100%;
     }
@@ -1475,30 +1474,30 @@
   .omfp-composer[data-phone]
     :is(.omfp-compose__actions, .omfp-composer__activity, .omfp-composer__attachments)
     .omfp-button {
-    min-inline-size: var(--omfp-touch);
-    min-block-size: var(--omfp-touch);
+    min-inline-size: var(--omfp-ctl-h-sm);
+    min-block-size: var(--omfp-ctl-h-sm);
   }
 
   .omfp-composer__attachments,
   .omfp-composer__pastes {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--omfp-s2);
+    gap: var(--omfp-s1);
     margin: 0;
-    padding: var(--omfp-s2) var(--omfp-s2) 0;
+    padding: var(--omfp-s1) var(--omfp-s2) 0;
     list-style: none;
   }
 
   .omfp-composer__attachment {
     position: relative;
-    min-inline-size: var(--omfp-touch);
+    min-inline-size: var(--omfp-ctl-h);
     max-inline-size: 100%;
   }
 
   .omfp-composer__attachment img {
     display: block;
     box-sizing: border-box;
-    block-size: 4rem;
+    block-size: 3rem;
     max-inline-size: 100%;
     object-fit: contain;
     border: var(--omfp-bw) solid color-mix(in oklab, var(--omfp-primary) 30%, var(--omfp-rule));

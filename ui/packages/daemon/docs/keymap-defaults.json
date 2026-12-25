@@ -300,6 +300,21 @@
       },
       {
         "mode": "normal",
+        "keys": "Space Z",
+        "command": "window.zen"
+      },
+      {
+        "mode": "normal",
+        "keys": "Alt-z",
+        "command": "window.zen"
+      },
+      {
+        "mode": "insert",
+        "keys": "Alt-z",
+        "command": "window.zen"
+      },
+      {
+        "mode": "normal",
         "keys": "Space :",
         "command": "cmdline.open"
       },
@@ -856,6 +871,14 @@
       ]
     },
     {
+      "id": "side.toggle",
+      "title": "Hide panel",
+      "aliases": [
+        "side"
+      ],
+      "description": "Hide or show the side panel"
+    },
+    {
       "id": "swarm.open",
       "title": "Open swarms and recent runs",
       "aliases": [
@@ -1176,6 +1199,14 @@
       "aliases": [
         "theme"
       ]
+    },
+    {
+      "id": "window.zen",
+      "title": "Enter Zen mode",
+      "aliases": [
+        "zen"
+      ],
+      "description": "Hide surrounding chrome so only the conversation fills the window (:zen [on|off])"
     },
     {
       "id": "workspace.new",

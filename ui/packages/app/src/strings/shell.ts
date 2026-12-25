@@ -121,6 +121,7 @@ export const shell = {
     empty: "A new thread: send the first message to start it.",
     placeholder: "First message…",
     send: "Start thread",
+    sendShort: "Start",
     starting: "Starting thread…",
     preparing: "Preparing message…",
     wait: "Wait for the first message to finish before starting a thread in another workspace.",
@@ -1203,11 +1204,22 @@ export const shell = {
     toggleThreads: "Focus threads (wide); show or hide threads (narrow)",
     /** `threads.collapse` (UI-985). */
     collapseThreads: "Hide or show the left column",
+    /** `side.toggle` (UI-1985). */
+    toggleSide: "Hide or show the side panel",
     login: "Log in to a Pi provider (:login [<provider>])",
     logout: "Log out of a Pi provider (:logout <provider>)",
     messages: "Show the notices and toasts that went by (newest first)",
     /** `:model` (UI-980). */
     pickModel: "Pick the thread's model (opens the header's model list)",
+  },
+  /** Zen mode (UI-1986). */
+  zen: {
+    enter: "Enter Zen mode",
+    exit: "Exit Zen mode",
+    description: "Hide surrounding chrome so only the conversation fills the window (:zen [on|off])",
+    openCommands: "Open commands",
+    hintDesktop: (key: string) => `Zen is on. ${key} or Space Z to move around or leave.`,
+    hintTouch: "Zen is on. Swipe sideways or tap ⋯ to move around or leave.",
   },
   /** The help panel (UI-198): the effective keymap by mode and the `:` commands. */
   help: {

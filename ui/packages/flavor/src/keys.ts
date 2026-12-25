@@ -76,6 +76,10 @@ export const BINDINGS: readonly FlavorBinding[] = [
   { mode: "normal", keys: "Space t", command: "threads.toggle" },
   // Hide the wide column, or show it again (UI-985).
   { mode: "normal", keys: "Space b", command: "threads.collapse" },
+  // Toggle distraction-free Zen mode (UI-1986).
+  { mode: "normal", keys: "Space Z", command: "window.zen" },
+  { mode: "normal", keys: "Alt-z", command: "window.zen" },
+  { mode: "insert", keys: "Alt-z", command: "window.zen" },
   { mode: "normal", keys: "Space :", command: "cmdline.open" },
   // The full command line from the leader menu (UI-325); `:` stays.
   { mode: "normal", keys: "Space Space", command: "cmdline.open" },

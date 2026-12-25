@@ -12,7 +12,8 @@ import { JOURNEY_MS, start, stopJourneys } from "./support.ts";
 
 afterEach(stopJourneys);
 const message = "[data-testid=message]",
-  menu = "[data-testid=phone-continue]",
+  menu = "[data-testid=header-more]",
+  handoffOpen = "[data-testid=handoff-open]",
   choices = "[data-testid=handoff-target] button:not([disabled])",
   link = "[data-testid=handoff-link]";
 const threads = "[data-testid=area-button][data-area=threads]";
@@ -99,6 +100,7 @@ test(
       expect(await native()).toBe(before);
       await capture("resume");
       await screen.tap(menu);
+      await screen.tap(handoffOpen);
       await screen.tap("[data-testid=handoff-last]");
       await j.until(
         "the selected exchange in the editable handoff",
@@ -157,6 +159,7 @@ test(
       expect(await j.texts("[data-testid=composer-account]")).toEqual(["Studio · Codex personal on Home Supervised"]);
       await capture("continued");
       await second.tap(menu);
+      await second.tap(handoffOpen);
       await j.element(link, "Return to Work");
       await capture("return");
       const originalLink = await session.execute("return document.querySelector(arguments[0]).href", [link]);

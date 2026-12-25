@@ -16,6 +16,14 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Added
 
+- Zen mode (`window.zen`, `:zen`, `Space Z`, `Alt-z`, and in the command palette): hides peripheral chrome (left
+  column, mode line, phone area bar, headers, side panes, tab strips and composer hints) so meaningful I/O fills the
+  window, persisted per browser, with sideways palette swipe anywhere in the main area and a subtle floating `⋯`
+  command trigger on touch screens.
+- Compact Winamp-style chrome across desktop and mobile: slimmer control, bar, tab and composer heights, folded
+  single-bar draft header on phones, and rarely-clicked controls (view picker, messages button, side-panel toggle
+  `side.toggle`/`:side`, draft swarm button, desktop header approval/tools chips) tucked into the universal command
+  palette and `⋯` popover.
 - Ways of working, such as DevOps and FinOps: `ctx.modi.define` in your `init.ts` gives each its own views and keys over
   the same threads and data. Switch in the command palette, on each device on its own, or open one with
   `omfp desktop --modus <id>`. Agents, scripts and jobs switch a window with `windows.run`.

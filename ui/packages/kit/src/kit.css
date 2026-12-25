@@ -207,7 +207,7 @@
     gap: var(--omfp-s1);
     block-size: var(--omfp-ctl-h-sm);
     padding: 0 var(--omfp-s2);
-    font-size: var(--omfp-fs-xs);
+    font-size: var(--omfp-fs-2xs);
   }
 
   :where(.omfp-button[data-size="sm"]) .omfp-ic {
@@ -906,10 +906,10 @@
     position: relative;
     display: flex;
     align-items: center;
-    min-block-size: var(--omfp-row-h);
+    min-block-size: var(--omfp-bar-h);
     padding: 0 var(--omfp-s2);
     border-radius: var(--omfp-r-row);
-    font-size: var(--omfp-fs-sm);
+    font-size: var(--omfp-fs-xs);
     font-weight: var(--omfp-fw-medium);
     color: var(--omfp-on-surface-variant);
     white-space: nowrap;
@@ -2363,11 +2363,11 @@
     position: relative;
     display: flex;
     align-items: center;
-    gap: var(--omfp-s3);
+    gap: var(--omfp-s2);
     box-sizing: border-box;
     block-size: var(--omfp-status-h);
     min-inline-size: 0;
-    padding-inline-end: var(--omfp-s3);
+    padding-inline-end: var(--omfp-s2);
     font-size: var(--omfp-fs-2xs);
     white-space: nowrap;
     color: var(--omfp-on-surface-variant);
@@ -3420,8 +3420,8 @@
     background: var(--omfp-sel-bg);
   }
 
-  /* The phone's bottom bar (UI-204, UI-208): equal 44 px buttons, icon over label; the shown area in `primary` with a
-   * 2 px gradient bar on its top edge. */
+  /* The phone's bottom bar (UI-204, UI-208, UI-1984): compact single-row buttons, icon beside label; the shown area in
+   * `primary` with a 2 px gradient bar on its top edge. */
   .omfp-areabar {
     flex: none;
     display: flex;
@@ -3434,20 +3434,20 @@
     position: relative;
     flex: 1 1 0;
     display: flex;
-    flex-direction: column;
+    flex-direction: row;
     align-items: center;
     justify-content: center;
     gap: var(--omfp-s1);
     min-block-size: var(--omfp-areabar-h);
-    padding: var(--omfp-s1);
+    padding: 0 var(--omfp-s1);
     color: var(--omfp-on-surface-variant);
     font-family: var(--omfp-font-ui);
     font-size: var(--omfp-fs-2xs);
   }
 
   .omfp-areabar__item .omfp-icon {
-    inline-size: var(--omfp-ic);
-    block-size: var(--omfp-ic);
+    inline-size: var(--omfp-ic-sm);
+    block-size: var(--omfp-ic-sm);
   }
 
   .omfp-areabar__item:is([data-hovered], .is-hover) {
@@ -3611,8 +3611,8 @@
     position: relative;
     display: flex;
     flex-direction: column;
-    gap: var(--omfp-s2);
-    padding: var(--omfp-s3) 0 var(--omfp-s2);
+    gap: var(--omfp-s1);
+    padding: var(--omfp-s1) 0;
   }
 
   .omfp-chat-header::after {
@@ -3637,7 +3637,7 @@
     min-inline-size: 0;
     max-inline-size: 100%;
     margin: 0;
-    font-size: var(--omfp-fs-lg);
+    font-size: var(--omfp-fs-md);
     font-weight: var(--omfp-fw-strong);
   }
 
@@ -3829,7 +3829,7 @@
     display: block;
     box-sizing: border-box;
     inline-size: 100%;
-    padding: var(--omfp-s3) var(--omfp-s2) var(--omfp-s1);
+    padding: var(--omfp-s2) var(--omfp-s2) var(--omfp-s1);
     border: 0;
     resize: none;
     background: none;
@@ -3845,8 +3845,8 @@
   .omfp-compose__bar {
     display: flex;
     align-items: center;
-    gap: var(--omfp-s2);
-    padding: var(--omfp-s1) var(--omfp-s2) var(--omfp-s2);
+    gap: var(--omfp-s1);
+    padding: 0 var(--omfp-s2) var(--omfp-s1);
   }
 
   /* The hints give way to the actions: one row tall, they wrap onto rows below it, out of sight, so a hint shows whole

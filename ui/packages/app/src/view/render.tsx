@@ -797,6 +797,7 @@ function Cells({
             )}
             <div
               className="omfp-view__cell"
+              data-side={isSideSlot(child) || undefined}
               hidden={(tabbed && index !== selected) || gone(index)}
               style={weight === undefined ? undefined : { flexGrow: weight }}
             >

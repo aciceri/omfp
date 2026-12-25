@@ -107,7 +107,7 @@ import {
   LeftStrip,
   PhoneBar,
   ShowThreadsButton,
-  SidePanelButton,
+  SidePanelCommand,
   useFrameBreakpoint,
   useLeftCollapsed,
   useLeftDrawer,
@@ -125,6 +125,7 @@ import { WhichKey } from "./which-key.tsx";
 import { WindowRequests } from "./window-requests.tsx";
 import { useDocumentTitle, useWindowFocus, useWindowStateReport } from "./window-state.ts";
 import { WorkspaceFilePicker } from "./workspace-file-picker.tsx";
+import { useZenMode, ZenControls } from "./zen.tsx";
 
 /** The threads column's widget, for the `left` slot. */
 const THREADS_REFERENCE = "omfp:threads";
@@ -281,6 +282,7 @@ export function Frame({
   const asideRef = useRef<HTMLElement>(null);
   // The frame's own width picks the layout (UI-200); a short touch screen is a phone (UI-414).
   const breakpoint = useFrameBreakpoint(appRef);
+  const zen = useZenMode(appRef, breakpoint === "mobile");
   usePaletteSwipe(appRef, breakpoint === "mobile");
   useLeftDrawer(breakpoint, asideRef);
   // Widgets read the layout (the chat header gives way on a phone, UI-419); set before paint, so no frame flashes.
@@ -340,6 +342,7 @@ export function Frame({
               className="omfp-app"
               data-testid="app"
               data-layout={breakpoint}
+              data-zen={zen.active || undefined}
               data-views={state ? "daemon" : cached ? "cache" : "fallback"}
               data-launching={(launching && !launched) || undefined}
             >
@@ -463,7 +466,6 @@ export function Frame({
                     views={modeViews}
                     whichKey={whichKey}
                     threadsCollapsed={collapsed}
-                    trail={sidePanel === undefined ? undefined : <SidePanelButton panel={sidePanel} />}
                     phone={breakpoint === "mobile"}
                     app={app}
                     standalone={standalone}
@@ -481,6 +483,8 @@ export function Frame({
                   />
                 </div>
               </main>
+              <ZenControls active={zen.active} phone={breakpoint === "mobile"} hint={zen.hint} />
+              <SidePanelCommand panel={sidePanel} />
               {breakpoint === "mobile" && phoneBarSlot !== undefined && (
                 <PhoneBar key={phoneBarSlot} side={side} threads={left}>
                   <ShellSlot
@@ -699,7 +703,7 @@ function FrameModeLine({
   views: ShellViews;
   whichKey: WhichKeyState;
   threadsCollapsed: boolean;
-  trail: ReactNode;
+  trail?: ReactNode;
   phone: boolean;
   app: boolean;
   standalone: boolean;

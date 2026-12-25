@@ -497,14 +497,16 @@ describe("omfp:header", () => {
     expect(client.callsTo("threads.unarchive")).toHaveLength(1);
   });
 
-  // spec: UI-1241, UI-1242
-  test("a thread with a tool list shows a small tools chip whose kit tooltip lists them; every tool: none", async () => {
+  // spec: UI-1241, UI-1242, UI-1985
+  test("a thread with a tool list shows a small tools chip inside ⋯ whose kit tooltip lists them; every tool: none", async () => {
     const test = setup(thread("t1", "checkout", "w1", { tools: ["read", "bash"] }));
+    expect(screen.queryAllByTestId("thread-tools").length).toBe(0);
+    await openMore(test.user);
     const chip = screen.getByTestId("thread-tools");
     expect(chip.textContent).toBe("2 tools");
     expect(chip.getAttribute("aria-label")).toBe("Only these tools: read, bash");
     expect(chip.getAttribute("tabindex")).toBe("0");
-    for (let step = 0; step < 20 && document.activeElement?.getAttribute("data-testid") !== "thread-tools"; step++) {
+    for (let step = 0; step < 30 && document.activeElement?.getAttribute("data-testid") !== "thread-tools"; step++) {
       await test.user.tab();
     }
     expect(document.activeElement?.getAttribute("data-testid")).toBe("thread-tools");
@@ -524,15 +526,14 @@ describe("omfp:header", () => {
     expect(screen.queryAllByTestId("thread-tools").length).toBe(0);
   });
 
-  // spec: UI-1052
-  test("an approval mode other than yolo shows as a chip beside the model, following the summary", async () => {
+  // spec: UI-1052, UI-1985
+  test("an approval mode other than yolo shows as a chip inside ⋯, following the summary", async () => {
     const test = setup(thread("t1", "checkout", "w1", { approvalMode: "always-ask" }));
+    expect(screen.queryByTestId("approval-mode")).toBeNull();
+    await openMore(test.user);
     const chip = screen.getByTestId("approval-mode");
     expect(chip.textContent).toBe("asks: always-ask");
     expect(chip.getAttribute("title")).toContain("Approval mode always-ask");
-    const header = screen.getByTestId("thread-header");
-    const ids = [...header.querySelectorAll("[data-testid]")].map((e) => e.getAttribute("data-testid"));
-    expect(ids.indexOf("approval-mode")).toBe(ids.indexOf("model-select") - 1);
     act(() => {
       test.client.indexEvents({
         kind: "thread_upserted",
@@ -795,8 +796,8 @@ describe("the header on a phone", () => {
     ]);
   });
 
-  // spec: UI-419
-  test("a draft keeps its header: its workspace and model have nowhere else to go", () => {
+  // spec: UI-419, UI-1984
+  test("on a phone a draft folds its controls into the single top mode bar instead of stacking a second header", () => {
     const base = testHost();
     answer(base.client);
     base.host.window.set(FRAME_LAYOUT, "mobile");
@@ -805,7 +806,7 @@ describe("the header on a phone", () => {
     test.client.connected();
     test.client.index({ workspaces: [workspace("w1")], threads: [] });
     test.flush();
-    expect(screen.getByTestId("thread-header").dataset.draft).toBe("true");
+    expect(screen.queryAllByTestId("thread-header").length).toBe(0);
   });
 
   // spec: UI-419, UI-980

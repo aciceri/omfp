@@ -33,7 +33,11 @@ function setup(legacy = false, methods?: readonly string[]) {
     threadActions(t.host).openDraft(id);
     t.host.window.set(DRAFT_MESSAGE, { text: "Fix both files", images: [], pastes: [] });
   });
-  return { ...t, user: userEvent.setup() };
+  const openSwarm = () =>
+    act(() => {
+      expect(t.host.commands.run("swarm")).toBe(true);
+    });
+  return { ...t, user: userEvent.setup(), openSwarm };
 }
 
 // spec: UI-1774
@@ -81,8 +85,8 @@ test("in a draft the swarm command uses the same unsent goal as the button and s
 
 // spec: UI-1746
 test("a configured Full YOLO default shows its scope, selects no account and allows a supervised run", async () => {
-  const { client, user } = setup();
-  await user.click(await screen.findByRole("button", { name: "Swarm" }));
+  const { client, user, openSwarm } = setup();
+  openSwarm();
   const panel = within(await screen.findByRole("dialog"));
   act(() => client.callsTo("harnesses.list").at(-1)?.resolve({ profiles: offers, defaultSwarmAccess: "full" }));
   await panel.findByText(/Full YOLO.*harnesses.json/);
@@ -105,9 +109,9 @@ test("a configured Full YOLO default shows its scope, selects no account and all
 
 // spec: UI-1747
 test("a cached preference cannot select full access again while the current catalog is unavailable", async () => {
-  const { client, user } = setup();
+  const { client, user, openSwarm } = setup();
   const open = async () => {
-    await user.click(await screen.findByRole("button", { name: "Swarm" }));
+    openSwarm();
     return within(await screen.findByRole("dialog"));
   };
   const first = await open();
@@ -125,8 +129,8 @@ test("a cached preference cannot select full access again while the current cata
 });
 
 test("a late unattended default cannot upgrade a supervised choice already made", async () => {
-  const { client, user } = setup();
-  await user.click(await screen.findByRole("button", { name: "Swarm" }));
+  const { client, user, openSwarm } = setup();
+  openSwarm();
   const panel = within(await screen.findByRole("dialog"));
   await user.click(await panel.findByRole("checkbox", { name: /Pi · local/ }));
   act(() => client.callsTo("harnesses.list").at(-1)?.resolve({ profiles: offers, defaultSwarmAccess: "full" }));
@@ -138,8 +142,8 @@ test("a late unattended default cannot upgrade a supervised choice already made"
 
 // spec: UI-1737
 test("a native-only daemon cannot offer Pi as a swarm destination", async () => {
-  const { client, user } = setup(false, ["harnesses.list", "harnesses.create", "swarms.start"]);
-  await user.click(await screen.findByRole("button", { name: "Swarm" }));
+  const { client, user, openSwarm } = setup(false, ["harnesses.list", "harnesses.create", "swarms.start"]);
+  openSwarm();
   const panel = within(await screen.findByRole("dialog"));
   act(() => client.callsTo("harnesses.list").at(-1)?.resolve({ profiles: offers }));
   await user.click(panel.getByRole("radio", { name: "Full YOLO" }));
@@ -149,8 +153,8 @@ test("a native-only daemon cannot offer Pi as a swarm destination", async () => 
 
 // spec: UI-1732
 test("a draft authorises exactly the selected accounts, chooses full access explicitly and keeps one retry key", async () => {
-  const { client, user, host } = setup();
-  await user.click(await screen.findByRole("button", { name: "Swarm" }));
+  const { client, user, host, openSwarm } = setup();
+  openSwarm();
   const panel = within(await screen.findByRole("dialog"));
   act(() => client.callsTo("harnesses.list").at(-1)?.resolve({ profiles: offers }));
   expect((panel.getByRole("textbox", { name: "Goal" }) as HTMLTextAreaElement).value).toBe("Fix both files");
@@ -199,9 +203,9 @@ test("older daemons with no managed launch do not show the control", () => {
 
 // spec: UI-1750
 test("closing the launcher cannot turn a lost reply into a second paid swarm", async () => {
-  const { client, user } = setup();
+  const { client, user, openSwarm } = setup();
   const open = async () => {
-    await user.click(await screen.findByRole("button", { name: "Swarm" }));
+    openSwarm();
     const panel = within(await screen.findByRole("dialog"));
     act(() => client.callsTo("harnesses.list").at(-1)?.resolve({ profiles: offers }));
     await panel.findByRole("checkbox", { name: /Work.*office/ });
@@ -243,8 +247,8 @@ test("closing the launcher cannot turn a lost reply into a second paid swarm", a
 
 // spec: UI-1750
 test("a confirmed refusal allows edits while an uncertain admission still needs reconciliation", async () => {
-  const { client, user } = setup();
-  await user.click(await screen.findByRole("button", { name: "Swarm" }));
+  const { client, user, openSwarm } = setup();
+  openSwarm();
   const panel = within(await screen.findByRole("dialog"));
   await user.click(await panel.findByRole("checkbox", { name: /Pi · local/ }));
   const launch = panel.getByRole("button", { name: "Start swarm" }) as HTMLButtonElement;
@@ -268,8 +272,8 @@ test("a confirmed refusal allows edits while an uncertain admission still needs 
 
 // spec: UI-1748
 test("a well-formed reply for another account, goal or limit cannot take over a launch", async () => {
-  const { client, user } = setup();
-  await user.click(await screen.findByRole("button", { name: "Swarm" }));
+  const { client, user, openSwarm } = setup();
+  openSwarm();
   const panel = within(await screen.findByRole("dialog"));
   act(() => client.callsTo("harnesses.list").at(-1)?.resolve({ profiles: offers }));
   await user.click(panel.getByRole("radio", { name: "Full YOLO" }));
@@ -306,8 +310,8 @@ test("a well-formed reply for another account, goal or limit cannot take over a 
 });
 
 test("reopening a swarm rejects another workspace and never regresses a displayed revision", async () => {
-  const { client, user } = setup();
-  await user.click(await screen.findByRole("button", { name: "Swarm" }));
+  const { client, user, openSwarm } = setup();
+  openSwarm();
   const panel = within(await screen.findByRole("dialog"));
   act(() =>
     client
@@ -350,8 +354,8 @@ test("reopening a swarm rejects another workspace and never regresses a displaye
 
 // spec: UI-1733, UI-1753
 test("a reopened run shows task placement, sends guidance at the observed revision and distinguishes branch stop", async () => {
-  const { client, user } = setup();
-  await user.click(await screen.findByRole("button", { name: "Swarm" }));
+  const { client, user, openSwarm } = setup();
+  openSwarm();
   const panel = within(await screen.findByRole("dialog"));
   act(() =>
     client
@@ -415,8 +419,8 @@ test("a reopened run shows task placement, sends guidance at the observed revisi
 
 // spec: UI-1732
 test("changing permission or removing an account cannot put pinned work back into the general pool", async () => {
-  const { client, user } = setup();
-  await user.click(await screen.findByRole("button", { name: "Swarm" }));
+  const { client, user, openSwarm } = setup();
+  openSwarm();
   const panel = within(await screen.findByRole("dialog"));
   act(() => client.callsTo("harnesses.list").at(-1)?.resolve({ profiles: offers }));
   await user.click(panel.getByRole("radio", { name: "Full YOLO" }));
@@ -449,8 +453,8 @@ test.each(["local", "remote"])(
   "choose a %s reviewer for an explicit branch and inspect a lost reply",
   async (location) => {
     const peer = location === "remote";
-    const { client, user } = setup();
-    await user.click(await screen.findByRole("button", { name: "Swarm" }));
+    const { client, user, openSwarm } = setup();
+    openSwarm();
     const panel = within(await screen.findByRole("dialog"));
     const [office, personal] = offers;
     if (!office || !personal) throw new Error("Missing account fixtures");
@@ -623,8 +627,8 @@ test.each(["local", "remote"])(
 
 // spec: UI-1735
 test("only Full YOLO offers enrolled peers and balancing the coordinator is an explicit choice", async () => {
-  const { client, user } = setup();
-  await user.click(await screen.findByRole("button", { name: "Swarm" }));
+  const { client, user, openSwarm } = setup();
+  openSwarm();
   const panel = within(await screen.findByRole("dialog"));
   const [office, personal] = offers;
   if (!office || !personal) throw new Error("Missing account fixtures");
@@ -663,8 +667,8 @@ test("only Full YOLO offers enrolled peers and balancing the coordinator is an e
 
 // spec: UI-1735
 test("refreshing a remote seat cannot silently redirect a selected coordinator", async () => {
-  const { client, user } = setup();
-  await user.click(await screen.findByRole("button", { name: "Swarm" }));
+  const { client, user, openSwarm } = setup();
+  openSwarm();
   const panel = within(await screen.findByRole("dialog"));
   const [office, personal] = offers;
   if (!office || !personal) throw new Error("Missing account fixtures");
@@ -703,8 +707,8 @@ test("refreshing a remote seat cannot silently redirect a selected coordinator",
 
 // spec: UI-1738
 test("the window requires all owner estimates and raises only the total at the observed revision", async () => {
-  const { client, user } = setup();
-  await user.click(await screen.findByRole("button", { name: "Swarm" }));
+  const { client, user, openSwarm } = setup();
+  openSwarm();
   const panel = within(await screen.findByRole("dialog"));
   act(() => client.callsTo("harnesses.list").at(-1)?.resolve({ profiles: offers }));
   await user.click(panel.getByRole("radio", { name: "Full YOLO" }));
@@ -772,8 +776,8 @@ test("the window requires all owner estimates and raises only the total at the o
 
 // spec: UI-1743, PRT-650
 test("only an explicit suspension for this run offers Stop during a failed read", async () => {
-  const { client, user } = setup();
-  await user.click(await screen.findByRole("button", { name: "Swarm" }));
+  const { client, user, openSwarm } = setup();
+  openSwarm();
   const panel = within(await screen.findByRole("dialog"));
   act(() =>
     client

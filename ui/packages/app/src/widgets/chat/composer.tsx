@@ -412,21 +412,6 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
         })}
         <ComposerBar hints={keyless ? undefined : <KeyHints abortable={false} interruptHint={false} />}>
           <AttachmentPicker disabled={locked} onFiles={attach} />
-          {swarms &&
-            (keyless ? (
-              <IconButton
-                type="button"
-                icon={<Icon name="git-fork" />}
-                label={strings.swarm.open}
-                isDisabled={locked}
-                onPress={launch}
-                data-testid="swarm-launch"
-              />
-            ) : (
-              <Button type="button" size="sm" isDisabled={locked} onPress={launch} data-testid="swarm-launch">
-                {strings.swarm.open}
-              </Button>
-            ))}
           {parts.map((part) =>
             part.DraftButton === undefined ? null : (
               <part.DraftButton key={part.id} disabled={!canSend || creating} ready={() => Promise.all(reads)} />
@@ -442,7 +427,7 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
             data-mode="draft"
             isDisabled={disabled}
           >
-            {labels.send}
+            {keyless ? labels.sendShort : labels.send}
           </Button>
         </ComposerBar>
       </KitComposer>

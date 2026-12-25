@@ -5,21 +5,13 @@
  * a button opening the view picker (UI-1003).
  */
 
-import {
-  type NoticeTone as KitTone,
-  ModeLine,
-  ModeMessages,
-  ModeNotice,
-  ModeSegment,
-  StateMark,
-  type VimMode,
-} from "@omfp/kit";
+import { type NoticeTone as KitTone, ModeLine, ModeNotice, ModeSegment, StateMark, type VimMode } from "@omfp/kit";
 import { type ReactNode, useEffect, useState } from "react";
 import { modeAt } from "../keymap/handler.ts";
 import { type Binding, keyLabel, type WindowMode } from "../keymap/keymap.ts";
 import {
+  DRAFT_THREAD,
   FOCUS_COMPOSER,
-  MESSAGES,
   NOTICES,
   type Notice,
   type NoticeTone,
@@ -36,9 +28,8 @@ import { WORKSPACE_APP } from "../sdk/keys.ts";
 import { threadLaunchPath } from "../sdk/thread-link.tsx";
 import { strings } from "../strings/index.ts";
 import { displayTitle, statusLabel, threadMark, threadStatus } from "../vm/threads.ts";
-import { ThreadMoreButton, ThreadRename } from "../widgets/header/header.tsx";
+import { DraftModeControls, ThreadMoreButton, ThreadRename } from "../widgets/header/header.tsx";
 import { PaletteButton } from "./commands-sheet.tsx";
-import { MESSAGES_COMMAND } from "./messages.tsx";
 
 const text = strings.shell.mode;
 
@@ -136,7 +127,6 @@ export function WindowModeLine({
             <>
               <NoticeSlot bindings={bindings} open={open} />
               {!phone && <PaletteButton bindings={bindings} mode={mode} />}
-              <MessagesButton />
               {trail}
             </>
           )}
@@ -215,29 +205,21 @@ function NoticeSlot({ bindings, open }: { bindings: readonly Binding[]; open: ()
   );
 }
 
-/** Opens the window's messages (UI-523), once there are some: the way back to notices gone from the mode line. */
-function MessagesButton(): ReactNode {
-  const { commands } = useHost();
-  const [messages] = useWindowState(MESSAGES);
-  if (messages.length === 0) {
-    return null;
-  }
-  return (
-    <ModeMessages
-      label={strings.shell.messages.open}
-      data-testid="mode-messages"
-      onPress={() => commands.run(MESSAGES_COMMAND)}
-    />
-  );
-}
-
-/** The selected thread's title and state: on a phone its mark, a spinner while it works, with the word as its name,
- * and its rename editor in their place while it is renamed (UI-419). */
+/** The selected thread's title and state (or draft placeholder on a phone, UI-1984): on a phone its mark, a spinner
+ * while it works, with the word as its name, and its rename editor in their place while it is renamed (UI-419). */
 function ThreadSegments({ phone }: { phone: boolean }): ReactNode {
   const [selected] = useWindowState(SELECTED_THREAD);
+  const [draft] = useWindowState(DRAFT_THREAD);
   const [renaming] = useWindowState(RENAMING_THREAD);
   const summary = useThreadSummary(selected);
   if (summary === undefined) {
+    if (phone && draft !== undefined) {
+      return (
+        <ModeSegment kind="title" data-testid="mode-thread-title" data-draft="true">
+          {strings.shell.untitled}
+        </ModeSegment>
+      );
+    }
     return null;
   }
   if (phone && renaming === summary.id) {
@@ -256,10 +238,17 @@ function ThreadSegments({ phone }: { phone: boolean }): ReactNode {
   );
 }
 
-/** The selected thread's `⋯` (UI-419), keyed by the thread so its popover and session follow the selection; mounted
- * in command mode too, its button hidden (`shown`), so `:model` stays registered. */
+/** The selected thread's `⋯` (UI-419) or draft pickers (UI-1984), keyed by the thread so its popover and session follow
+ * the selection; mounted in command mode too, its button hidden (`shown`), so `:model` stays registered. */
 function ThreadMore({ shown }: { shown: boolean }): ReactNode {
   const [selected] = useWindowState(SELECTED_THREAD);
+  const [draft] = useWindowState(DRAFT_THREAD);
   const summary = useThreadSummary(selected);
-  return summary === undefined ? null : <ThreadMoreButton key={summary.id} summary={summary} shown={shown} />;
+  if (summary !== undefined) {
+    return <ThreadMoreButton key={summary.id} summary={summary} shown={shown} />;
+  }
+  if (shown && draft !== undefined) {
+    return <DraftModeControls draft={draft} />;
+  }
+  return null;
 }

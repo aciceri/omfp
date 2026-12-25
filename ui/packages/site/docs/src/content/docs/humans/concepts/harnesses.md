@@ -352,6 +352,18 @@ If another writer changed the Git branch, preserve that copy separately before m
 Refreshing rebuilds the copy in batches. The history covers commands, bindings and saved text panels.
 It cannot roll back chat messages, program code, accounts or the effects of commands already run.
 
+## Read the activity strip
+
+When a native agent reports only that a tool succeeded, a small mark takes the place of its card.
+Each mark represents one call and grows by one square (4 × 4 pixels) per second, rounded up.
+A call that took 1.2 seconds spans two squares. A call with no recorded duration gets one square.
+The same tool name keeps its color across chats, though different tools can share a color.
+
+Hover over a mark or tap it to see the tool name, position in the strip and recorded duration.
+Use **Tab** to focus the strip, the left and right arrow keys to move between calls, **Home** or
+**End** to jump to either end and **Escape** to dismiss the details. Long strips scroll sideways.
+Failures, running tools and calls with recorded inputs or output stay visible separately.
+
 ## Continue or hand off
 
 Select **Supervised** or **Full YOLO** on the current chat, or enter `:access`. When there’s one
@@ -369,8 +381,13 @@ Controls follow the agent. Pi has its own session tree, compaction and model con
 steering during the active turn. For Claude Code and Antigravity, **Queue next** puts a message ahead of ordinary follow-ups
 for the next turn. A command that requires immediate steering can return `unsupported`.
 
-If a turn ends without a reliable result, inspect the transcript, files and native session before
-continuing. A daemon restart will not automatically send an uncertain native prompt again.
+Once Antigravity accepts a prompt, OMFP lets the turn run until the agent finishes, you stop it
+or the connection breaks. A prompt still waiting for acceptance can time out.
+
+If you see **No new turn was sent**, the agent never received your latest message. The previous
+turn may already have changed files. Check the original session, transcript and project files,
+then continue in a new thread with only the work that remains. Restarting the daemon does not
+replay an uncertain prompt.
 
 ## Upgrade or roll back
 

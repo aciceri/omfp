@@ -5,6 +5,7 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import type { Registry } from "../../src/contracts.ts";
+import { within } from "../kernel/support.ts";
 import { rejection, useWorkspaces, type Workspace } from "./harness.ts";
 
 const workspace = useWorkspaces();
@@ -128,6 +129,62 @@ test("reloading twice leaves the same registry, without duplicates, and keeps ev
   // The host sends the registry of a load before it answers the reload.
   expect(ws.registry.full).toEqual({ ...first, methods: [{ name: "live", origin: "eval:live" }] });
   expect(await ws.call("live")).toBe("still");
+});
+
+// spec: DMN-974, DMN-1280, DMN-1818
+test("only complete sets of window declarations cross a workspace reload, even when apply fails", async () => {
+  const ws = workspace();
+  const declare = (name: string) => `
+    ctx.views.define("${name}", { title: "${name}", layout: "omfp:chat" });
+    ctx.widgets.define("${name}", "./${name}.tsx");
+    ctx.window.load("./${name}.ts");
+    ctx.shell.slot("left", "./${name}.tsx");`;
+  ws.write(ws.initFile, `export default (ctx) => { ${declare("first")} };`);
+  await ws.start();
+  const windowOf = ({ views, widgets, windowModules, slots }: Registry) => ({ views, widgets, windowModules, slots });
+  const first = await ws.registry.when((entry) => entry.views[0]?.id === "first");
+  expect(first).toMatchObject({
+    widgets: [{ name: "first" }],
+    windowModules: [{ path: join(ws.path, ".omfp/first.ts") }],
+    slots: [{ name: "left" }],
+  });
+  for (const [name, fail] of [
+    ["second", false],
+    ["failed", true],
+  ] as const) {
+    const before = ws.registry.full;
+    if (!before) throw new Error("The completed init must publish its window before the next reload");
+    ws.write(
+      ws.initFile,
+      `export default async (ctx) => {
+      ${declare(name)}
+      ctx.methods.define("probe.${name}", () => null);
+      await ctx.call("workspaces.list", {});
+      ${fail ? 'throw new Error("failed after declaring the window");' : ""}
+    };`,
+    );
+    const reload = ws.reload();
+    const pending = await within("the replacement init calling the kernel", ws.kernelCalls.next());
+    const partial = await within(
+      "the replacement's method",
+      ws.registry.when((entry) => entry.methods.some(({ name: id }) => id === `probe.${name}`)),
+    );
+    pending.answer({ workspaces: [] });
+    const result = await reload;
+    expect(windowOf(partial)).toEqual(windowOf(before));
+    expect(result.errors).toHaveLength(fail ? 1 : 0);
+    if (fail) {
+      expect(result.errors[0]?.message).toContain("failed after declaring the window");
+      expect(ws.registry.full).toMatchObject({ views: [], widgets: [], windowModules: [], slots: [], methods: [] });
+    } else {
+      expect(ws.registry.full).toMatchObject({
+        views: [{ id: name }],
+        widgets: [{ name }],
+        windowModules: [{ path: join(ws.path, `.omfp/${name}.ts`) }],
+        slots: [{ name: "left", ref: join(ws.path, `.omfp/${name}.tsx`) }],
+      });
+    }
+  }
 });
 
 test("tool/before hooks are asked user first, then workspace; none deciding allows", async () => {

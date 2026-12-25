@@ -92,6 +92,7 @@ function trimmed(report: ReportWidgetsParams): ReportWidgetsParams {
             ...(palette && { palette }),
             ...(hasContext ? { context } : {}),
             desktop: nativeWindow(window.desktop),
+            modus: typeof window.modus === "string" ? clip(window.modus, MAX_NAME) : null,
             views: (window.views ?? []).slice(0, MAX_VIEWS).map((view) => ({
               ...view,
               title: clip(view.title, MAX_NAME),
@@ -144,6 +145,7 @@ function summary(window: Window): WindowSummary {
     threadId: state.threadId ?? null,
     ...(state.context === undefined ? {} : { context: state.context }),
     focused: state.focused ?? false,
+    modus: state.modus ?? null,
     activeView: state.activeView ?? null,
     errors: errorCount(window),
     desktop: state.desktop ?? null,
@@ -159,6 +161,7 @@ function full(window: Window): WindowState {
     threadId: state.threadId ?? null,
     ...(state.context === undefined ? {} : { context: state.context }),
     focused: state.focused ?? false,
+    modus: state.modus ?? null,
     activeView: state.activeView ?? null,
     defaultView: state.defaultView ?? null,
     desktop: state.desktop ?? null,

@@ -181,6 +181,7 @@ describe("the window state", () => {
     expect(test.report()?.window).toEqual({
       threadId: "t1",
       focused: true,
+      modus: null,
       activeView: "work",
       defaultView: "work",
       views: [
@@ -232,6 +233,7 @@ describe("the window state", () => {
     expect(test.report()?.window).toEqual({
       threadId: null,
       focused: true,
+      modus: null,
       activeView: null,
       defaultView: null,
       views: [],

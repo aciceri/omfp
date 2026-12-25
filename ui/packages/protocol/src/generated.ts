@@ -1697,6 +1697,8 @@ export type Settings = {
    * `command: ""` removes a default binding.
    */
   keymap: KeymapEntry[];
+  /** The ways of working the user's init file declares (D-42), in its order; absent when it declares none. */
+  modi?: Modus[] | null;
   /**
    * The shell's slots the user's init file fills (`ctx.shell.slot(name, ref)`, e.g. a flavor's `left`), by slot: a
    * widget reference as declared, a module path as `./widgets/shell.<slot>`, the user's widget of that name (the
@@ -1712,6 +1714,20 @@ export type Settings = {
    * (UI-100), as the daemon serves it to a workspace whose host is still loading; absent when it declares no view.
    */
   views?: SettingsViews | null;
+};
+
+/**
+ * A way of working (D-42, `ctx.modi.define`): views and keys a window puts over whatever workspace it shows. Which one
+ * a window is in is the window's own; threads, files and data are the same in all of them.
+ */
+export type Modus = {
+  id: string;
+  title: string;
+  description?: string;
+  /** The first is where the modus opens. */
+  views: SettingsView[];
+  /** Bindings over the workspace's. */
+  keymap: KeymapEntry[];
 };
 
 /** The views of {@link Settings}. */
@@ -2396,6 +2412,8 @@ export type WindowReport = {
   desktop?: DesktopWindow | null;
   /** Whether the window has the focus. */
   focused?: boolean;
+  /** The modus it is in (D-42); `null` or absent for none. */
+  modus?: string | null;
   /** The thread the window shows; `null` for none. */
   threadId?: string | null;
   /**
@@ -2484,6 +2502,8 @@ export type WindowState = {
   /** The errors it shows of init files (UI-304). */
   fileErrors: FileErrorReport[];
   focused: boolean;
+  /** The modus it is in (D-42); `null` for none. */
+  modus: string | null;
   threadId?: string | null;
   views: WindowView[];
   /** The workspace and user widgets of its current view (PRT-043). */
@@ -2503,6 +2523,8 @@ export type WindowSummary = {
   /** How many errors it shows: init files (`fileErrors`) and widgets in an error state. */
   errors: number;
   focused: boolean;
+  /** The modus it is in (D-42), changed with `windows.run { command: "modus.<id>" }`; `null` for none. */
+  modus: string | null;
   threadId?: string | null;
   /** The window's connection number (`system.hello`'s `connection`). */
   windowId: number;

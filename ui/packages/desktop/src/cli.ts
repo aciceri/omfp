@@ -27,7 +27,7 @@ import { version } from "./version.ts";
 const USAGE = `usage: omfp daemon [--tray] [<daemon args>]
        omfp daemon --help
        omfp desktop [--connect <url>] [--token <token>] [--data-dir <dir>] [--thread <id> | --workspace <ws>
-                    [--prompt <text>]] [--view <id>] [-- <daemon args>]
+                    [--prompt <text>]] [--view <id>] [--modus <id>] [-- <daemon args>]
        omfp desktop [--connect <url>] [--token <token>] [--data-dir <dir>]
                     --standalone --workspace <ws> --view <id> [-- <daemon args>]
        omfp theme set <file> [--daemon <url>] [--token <token>] [--data-dir <dir>]

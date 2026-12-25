@@ -46,6 +46,7 @@ const topics = new Map([
     "overlay.history",
     "workspace changes history undo step back revert git overlay panels dashboard versions shortcuts json",
   ],
+  ["modus", "modus operandi operating mode profile role way of working switch"],
   ["window.theme", "appearance colors color scheme light dark"],
 ]);
 const suggestions = ["swarm.open", "thread.access", "thread.new", "window.theme", "palette.customize"];
@@ -54,6 +55,7 @@ function placement(id: string, pinned: boolean, pinnedTargets: ReadonlySet<strin
   if (!pinnedTargets.has(id)) {
     const previous = recent.indexOf(id);
     if (previous !== -1) return Object.freeze({ section: "recent", rank: 10 + previous });
+    if (id.startsWith("modus.")) return Object.freeze({ section: "suggested", rank: 25 });
     const suggested = suggestions.indexOf(id);
     if (suggested !== -1) return Object.freeze({ section: "suggested", rank: 30 + suggested });
   }
@@ -131,7 +133,7 @@ export function buildChoices(index: Index): readonly Choice[] {
       id.replace(/[.]/g, " "),
       c.title,
       c.description ?? builtinDescription(id) ?? "",
-      topics.get(id) ?? "",
+      topics.get(id.startsWith("modus.") ? "modus" : id) ?? "",
       ...(action?.keywords ?? []),
       action?.command ?? "",
     ]);

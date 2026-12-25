@@ -16,6 +16,9 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Added
 
+- Ways of working, such as DevOps and FinOps: `ctx.modi.define` in your `init.ts` gives each its own views and keys over
+  the same threads and data. Switch in the command palette, on each device on its own, or open one with
+  `omfp desktop --modus <id>`. Agents, scripts and jobs switch a window with `windows.run`.
 - omfp can change itself. `omfp evolve` turns an edited checkout into the running version: it checks the types, builds
   the windows and tries the daemon first. Changes to the windows reach every open device at once, phones included.
   Changes to the daemon restart it when nothing is running, or on **Restart now**. **Undo** and `omfp evolve --undo` go

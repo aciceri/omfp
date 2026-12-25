@@ -18,6 +18,8 @@ export type Launch =
       workspace?: string | undefined;
       view?: string | undefined;
       prompt?: string | undefined;
+      /** The modus the window opens in (UI-1884). */
+      modus?: string | undefined;
     }
   | { standalone: true; workspace: string; view: string };
 
@@ -82,7 +84,7 @@ export function windowUrl(base: string, token: string | undefined, local: boolea
       url.pathname = "/";
       url.search = "";
     }
-    for (const key of ["thread", "workspace", "view", "prompt"] as const) {
+    for (const key of ["thread", "workspace", "view", "prompt", "modus"] as const) {
       const value = launch[key];
       if (value !== undefined) parameters.push(`${key}=${fragmentValue(value)}`);
     }

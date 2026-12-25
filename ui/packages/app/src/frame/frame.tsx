@@ -49,6 +49,7 @@ import {
 import { WORKSPACE_APP } from "../sdk/keys.ts";
 import { APP_VIEW, LAUNCHING } from "../sdk/launch.ts";
 import { indexLive } from "../sdk/launch-cache.ts";
+import { GENERAL, MODUS, modiOf, withModus } from "../sdk/modus.ts";
 import { type ShellViews, ShellViewsScope } from "../sdk/shell-controls.ts";
 import { type ShellSlotProps, ShellSlotScope } from "../sdk/shell-slot.tsx";
 import { strings } from "../strings/index.ts";
@@ -87,6 +88,7 @@ import { useAddWidget, widgetReferences } from "./layout.tsx";
 import { Login } from "./login.tsx";
 import { Messages } from "./messages.tsx";
 import { useMode, WindowModeLine } from "./mode-line.tsx";
+import { ModusCommands } from "./modus.tsx";
 import type { NotificationPort } from "./notifications.ts";
 import { Notifier } from "./notifier.tsx";
 import { OpenedUrls } from "./opened-urls.tsx";
@@ -190,12 +192,17 @@ export function Frame({
   // Before the workspace's views arrive, the user's default view stands in (`Settings.views`, a flavor's): the daemon
   // serves it to a workspace whose host is loading, so the layout is not swapped, nor the chat remounted, on arrival.
   const standIn = settings.views?.default;
+  // The way of working this window is in (UI-1880): its views before the workspace's, its keys over them.
+  const [modusId] = useWindowState(MODUS);
+  const modi = modiOf(settings);
+  const modus = modi.find(({ id }) => id === modusId);
   const arrived = state !== undefined || cached !== undefined;
   const views = useMemo(() => {
     const own = arrived ? resolveViews(manifest) : standInViews(standIn);
     const used = init.views !== undefined && init.views.manifest === manifest ? init.views.views : undefined;
-    return withInitPanels(used === undefined ? own : { ...used, error: own.error }, init.panels);
-  }, [arrived, manifest, standIn, init]);
+    const workspaces = withInitPanels(used === undefined ? own : { ...used, error: own.error }, init.panels);
+    return withModus(workspaces, modi, modus);
+  }, [arrived, manifest, standIn, init, modi, modus]);
   // The views live changes made different from what the init files declare (UI-1133).
   const declared = state?.declared;
   const liveManifest = state?.manifest;
@@ -241,7 +248,7 @@ export function Frame({
   useFileErrorReports(fileErrors);
   // The defaults < the daemon's keymap entries (`Settings.keymap`) < the current workspace's `ctx.keys.bind` < the
   // init files', live (UI-097, UI-210, UI-262).
-  const configured = useBindings(defaults, settings.keymap, state, init.bindings);
+  const configured = useBindings(defaults, settings.keymap, state, init.bindings, modus?.keymap);
   const palette = usePalette(host.commands, configured, workspaceId, state?.palette);
   const { bindings } = palette;
   const [whichKey] = useState(() => new WhichKeyState());
@@ -253,6 +260,7 @@ export function Frame({
     workspaceId,
     threadId: selectedThread,
     focused,
+    modus: modus?.id,
     views,
     shown: view,
     bindings,
@@ -509,6 +517,7 @@ export function Frame({
               addWidget={addWidget}
             />
             <ViewAppCommand view={view} />
+            {!standalone && <ModusCommands modi={modi} active={modus?.id ?? GENERAL} />}
             <PaneCommands />
             <ContextMenuLayer />
             <Notifier port={notifications} hasFocus={hasFocus} focusWindow={focusWindow} />

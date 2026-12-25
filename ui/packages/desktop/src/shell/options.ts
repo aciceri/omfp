@@ -14,7 +14,7 @@ export interface DesktopOptions {
   daemonArgs: string[];
 }
 
-const VALUES = ["connect", "token", "data-dir", "thread", "workspace", "view", "prompt"] as const;
+const VALUES = ["connect", "token", "data-dir", "thread", "workspace", "view", "prompt", "modus"] as const;
 type Value = (typeof VALUES)[number];
 
 /**
@@ -46,11 +46,16 @@ export function parseDesktopArgs(args: readonly string[]): DesktopOptions {
     values[name] = value;
   }
   const daemonArgs = args.slice(at + 1);
-  const { thread, workspace, view, prompt } = values;
+  const { thread, workspace, view, prompt, modus } = values;
   let launch: Launch;
   if (standalone) {
     if (thread !== undefined || prompt !== undefined) {
       throw new Error("omfp desktop: --standalone cannot be used with --thread or --prompt");
+    }
+    if (modus !== undefined) {
+      throw new Error(
+        "omfp desktop: --standalone cannot be used with --modus, name its view instead: --view <modus>:<view>",
+      );
     }
     if (!workspace?.trim() || !view?.trim()) {
       throw new Error("omfp desktop: --standalone needs --workspace and --view");
@@ -66,7 +71,7 @@ export function parseDesktopArgs(args: readonly string[]): DesktopOptions {
     if (prompt !== undefined && workspace === undefined) {
       throw new Error("omfp desktop: --prompt needs --workspace");
     }
-    launch = { thread, workspace, view, prompt };
+    launch = { thread, workspace, view, prompt, ...(modus === undefined ? {} : { modus }) };
   }
   if (values.connect !== undefined && daemonArgs.length > 0) {
     throw new Error("omfp desktop: daemon arguments after `--` need the local daemon; drop them or --connect");

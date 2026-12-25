@@ -215,12 +215,28 @@ function isWorkspaceKeymap(value: unknown): value is WorkspaceBinding[] {
   );
 }
 
+function isModus(value: unknown): boolean {
+  return (
+    isObject(value) &&
+    typeof value.id === "string" &&
+    typeof value.title === "string" &&
+    isOptionalString(value.description) &&
+    Array.isArray(value.views) &&
+    value.views.every(
+      (view: unknown) =>
+        isObject(view) && typeof view.id === "string" && typeof view.title === "string" && view.layout !== undefined,
+    ) &&
+    isWorkspaceKeymap(value.keymap)
+  );
+}
+
 function isSettings(value: unknown): value is Settings {
   return (
     isObject(value) &&
     isObject(value.ui) &&
     isWorkspaceKeymap(value.keymap) &&
     (value.error === null || typeof value.error === "string") &&
+    (isNullish(value.modi) || (Array.isArray(value.modi) && value.modi.every(isModus))) &&
     (value.shell === undefined ||
       value.shell === null ||
       (isObject(value.shell) && Object.values(value.shell).every((reference) => typeof reference === "string"))) &&

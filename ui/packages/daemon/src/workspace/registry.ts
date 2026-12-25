@@ -8,7 +8,7 @@
  * window declarations change only at the end of an init load (DMN-1452, DMN-1918).
  */
 
-import type { JobDefinition, WorkspaceBinding } from "@omfp/protocol";
+import type { JobDefinition, Modus, WorkspaceBinding } from "@omfp/protocol";
 import type { Context, Fiber } from "cordis";
 import type {
   AgentsContext,
@@ -184,6 +184,7 @@ export class Declarations {
   readonly uris = new Stacks<AgentUri>(this.renew);
   readonly readers = new Stacks<AgentReader>(this.renew);
   readonly settings = new Stacks<DeclaredSettings>(this.renew);
+  readonly modi = new Stacks<Modus>(this.renew);
   readonly modelProviders = new Stacks<DeclaredModelProvider>(this.renew);
   readonly vcs = new Stacks<VcsProvider>(this.renew);
   private errors: InitError[] = [];
@@ -207,6 +208,7 @@ export class Declarations {
 
   registry(): Registry {
     const modelProviders = this.modelProviders.sorted().map(([, { value }]) => value);
+    const modi = this.modi.ordered().map(([, { value }]) => value);
     return {
       ...(this.vcs.live().length === 0 ? {} : { vcs: true as const }),
       methods: this.methods.sorted().map(([name, { origin }]) => ({ name, origin })),
@@ -220,6 +222,7 @@ export class Declarations {
       uris: this.uris.sorted().map(([, { value, origin }]) => ({ ...value.declared, origin })),
       readers: this.readers.sorted().map(([, { value, origin }]) => ({ ...value.declared, origin })),
       settings: this.settings.live().map(([, { value, origin }]) => ({ declared: value, origin })),
+      ...(modi.length === 0 ? {} : { modi }),
       ...(modelProviders.length === 0 ? {} : { modelProviders }),
       errors: this.errors,
     };

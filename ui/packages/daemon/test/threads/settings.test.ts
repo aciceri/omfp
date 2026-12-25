@@ -78,6 +78,24 @@ test("the user's init file, loaded alone, declares the daemon-wide settings and 
   expect(readFileSync(join(dir, "config.toml"), "utf8")).toBe('[ui]\nskin = "boring"\n');
 });
 
+// spec: DMN-1860
+// spec: PRT-680
+test("the modi of the user's init file reach every window with the settings, and follow a reload", async () => {
+  const modus = (title: string) =>
+    `export default (ctx) => { ctx.modi.define("finops", { title: "${title}", views: { home: { title: "Home", layout: "omfp:chat" } } }); };`;
+  const { dir, userInit } = configDir(modus("FinOps"));
+  const { test: daemon } = await started({ configDir: dir, userInit, workspaces: [] });
+  const user = client(daemon);
+  user.subscribe(INDEX_TOPIC);
+  await until(user, "the modus", (model) => model.index.settings.modi?.[0]?.title === "FinOps");
+  expect((await user.call("settings.get", {})).modi).toEqual([
+    { id: "finops", title: "FinOps", views: [{ id: "home", title: "Home", layout: "omfp:chat" }], keymap: [] },
+  ]);
+  writeFileSync(userInit, modus("Costs"));
+  await user.call("workspaces.reload_init", {});
+  await until(user, "the edited modus", (model) => model.index.settings.modi?.[0]?.title === "Costs");
+});
+
 // spec: DMN-1206
 // spec: DMN-1272
 test("settings.set applies at once and writes nothing; reload_init and a restart bring the declared values back", async () => {

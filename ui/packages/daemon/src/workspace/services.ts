@@ -41,6 +41,7 @@ import {
 import { RpcFailure } from "../rpc.ts";
 import { voiceLogTurns } from "../voice-log.ts";
 import { checkModelProvider, type ModelProviderDefinition } from "./model-providers.ts";
+import { checkModus, type ModusSpec } from "./modi.ts";
 import { type AgentReader, type AgentReaderDefinition, checkReader } from "./readers.ts";
 import {
   AGENTS_KEY,
@@ -91,6 +92,8 @@ declare module "cordis" {
     auth: AuthService;
     /** Declares chat-model providers from the user's init file. */
     models: ModelsService;
+    /** Ways of working a window switches between (D-42). */
+    modi: ModiService;
     /** Declares settings (DMN-1203). */
     settings: SettingsFunction;
     /**
@@ -525,6 +528,32 @@ export class SettingsService extends DeclaringService {
   }
 }
 
+/** `ctx.modi`: ways of working, daemon-wide (D-42). */
+export class ModiService extends DeclaringService {
+  constructor(
+    ctx: Context,
+    registrar: Registrar,
+    private readonly daemonWide: (origin: string) => boolean,
+    private readonly userHost: boolean,
+  ) {
+    super(ctx, "modi", registrar);
+  }
+
+  /** Defines modus `id` until the declaring plugin is disposed or the returned function is called. */
+  define(id: string, spec: ModusSpec): () => Promise<void> {
+    const origin = this.origin();
+    if (!this.daemonWide(origin.label)) {
+      throw new TypeError(
+        `modi.define(${id}): a modus is the same in every workspace, declare it in the user's init.ts. A workspace's own views are ctx.views.define's`,
+      );
+    }
+    const checked = checkModus(id, plain(spec, `modi.define(${id})`));
+    // The user's init file also runs in every workspace host, where nothing reads them.
+    if (!this.userHost) return async () => {};
+    return this.record(this.registrar.declarations.modi, id, checked, `modi.define(${id})`, origin);
+  }
+}
+
 /** `ctx.models`: daemon-wide providers of OpenAI Chat Completions models. */
 export class ModelsService extends DeclaringService {
   constructor(
@@ -817,6 +846,7 @@ export function provideServices(
   new ShellService(root, registrar);
   new McpService(root, registrar);
   new SettingsService(root, registrar, daemonWide);
+  new ModiService(root, registrar, daemonWide, workspace === undefined);
   new ModelsService(root, registrar, daemonWide, workspace === undefined, models);
   new CallService(root, (method, params) => kernel(KernelMethodsForHosts.call, { method, params }));
   if (workspace !== undefined) new OmfpService(root, workspace.workspaceId, workspace.path);

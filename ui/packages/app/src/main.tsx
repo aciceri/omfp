@@ -35,6 +35,7 @@ import { WORKSPACE_APP } from "./sdk/keys.ts";
 import { applyLaunch, openApp } from "./sdk/launch.ts";
 import { clearLaunchCache } from "./sdk/launch-cache.ts";
 import { browserImporter } from "./sdk/modules.ts";
+import { openModus } from "./sdk/modus.ts";
 import { followPlace, restorePlace } from "./sdk/place.ts";
 import { OFFLINE_WIDGET_PREFIX } from "./view/offline-widget.ts";
 import { appRoute, takeLaunch } from "./vm/launch.ts";
@@ -126,7 +127,7 @@ function openHost(token: string): { host: OmfpHost; client: Client } {
   // For the page's life, as the client is.
   onWake({ window, document }, () => client.wake());
   const storage = pageStorage();
-  // `#thread=`, `#workspace=`, `#view=`, `#prompt=`: what the window opens on (`omfp desktop`, UI-214, UI-218); a
+  // `#thread=`, `#workspace=`, `#view=`, `#prompt=`, `#modus=`: what the window opens on (`omfp desktop`, UI-214, UI-218); a
   // view's app (`/app/<workspace>/<view>`, `?full=1` for a full one) opens on its view at every load (UI-1008, UI-1021).
   const launch = takeLaunch({ location: window.location, history: window.history });
   const app = appRoute(window.location.pathname, window.location.search);
@@ -159,6 +160,7 @@ function openHost(token: string): { host: OmfpHost; client: Client } {
           },
         }),
   });
+  openModus(host, { launch: launch?.modus, app: app?.view, session: window.sessionStorage });
   if (app !== undefined) {
     openApp(host, app);
   } else if (new URLSearchParams(window.location.search).get("standalone") === "1") {

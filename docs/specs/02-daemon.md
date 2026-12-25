@@ -473,6 +473,15 @@ daemon takes it, and the launcher every installed `omfp-daemon` starts with keep
 | DMN-1856 | The daemon MUST keep the releases in use and the five newest others, and delete the rest. |
 | DMN-1857 | `releases.apply`, `releases.undo` and `releases.restart` MUST be refused to agents and workspace code. An agent uses the `omfp evolve` command, under its thread's approval mode. |
 
+## Modi
+
+A modus (D-42) is a way of working: views and keys a window puts over whatever workspace it shows.
+
+| ID | Requirement |
+| --- | --- |
+| DMN-1860 | `ctx.modi.define(id, { title, description?, views?, keys? })` in the user's init file MUST declare a modus for every window: its views in the order written, its keys in `normal` mode unless they name another. A reload of the init file MUST replace it. |
+| DMN-1861 | A modus with an invalid id, field, layout or key MUST fail the file declaring it with what is wrong, and so MUST one a workspace's init file declares. |
+
 ## Telemetry
 
 OpenTelemetry through `@opentelemetry/api`, a no-op until the user's init file turns it on; Bun has no

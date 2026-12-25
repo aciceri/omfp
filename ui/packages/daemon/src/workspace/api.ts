@@ -17,6 +17,8 @@
  *   `ctx.agents.reader({ name, description, extensions, read })`: a reader of local files their `read` takes by
  *   extension, `<file>:<selector>` naming something inside, read in the workspace host (`AgentReaderDefinition`,
  *   omfp://docs/readers);
+ * - `ctx.modi.define(id, { title, description?, views?, keys? })`: a way of working windows switch to, in the user's
+ *   init file only (`ModusSpec`, omfp://docs/modi);
  * - `ctx.vcs.define(name, { root, files, base })`: a provider of file inventories and base revisions (DMN-1470);
  * - `ctx.on("tool/before", (call) => "allow" | "deny" | { ask } | undefined)`: approvals of agents' tool calls;
  * - `ctx.on("agent/call", (call) => …)`: told after each call an agent made of a protocol method (`AgentCall`): in
@@ -75,6 +77,7 @@ export type {
 } from "../contracts.ts";
 export { RpcFailure } from "../rpc.ts";
 export type { TelemetryProtocol, TelemetrySettings, TelemetrySignal } from "../telemetry/config.ts";
+export type { ModusBinding, ModusSpec } from "./modi.ts";
 export type { AgentReaderDefinition, FileReadCall, ReaderAnswer } from "./readers.ts";
 export type { JobRunContext, JobRunFunction, MethodHandler, ToolHook } from "./registry.ts";
 export type { SearchProviderCall, SearchProviderDefinition } from "./search-providers.ts";
@@ -89,6 +92,7 @@ export {
   JobsService,
   KeysService,
   MethodsService,
+  ModiService,
   OmfpService,
   type SettingsFunction,
   SettingsService,

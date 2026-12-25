@@ -110,6 +110,15 @@ test("a standalone launch uses the persistent view route and keeps auth and loca
   );
 });
 
+// spec: UI-1884
+test("--modus opens the window in a modus; a standalone view names its own", () => {
+  const { launch } = parseDesktopArgs(["--modus", "finops"]);
+  expect(windowUrl("http://127.0.0.1:7420/", undefined, false, launch)).toBe("http://127.0.0.1:7420/#modus=finops");
+  expect(() => parseDesktopArgs(["--standalone", "--workspace=Home", "--view=web", "--modus=finops"])).toThrow(
+    "--view <modus>:<view>",
+  );
+});
+
 // spec: UI-1701
 test("standalone requires a workspace and view, and cannot launch a thread or draft", () => {
   expect(() => parseDesktopArgs(["--standalone", "--view", "web"])).toThrow(

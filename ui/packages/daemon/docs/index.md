@@ -6,6 +6,7 @@ need.
 - omfp://docs/init — init files (`.omfp/init.ts`) and what `ctx` declares; reloading; `omfp_eval`.
 - omfp://docs/flavor — the default flavor (`@omfp/flavor`): the core vs the flavor, its parts and options.
 - omfp://docs/views — views and layouts, the `main`/`side` slots, `instance`, live changes, `views.mount` and panels.
+- omfp://docs/modi — ways of working (DevOps, FinOps) with their own views and keys over the same threads and data.
 - omfp://docs/builtins — the core's widgets (`omfp:chat`, `omfp:file`, …) and the flavor's (`omfp:web`, `omfp:terminal`, …).
 - omfp://docs/widgets — writing a widget: files, allowed imports, styling, state, the rules it must follow.
 - omfp://docs/sdk — `omfp/sdk`: every hook and window key a widget uses.

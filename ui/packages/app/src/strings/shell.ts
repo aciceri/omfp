@@ -952,6 +952,14 @@ export const shell = {
     live: (title: string) =>
       `${title} has live changes (views.set, views.mount, :widget add, a closed tab) in every window: :view-reset goes back to what the init files declare`,
   },
+  /** The ways of working the user's init file declares (UI-1880). */
+  modus: {
+    general: "General",
+    generalDescription: "The workspace's own views and keys, without a modus",
+    description: "Its own views and keys over the same threads and data",
+    switchTo: (title: string) => `Modus: ${title}`,
+    current: (title: string) => `Modus: ${title} (current)`,
+  },
   /** `:view-reset` asks first (UI-1104): it drops every live change to the workspace's views. */
   resetViews: {
     title: "Reset the views?",

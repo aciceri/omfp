@@ -39,10 +39,10 @@ import {
   SELECTED_THREAD,
   SUCCESSES,
   TAB_CHOICES,
-  VIEW_CHOICES,
   WORKSPACE_APP,
 } from "./keys.ts";
 import { indexLive } from "./launch-cache.ts";
+import { currentViewChoices } from "./modus.ts";
 import { type WindowKey, windowKey } from "./window-store.ts";
 
 export interface ThreadActions {
@@ -394,7 +394,7 @@ export function preparePaletteRequest(
         (existing.harness && existing.harness.offer !== (profile === "pi" ? undefined : profile.offer))))
   )
     return "occupied";
-  if (!existing) window.set(VIEW_CHOICES, dropDraftView);
+  if (!existing) window.set(currentViewChoices(host), dropDraftView);
   window.set(
     DRAFT_THREAD,
     Object.freeze(profile === "pi" ? { ...existing, workspaceId } : { workspaceId, harness: profile }),
@@ -421,7 +421,7 @@ function discardDraft(host: OmfpHost): void {
   host.window.set(DRAFT_THREAD, undefined);
   host.window.reset(DRAFT_MESSAGE);
   host.window.reset(DRAFT_READS);
-  host.window.set(VIEW_CHOICES, dropDraftView);
+  host.window.set(currentViewChoices(host), dropDraftView);
   if (draft !== undefined) {
     host.window.set(TAB_CHOICES, (choices) => dropDraft(choices, draft.workspaceId));
   }
@@ -438,7 +438,7 @@ function openDraft(host: OmfpHost, workspaceId: string): void {
   }
   // A new draft opens on the default view; returning to the workspace's draft keeps the view chosen on it (UI-367).
   if (current?.workspaceId !== workspaceId) {
-    window.set(VIEW_CHOICES, dropDraftView);
+    window.set(currentViewChoices(host), dropDraftView);
   }
   // A new object each time: the draft's composer takes the focus again.
   window.set(
@@ -603,7 +603,7 @@ async function submitDraft(
  * meanwhile (a new object, for the focus) keeps its view (UI-367). */
 function adoptView(host: OmfpHost, draft: DraftThread, threadId: string): void {
   if (host.window.get(DRAFT_THREAD)?.workspaceId === draft.workspaceId) {
-    host.window.set(VIEW_CHOICES, (choices) => adoptDraftView(choices, threadId, choices.draft));
+    host.window.set(currentViewChoices(host), (choices) => adoptDraftView(choices, threadId, choices.draft));
   }
 }
 

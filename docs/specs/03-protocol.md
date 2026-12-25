@@ -112,6 +112,8 @@ session events as the reducer of `@omfp/core` consumes them (D-26). Methods a wo
 | PRT-658 | A native prompt blocked before dispatch by an unresolved earlier turn MUST carry `details.previousEffect` set to `unknown` and omit `details.effect`. Keep `effect` for the current request (PRT-635). Neither marker authorizes retry or release of the original reservation. |
 | PRT-670 | The `index` state MAY carry `release`: `web`, the mark of the page the daemon serves now (`null` when that page has none), and `pending`, the update waiting for a restart with its title, or `null`. `release_changed` replaces it. A client MUST read a missing `release` as unknown. |
 | PRT-671 | `releases.list` MUST answer the releases of this installation, newest first, with `current`, `previous`, `waiting` and `problem`. `releases.apply { id }` and `releases.undo` answer the same after the change. A daemon without its launcher MUST answer `unsupported`, an unknown release `not_found`, an undo or restart with nothing to do `conflict`. |
+| PRT-680 | `Settings` MAY carry `modi`, the ways of working the user's init file declares (D-42): `{ id, title, description?, views: { id, title, layout }[], keymap }`. |
+| PRT-681 | A window's report, `windows.list` and `windows.state` MUST name the modus the window is in as `modus`, `null` for none. `windows.run { command: "modus.<id>" }` changes it. |
 
 ## Topics, snapshots and catch-up
 

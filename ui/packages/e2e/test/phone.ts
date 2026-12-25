@@ -34,6 +34,15 @@ export async function phone(
     ]);
     return {
       close: () => cdp.close(),
+      /** Spreads two fingers over the middle of the page, and says how far the page then is zoomed in. */
+      async pinch(): Promise<unknown> {
+        await cdp.send(
+          "Input.synthesizePinchGesture",
+          { x: width / 2, y: height / 2, scaleFactor: 2, gestureSourceType: "touch" },
+          sessionId,
+        );
+        return journey.session.execute("return visualViewport.scale;");
+      },
       async tap(css: string, label?: string, gesture: "tap" | "swipe" = "tap") {
         const element = await journey.element(css, label);
         // A newly opened list can have its final bounds before Chromium routes touches to it.

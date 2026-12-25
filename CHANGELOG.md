@@ -84,6 +84,7 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Fixed
 
+- On phones, a pinch or a double tap no longer zooms the whole app. Images still zoom.
 - On phones, Enter always makes a new line. On an iPhone it sent the message at the start of a sentence.
 - On phones, short messages no longer cover the send button and the tab bar.
 - On an iPhone, opening the keyboard no longer pushes the conversation off the screen and leaves an empty area under

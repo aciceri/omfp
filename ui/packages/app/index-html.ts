@@ -126,7 +126,7 @@ export function webManifest(): WebManifest {
  * The favicon, the web app manifest, the import map, the bundle's CSS, then the user theme (`/theme.css`, UI-091, so its
  * tokens win), and the app entry. Android's on-screen keyboard resizes the layout viewport
  * (`interactive-widget=resizes-content`, UI-424), so the app, as tall as the window, ends above it; iOS ignores that, and
- * the frame follows the visual viewport instead (UI-1863).
+ * the frame follows the visual viewport instead (UI-1863). The page never zooms, as an app does not (UI-1885).
  */
 export function indexHtml({
   importMap,
@@ -146,7 +146,7 @@ export function indexHtml({
     '<html lang="en">',
     "<head>",
     '<meta charset="utf-8">',
-    '<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, interactive-widget=resizes-content">',
     `<meta name="${MARK_META}" content="${mark.slice(0, 16)}">`,
     "<title>omfp</title>",
     ...FAVICONS.map(({ link }) => link),

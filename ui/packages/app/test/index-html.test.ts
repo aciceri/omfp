@@ -57,10 +57,10 @@ describe("index.html", () => {
     ]).toEqual(['{"imports":{"react":"/react-1.js"}}', ["/main-1.css", "/theme.css"], "/theme.css", true]);
   });
 
-  // spec: UI-424
+  // spec: UI-424, UI-1885
   test("the viewport follows the on-screen keyboard: it resizes the layout, not only the visual viewport", () => {
     expect(head.querySelector("meta[name=viewport]")?.getAttribute("content")).toBe(
-      "width=device-width, initial-scale=1, interactive-widget=resizes-content",
+      "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, interactive-widget=resizes-content",
     );
   });
 

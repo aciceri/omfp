@@ -2839,6 +2839,14 @@
     }
   }
 
+  /* The page never zooms on a touch screen (UI-1885); Safari does not follow the viewport meta there. What takes its own
+     gestures, such as the image view, still does. */
+  @media (pointer: coarse) {
+    html {
+      touch-action: pan-x pan-y;
+    }
+  }
+
   /* Touch screens (UI-416): a file tab's close mark is a full touch target (the kit's section toggle is too). */
   @media (pointer: coarse) {
     .omfp-file-tab__close {

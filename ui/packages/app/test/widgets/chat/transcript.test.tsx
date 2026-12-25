@@ -1232,7 +1232,196 @@ describe("transcript", () => {
   });
 });
 
-// spec: UI-1795, UI-1782, UI-052
+/** Match the native journal. Live execution frames may also supply a command or output. */
+function activityHistory(): ThreadEvent {
+  const calls = [
+    ["read", 1],
+    ["execute", 1000],
+    ["edit", 1001],
+    ["read", 0],
+    ["other", 60_001],
+    ["read", undefined],
+    ["execute", 10_800_000],
+  ] as const;
+  return {
+    kind: "history",
+    session: { session_id: "original", resumed: true },
+    messages: calls.flatMap(([kind, duration], index) => {
+      const id = `a${index}`;
+      const name = `antigravity.${kind}`;
+      return [
+        {
+          role: "assistant" as const,
+          content: [{ type: "toolCall" as const, id, name }],
+          stopReason: "toolUse" as const,
+          timestamp: 1000,
+        },
+        {
+          role: "toolResult" as const,
+          toolName: name,
+          toolCallId: id,
+          isError: false,
+          content: [{ type: "text" as const, text: "completed" }],
+          ...(duration === undefined ? {} : { timestamp: 1000 + duration }),
+        },
+      ];
+    }),
+  };
+}
+
+// spec: UI-1797, UI-1798, UI-1799
+test("one mark per status-only call, whole-second widths, stable colors and no tool cards after reopening", () => {
+  const open = () => {
+    renderThread(<TranscriptWidget />, [activityHistory()]);
+    expect(screen.queryAllByTestId("tool-card")).toHaveLength(0);
+    const strip = screen.getByRole("listbox", { name: "7 completed tools" });
+    const marks = within(strip).getAllByRole("option");
+    expect(marks.map((mark) => mark.style.getPropertyValue("--omfp-activity-seconds"))).toEqual([
+      "1",
+      "1",
+      "2",
+      "1",
+      "61",
+      "1",
+      "10800",
+    ]);
+    expect(marks.map((mark) => mark.childElementCount)).toEqual([0, 0, 0, 0, 0, 0, 0]);
+    return marks.map((mark) => mark.dataset.ink);
+  };
+  const inks = open();
+  expect(inks).toEqual(["7", "6", "4", "7", "2", "7", "6"]);
+  expect(new Set(inks.slice(0, 3)).size).toBe(3);
+  expect(inks[0]).toBe(inks[3]);
+  expect(inks[1]).toBe(inks[6]);
+  cleanup();
+  expect(open()).toEqual(inks);
+});
+
+// spec: UI-1798
+test("stable colors separate common Codex and Claude tools, even when adjacent calls have unrelated IDs", () => {
+  const names = [
+    "codex.commandExecution",
+    "codex.fileChange",
+    "codex.omfp_catalog",
+    "codex.omfp_call",
+    "claude.Read",
+    "claude.Edit",
+    "claude.Bash",
+  ];
+  renderThread(<TranscriptWidget />, [
+    {
+      kind: "history",
+      session: { session_id: "same-tools", resumed: true },
+      messages: names.flatMap((name, i) => {
+        const id = String(91 - i);
+        return [
+          {
+            role: "assistant" as const,
+            stopReason: "toolUse" as const,
+            content: [{ type: "toolCall" as const, id, name }],
+          },
+          {
+            role: "toolResult" as const,
+            toolName: name,
+            toolCallId: id,
+            isError: false,
+            content: [{ type: "text" as const, text: "completed" }],
+          },
+        ];
+      }),
+    },
+  ]);
+  expect(screen.getAllByRole("option").map((mark) => mark.dataset.ink)).toEqual(["4", "3", "2", "0", "7", "6", "5"]);
+});
+
+// spec: UI-1798, UI-1799, UI-1782
+test("inspect the tiny marks by hover, one keyboard stop and touch without adding rows", async () => {
+  renderThread(<TranscriptWidget />, [activityHistory()]);
+  const strip = screen.getByRole("listbox", { name: "7 completed tools" });
+  const [first, second, , , , unknown] = within(strip).getAllByRole("option");
+  if (!first || !second || !unknown) throw new Error("Missing completed tool marks");
+  expect(strip.tabIndex).toBe(0);
+  expect(first.tabIndex).toBe(-1);
+  expect(first.getAttribute("aria-label")).toContain("antigravity.read");
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  await userEvent.hover(first);
+  expect(screen.getByRole("tooltip").textContent).toContain("1 ms");
+  await userEvent.hover(second);
+  expect(screen.getByRole("tooltip").textContent).toContain("antigravity.execute");
+  await userEvent.unhover(second);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  act(() => strip.focus());
+  fireEvent.keyDown(strip, { key: "Home" });
+  expect(strip.getAttribute("aria-activedescendant")).toBe(first.id);
+  fireEvent.keyDown(strip, { key: "ArrowRight" });
+  expect(strip.getAttribute("aria-activedescendant")).toBe(second.id);
+  expect(screen.getByRole("tooltip").textContent).toContain("2 of 7");
+  fireEvent.keyDown(strip, { key: "End" });
+  fireEvent.keyDown(strip, { key: "ArrowLeft" });
+  expect(screen.getByRole("tooltip").textContent).toContain("Duration unavailable");
+  fireEvent.keyDown(strip, { key: "Escape" });
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  fireEvent.pointerDown(unknown, { pointerType: "touch" });
+  expect(screen.getByRole("tooltip").textContent).toContain("6 of 7");
+  act(() => strip.blur());
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  expect(screen.queryAllByTestId("tool-card")).toHaveLength(0);
+});
+
+// spec: UI-1797, UI-052, UI-695
+test("retain a live command and its output, a failure, and a pending native tool beside a strip", () => {
+  const name = "antigravity.execute";
+  const begin = (id: string): ThreadEvent => ({
+    kind: "pi",
+    event: {
+      type: "message_end",
+      message: { role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id, name }] },
+    },
+  });
+  const end = (id: string, isError = false): ThreadEvent => ({
+    kind: "pi",
+    event: {
+      type: "message_end",
+      message: {
+        role: "toolResult",
+        toolCallId: id,
+        toolName: name,
+        isError,
+        content: [{ type: "text", text: isError ? "failed" : "completed" }],
+      },
+    },
+  });
+  renderThread(<TranscriptWidget />, [
+    begin("empty"),
+    end("empty"),
+    begin("cmd"),
+    {
+      kind: "pi",
+      event: { type: "tool_execution_start", toolName: name, toolCallId: "cmd", args: { command: "pwd" } },
+    },
+    end("cmd"),
+    begin("text"),
+    {
+      kind: "pi",
+      event: {
+        type: "tool_execution_end",
+        toolName: name,
+        toolCallId: "text",
+        isError: false,
+        result: { content: [{ type: "text", text: "Additional output" }] },
+      },
+    },
+    end("text"),
+    begin("failed"),
+    end("failed", true),
+    begin("pending"),
+  ]);
+  expect(screen.getAllByRole("option")).toHaveLength(1);
+  expect(screen.getAllByTestId("tool-card").map((c) => c.dataset.call)).toEqual(["cmd", "text", "failed", "pending"]);
+  expect(screen.getByTestId("tool-result").textContent).toBe("failed");
+});
+
+// spec: UI-1796, UI-1782, UI-052
 test("one row for five successful OMFP calls opens the original cards and never hides the next failure", async () => {
   const names = ["codex.omfp_catalog", ...Array<string>(5).fill("codex.omfp_call")];
   renderThread(<TranscriptWidget />, [

@@ -97,6 +97,20 @@ for await (const line of console) {
       if (!isObject(text) || typeof text.text !== "string") throw new Error("The first block should hold the prompt.");
       request = text.text;
       if (request === "no-receipt") break;
+      if (request === "Run the project checks and report any failures.") {
+        const kinds = ["read", "execute", "edit", "other"] as const;
+        for (let i = 0; i < 25; i++) {
+          update({
+            sessionUpdate: "tool_call",
+            toolCallId: `tool-${i}`,
+            kind: kinds[i % kinds.length],
+            status: i === 24 ? "failed" : "completed",
+          });
+        }
+        chunk("One check failed. The remaining checks passed.");
+        done();
+        break;
+      }
       if (request.startsWith("tool:")) {
         // Stdio can beat the ACP tool announcement on the other pipe.
         chunk(tools ? await tools.invoke(request.slice(5)) : "absent");

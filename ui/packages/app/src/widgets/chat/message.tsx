@@ -34,6 +34,7 @@ import {
   useUrlActions,
 } from "omfp/sdk";
 import { memo, type ReactNode, useCallback } from "react";
+import { ActivityStrip } from "./activity.tsx";
 import { useImageViewer } from "./image-viewer.tsx";
 import { useExpanded, useObserved, useObservedElapsed } from "./state.ts";
 import { fileTarget, ToolBody, ToolImages, ToolSubject } from "./tool-cards.tsx";
@@ -212,6 +213,8 @@ const BlockView = memo(function BlockView({
       return <ReadGroupView threadId={threadId} rowKey={rowKey} cardKey={cardKey} group={block} />;
     case "omfpGroup":
       return <OmfpCalls threadId={threadId} rowKey={rowKey} cardKey={cardKey} group={block} />;
+    case "activity":
+      return <ActivityStrip key={block.cards[0]?.toolCallId} cards={block.cards} />;
     case "record":
       return <RecordBlock cardKey={cardKey} summary={block.summary} json={block.json} />;
   }
@@ -409,7 +412,7 @@ export function ToolCardView({
   );
 }
 
-/** Count completed calls, never infer edits or tool arguments from a native receipt (UI-1795). */
+/** Count completed calls, never infer edits or tool arguments from a native receipt (UI-1796). */
 function OmfpCalls({
   threadId,
   rowKey,

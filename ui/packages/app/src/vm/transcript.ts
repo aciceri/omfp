@@ -8,7 +8,7 @@
  * lookups of tool calls and results per transcript, each message's view while its tool runs and results stay the
  * same, each content block's display block. A delta then yields the same item list and the same row content for
  * every finished message, so their (memoized) rows do not render again; only the streaming reply's row does.
- * Both the row index and the cards use the same test for completed OMFP calls (UI-1795).
+ * The row index and cards share a test for OMFP calls and status-only native activity (UI-1796, UI-1797).
  */
 
 import type {
@@ -36,7 +36,7 @@ import { imageSource } from "./tool-view.ts";
  * user's message to the next (a steer or follow-up starts one too): an assistant message after the turn's first
  * `continues` it, shown under the first one's name line without its own (UI-470). A message sent on another day than
  * the message shown before it carries a `day` mark, shown as a day separator above it (UI-750). Reads and completed
- * OMFP calls can span messages in a turn (UI-765, UI-1795). `joined` are those messages' indexes,
+ * OMFP calls can span messages in a turn (UI-765, UI-1796). `joined` are those messages' indexes,
  * and `live` says the reply being streamed joins it as well (it then has no item of its own).
  */
 export type ItemKind =
@@ -194,11 +194,23 @@ function endsWithRead(message: AssistantMessage): boolean {
   return message.errorMessage === undefined && last !== undefined && readsFile(last);
 }
 
-/** UI-1795. These names identify the recorded channel, not the action behind a native call. */
+/** UI-1796. These names identify the recorded channel, not the action behind a native call. */
 type Channel = "codex" | "claude" | "antigravity" | "pi";
-function receipt(name: string | undefined, result: ToolResultMessage | undefined): Channel | undefined {
+type Receipt = Channel | "activity";
+
+/** Native journals record a completion marker, not the command's output. Live frames can carry more (UI-1797). */
+function statusOnly(result: ToolResultMessage): boolean {
+  const parts = result.content ?? [];
+  if (result.details !== undefined || parts.length > 1) return false;
+  const [part] = parts;
+  if (part && part.type !== "text") return false;
+  return part?.text === "completed" || (result.isError === false && !part?.text);
+}
+
+function receipt(name: string | undefined, result: ToolResultMessage | undefined, bare: boolean): Receipt | undefined {
   if (!result || result.isError || result.toolName !== name || result.content?.some((part) => part.type === "image"))
     return;
+  if (bare && name && /^(?:antigravity|codex|claude)\./.test(name) && statusOnly(result)) return "activity";
   switch (name) {
     case "codex.omfp_catalog":
     case "codex.omfp_call":
@@ -220,15 +232,23 @@ function receipt(name: string | undefined, result: ToolResultMessage | undefined
   }
 }
 
-/** Join only messages made entirely of completed OMFP calls. Visible text, including an approval, keeps its row.
+function canFoldReceipts(message: AssistantMessage): boolean {
+  return message.errorMessage === undefined && message.stopReason !== "aborted" && message.stopReason !== "error";
+}
+
+/** Join only messages made entirely of completed calls. Visible text, including an approval, keeps its row.
  * The detailed card also checks the run when available. Computing the row index needs no live tool state. */
-function receipts(message: AssistantMessage, results: TranscriptIndex["results"]): Channel | undefined {
-  if (message.errorMessage !== undefined || message.stopReason === "aborted" || message.stopReason === "error") return;
-  let source: Channel | undefined;
+function receipts(message: AssistantMessage, results: TranscriptIndex["results"]): Receipt | undefined {
+  if (!canFoldReceipts(message)) return;
+  let source: Receipt | undefined;
   for (const block of message.content ?? []) {
     if (blankContent(block)) continue;
     if (block.type !== "toolCall" || !block.id) return;
-    const next = receipt(block.name, results.get(block.id));
+    const next = receipt(
+      block.name,
+      results.get(block.id),
+      block.arguments === undefined && block.partialArgs === undefined && block.intent === undefined,
+    );
     if (!next || (source && source !== next)) return;
     source = next;
   }
@@ -272,7 +292,7 @@ function shownNotices(notices: readonly Notice[]): (number | null)[] {
  * in its first one's row, `shownNotices`), tool results shown inside their call's card are left out, and the streaming
  * reply comes last; each message and the streaming reply say whether they continue their turn (UI-470).
  * A message of reads continues a row ending in reads, even when streaming (UI-765). Rows of completed OMFP calls
- * from one harness also join (UI-1795). Notices, records and day separators break both groups.
+ * from one harness also join (UI-1796). Notices, records and day separators break both groups.
  * The same array while the transcript, notices and streaming flags stay the same.
  */
 export function items(state: ThreadState): readonly Item[] {
@@ -304,7 +324,7 @@ export function items(state: ThreadState): readonly Item[] {
   // The local day of the last shown message with a send time.
   let lastDay: number | undefined;
   // Only like groups continue across messages. Streaming can extend reads but never a group of receipts.
-  let open: { readonly kind: "read" | Channel; readonly joined: number[] } | undefined;
+  let open: { readonly kind: "read" | Receipt; readonly joined: number[] } | undefined;
   // How many rows there were once the open row was added: one added after it closes it.
   let openAt = 0;
   for (const [index, { message }] of state.transcript.entries()) {
@@ -442,6 +462,8 @@ export type Block =
    */
   | { readonly type: "readGroup"; readonly cards: readonly ToolCard[]; readonly status: CardStatus }
   | { readonly type: "omfpGroup"; readonly source: Channel; readonly cards: readonly ToolCard[] }
+  /** One compact strip in call order. Each card remains available for inspection and export (UI-1797). */
+  | { readonly type: "activity"; readonly cards: readonly ToolCard[] }
   /** A message kind without its own renderer: a one-line summary and its JSON. */
   | { readonly type: "record"; readonly summary: string; readonly json: string };
 
@@ -632,7 +654,7 @@ function assistantView(state: ThreadState, message: AssistantMessage, messageId:
   return {
     role: "assistant",
     label: strings.chat.roleAssistant,
-    blocks: groupTools(state, assistantBlocks(state, message, messageId)),
+    blocks: groupTools(state, assistantBlocks(state, message, messageId), canFoldReceipts(message)),
     ...outcome([message]),
     steering: false,
   };
@@ -682,7 +704,7 @@ function assistantBlocks(state: ThreadState, message: AssistantMessage, messageI
 }
 
 /**
- * The view of a row whose tools span messages (UI-765, UI-1795). The message at `index` precedes the tools of the
+ * The view of a row whose tools span messages (UI-765, UI-1796). The message at `index` precedes the tools of the
  * messages `joined` and, when `live`, reads from the streaming reply. The same object while
  * those messages, their tool runs and results stay.
  */
@@ -708,6 +730,7 @@ function joinedView(state: ThreadState, index: number, joined: readonly number[]
     blocks: groupTools(
       state,
       parts.flatMap(({ message, messageId }) => assistantBlocks(state, message, messageId)),
+      parts.every(({ message }) => canFoldReceipts(message)),
     ),
     ...outcome(parts.map(({ message }) => message)),
     steering: false,
@@ -726,10 +749,11 @@ function outcome(messages: readonly AssistantMessage[]): Pick<MessageView, "erro
 
 type ToolBlock = Extract<Block, { type: "tool" }>;
 
-/** Only successful, plain OMFP receipts fold. Rich results, nested work and errors retain their own cards. */
-function groupKind(card: ToolCard, results: TranscriptIndex["results"]): "read" | Channel | undefined {
+/** Read groups keep their own status. Only successful calls can join a receipt group or activity strip. */
+function groupKind(card: ToolCard, results: TranscriptIndex["results"] | undefined): "read" | Receipt | undefined {
   if (card.name === "read" && card.view.kind === "read") return "read";
   if (
+    !results ||
     card.status !== "succeeded" ||
     !card.toolCallId ||
     card.view.kind !== "generic" ||
@@ -737,12 +761,16 @@ function groupKind(card: ToolCard, results: TranscriptIndex["results"]): "read" 
     card.nested.length
   )
     return;
-  return receipt(card.name, results.get(card.toolCallId));
+  return receipt(
+    card.name,
+    results.get(card.toolCallId),
+    card.argumentsUnavailable === true && !card.summary && (!card.result || card.result === "completed"),
+  );
 }
 
-/** UI-765, UI-1795. Group runs of like cards, retaining any blanks outside the run. */
-function groupTools(state: ThreadState, blocks: readonly Block[]): Block[] {
-  const { results } = transcriptIndex(state.transcript);
+/** UI-765, UI-1796, UI-1797. Group runs of like cards, retaining any blanks outside the run. */
+function groupTools(state: ThreadState, blocks: readonly Block[], foldReceipts: boolean): Block[] {
+  const results = foldReceipts ? transcriptIndex(state.transcript).results : undefined;
   const grouped: Block[] = [];
   let run: ToolBlock[] = [];
   let kind: ReturnType<typeof groupKind>;
@@ -750,18 +778,14 @@ function groupTools(state: ThreadState, blocks: readonly Block[]): Block[] {
   const close = () => {
     const [first] = run;
     const source = kind;
-    if (first && source && run.length > 1) {
+    if (first && source && (run.length > 1 || source === "activity")) {
       const calls = run;
       grouped.push(
-        derive(GROUPS, first, calls, () =>
-          source === "read"
-            ? readGroup(calls)
-            : {
-                type: "omfpGroup",
-                source,
-                cards: Object.freeze(calls.map((b) => b.card)),
-              },
-        ),
+        derive(GROUPS, first, calls, () => {
+          if (source === "read") return readGroup(calls);
+          const cards = Object.freeze(calls.map((b) => b.card));
+          return source === "activity" ? { type: "activity", cards } : { type: "omfpGroup", source, cards };
+        }),
       );
     } else {
       grouped.push(...run);

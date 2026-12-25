@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { followVisualViewport, scrollsFor } from "../../src/frame/visual-viewport.ts";
+import { followVisualViewport, keyboardState, scrollsFor } from "../../src/frame/visual-viewport.ts";
 
 /** iOS's visual viewport: the test opens a keyboard, zooms and pans it. */
 class Viewport extends EventTarget {
@@ -102,6 +102,41 @@ describe("the app in the visual viewport", () => {
     expect([drag(field, 0, 80), drag(field, 0, 80, 500)]).toEqual([true, false]);
   });
 
+  // spec: UI-1867
+  test("an open keyboard is marked while a field of the app has the focus, until it closes", async () => {
+    const root = document.documentElement;
+    Object.defineProperty(root, "clientHeight", { configurable: true, value: 654 });
+    const app = Object.assign(document.createElement("div"), { className: "omfp-app" });
+    const field = document.createElement("textarea");
+    const outside = document.createElement("input");
+    app.append(field);
+    document.body.append(app, outside);
+    const keyboard = (height: number) => {
+      viewport.height = height;
+      viewport.dispatchEvent(new Event("resize"));
+      return root.getAttribute("data-keyboard");
+    };
+    try {
+      expect(keyboard(363)).toBeNull();
+      field.focus();
+      expect(keyboard(363)).toBe("open");
+      expect(keyboard(654)).toBeNull();
+      // A dialog's field, such as the palette's: the bars behind it stay as they are.
+      keyboard(363);
+      outside.focus();
+      expect(root.getAttribute("data-keyboard")).toBeNull();
+      // The focus goes first, the keyboard later: the app keeps its shape in between.
+      field.focus();
+      expect(root.getAttribute("data-keyboard")).toBe("open");
+      field.blur();
+      expect(root.getAttribute("data-keyboard")).toBe("open");
+      await Bun.sleep(550);
+      expect(root.getAttribute("data-keyboard")).toBeNull();
+    } finally {
+      Reflect.deleteProperty(root, "clientHeight");
+    }
+  });
+
   test("following ends: the height and the listeners go", () => {
     stop();
     viewport.offsetTop = 291;
@@ -121,4 +156,24 @@ test("a drag passes through nested areas to one with room, and none that only cl
   document.body.append(outer, clipped);
   expect([scrollsFor(inner, 10), scrollsFor(inner, -10), scrollsFor(clipped, 10)]).toEqual([true, true, false]);
   document.body.replaceChildren();
+});
+
+describe("the keyboard's state", () => {
+  const reading = { height: 363, full: 654, editing: true, ios: { screen: 874, held: "portrait" } } as const;
+
+  // spec: UI-1867
+  test("a keyboard takes far more of the height than a browser's bars, and types into a field", () => {
+    expect(keyboardState(reading)).toEqual(["open"]);
+    expect(keyboardState({ ...reading, ios: undefined })).toEqual(["open"]);
+    expect(keyboardState({ ...reading, editing: false })).toEqual([]);
+    expect(keyboardState({ ...reading, height: 585 })).toEqual([]);
+  });
+
+  // spec: UI-1867
+  test("iOS's bar of field arrows covers the app where the visual viewport reaches down to the keyboard", () => {
+    // An iPhone 17 Pro: a web view that counts the bar, then the browser that does not.
+    expect(keyboardState({ ...reading, height: 409, full: 778 })).toEqual(["open"]);
+    expect(keyboardState({ ...reading, height: 483, full: 812 })).toEqual(["open", "covered"]);
+    expect(keyboardState({ ...reading, height: 483, full: 812, ios: undefined })).toEqual(["open"]);
+  });
 });

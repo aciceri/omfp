@@ -2,13 +2,46 @@
  * The app on a touch screen (UI-205). A phone's on-screen keyboard comes in two kinds: Android's makes the page shorter
  * (UI-424), iOS's lies over a page that keeps its height, and iOS then pans the page to show the focused field. So the
  * app takes the visual viewport's height, the page is put back at its top (UI-1863), and a drag that no scroll area
- * takes does not pan it (UI-1864).
+ * takes does not pan it (UI-1864). What the keyboard leaves room for is said on `<html>` as `data-keyboard`, for the
+ * styles (UI-1867).
  */
 
+/** An on-screen keyboard is at least this tall (px): browser bars and a hardware keyboard's shortcut bar are not. */
+const KEYBOARD_MIN = 150;
 /** Zoomed in further than this, the user pans the page on purpose. */
 const ZOOMED = 1.01;
+/**
+ * iOS draws its bar of field arrows over the bottom of the page in some browsers, which leave it out of the visual
+ * viewport, and nothing tells the page. Over the status bar and the keyboard that bar makes for more than this many
+ * px of the screen, held upright and sideways; less means that the bar is not counted.
+ */
+const COUNTED_OVER = { portrait: 408, landscape: 230 } as const;
+/** iOS closes the keyboard this long (ms) after the field lost the focus, at the latest. */
+const KEYBOARD_CLOSES = 500;
 /** A drag on a text field that begins this long (ms) after the press moves the caret. */
 const LONG_PRESS = 350;
+
+export interface ViewportReading {
+  /** The height the user sees (px), as if the page was not zoomed. */
+  readonly height: number;
+  /** The tallest that height is known to get at this width (px). */
+  readonly full: number;
+  /** Whether a field of the app has the focus. */
+  readonly editing: boolean;
+  /** The screen's height as it is held (px) on iOS, and how it is held. */
+  readonly ios: { readonly screen: number; readonly held: keyof typeof COUNTED_OVER } | undefined;
+}
+
+/**
+ * What the styles need to know of the keyboard (`data-keyboard`), empty without one: `open`, and
+ * `covered` when iOS's bar of field arrows hides the bottom of the app.
+ */
+export function keyboardState({ height, full, editing, ios }: ViewportReading): readonly string[] {
+  if (!editing || full - height < KEYBOARD_MIN) {
+    return [];
+  }
+  return ["open", ...(ios !== undefined && ios.screen - height < COUNTED_OVER[ios.held] ? ["covered"] : [])];
+}
 
 /** Whether a scroll area between `target` and the page can still move for a finger that moved by `dy`. */
 export function scrollsFor(target: Element, dy: number): boolean {
@@ -74,9 +107,29 @@ export function followVisualViewport(viewport: VisualViewport): () => void {
   const root = document.documentElement;
   const done = new AbortController();
   const { signal } = done;
+  const tallest = new Map<number, number>();
   const zoomed = () => viewport.scale > ZOOMED;
+  const ios = CSS.supports("-webkit-touch-callout", "none");
   const update = () => {
-    root.style.setProperty("--vvh", `${Math.round(viewport.height * (viewport.scale || 1))}px`);
+    const height = Math.round(viewport.height * (viewport.scale || 1));
+    const full = Math.max(height, root.clientHeight, tallest.get(root.clientWidth) ?? 0);
+    tallest.set(root.clientWidth, full);
+    // iOS gives the screen's size as held upright.
+    const portrait = matchMedia("(orientation: portrait)").matches;
+    const keyboard = keyboardState({
+      height,
+      full,
+      editing: isField(document.activeElement) && document.activeElement?.closest(".omfp-app") !== null,
+      ios: ios
+        ? { screen: portrait ? screen.height : screen.width, held: portrait ? "portrait" : "landscape" }
+        : undefined,
+    });
+    root.style.setProperty("--vvh", `${height}px`);
+    if (keyboard.length > 0) {
+      root.setAttribute("data-keyboard", keyboard.join(" "));
+    } else {
+      root.removeAttribute("data-keyboard");
+    }
     settle();
   };
   /** The app is no taller than what is seen: whatever iOS panned to show the field hides a part of it. */
@@ -85,13 +138,32 @@ export function followVisualViewport(viewport: VisualViewport): () => void {
       window.scrollTo(0, 0);
     }
   };
+  let closing: ReturnType<typeof setTimeout> | undefined;
   update();
   viewport.addEventListener("resize", update, { signal });
   viewport.addEventListener("scroll", settle, { signal });
   window.addEventListener("scroll", settle, { signal });
+  document.addEventListener(
+    "focusin",
+    (event) => event.target instanceof Element && isField(event.target) && update(),
+    {
+      signal,
+    },
+  );
+  // The app keeps its shape until the keyboard is gone; an app whose window was made shorter hears of no resize.
+  document.addEventListener(
+    "focusout",
+    () => {
+      clearTimeout(closing);
+      closing = setTimeout(update, KEYBOARD_CLOSES);
+    },
+    { signal },
+  );
   holdPage(zoomed, signal);
   return () => {
     done.abort();
+    clearTimeout(closing);
+    root.removeAttribute("data-keyboard");
     root.style.removeProperty("--vvh");
   };
 }

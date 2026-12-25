@@ -77,3 +77,44 @@ test(
   },
   JOURNEY_MS,
 );
+
+// spec: UI-1867
+test(
+  "phone: a keyboard that shortens the page takes the bottom bar's row, and gives it back",
+  async () => {
+    const journey = await start("phone-typing", { folders: ["alpha"], size: { width: 500, height: 844 } });
+    const thread = await journey.call<{ id: string }>("threads.create", {
+      workspace: { id: await journey.workspaceId("alpha") },
+      prompt: "hello phone",
+    });
+    const sizes: { close(): void }[] = [await phone(journey, 402, { mobile: true, height: 800 })];
+    /** Waits until the title's and the bottom bar's rows are shown or not, and the composer is whole in the window. */
+    const settles = (title: boolean, bar: boolean) =>
+      journey.until(
+        `the title ${title}, the bottom bar ${bar}, a whole composer`,
+        `(() => {
+          const at = (css) => document.querySelector(css).getBoundingClientRect();
+          const composer = at("[data-testid=thread] .omfp-compose");
+          return at("[data-testid=mode-bar]").height > 0 === ${title} && at("[data-testid=area-bar]").height > 0 === ${bar}
+            && composer.top >= 0 && composer.bottom <= innerHeight;
+        })()`,
+      );
+    try {
+      await journey.click("[data-testid=area-button][data-area=threads]");
+      await journey.click(`[data-testid=thread-row][data-thread-id="${thread.id}"]`);
+      await journey.element("[data-testid=message]", "you said hello phone");
+      await journey.click("[data-testid=thread] .omfp-compose textarea");
+      await settles(true, true);
+      sizes.push(await phone(journey, 402, { mobile: true, height: 440 }));
+      await settles(true, false);
+      await journey.screenshot("typing");
+      sizes.push(await phone(journey, 402, { mobile: true, height: 800 }));
+      await settles(true, true);
+    } finally {
+      for (const size of sizes) {
+        size.close();
+      }
+    }
+  },
+  JOURNEY_MS,
+);

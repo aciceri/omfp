@@ -537,6 +537,16 @@
     overflow: clip;
   }
 
+  /* While the on-screen keyboard is open (`data-keyboard`, visual-viewport.ts), the conversation has the row of the
+   * phone's bottom bar (UI-1867). Where iOS's bar of field arrows would hide the app's end, the app ends above it. */
+  :root[data-keyboard] .omfp-app .omfp-frame__slot[data-slot="phoneBar"] {
+    display: none;
+  }
+
+  :root[data-keyboard~="covered"] .omfp-app {
+    block-size: calc(var(--vvh, 100%) - 58px);
+  }
+
   /* A phone (UI-205): touch targets of at least `--omfp-touch`, a narrower gutter. */
   .omfp-app[data-layout="mobile"] {
     --omfp-ctl-h: max(var(--omfp-touch), 1.75rem);

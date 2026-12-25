@@ -415,7 +415,7 @@ test(
   JOURNEY_MS,
 );
 
-// spec: UI-1745, UI-1751, UI-1754, UI-1762
+// spec: UI-1745, UI-1751, UI-1754, UI-1762, UI-1783
 test(
   "320 CSS px: read the account, node, tools and access before sending",
   async () => {
@@ -459,6 +459,7 @@ test(
       await j.keys(Keys.escape);
       await j.gone("[data-testid=header-more-dialog]");
       await cdp.tap("[data-testid=phone-continue]");
+      await j.element("[data-testid=handoff-last]");
       await fits(".omfp-handoff__context button");
       await cdp.tap("[data-testid=handoff-last]");
       await cdp.tap("[data-testid=handoff-target] button:not([disabled])");

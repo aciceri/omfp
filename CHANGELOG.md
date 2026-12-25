@@ -16,6 +16,8 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Added
 
+- An app for iPhone and iPad (`ios/`): it asks for the address of your omfp, signs you in with a passkey in the system's
+  sign-in window when something in front of omfp asks for it, and shows omfp full screen.
 - Choose Pi, Codex, Claude Code or Antigravity for a new conversation. A reply stays with the original session and
   account. To switch, hand off selected text to a new linked thread.
 - See which sign-in each harness uses before choosing an account. The provider picker and

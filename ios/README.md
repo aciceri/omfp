@@ -1,0 +1,40 @@
+# OMFP for iPhone and iPad
+
+*AI-generated text: model Claude Opus 5.6 (claude-opus-5-6); reasoning effort unavailable (not exposed by the harness).*
+
+A small app that asks for the address of your omfp and shows it. It knows no server: who may enter is the server's to
+say, and omfp then asks for its own token as in any browser.
+
+## Signing in
+
+If something in front of omfp sends people elsewhere to sign in, the app opens that page in the system's sign-in window
+(`ASWebAuthenticationSession`), where passkeys work for any site. That window keeps its own cookies, so whatever began
+the sign-in in the app must also finish it there. The server therefore ends a sign-in that it did not begin in this
+browser by redirecting to
+
+```text
+omfp:///path?query
+```
+
+and the app opens `/path?query` on the server's own origin. For a sign-in that uses PKCE, the answer is useless to
+anyone else: the verifier never leaves the app's cookies. With Caddy, for a callback at `/callback` whose state is in a
+cookie named `state`:
+
+```caddyfile
+@app {
+    path /callback
+    not header Cookie *state=*
+}
+redir @app omfp://{uri} 303
+```
+
+## Build
+
+```sh
+just test       # the address and sign-in rules
+just simulator  # a debug build for the simulator
+just archive 2  # a release archive with build number 2
+```
+
+`just upload` signs and sends the archive to App Store Connect. The app's record must exist there first, and three
+variables name an App Store Connect API key: `ASC_KEY_PATH`, `ASC_KEY_ID` and `ASC_ISSUER`.

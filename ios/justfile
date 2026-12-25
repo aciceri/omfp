@@ -1,0 +1,25 @@
+# The iPhone app. Apple's tools must not see the Nix toolchain.
+xcrun := "env -u SDKROOT -u DEVELOPER_DIR -u CC -u LD /usr/bin/xcrun"
+team := "MF78YVT3K4"
+
+test:
+    {{xcrun}} swift test --package-path Core
+
+project:
+    nix run nixpkgs#xcodegen -- generate
+
+simulator: project
+    {{xcrun}} xcodebuild -project OMFP.xcodeproj -scheme OMFP -configuration Debug \
+        -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO build
+
+# Unsigned: the export signs it, which needs no registered device.
+archive build: test project
+    {{xcrun}} xcodebuild -project OMFP.xcodeproj -scheme OMFP -configuration Release \
+        -destination 'generic/platform=iOS' -archivePath build/OMFP.xcarchive \
+        CURRENT_PROJECT_VERSION={{build}} CODE_SIGNING_ALLOWED=NO DEVELOPMENT_TEAM={{team}} clean archive
+
+upload:
+    {{xcrun}} xcodebuild -exportArchive -archivePath build/OMFP.xcarchive -exportPath build/upload \
+        -exportOptionsPlist ExportOptions.plist -allowProvisioningUpdates \
+        -authenticationKeyPath "${ASC_KEY_PATH:?}" -authenticationKeyID "${ASC_KEY_ID:?}" \
+        -authenticationKeyIssuerID "${ASC_ISSUER:?}"

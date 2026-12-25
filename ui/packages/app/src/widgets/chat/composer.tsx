@@ -6,7 +6,8 @@
  * (UI-175..UI-179), the send mode on the send button, Esc leaving the composer (never aborting), `Ctrl-C` clearing the
  * draft (restored by `u`) then aborting without restoring the queue (UI-063), `thread.abort` restoring it (the Abort
  * button, `Ctrl-C` in normal mode, UI-368), and drafts per thread. With no thread selected, the composer of the draft
- * thread (UI-023): its first message creates the thread.
+ * thread (UI-023): its first message creates the thread. Send readiness and receipts stay visible while the daemon
+ * answers (UI-1767, UI-1768).
  */
 
 import type { AvailableSlashCommand } from "@omfp/core";
@@ -113,6 +114,7 @@ import { PasteChips, usePastes } from "./pastes.tsx";
 import { testId, type WidgetProps } from "./props.ts";
 import { QueueChips } from "./queue.tsx";
 import { RunButton } from "./run.tsx";
+import { SendStatus, useDelivery } from "./sending.tsx";
 import { clearedDraftKey, useClock, useObservedElapsed, useSelectedThread } from "./state.ts";
 import { SwarmLaunch } from "./swarm.tsx";
 import { useCoarsePointer } from "./touch.ts";
@@ -295,13 +297,16 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
   const held = useComposerHeld(host.composer, undefined);
   const [creating] = useWindowState(DRAFT_CREATING);
   const destination = useSupports(draft.harness ? "harnesses.create" : "threads.create");
-  const canSend = useCanSendPrompt(draft.workspaceId) && destination;
+  const connected = useCanSendPrompt(draft.workspaceId);
+  const canSend = connected && destination;
   /** The message is on its way: sent, taken by a part making the thread, or in a `threads.create` still pending
    * after the part gave up. It is read-only and takes no images meanwhile. */
   const locked = sending || creating || held;
   useSwarmCommand(swarms && !locked, launch);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const reads = draftReads(host);
+  const blank = isBlank(message) && reads.size === 0;
+  const disabled = !canSend || locked || blank;
   const touch = useCoarsePointer();
   // A phone's composer shows no keys, even with a keyboard (UI-1273); Enter still follows the pointer (UI-421).
   const [layout] = useWindowState(FRAME_LAYOUT);
@@ -312,7 +317,7 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
     inputRef.current?.focus();
   }, [draft]);
   const send = () => {
-    if (!destination || !canSendPrompt(host, draft.workspaceId) || locked || (isBlank(message) && reads.size === 0)) {
+    if (disabled || !canSendPrompt(host, draft.workspaceId) || host.window.get(DRAFT_MESSAGE) !== message) {
       return;
     }
     word.dismiss();
@@ -398,6 +403,10 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
           {strings.shell.header.profileInfo(draft.harness.identity)}
         </p>
       )}
+      <SendStatus
+        waiting={creating || sending ? labels.starting : undefined}
+        notice={blank || canSend ? undefined : connected && !draft.harness ? labels.needAccount : text.unavailable}
+      />
       <KitComposer mode={insert ? "insert" : "normal"}>
         {field({
           keys: "Enter Alt+Enter Escape Tab ArrowRight",
@@ -432,13 +441,13 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
           )}
           <Button
             type="submit"
-            variant="primary"
+            variant={disabled ? "secondary" : "primary"}
             size="sm"
             icon={<Icon name="arrow-up" />}
             kbd={keyless ? undefined : keyLabel("Enter")}
             data-testid="send"
             data-mode="draft"
-            isDisabled={!canSend || locked}
+            isDisabled={disabled}
           >
             {labels.send}
           </Button>
@@ -1077,6 +1086,12 @@ export const Composer = memo(function Composer({
   const actions = useThreadActions();
   const reportError = useReportError();
   const [imageReads, setImageReads] = useState(0);
+  const [changing] = useWindowState(MODEL_CHANGING);
+  const switching = changing.includes(threadId);
+  const canSend = useCanSendPrompt();
+  const blank = isBlank(draft);
+  const disabled = !canSend || switching || imageReads > 0 || blank;
+  const delivery = useDelivery(threadId, blank);
   const attach = useCallback(
     (files: readonly File[]) => {
       if (files.length === 0) return;
@@ -1101,9 +1116,10 @@ export const Composer = memo(function Composer({
 
   const send = (chosen: SendMode) => {
     if (
+      disabled ||
+      // Two event handlers can observe one render. Take the window's current draft only once.
+      host.window.get(draftKey(threadId)) !== draft ||
       !canSendPrompt(host) ||
-      imageReads > 0 ||
-      isBlank(draft) ||
       host.window.get(MODEL_CHANGING).includes(threadId)
     ) {
       return;
@@ -1128,8 +1144,13 @@ export const Composer = memo(function Composer({
     const ran = /^!!?\s*\S/.test(message) ? { key: `shell/${crypto.randomUUID()}`, command: message } : undefined;
     if (ran !== undefined) {
       setShell(ran);
+    } else {
+      delivery.begin();
     }
-    const ended = () => setShell((current) => (current === ran ? undefined : current));
+    const ended = (accepted: boolean) => {
+      if (ran === undefined) delivery.finish(accepted);
+      else setShell((current) => (current === ran ? undefined : current));
+    };
     call("thread.prompt", {
       threadId,
       text: message,
@@ -1137,13 +1158,13 @@ export const Composer = memo(function Composer({
       ...(queued === undefined ? {} : { behavior: queued }),
     }).then(
       () => {
-        ended();
+        ended(true);
         if (queued !== undefined) {
           announce(strings.chat.announce.queued);
         }
       },
       (error: unknown) => {
-        ended();
+        ended(false);
         setDraft((previous) => restoreFailedPrompt(previous, sent));
         // Why it failed, back in the draft (UI-1080); a command omp refused says which. An answer that was lost or
         // never came is no refusal: the message may have been sent (UI-1727).
@@ -1257,6 +1278,13 @@ export const Composer = memo(function Composer({
           <PhoneAccess profile={destination} threadId={threadId} />
         </div>
       )}
+      <SendStatus
+        waiting={delivery.pending}
+        notice={
+          switching ? text.switching : imageReads > 0 ? text.reading : !canSend && !blank ? text.unavailable : undefined
+        }
+        sent={delivery.sent}
+      />
       {row !== undefined && (
         <ActivityRow
           threadId={threadId}
@@ -1287,7 +1315,7 @@ export const Composer = memo(function Composer({
           onAbort={abort}
           onSend={sendLatest}
           onAttach={attach}
-          readingImages={imageReads > 0}
+          sendDisabled={disabled}
         />
       </KitComposer>
     </form>
@@ -1393,7 +1421,7 @@ const ComposerActions = memo(function ComposerActions({
   onAbort,
   onSend,
   onAttach,
-  readingImages,
+  sendDisabled,
 }: {
   threadId: string;
   abortable: boolean;
@@ -1407,11 +1435,8 @@ const ComposerActions = memo(function ComposerActions({
   onAbort: () => void;
   onSend: (mode: SendMode) => void;
   onAttach: (files: readonly File[]) => void;
-  readingImages: boolean;
+  sendDisabled: boolean;
 }) {
-  const [changing] = useWindowState(MODEL_CHANGING);
-  const canSend = useCanSendPrompt();
-  const sendDisabled = !canSend || readingImages || changing.includes(threadId);
   const short = keyless || tight;
   const labels = short ? text.sendShort : text.send;
   const live = useSupports("thread.steer", threadId);
@@ -1439,7 +1464,7 @@ const ComposerActions = memo(function ComposerActions({
       )}
       <Button
         type="submit"
-        variant="primary"
+        variant={sendDisabled ? "secondary" : "primary"}
         size="sm"
         icon={<Icon name="arrow-up" />}
         kbd={keyless ? undefined : sendKey(mode)}

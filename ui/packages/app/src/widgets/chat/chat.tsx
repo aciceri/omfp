@@ -1,16 +1,23 @@
 /**
  * `omfp:chat`: the conversation of the selected thread — the transcript with the notice of a turn a daemon restart
  * interrupted (UI-932) and the pending interactions inline at its bottom (UI-070), then the queue chips and the
- * composer; with no thread selected, the draft thread (UI-023).
+ * composer; with no thread selected, the draft thread (UI-023, UI-1768).
  */
 
-import { DRAFT_THREAD, strings, useWindowState } from "omfp/sdk";
+import { DRAFT_CREATING, DRAFT_MESSAGE, DRAFT_THREAD, isBlank, strings, useWindowState } from "omfp/sdk";
 import { ComposerWidget } from "./composer.tsx";
 import { Interactions } from "./interactions.tsx";
 import { InterruptedTurn } from "./interrupted.tsx";
 import type { WidgetProps } from "./props.ts";
 import { useSelectedThread } from "./state.ts";
 import { ThreadPlaceholder, Transcript } from "./transcript.tsx";
+
+/** Only an empty draft needs instructions. A pending or restored message already has its own feedback. */
+function DraftHint() {
+  const [message] = useWindowState(DRAFT_MESSAGE);
+  const [creating] = useWindowState(DRAFT_CREATING);
+  return !creating && isBlank(message) ? strings.shell.draft.empty : null;
+}
 
 export function ChatWidget(_props: WidgetProps) {
   const { threadId, view } = useSelectedThread();
@@ -19,7 +26,7 @@ export function ChatWidget(_props: WidgetProps) {
     return (
       <section className="omfp-chat" data-testid="draft-thread-view" data-workspace-id={draft.workspaceId}>
         <div className="omfp-chat__empty" data-testid="draft-empty">
-          {strings.shell.draft.empty}
+          <DraftHint />
         </div>
         <ComposerWidget />
       </section>

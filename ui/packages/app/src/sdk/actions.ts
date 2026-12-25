@@ -1,5 +1,5 @@
 /**
- * Thread actions shared by widgets, commands and the frame (UI-023, UI-026, UI-030): each is one protocol call plus
+ * Thread actions shared by widgets, commands and the frame (UI-023, UI-026, UI-030, UI-1769): each is one protocol call plus
  * what the window must forget. Failures land in the {@link ERRORS} slot the frame shows.
  */
 
@@ -494,7 +494,8 @@ async function createFromDraft(
         window.set(FOCUS_COMPOSER, threadId);
       }
     }
-    reportError(host, error);
+    const uncertain = (prompt !== "" || images.length > 0) && mayHaveRun(error);
+    reportError(host, uncertain ? strings.shell.draft.maybeSent(errorMessage(error)) : error);
     return undefined;
   } finally {
     window.set(DRAFT_CREATING, false);

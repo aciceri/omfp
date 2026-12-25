@@ -1256,6 +1256,16 @@
     color: var(--omfp-warning);
   }
 
+  /* Send feedback is separate from the running turn, which can start before or after a receipt (UI-1768). */
+  .omfp-composer__status:not(:empty) {
+    display: flex;
+    align-items: center;
+    gap: var(--omfp-s2);
+    padding: var(--omfp-s1);
+    color: var(--omfp-on-surface);
+    font-size: var(--omfp-fs-sm);
+  }
+
   /* Current turn activity sits immediately over the text box: spinner, elapsed time, intent and the one Abort (UI-1274).
    * The gap under it keeps the Abort button, taller than the text, off the box's border. */
   .omfp-composer__activity {

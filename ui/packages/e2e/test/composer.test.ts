@@ -1,9 +1,11 @@
-/** Narrow-phone journeys for the thread and draft composers (UI-1270, UI-1271, UI-1272, UI-1762). */
+/** Thread and draft composers on desktop and phones (UI-1270, UI-1271, UI-1272, UI-1762, UI-1767, UI-1768). */
 
 import { afterEach, expect, test } from "bun:test";
 import { copyFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fauxProvider } from "@earendil-works/pi-ai";
 import type { HarnessCatalog, ThreadSummary } from "@omfp/protocol";
+import { extraProviders } from "../../daemon/src/pi/models.ts";
 import { installProfiles } from "../../daemon/test/kernel/profiles.ts";
 import type { Journey } from "../src/journey.ts";
 import { Keys } from "../src/webdriver.ts";
@@ -16,6 +18,7 @@ const PICKER = `${COMPOSER} input[type=file][accept]`;
 const ATTACHMENT = `${COMPOSER} [data-testid=attachment]`;
 const REMOVE = `${COMPOSER} [data-testid=attachment-remove]`;
 const SEND = `${COMPOSER} [data-testid=send]`;
+const STATUS = `${COMPOSER} [data-testid=send-status][role=status]`;
 const ACTIVITY = `${COMPOSER} [data-testid=composer-activity]`;
 
 const MULTILINE = `first line${Keys.enter}second line`;
@@ -140,6 +143,74 @@ async function holdRequest(journey: Journey, method: string): Promise<() => Prom
   };
 }
 
+// spec: UI-023, UI-030, UI-060, UI-1767, UI-1768
+test(
+  "the send button lights up and Enter shows progress before each reply",
+  async () => {
+    // Offer the same keyless model in the kernel's picker as the worker's scripted provider.
+    const { provider } = fauxProvider({ provider: "faux", models: [{ id: "faux-1", name: "Faux 1" }] });
+    extraProviders.add(provider);
+    try {
+      const j = await start("send", { folders: ["alpha"] });
+      await j.click("[data-testid=add-thread]");
+      await j.element(`${COMPOSER}[data-draft=true]`);
+      const appearance = async (enabled: boolean) => {
+        await j.element(`${SEND}:${enabled ? "enabled" : "disabled"}`);
+        return j.session.execute(
+          `
+          const style = getComputedStyle(document.querySelector(arguments[0]));
+          return [style.backgroundImage, style.backgroundColor, style.opacity];
+        `,
+          [SEND],
+        );
+      };
+      const blank = await appearance(false);
+      await j.screenshot("empty");
+      await j.type(FIELD, "First message");
+      const ready = await appearance(true);
+      expect(ready).not.toEqual(blank);
+      await j.click("[data-testid=model-select] button:enabled");
+      await j.click("[role=option]", "Faux 1");
+      await j.gone("[role=listbox]");
+      expect(await appearance(true)).toEqual(ready);
+      await j.screenshot("ready");
+
+      const releaseFirst = await holdRequest(j, "threads.create");
+      await j.keys(Keys.enter);
+      await j.element("html[data-held-composer-request='threads.create']");
+      await j.element(STATUS, "Starting thread…");
+      expect(await j.texts("[data-testid=draft-empty]")).toEqual([""]);
+      await j.element(`${FIELD}[readonly]`);
+      await j.element(`${SEND}:disabled`);
+      await j.screenshot("starting");
+      await releaseFirst();
+      await j.element("[data-testid=message]", "you said First message");
+      await j.element(`${COMPOSER}[data-busy=false]`);
+      await j.element(`${SEND}:disabled`);
+
+      const release = await holdRequest(j, "thread.prompt");
+      await j.type(FIELD, "Second message", { enter: true });
+      await j.element("html[data-held-composer-request='thread.prompt']");
+      await j.keys(Keys.enter);
+      await j.element(STATUS, "Sending…");
+      await j.element(`${SEND}:disabled`);
+      expect(
+        await j.session.execute("return document.activeElement === document.querySelector(arguments[0])", [FIELD]),
+      ).toBe(true);
+      await j.screenshot("sending");
+      await release();
+      await j.element(STATUS, "Sent");
+      await j.element("[data-testid=message]", "you said Second message");
+      await j.screenshot("accepted");
+      const transcript = await j.texts("[data-testid=message]");
+      expect(transcript.filter((line) => line.includes("you said Second message"))).toHaveLength(1);
+    } finally {
+      extraProviders.delete(provider);
+    }
+  },
+  JOURNEY_MS,
+);
+
 async function expectLongActivityHidden(journey: Journey, marker: string): Promise<void> {
   await journey.element(`${ACTIVITY} [data-testid=activity-duration]`);
   await journey.element(`${ACTIVITY} [data-testid=abort]`);
@@ -256,6 +327,8 @@ async function phoneComposers(width: number): Promise<void> {
     await journey.click(SEND);
     await journey.element("html[data-held-composer-request='threads.create']");
     await journey.element(`${COMPOSER}[data-draft=true] textarea[readonly]`);
+    await journey.element(STATUS, "Starting thread…");
+    await journey.screenshot("pending");
     await journey.element(ATTACHMENT);
     await journey.element(`${REMOVE}[aria-label]:disabled`);
     await journey.element(`${COMPOSER} [data-testid=attach-files]:disabled`);

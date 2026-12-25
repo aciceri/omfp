@@ -211,6 +211,11 @@ export const chat = {
     readOnly: "You can’t send prompts here. The agent may still edit files.",
     startedBy: "Started by",
     stopReadOnly: "Stop",
+    switching: "Switching model…",
+    reading: "Reading images…",
+    unavailable: "Send unavailable. Your draft is here.",
+    sending: (count: number) => (count === 1 ? "Sending…" : `Sending ${count} messages…`),
+    sent: (count: number) => (count === 1 ? "Sent" : `${count} messages sent`),
     placeholderIdle: "Message (/ for commands)",
     placeholderBusy: "Steer the agent (ctrl+enter queues, ctrl+c interrupts)",
     /** A touch screen has none of those keys (UI-1273). */

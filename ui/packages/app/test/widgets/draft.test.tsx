@@ -301,7 +301,7 @@ describe("draft thread", () => {
   test("it shows an empty conversation, a placeholder title with the model beside it, and a focused composer", async () => {
     setup();
     expect(screen.getByTestId("draft-thread-view").dataset.workspaceId).toBe("w1");
-    expect(screen.getByTestId("draft-empty")).toBeDefined();
+    expect(screen.getByTestId("draft-empty").textContent).toContain("send the first message");
     const header = screen.getByTestId("thread-header");
     expect(header.dataset.draft).toBe("true");
     expect(within(header).getByTestId("thread-title").textContent).toBe("New thread");
@@ -313,6 +313,53 @@ describe("draft thread", () => {
       within(header).queryAllByTestId("workspace-chip").length,
     ]).toEqual([0, 0]);
     await waitFor(() => expect(document.activeElement === screen.getByTestId("composer-input")).toBe(true));
+  });
+
+  // spec: UI-1767, UI-1768, UI-023, UI-030
+  test("typing before choosing a model arms Start thread, then Enter explains the wait without sending twice", async () => {
+    const { client, user, host } = setup();
+    await act(async () =>
+      client.callsTo("auth.models")[0]?.resolve({
+        models: [{ id: "chosen", name: "Chosen model", provider: "fake" }],
+      }),
+    );
+    const field = screen.getByTestId<HTMLTextAreaElement>("composer-input");
+    const button = screen.getByTestId<HTMLButtonElement>("send");
+    expect(button.disabled).toBe(true);
+    await user.type(field, "  ");
+    expect(button.disabled).toBe(true);
+    await user.keyboard("hello");
+    expect(button.disabled).toBe(false);
+    await user.click(within(screen.getByTestId("model-select")).getByRole("button"));
+    await user.click(await screen.findByRole("option", { name: "Chosen model (fake)" }));
+    expect(button.disabled).toBe(false);
+    expect(document.activeElement === field).toBe(true);
+    await user.keyboard("{Enter}{Enter}");
+    expect(field.readOnly).toBe(true);
+    expect(button.disabled).toBe(true);
+    expect(screen.getByTestId("send-status").textContent).toBe("Starting thread…");
+    expect(screen.getByTestId("draft-empty").textContent).toBe("");
+    expect(client.callsTo("threads.create").map(({ params }) => params)).toEqual([
+      { workspace: { id: "w1" }, prompt: "hello", model: "fake/chosen" },
+    ]);
+    await act(async () => client.callsTo("threads.create")[0]?.resolve(thread("t9", "", "w1")));
+    expect(host.window.get(SELECTED_THREAD)).toBe("t9");
+    expect(screen.queryByText("Starting thread…")).toBeNull();
+  });
+
+  // spec: UI-1769, UI-023
+  test("a lost first receipt warns that creation might have succeeded and never repeats it", async () => {
+    const { client, host, user } = setup();
+    await user.type(screen.getByTestId("composer-input"), "is it there?");
+    await user.click(screen.getByTestId("send"));
+    await act(async () => client.callsTo("threads.create")[0]?.reject(new CallError({ kind: "connection_lost" })));
+    expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual([
+      expect.stringMatching(/may have been sent.*check.*threads.*before.*again/i),
+    ]);
+    expect(screen.getByTestId("send-status").textContent).toBe("");
+    expect(screen.getByTestId("composer-input")).toHaveProperty("value", "is it there?");
+    expect(screen.getByTestId("draft-empty").textContent).toBe("");
+    expect(client.callsTo("threads.create")).toHaveLength(1);
   });
 
   // spec: UI-023

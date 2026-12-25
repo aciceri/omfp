@@ -120,6 +120,10 @@ export const shell = {
     empty: "A new thread: send the first message to start it.",
     placeholder: "First message…",
     send: "Start thread",
+    starting: "Starting thread…",
+    needAccount: "Choose an account to send",
+    maybeSent: (why: string) =>
+      `Your first message may have been sent. Check your threads before sending again. ${why}.`,
   },
   standalone: {
     open: "Open the view on its own, without a thread or draft (:app-standalone)",

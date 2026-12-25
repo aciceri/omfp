@@ -84,6 +84,11 @@ export function PaletteButton({ bindings, mode }: { bindings: readonly Binding[]
       aria-label={key ? text.displayKey(key) : text.title}
       aria-haspopup="dialog"
       preventFocusOnPress
+      onMouseDown={(e) => {
+        // UI-1789. The body cannot be refocused like a control. Keep the click from making
+        // this button the dialog's return target, which would take Space out of Threads mode.
+        if (e.button === 0 && document.activeElement === document.body) e.preventDefault();
+      }}
       icon={<Icon name="command" />}
       kbd={key}
       onPress={() => {

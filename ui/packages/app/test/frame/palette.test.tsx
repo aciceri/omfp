@@ -141,6 +141,26 @@ test("the visible opener, Ctrl K, Meta K and Shift P support modal focus, IME, e
   ]);
 });
 
+// spec: UI-1789, UI-1776
+test("the keyboard can return to Commands and a pointer can return to the original draft", async () => {
+  const { user, calls } = setup(palette);
+  const button = screen.getByTestId("palette-open");
+  act(() => button.focus());
+  await user.keyboard(" ");
+  expect(document.activeElement === input()).toBe(true);
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement === button).toBe(true));
+  const draft = screen.getByLabelText("Draft") as HTMLTextAreaElement;
+  act(() => draft.focus());
+  draft.setSelectionRange(1, 4);
+  await user.click(button);
+  expect(document.activeElement === input()).toBe(true);
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(document.activeElement === draft).toBe(true));
+  expect([draft.value, draft.selectionStart, draft.selectionEnd]).toEqual(["unsent", 1, 4]);
+  expect(calls).toEqual([]);
+});
+
 // spec: UI-1775, UI-1776, UI-1778
 test("keyboard and pointer use the active preset, its literal arguments, and the actual live shortcuts", async () => {
   const { calls, client, user, flush } = setup(palette);

@@ -16,7 +16,7 @@ const pinned = '[data-command="quick.review"]';
 const swarm = "[data-testid=swarm-dialog]";
 const draft = "[data-testid=composer-input]";
 
-// spec: UI-1771, UI-1772, UI-1773, UI-1774, UI-1775, UI-1776, UI-1778, UI-1779, UI-1780, UI-1784, UI-1785, UI-1787
+// spec: UI-1771, UI-1772, UI-1773, UI-1774, UI-1775, UI-1776, UI-1778, UI-1779, UI-1780, UI-1784, UI-1785, UI-1787, UI-1789
 test(
   "a workspace edit reaches a native chat live and on reload, opens swarms without launching, and can be undone by touch",
   async () => {
@@ -102,12 +102,19 @@ test(
     await j.session.navigate(`${j.origin}/#thread=${first.id}`);
     await j.connected();
     await j.element(draft);
+    // Start in Threads mode. A click from the page body must preserve that mode when the dialog restores focus.
+    await j.session.execute("document.activeElement?.blur()");
     await j.click(openButton);
     await j.element(pinned);
     await j.keys(Keys.escape);
     await j.gone(sheet);
-    await j.session.execute("document.activeElement?.blur()");
-    await j.keys(" zs");
+    await j.keys(" ");
+    const restored = await j.session.executeAsync(`
+      const done = arguments[0];
+      requestAnimationFrame(() => done(document.activeElement === document.body));
+    `);
+    expect(restored).toBe(true);
+    await j.keys("zs");
     await j.element(swarm);
     await j.screenshot("swarm");
     await j.keys(Keys.escape);

@@ -1,6 +1,9 @@
 /** Command palette, real focus, persistent edits and thread drafts across desktop and phone. */
 import { afterEach, expect, test } from "bun:test";
+import { copyFileSync, mkdtempSync } from "node:fs";
+import { join } from "node:path";
 import type { HarnessCatalog, PaletteList, ThreadSummary } from "@omfp/protocol";
+import { installProfiles } from "../../daemon/test/kernel/profiles.ts";
 import { Keys } from "../src/webdriver.ts";
 import { phone } from "./phone.ts";
 import { JOURNEY_MS, start, stopJourneys } from "./support.ts";
@@ -13,7 +16,7 @@ const pinned = '[data-command="quick.review"]';
 const swarm = "[data-testid=swarm-dialog]";
 const draft = "[data-testid=composer-input]";
 
-// spec: UI-1771, UI-1772, UI-1773, UI-1774, UI-1775, UI-1776, UI-1778, UI-1779, UI-1780
+// spec: UI-1771, UI-1772, UI-1773, UI-1774, UI-1775, UI-1776, UI-1778, UI-1779, UI-1780, UI-1784
 test(
   "a workspace edit reaches a native chat live and on reload, opens swarms without launching, and can be undone by touch",
   async () => {
@@ -23,6 +26,10 @@ test(
       size: { width: 1366, height: 900 },
     });
     const workspaceId = await j.workspaceId("Maple");
+    const dir = mkdtempSync(join(j.dir, "palette-profiles-"));
+    const fixture = installProfiles(dir, join(j.home, "Maple"));
+    fixture.write([fixture.claude, { ...fixture.codex, tools: "omfp" }]);
+    copyFileSync(join(dir, "harnesses.json"), join(j.dir, "config", "harnesses.json"));
     const { profiles } = await j.call<HarnessCatalog>("harnesses.list", { workspaceId });
     const profile = profiles.find((p) => p.identity.kind === "claude");
     if (!profile) throw new Error("Missing test harness");
@@ -115,8 +122,31 @@ test(
       await j.screenshot("shortcuts");
       await touch.tap(".omfp-palette__settings button", "Undo last change");
       await j.gone(".omfp-palette__action");
-      await touch.tap("[data-testid=sheet-close]");
+      await j.type(".omfp-palette__settings textarea", "Pin recent swarms");
+      await touch.tap("[data-testid=palette-destination] button:not([disabled])");
+      await touch.tap("[role=option]", "Home · Codex");
+      await j.element("[data-testid=palette-destination] .omfp-select__value", "Full YOLO");
+      expect(
+        await j.session.execute(`
+        const panel = document.querySelector(".omfp-palette__settings");
+        const value = panel.querySelector(".omfp-select__value");
+        const rect = value.getBoundingClientRect();
+        return panel.scrollWidth <= panel.clientWidth + 1 &&
+          rect.width > 0 && rect.left >= 0 && rect.right <= innerWidth &&
+          value.scrollWidth <= value.clientWidth + 1 && value.scrollHeight <= value.clientHeight + 1;
+      `),
+      ).toBe(true);
+      await j.screenshot("request");
+      await touch.tap(".omfp-palette__settings button", "Review in chat");
       await j.gone(sheet);
+      await j.element("[data-testid=harness-select] button", "Home · Codex");
+      const prepared = await j.session.execute("return document.querySelector(arguments[0]).value", [draft]);
+      expect(prepared).toContain("Pin recent swarms");
+      expect(prepared).toContain("palette_edit");
+      await j.screenshot("request-draft");
+      expect(
+        (await j.call<{ threads: readonly ThreadSummary[] }>("threads.list", { workspaceId })).threads,
+      ).toHaveLength(1);
       expect((await j.call<PaletteList>("palette.list", { workspaceId })).actions).toEqual([]);
     } finally {
       touch.close();

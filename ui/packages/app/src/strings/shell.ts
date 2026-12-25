@@ -1234,9 +1234,20 @@ export const shell = {
     occupied: (by: string) => `In use by ${by}`,
     moved: "The command to replace is no longer on these keys.",
     ask: "Ask an agent with OMFP tools",
-    example: "“Pin Review swarms to my palette and bind Space z s to open swarms. Check that the keys are free first.”",
+    example: "Pin Review swarms and bind Space z s to open swarms.",
     instructions:
-      "The agent can use palette_list to inspect this workspace and palette_edit to save the change. Use a thread with OMFP tools enabled.",
+      "Review the draft before sending. The agent can inspect this workspace with palette_list and save changes with palette_edit.",
+    prompt: (request: string) =>
+      `Please customize this workspace’s command palette and shortcuts.\n\n${request}\n\nUse OMFP’s palette_list to check commands and key conflicts, then palette_edit to save only this change. Check the active shortcuts with palette_list afterwards. Don’t replace another shortcut without asking.`,
+    destination: "Draft destination",
+    newChat: (profile: string) => `New chat · ${profile}`,
+    thisChat: (profile: string) => `This chat · ${profile}`,
+    native: "This chat has native tools only. Choose a new chat with OMFP tools.",
+    noTools: "No profile here offers OMFP tools. Add a profile with OMFP tools to harnesses.json and reopen Customize.",
+    request: "What should change?",
+    review: "Review in chat",
+    occupiedDraft: "That composer already has a draft. Your text is safe. Finish it or choose another destination.",
+    changedDraft: "The destination changed. No draft was added. Check the connection and choose a current chat.",
     none: "No saved actions in this workspace.",
     old: "This window needs a workspace with palette support to save shortcuts. Search is still available.",
     damaged:

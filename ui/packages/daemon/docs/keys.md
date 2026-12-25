@@ -10,6 +10,9 @@ Give a widget command a stable, distinctive ID so a saved shortcut can find it w
 
 ## Customize the palette with tools
 
+**Commands → Customize → Review in chat** can prepare a request for a user to send. A native-only
+profile needs a new chat with OMFP tools. Keep existing drafts, accounts and access settings intact.
+
 For a request like “Pin Review swarms on Space z s”, use the two named tools below. They affect only the
 current workspace on this daemon. No init file edit or evaluation is needed. A saved action invokes one command
 with literal arguments when the user chooses it. Saving never runs it.

@@ -5,7 +5,7 @@
 
 import { CallError, effectUnknown } from "@omfp/client";
 import { compactNumber } from "@omfp/kit";
-import { type CloseJobs, INDEX_TOPIC, type RunInfo, type ThreadSummary } from "@omfp/protocol";
+import { type CloseJobs, type HarnessOption, INDEX_TOPIC, type RunInfo, type ThreadSummary } from "@omfp/protocol";
 import { useMemo } from "react";
 import { strings } from "../strings/index.ts";
 import { isSkippedCompaction, tokensBefore } from "../vm/compaction.ts";
@@ -274,6 +274,10 @@ export function useCanSendPrompt(workspaceId?: string): boolean {
 /** UI-1760. Recheck the live chat and its local composer after any wait for the other machine's draft.
  * A heading makes a leading shell command or slash command part of the message. */
 export function copyToChat(host: OmfpHost, selected: ThreadSummary, note: string, sourceId?: string) {
+  return putChatDraft(host, selected, strings.shell.handoff.heading(note), sourceId);
+}
+
+function putChatDraft(host: OmfpHost, selected: ThreadSummary, text: string, sourceId?: string) {
   const {
     window,
     client: { model },
@@ -296,11 +300,75 @@ export function copyToChat(host: OmfpHost, selected: ThreadSummary, note: string
   const slot = draftKey(id);
   const draft = window.get(slot);
   if (draft.text !== "" || draft.images.length || draft.pastes.length) return "occupied";
-  window.set(
-    slot,
-    Object.freeze({ text: strings.shell.handoff.heading(note), images: Object.freeze([]), pastes: Object.freeze([]) }),
-  );
+  window.set(slot, Object.freeze({ text, images: Object.freeze([]), pastes: Object.freeze([]) }));
   window.set(FOCUS_COMPOSER, id);
+  return "copied";
+}
+
+/** UI-1784. Prepare text only. Sending stays with the composer and its live admission checks. */
+export function preparePaletteRequest(
+  host: OmfpHost,
+  workspaceId: string,
+  target:
+    | { readonly kind: "current"; readonly thread: ThreadSummary }
+    | { readonly kind: "new"; readonly profile: HarnessOption | "pi" },
+  request: string,
+) {
+  const {
+    window,
+    client: { model },
+  } = host;
+  if (
+    currentWorkspaceId(host) !== workspaceId ||
+    !request.trim() ||
+    request.length > 2000 ||
+    !model.supports("palette.edit") ||
+    !model.supports("palette.list")
+  )
+    return "changed";
+  const text = strings.shell.palette.prompt(request.trim());
+  if (target.kind === "current") {
+    const { thread } = target;
+    if (
+      window.get(SELECTED_THREAD) !== thread.id ||
+      thread.workspaceId !== workspaceId ||
+      (thread.harness && thread.harness.tools !== "omfp")
+    )
+      return "changed";
+    return putChatDraft(host, thread, text);
+  }
+  const { profile } = target;
+  if (
+    window.get(WORKSPACE_APP) !== undefined ||
+    model.connection.kind !== "connected" ||
+    model.topic(INDEX_TOPIC)?.sync.kind !== "live" ||
+    !model.index.workspaces.has(workspaceId) ||
+    (profile === "pi"
+      ? !model.supports("threads.create")
+      : profile.identity.tools !== "omfp" || !model.supports("harnesses.create"))
+  )
+    return "changed";
+  const existing = window.get(DRAFT_THREAD);
+  const message = window.get(DRAFT_MESSAGE);
+  if (
+    window.get(DRAFT_CREATING) ||
+    message.text !== "" ||
+    message.images.length ||
+    message.pastes.length ||
+    (existing &&
+      (window.get(SELECTED_THREAD) !== undefined ||
+        existing.workspaceId !== workspaceId ||
+        (existing.model !== undefined && profile !== "pi") ||
+        (existing.harness && existing.harness.offer !== (profile === "pi" ? undefined : profile.offer))))
+  )
+    return "occupied";
+  if (!existing) window.set(VIEW_CHOICES, dropDraftView);
+  window.set(
+    DRAFT_THREAD,
+    Object.freeze(profile === "pi" ? { ...existing, workspaceId } : { workspaceId, harness: profile }),
+  );
+  window.set(DRAFT_MESSAGE, Object.freeze({ text, images: Object.freeze([]), pastes: Object.freeze([]) }));
+  window.set(SELECTED_THREAD, undefined);
   return "copied";
 }
 

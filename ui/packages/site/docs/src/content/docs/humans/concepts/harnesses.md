@@ -265,7 +265,12 @@ Search for `>swarm` to review recent runs or `>full yolo` to check the access op
 Use `@` to find conversations, `#` for views and quotes to keep words together. The arrow keys move the
 selection. Enter opens it. Escape returns to your draft.
 
-In Pi or a local Codex or Claude thread with **OMFP tools**, try asking for a change.
+In **Commands → Customize**, type what you want to change. **Review in chat** prepares a draft.
+You can use the current chat if it has OMFP tools. From a native-only chat, choose a new local
+profile with those tools. Check the account, machine and access level before you send. OMFP keeps
+your existing drafts and never sends the request for you.
+
+You can also ask directly in Pi or a local Codex or Claude chat with **OMFP tools**.
 
 > Pin “Review swarms” to this workspace. Give it the shortcut Space z s if those keys are free.
 > Check the saved action and the shortcut without starting a swarm.

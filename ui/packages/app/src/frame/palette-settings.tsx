@@ -1,15 +1,30 @@
 /** UI-1778. Inspect the active overlay without evaluating an argument or a tool call. */
-import { Button, Icon, Kbd } from "@omfp/kit";
-import { useState } from "react";
+import { Button, Icon, Kbd, Select, TextArea } from "@omfp/kit";
+import { useLayoutEffect, useRef, useState } from "react";
 import { keyLabel } from "../keymap/keymap.ts";
+import { preparePaletteRequest } from "../sdk/actions.ts";
 import { presetOf } from "../sdk/commands.ts";
-import { useCall, useHost, useSupports } from "../sdk/index.ts";
+import {
+  canReceiveNote,
+  decodeHarnesses,
+  SELECTED_THREAD,
+  useCall,
+  useHost,
+  useSupports,
+  useThreadSummary,
+  useWindowState,
+} from "../sdk/index.ts";
 import { strings } from "../strings/index.ts";
 import type { PaletteProps } from "./commands-sheet.tsx";
 
 const text = strings.shell.palette;
 
-export function PaletteSettings({ state, workspaceId }: Pick<PaletteProps, "state" | "workspaceId">) {
+export function PaletteSettings({
+  state,
+  workspaceId,
+  onClose,
+  standalone,
+}: Pick<PaletteProps, "state" | "workspaceId" | "standalone"> & { readonly onClose: () => void }) {
   const { commands } = useHost();
   const { palette, blocked, invalid } = state;
   const supported = useSupports("palette.edit");
@@ -77,14 +92,145 @@ export function PaletteSettings({ state, workspaceId }: Pick<PaletteProps, "stat
               {text.undo}
             </Button>
           )}
-          <section>
-            <strong>{text.ask}</strong>
-            <blockquote>{text.example}</blockquote>
+          {standalone ? (
             <p>{text.instructions}</p>
-          </section>
+          ) : (
+            <PaletteRequest key={workspaceId} workspaceId={workspaceId} close={onClose} />
+          )}
         </>
       )}
       <p>{text.hotkeys}</p>
     </div>
+  );
+}
+
+/** UI-1784. User-selected destination, with no silent fallback to a different profile. */
+function PaletteRequest({ workspaceId, close }: { readonly workspaceId: string; readonly close: () => void }) {
+  const host = useHost();
+  const [id] = useWindowState(SELECTED_THREAD);
+  const thread = useThreadSummary(id);
+  const here =
+    thread && canReceiveNote(thread, workspaceId) && (!thread.harness || thread.harness.tools === "omfp")
+      ? thread
+      : undefined;
+  const { header, handoff } = strings.shell;
+  const pi = useSupports("threads.create");
+  const list = useSupports("harnesses.list");
+  const native = useSupports("harnesses.create") && list;
+  const catalog = useCall("harnesses.list", native ? { workspaceId } : null);
+  const call = useCall();
+  const active = useRef(false);
+  const [checking, setChecking] = useState(false);
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
+  const profiles =
+    catalog.error === undefined && !catalog.refreshing ? decodeHarnesses(catalog.data)?.profiles : undefined;
+  const [pick, choose] = useState<string | undefined>(() => (here ? "current" : undefined));
+  const [request, type] = useState("");
+  const [error, setError] = useState<string>();
+  const destinations = [
+    ...(here
+      ? [
+          {
+            id: "current",
+            label: text.thisChat(
+              here.harness
+                ? header.profileName(here.harness)
+                : here.approvalMode === undefined || here.approvalMode === null || here.approvalMode === "yolo"
+                  ? handoff.piFull
+                  : `${header.pi} · ${here.approvalMode}`,
+            ),
+            target: { kind: "current", thread: here } as const,
+          },
+        ]
+      : []),
+    ...(pi
+      ? [
+          {
+            id: "pi",
+            label: text.newChat(handoff.piFull),
+            meta: header.piSignIn,
+            target: { kind: "new", profile: "pi" } as const,
+          },
+        ]
+      : []),
+    ...(profiles ?? [])
+      .filter((p) => p.identity.tools === "omfp")
+      .map((profile) => ({
+        id: profile.offer,
+        label: text.newChat(header.profileName(profile.identity)),
+        meta: header.profileScope(profile.identity),
+        target: { kind: "new", profile } as const,
+      })),
+  ];
+  const selected = destinations.find((d) => d.id === pick);
+  const review = async () => {
+    if (!selected || checking) return;
+    const { target } = selected;
+    if (target.kind === "new" && target.profile !== "pi") {
+      setChecking(true);
+      setError(undefined);
+      const { offer } = target.profile;
+      try {
+        const fresh = decodeHarnesses(await call("harnesses.list", { workspaceId }));
+        if (!active.current) return;
+        if (!fresh?.profiles.some((p) => p.offer === offer && p.identity.tools === "omfp")) {
+          choose(undefined);
+          setError(text.changedDraft);
+          catalog.refresh();
+          return;
+        }
+      } catch {
+        if (active.current) setError(header.profileError);
+        return;
+      } finally {
+        if (active.current) setChecking(false);
+      }
+    }
+    const outcome = preparePaletteRequest(host, workspaceId, target, request);
+    if (outcome === "copied") close();
+    else setError(outcome === "occupied" ? text.occupiedDraft : text.changedDraft);
+  };
+  return (
+    <section>
+      <strong>{text.ask}</strong>
+      <p>{text.instructions}</p>
+      {thread?.harness?.tools === "native" && <p>{text.native}</p>}
+      {native && !profiles && <p role="status">{catalog.refreshing ? handoff.loading : header.profileError}</p>}
+      {native && profiles && !destinations.length && <p>{text.noTools}</p>}
+      <TextArea
+        rows={2}
+        label={text.request}
+        placeholder={text.example}
+        value={request}
+        isReadOnly={checking}
+        maxLength={2000}
+        onChange={(value) => {
+          type(value);
+          setError(undefined);
+        }}
+      />
+      <Select
+        data-testid="palette-destination"
+        label={text.destination}
+        placeholder={header.chooseAccount}
+        wrapOptions
+        selectedKey={selected?.id ?? null}
+        isDisabled={checking || !destinations.length}
+        items={destinations}
+        onSelectionChange={(key) => {
+          choose(key === null ? undefined : String(key));
+          setError(undefined);
+        }}
+      />
+      <Button size="sm" isDisabled={checking || !selected || !request.trim()} onPress={() => void review()}>
+        {text.review}
+      </Button>
+      {error && <p role="alert">{error}</p>}
+    </section>
   );
 }

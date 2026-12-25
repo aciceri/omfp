@@ -394,7 +394,7 @@ function CommandsSheet({
           />
         </div>
         {manage ? (
-          <PaletteSettings state={state} workspaceId={workspaceId} />
+          <PaletteSettings state={state} workspaceId={workspaceId} onClose={onClose} standalone={standalone} />
         ) : (
           <>
             <div className="omfp-palette__filters">

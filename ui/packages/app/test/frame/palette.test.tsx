@@ -1,9 +1,17 @@
 /** UI-1775..1779. Keyboard and pointer journeys through a rendered frame and a real command registry. */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import type { PaletteData } from "@omfp/protocol";
+import type { HarnessIdentity, PaletteData } from "@omfp/protocol";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { SCOPE_ATTRIBUTE, SELECTED_THREAD, useCommand, type WidgetComponent } from "../../src/sdk/index.ts";
+import {
+  DRAFT_MESSAGE,
+  DRAFT_THREAD,
+  draftKey,
+  SCOPE_ATTRIBUTE,
+  SELECTED_THREAD,
+  useCommand,
+  type WidgetComponent,
+} from "../../src/sdk/index.ts";
 import type { WidgetRegistry } from "../../src/view/resolve.ts";
 import { thread, workspace } from "../support/fixtures.ts";
 import { Frame } from "../support/flavor-frame.tsx";
@@ -54,7 +62,7 @@ function Demo() {
   );
 }
 
-function setup(data?: PaletteData) {
+function setup(data?: PaletteData, harness?: HarnessIdentity) {
   calls.length = 0;
   const registry: WidgetRegistry = new Map<string, WidgetComponent>([
     ["omfp:chat", Demo],
@@ -68,7 +76,10 @@ function setup(data?: PaletteData) {
   t.client.connected();
   t.client.index({
     workspaces: [{ ...workspace("w1"), name: "Maple" }],
-    threads: [thread("t1", "First thread", "w1"), thread("t2", "Another chat", "w1")],
+    threads: [
+      thread("t1", "First thread", "w1", harness ? { harness, agentMethods: [] } : {}),
+      thread("t2", "Another chat", "w1"),
+    ],
   });
   act(() => t.host.window.set(SELECTED_THREAD, "t1"));
   t.client.thread("t1", []);
@@ -232,6 +243,121 @@ test("inspecting a blocked shortcut and undoing uses the revision shown, without
   expect(await within(dialog()).findByRole("alert")).toBeDefined();
   expect(dialog().textContent).toContain("Quick ping");
   expect(host.commands.resolve("quick.ping")).toBeDefined();
+});
+
+const tools = {
+  id: "Studio",
+  kind: "codex",
+  node: "Mac",
+  account: "local",
+  checksLogin: false,
+  access: "full",
+  tools: "omfp",
+} as const;
+const nativeOnly = { ...tools, id: "Plain", tools: "native" } as const;
+const studio = { offer: "e".repeat(64), identity: tools };
+async function customize(harness: HarnessIdentity) {
+  const t = setup(palette, harness);
+  t.client.answers.set("harnesses.list", () => ({
+    profiles: [{ offer: "a".repeat(64), identity: nativeOnly }, studio],
+  }));
+  act(() => {
+    t.host.commands.run("shortcuts");
+  });
+  const area = await screen.findByRole("textbox", { name: "What should change?" });
+  fireEvent.change(area, { target: { value: "Pin my dashboard on Space z d" } });
+  return t;
+}
+
+// spec: UI-1784
+test("Customize prepares a request in the tools chat, keeps concurrent edits and never submits it", async () => {
+  const { host, user, client } = await customize(tools);
+  const review = screen.getByRole("button", { name: "Review in chat" });
+  const slot = draftKey("t1");
+  act(() => host.window.set(slot, { text: "an unsent thought", images: [], pastes: [] }));
+  await user.click(review);
+  expect(host.window.get(slot).text).toBe("an unsent thought");
+  expect(dialog().textContent).toContain("already has a draft");
+  act(() => host.window.reset(slot));
+  await user.click(review);
+  expect(screen.queryByTestId("commands-sheet")).toBeNull();
+  const note = host.window.get(slot).text;
+  expect(note).toContain("Pin my dashboard on Space z d");
+  expect(note).toContain("palette_list");
+  expect(note).toContain("palette_edit");
+  expect(note).not.toContain("From another chat");
+  expect(host.window.get(SELECTED_THREAD)).toBe("t1");
+  for (const method of ["thread.prompt", "palette.edit", "harnesses.create"] as const)
+    expect(client.callsTo(method)).toHaveLength(0);
+});
+
+// spec: UI-1784
+test("a native-only chat requires an explicit tools profile, keeps its own draft and sends nothing", async () => {
+  const { host, user, client } = await customize(nativeOnly);
+  act(() => host.window.set(draftKey("t1"), { text: "keep this", images: [], pastes: [] }));
+  expect(dialog().textContent).toContain("native tools only");
+  const button = screen.getByRole("button", { name: "Review in chat" });
+  expect(button.hasAttribute("disabled")).toBe(true);
+  await user.click(within(screen.getByTestId("palette-destination")).getByRole("button"));
+  const option = await screen.findByRole("option", { name: /Studio.*Full YOLO/ });
+  expect(screen.queryByRole("option", { name: /Plain/ })).toBeNull();
+  await user.click(option);
+  await user.click(button);
+  expect(host.window.get(DRAFT_THREAD)).toEqual({ workspaceId: "w1", harness: studio });
+  expect(host.window.get(SELECTED_THREAD)).toBeUndefined();
+  expect(host.window.get(DRAFT_MESSAGE).text).toContain("Pin my dashboard");
+  expect(host.window.get(draftKey("t1")).text).toBe("keep this");
+  for (const method of ["thread.prompt", "palette.edit", "threads.create", "harnesses.create"] as const)
+    expect(client.callsTo(method)).toHaveLength(0);
+});
+
+// spec: UI-1784
+test("a new palette request cannot displace an existing new-thread draft", async () => {
+  const { host, user } = await customize(nativeOnly);
+  await user.click(within(screen.getByTestId("palette-destination")).getByRole("button"));
+  await user.click(await screen.findByRole("option", { name: /Studio.*Full YOLO/ }));
+  act(() => {
+    host.window.set(DRAFT_THREAD, { workspaceId: "w1", model: "old" });
+    host.window.set(DRAFT_MESSAGE, { text: "existing", images: [], pastes: [] });
+  });
+  await user.click(screen.getByRole("button", { name: "Review in chat" }));
+  expect(dialog().textContent).toContain("already has a draft");
+  expect(host.window.get(DRAFT_THREAD)?.model).toBe("old");
+  expect(host.window.get(DRAFT_MESSAGE).text).toBe("existing");
+  expect(host.window.get(SELECTED_THREAD)).toBe("t1");
+});
+
+// spec: UI-1784
+test("a profile withdrawn during review cannot create a stale draft or fall back to Pi", async () => {
+  const { host, user, client } = await customize(nativeOnly);
+  await user.click(within(screen.getByTestId("palette-destination")).getByRole("button"));
+  await user.click(await screen.findByRole("option", { name: /Studio.*Full YOLO/ }));
+  client.answers.set("harnesses.list", () => ({ profiles: [] }));
+  await user.click(screen.getByRole("button", { name: "Review in chat" }));
+  expect(host.window.get(SELECTED_THREAD)).toBe("t1");
+  expect(host.window.get(DRAFT_THREAD)).toBeUndefined();
+  expect((await within(dialog()).findByRole("alert")).textContent).toContain("destination changed");
+  expect((within(dialog()).getByRole("textbox") as HTMLTextAreaElement).value).toContain("Pin my dashboard");
+  expect(client.callsTo("threads.create")).toHaveLength(0);
+});
+
+// spec: UI-1784
+test("closing the palette cancels a late profile check before any draft is written", async () => {
+  const { host, user, client } = await customize(nativeOnly);
+  await user.click(within(screen.getByTestId("palette-destination")).getByRole("button"));
+  await user.click(await screen.findByRole("option", { name: /Studio.*Full YOLO/ }));
+  client.answers.delete("harnesses.list");
+  await user.click(screen.getByRole("button", { name: "Review in chat" }));
+  expect(client.callsTo("harnesses.list")).toHaveLength(2);
+  await user.click(screen.getByTestId("sheet-close"));
+  await act(async () =>
+    client
+      .callsTo("harnesses.list")
+      .at(-1)
+      ?.resolve({ profiles: [studio] }),
+  );
+  expect(host.window.get(DRAFT_THREAD)).toBeUndefined();
+  expect(host.window.get(SELECTED_THREAD)).toBe("t1");
 });
 
 // spec: UI-1779

@@ -232,16 +232,31 @@
   }
 
   .omfp-palette__settings section {
+    grid-template-columns: minmax(0, 1fr);
     background: var(--omfp-surface-container-low);
   }
 
-  .omfp-palette__settings :is(section p, blockquote) {
+  .omfp-palette__settings section p {
     margin: 0;
   }
 
-  .omfp-palette__settings blockquote {
-    padding-inline-start: var(--omfp-s3);
-    border-inline-start: var(--omfp-s1) solid var(--omfp-tertiary);
+  .omfp-palette__settings :is(.omfp-field, .omfp-select__button) {
+    inline-size: 100%;
+    min-inline-size: 0;
+  }
+
+  .omfp-palette__settings .omfp-select__button {
+    block-size: auto;
+    min-block-size: var(--omfp-ctl-h);
+    padding-block: var(--omfp-s1);
+    white-space: normal;
+    text-align: start;
+    justify-content: space-between;
+  }
+
+  .omfp-palette__settings .omfp-textarea {
+    max-block-size: min(15rem, 32dvh);
+    overflow: auto;
   }
 
   .omfp-palette__issue {

@@ -97,6 +97,12 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<MethodName, string>> = {
     "Read saved workspace command presets, their revision and the most recently focused window's commands and shortcuts. Filter by query or page with offset.",
   "palette.edit":
     "Put or remove one preset, reset or undo workspace palette changes. Pass the latest revision as expected. Edits take effect live and never execute a command.",
+  "overlay.inspect":
+    "Inspect this workspace's declarations, Git copy and recent changes. Select a revision for its diff or page with before.",
+  "overlay.preview":
+    "Preview an additive version 1 layer or step back one revision, using the current head as expected. Nothing is applied.",
+  "overlay.edit":
+    "Commit a previewed layer or step back a revision against the current head. Only specified items change. Never store secrets.",
   "views.set":
     "Replaces the workspace's live views manifest, shown instead of the declared views until `workspaces.reload_init`, `views.reset` or a change of the declared views; never writes a file (DMN-977).",
   "views.reset":

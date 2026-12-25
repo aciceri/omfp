@@ -19,6 +19,7 @@ import {
   JobsEvent,
   JobsState,
   type LoginActivity,
+  OverlaySnapshot,
   PaletteSnapshot,
   type ParsedTopic,
   ProfileName,
@@ -284,9 +285,12 @@ const checked = (table: Record<string, (event: Record<string, unknown>) => boole
 const viewEvent = checked(VIEWS_EVENTS);
 function decodeViewEvent(raw: unknown) {
   const event = viewEvent(raw);
-  if (event?.kind !== "views_keymap" || event.palette === undefined) return event;
-  const palette = decode.decodeOrUndefined(PaletteSnapshot, event.palette);
-  return palette === undefined ? undefined : { ...event, palette };
+  if (event?.kind !== "views_keymap") return event;
+  const { palette: presets, overlay: panels, ...rest } = event;
+  const palette = decode.decodeOrUndefined(PaletteSnapshot, presets);
+  const overlay = decode.decodeOrUndefined(OverlaySnapshot, panels);
+  if ((presets !== undefined && !palette) || (panels !== undefined && !overlay)) return undefined;
+  return { ...rest, ...(palette && { palette }), ...(overlay && { overlay }) };
 }
 
 /** The event of each kind of topic, or `undefined`; a job's, a workspace's jobs' and a terminal's by their shape. */
@@ -598,12 +602,16 @@ export function decodeViewsState(value: unknown): Decoded<ViewsState> {
   ) {
     return invalid("expected `{ manifest, widgets: { source, name, version, entry }[], stored, keymap? }`");
   }
+  const overlay = decode.decodeOrUndefined(OverlaySnapshot, value.overlay);
+  if (value.overlay !== undefined && !overlay)
+    return invalid("The workspace overlay is invalid. The client cannot restore these panels.");
   const raw = value.palette;
   const palette = raw === undefined ? undefined : decode.decodeOrUndefined(PaletteSnapshot, raw);
   if (raw !== undefined && palette === undefined)
     return invalid("The workspace palette is invalid. The client cannot restore these commands and shortcuts.");
   return valid({
     ...(palette && { palette }),
+    ...(overlay && { overlay }),
     manifest: value.manifest ?? null,
     declared: value.declared ?? null,
     widgets: value.widgets,

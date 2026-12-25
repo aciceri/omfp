@@ -152,9 +152,9 @@ export class ViewsHub {
   constructor(private readonly k: KernelContext) {
     this.files = new ModuleFiles(() => this.exports());
     k.store.migrate("views", STORE_MIGRATIONS);
-    this.#palettes = new Palettes(k, (id, palette) => {
+    this.#palettes = new Palettes(k, (id, palette, overlay) => {
       const log = this.#logs.get(id);
-      if (log) log.push({ kind: "views_keymap", keymap: log.state.keymap ?? [], palette });
+      if (log) log.push({ kind: "views_keymap", keymap: log.state.keymap ?? [], palette, overlay });
     });
     this.#restore();
     k.workspaces.onNotice((workspace, name) => {
@@ -197,10 +197,12 @@ export class ViewsHub {
     if (existing !== undefined) return existing;
     const workspace = this.k.workspaces.require(workspaceId);
     const palette = this.#palettes.view(workspaceId);
+    const overlay = this.#palettes.overlay(workspaceId);
     const state: ViewsState = {
       ...this.#compute(workspace),
       stored: this.#stored(workspaceId),
       ...(palette && { palette }),
+      ...(overlay && { overlay }),
     };
     const log = this.k.topics.log<ViewsEvent, ViewsState>(`views/${workspaceId}`, state, applyViews, VIEWS_CAPACITY);
     this.#logs.set(workspaceId, log);

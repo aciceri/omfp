@@ -14,6 +14,7 @@ import type {
   TerminalInfo,
   TerminalStatus,
 } from "./jobs.ts";
+import type * as Changes from "./overlay.ts";
 import type {SwarmTarget} from "./publication.ts";
 import type { SwarmControl, SwarmPlan, SwarmSummary, SwarmView } from "./swarm.ts";
 
@@ -2135,6 +2136,7 @@ export type ViewsEvent =
     kind: "views_keymap";
     /** PRT-655. Older daemons omit this field. */
     palette?: PaletteData;
+    overlay?: Changes.OverlaySnapshot;
   }
   /** The workspace's window modules (`ctx.window.load`) or their files changed: replaces `init`. */
   | {
@@ -2156,6 +2158,7 @@ export type ViewsFile = null | unknown;
 export type ViewsState = {
   /** Workspace command presets and shortcuts (PRT-655). Absent until the first edit. */
   palette?: PaletteData;
+  overlay?: Changes.OverlaySnapshot;
   /**
    * What the workspace's init files declare (PRT-510), while live changes (`views.set`, `views.mount`, …) make
    * `manifest` something else; `null` or absent when `manifest` is what they declare. A window tells the nodes the
@@ -2635,6 +2638,9 @@ export interface Methods {
   "settings.set": { params: SetSettingsParams; result: Settings };
   "palette.list": { params: PaletteListParams; result: PaletteList };
   "palette.edit": { params: PaletteEditParams; result: PaletteData };
+  "overlay.inspect": { params: Changes.OverlayQuery; result: Changes.OverlayInspection };
+  "overlay.preview": { params: Changes.OverlayProposal; result: Changes.OverlayPreview };
+  "overlay.edit": { params: Changes.OverlayProposal; result: Changes.OverlayInspection };
   "views.set": { params: SetViewsParams; result: Empty };
   "views.reset": { params: WorkspaceRef; result: Empty };
   "widgets.copy": { params: CopyWidgetParams; result: WidgetCopied };

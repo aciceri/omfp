@@ -24,6 +24,9 @@ const label = (max: number, allowEmpty = false) =>
 const mode = oneOf(["normal", "threads", "view", "insert"]);
 const revision = where(str, (s) => s === "initial" || /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(s));
 const workspaceId = where(str, (s) => /^[a-f0-9]{26}$/.test(s));
+
+export { id as presetId, label as presetText, revision as presetRevision, workspaceId as presetWorkspace };
+
 const token =
   /^(?:Ctrl-)?(?:Alt-)?(?:Meta-)?(?:Shift-)?(?:[a-z0-9]|Space|F(?:[1-9]|1\d|2[0-4])|Arrow(?:Up|Down|Left|Right)|Home|End|PageUp|PageDown)$/;
 const recovery = new Set(["Ctrl-c", "Meta-c", "Meta-v", "Meta-x", "Meta-z", "Ctrl-v", "Ctrl-x", "Ctrl-z"]);

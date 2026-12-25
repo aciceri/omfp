@@ -1,19 +1,25 @@
-/** DMN-1809, DMN-1810. The stored layer contains only one workspace's presets and one undo point.
+/** DMN-1809, DMN-1810. The legacy palette and its one undo point are a projection of the workspace journal.
  * A connected window can report a different set of commands at any time. Its report is for discovery only.
  */
 import { decode } from "@omfp/core";
 import {
+  OverlayProposal,
+  OverlayQuery,
+  type OverlaySnapshot,
   type PaletteData,
   type PaletteEditParams,
   PaletteEditRequest,
   type PaletteItem,
   PaletteItems,
   PaletteListRequest,
+  type PaletteOperation,
   PaletteSnapshot,
 } from "@omfp/protocol";
 import type { CallContext, KernelContext } from "../../kernel/context.ts";
 import { ulid } from "../../kernel/ids.ts";
 import { RpcFailure } from "../../rpc.ts";
+import { Journal, type Revision } from "./journal.ts";
+import { OverlayGit } from "./overlay-git.ts";
 import { windowReportsOf } from "./windows.ts";
 
 const initial = PaletteSnapshot({ revision: "initial", actions: [], canUndo: false });
@@ -66,16 +72,41 @@ function requireScope(k: KernelContext, { principal }: CallContext, workspaceId:
   )
     throw new RpcFailure(
       "unauthorized",
-      "Palette tools only reach the caller's workspace. Nothing changed. Choose that workspace.",
+      "Workspace changes only reach the caller's workspace. Nothing changed. Choose that workspace.",
     );
   k.workspaces.require(workspaceId);
 }
+function paletteSummary(change: PaletteOperation) {
+  switch (change.kind) {
+    case "put":
+      return `Saved command “${change.action.title}”`;
+    case "remove":
+      return `Removed command “${change.id}”`;
+    case "reset":
+      return "Reset custom commands";
+    case "undo":
+      return "Undid the last palette change";
+  }
+}
+function projection(row: Revision): OverlaySnapshot {
+  return Object.freeze({ revision: row.entry.revision, panels: row.document.panels });
+}
+function invalidOverlay() {
+  return new RpcFailure(
+    "bad_request",
+    "Invalid overlay request. Nothing changed. Inspect the workspace, then use its latest head and a version 1 layer with distinct commands, panels or removal IDs, or choose one revision to step back.",
+  );
+}
 export class Palettes {
+  readonly #history: Journal;
+  readonly #git: OverlayGit;
   constructor(
     private readonly k: KernelContext,
-    publish: (id: string, data: PaletteData) => void,
+    publish: (id: string, data: PaletteData, overlay: OverlaySnapshot) => void,
   ) {
     k.store.migrate("palette", ["CREATE TABLE workspace_palettes(workspace_id TEXT PRIMARY KEY, value TEXT NOT NULL)"]);
+    this.#history = new Journal(k);
+    this.#git = new OverlayGit(k, this.#history);
     k.workspaces.onRemoved(({ id }) => {
       k.store.db.query("DELETE FROM workspace_palettes WHERE workspace_id=?").run(id);
     });
@@ -92,7 +123,7 @@ export class Palettes {
         window: windowReportsOf(k).palette(params),
       });
     });
-    k.methods.define("palette.edit", (raw, call) => {
+    k.methods.define("palette.edit", async (raw, call) => {
       const params = decode.decodeOrUndefined(PaletteEditRequest, raw);
       if (!params)
         throw new RpcFailure(
@@ -111,19 +142,87 @@ export class Palettes {
               "The workspace palette changed. Nothing was overwritten. List the current palette before editing again.",
             );
           const actions = update(params, old.actions, prior?.previous);
+          const head = this.#history.ensure(workspaceId, old);
           const next = Object.freeze({ revision: ulid(), actions, canUndo: true });
-          const value = JSON.stringify({ current: next, previous: old.actions });
-          k.store.db
-            .query(
-              "INSERT INTO workspace_palettes(workspace_id,value) VALUES (?,?) ON CONFLICT(workspace_id) DO UPDATE SET value=excluded.value",
-            )
-            .run(workspaceId, value);
-          return next;
+          this.#save(workspaceId, old, next);
+          const revision = this.#history.palette(
+            workspaceId,
+            head,
+            next,
+            call.principal,
+            paletteSummary(params.change),
+          );
+          return { next, revision };
         })
         .immediate();
-      publish(workspaceId, current);
-      return current;
+      publish(workspaceId, current.next, projection(current.revision));
+      await this.#git.publish(workspaceId, current.revision);
+      return current.next;
     });
+    k.methods.define("overlay.inspect", async (raw, call) => {
+      const params = decode.decodeOrUndefined(OverlayQuery, raw);
+      if (!params) throw invalidOverlay();
+      const { workspaceId } = params;
+      requireScope(k, call, workspaceId);
+      const { head, info } = k.store.db
+        .transaction(() => {
+          const head = this.#history.ensure(workspaceId, this.#read(workspaceId)?.current ?? initial);
+          return { head, info: this.#history.inspect(head, params) };
+        })
+        .immediate();
+      const repository = await this.#git.publish(workspaceId, head);
+      return Object.freeze({ ...info, repository });
+    });
+    k.methods.define("overlay.preview", (raw, call) => {
+      const params = decode.decodeOrUndefined(OverlayProposal, raw);
+      if (!params) throw invalidOverlay();
+      const { workspaceId } = params;
+      requireScope(k, call, workspaceId);
+      return k.store.db
+        .transaction(() => {
+          const head = this.#history.ensure(workspaceId, this.#read(workspaceId)?.current ?? initial);
+          return this.#history.preview(head, params);
+        })
+        .immediate();
+    });
+    k.methods.define("overlay.edit", async (raw, call) => {
+      const proposal = decode.decodeOrUndefined(OverlayProposal, raw);
+      if (!proposal) throw invalidOverlay();
+      const { workspaceId } = proposal;
+      requireScope(k, call, workspaceId);
+      const { head, palette, info } = k.store.db
+        .transaction(() => {
+          const old = this.#read(workspaceId)?.current ?? initial;
+          const prior = this.#history.ensure(workspaceId, old);
+          const head = this.#history.commit(prior, proposal, call.principal);
+          const palette =
+            head.palette === old.revision
+              ? old
+              : Object.freeze({ revision: head.palette, actions: head.document.actions, canUndo: true });
+          if (palette !== old) this.#save(workspaceId, old, palette);
+          return { head, palette, info: this.#history.inspect(head, { workspaceId }) };
+        })
+        .immediate();
+      publish(workspaceId, palette, projection(head));
+      const repository = await this.#git.publish(workspaceId, head);
+      return Object.freeze({ ...info, repository });
+    });
+  }
+  #save(workspaceId: string, old: PaletteData, next: PaletteData) {
+    this.k.store.db
+      .query(
+        "INSERT INTO workspace_palettes(workspace_id,value) VALUES (?,?) ON CONFLICT(workspace_id) DO UPDATE SET value=excluded.value",
+      )
+      .run(workspaceId, JSON.stringify({ current: next, previous: old.actions }));
+  }
+  overlay(id: string) {
+    try {
+      const current = this.#history.latest(id);
+      return current && projection(current);
+    } catch (error) {
+      if (error instanceof RpcFailure) return undefined;
+      throw error;
+    }
   }
   /** A damaged preset must not take the workspace's chat and panels down with it. */
   view(id: string) {

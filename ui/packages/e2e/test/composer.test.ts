@@ -118,8 +118,8 @@ async function pickFile(journey: Journey): Promise<void> {
   await journey.element(`${REMOVE}[aria-label]:not(:disabled)`);
 }
 
-/** Hold one outgoing RPC until the pending UI has been inspected. To lose its reply, close
- * the test socket only when the matching success arrives, before the client can see it. */
+/** Hold one outgoing RPC until the pending UI has been inspected. A matching success can
+ * pass through, wait for the test to deliver it, or be lost on disconnect. Keep events live. */
 async function holdRequest(
   journey: Journey,
   method: "harnesses.list" | "threads.create" | "thread.prompt" | "thread.set_model",
@@ -132,15 +132,23 @@ async function holdRequest(
       const frame = typeof data === 'string' ? JSON.parse(data) : null;
       if (frame?.type === 'request' && frame.method === method) {
         WebSocket.prototype.send = send;
-        window.releaseComposerRequest = (dropReply) => {
-          if (dropReply) {
+        window.releaseComposerRequest = (reply) => {
+          delete document.documentElement.dataset.heldComposerRequest;
+          if (reply !== 'pass') {
             const receive = this.onmessage;
             this.onmessage = (event) => {
               const incoming = JSON.parse(event.data);
               if (incoming.type === 'response' && incoming.id === frame.id && incoming.ok === true) {
-                this.onmessage = null;
-                document.documentElement.dataset.lostComposerReply = method;
-                this.close();
+                if (reply === 'lose-reply') {
+                  this.onmessage = null;
+                  document.documentElement.dataset.lostComposerReply = method;
+                  this.close();
+                } else {
+                  this.onmessage = receive;
+                  const receipts = (window.composerReceipts ??= []);
+                  receipts.push(() => receive.call(this, event));
+                  document.documentElement.dataset.heldReceipts = String(receipts.length);
+                }
                 return;
               }
               receive.call(this, event);
@@ -156,13 +164,28 @@ async function holdRequest(
     `,
     [method],
   );
-  return async (mode?: "lose-reply") => {
+  return async (mode: "pass" | "lose-reply" | "hold-reply" = "pass") => {
     await journey.session.execute(
       "window.releaseComposerRequest(arguments[0]); delete window.releaseComposerRequest;",
-      [mode === "lose-reply"],
+      [mode],
     );
     if (mode === "lose-reply") await journey.element(`html[data-lost-composer-reply='${method}']`);
   };
+}
+
+/** Release one of the held successes and report how many are still in flight. */
+function deliverReceipt(journey: Journey, which: "oldest" | "newest") {
+  return journey.session.execute(
+    `
+      const receipts = window.composerReceipts;
+      const deliver = arguments[0] === 'oldest' ? receipts?.shift() : receipts?.pop();
+      if (!deliver) throw new Error("Cannot deliver the prompt response. No receipt is pending in the test window.");
+      deliver();
+      document.documentElement.dataset.heldReceipts = String(receipts.length);
+      return receipts.length;
+    `,
+    [which],
+  );
 }
 
 // spec: UI-1737, UI-1767, UI-1776
@@ -364,6 +387,90 @@ test(
     expect(server.requests().map(({ model }) => model)).toEqual(["one", "two"]);
     expect(server.isExhaustedCleanly()).toBe(true);
   },
+  JOURNEY_MS,
+);
+
+/** Let both assistant messages arrive before either prompt response (UI-1768).
+ * A transcript event does not settle a pending call, even when the agent is already idle. */
+async function lateReceipts(layout: "desktop" | "phone") {
+  await using server = FakeLlm.start({
+    model: "one",
+    steps: [
+      { when: { lastUserContains: "Plan the day" }, reply: { text: "Ready to plan." } },
+      { when: { lastUserContains: "First stop" }, reply: { text: "Take the train." } },
+      { when: { lastUserContains: "Next stop" }, reply: { text: "Visit the library." } },
+    ],
+  });
+  const j = await start(`receipts-${layout}`, modelsAt(server.baseUrl));
+  await j.click("[data-testid=add-thread]");
+  await j.element(`${COMPOSER}[data-draft=true]`);
+  await j.click("[data-testid=model-select] button:enabled");
+  await j.click("[role=option]", "First model");
+  await j.gone("[role=listbox]");
+  await j.type(FIELD, "Plan the day", { enter: true });
+  await j.element("[data-testid=message]", "Ready to plan.");
+  await j.element(`${COMPOSER}[data-busy=false]`);
+  const screen = layout === "phone" ? await phone(j, 320, { mobile: true, height: 320 }) : undefined;
+  try {
+    const prompt = async (input: string, answer: string, pending: 1 | 2) => {
+      const release = await holdRequest(j, "thread.prompt");
+      await j.type(FIELD, input);
+      await j.element(`${SEND}:enabled`);
+      if (screen) await screen.tap(SEND);
+      else await j.keys(Keys.enter);
+      await j.element("html[data-held-composer-request='thread.prompt']");
+      await release("hold-reply");
+      await j.element(`html[data-held-receipts='${pending}']`);
+      await j.element("[data-testid=message]", answer);
+      await j.element(`${COMPOSER}[data-busy=false]`);
+      await j.element(`${SEND}:disabled`);
+    };
+    await prompt("First stop", "Take the train.", 1);
+    await j.element(STATUS, "Sending…");
+    await prompt("Next stop", "Visit the library.", 2);
+    const status = await j.element(STATUS, "Sending 2 messages…");
+    expect(
+      await j.session.execute(
+        `
+          const el = arguments[0], r = el.getBoundingClientRect();
+          return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight &&
+            el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+        `,
+        [j.session.reference(status)],
+      ),
+    ).toBe(true);
+    await j.screenshot("two");
+    expect(await deliverReceipt(j, screen ? "oldest" : "newest")).toBe(1);
+    await j.element(STATUS, "Sending…");
+    if (!screen) {
+      await j.click("[data-testid=add-thread]");
+      await j.element(`${COMPOSER}[data-draft=true]`);
+      expect(await j.texts(STATUS)).toEqual([""]);
+      await j.click("[data-testid=thread-row]", "Plan the day");
+      await j.element("[data-testid=message]", "Visit the library.");
+      await j.element(STATUS, "Sending…");
+    }
+    await j.screenshot("one");
+    expect(await deliverReceipt(j, "oldest")).toBe(0);
+    await j.element(STATUS, "2 messages sent");
+    expect(server.requests().map(({ model }) => model)).toEqual(["one", "one", "one"]);
+    expect(server.isExhaustedCleanly()).toBe(true);
+  } finally {
+    screen?.close();
+  }
+}
+
+// spec: UI-060, UI-1768
+test(
+  "two late receipts on desktop arrive in reverse order across a chat switch",
+  () => lateReceipts("desktop"),
+  JOURNEY_MS,
+);
+
+// spec: UI-1768
+test(
+  "two late receipts on a short phone arrive in send order after both answers",
+  () => lateReceipts("phone"),
   JOURNEY_MS,
 );
 

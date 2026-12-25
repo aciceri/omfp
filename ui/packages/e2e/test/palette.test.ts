@@ -205,15 +205,16 @@ test(
       await touch.tap("[data-testid=area-action]");
       await j.element('[data-command="quick.night"]', "Night theme");
       await touch.tap(search);
-      // Exercise the same visual-height input as a phone keyboard without resizing the layout viewport.
+      // A phone keyboard over the page: the browser reports a shorter visual viewport, the layout viewport stays. The app
+      // reads it again after the focus moves (visual-viewport.ts), so the reading itself has to hold.
       const fit = await j.session.executeAsync(
         `
         const [selector, done] = arguments;
         const field = document.querySelector(selector);
         const panel = field.closest("[data-testid=commands-sheet]");
-        const root = document.documentElement;
         const height = 320;
-        root.style.setProperty("--vvh", height + "px");
+        Object.defineProperty(visualViewport, "height", { configurable: true, get: () => height });
+        visualViewport.dispatchEvent(new Event("resize"));
         document.fonts.ready.then(() => {
           const tabs = panel.querySelector(".omfp-palette__filters");
           const buttons = Array.from(tabs.querySelectorAll("button"));

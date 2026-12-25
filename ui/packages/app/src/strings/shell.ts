@@ -157,9 +157,9 @@ export const shell = {
     title: "Continue this chat",
     access: "Access and account",
     linked: "Changing access starts a linked chat. This chat keeps its profile.",
-    native: "Full YOLO changes approvals. A profile with native tools only still can’t edit OMFP panels.",
+    native: "Full YOLO changes approvals. Editing panels needs OMFP tools alongside native tools.",
     setup: (mode: HarnessIdentity["access"]) =>
-      `No matching ${modeName(mode)} profile is available for this account here. The owner can add a separate profile with access “${mode}” in harnesses.json.`,
+      `No matching ${modeName(mode)} profile. The owner can add one in harnesses.json with access “${mode}”.`,
     pickMode: (mode: HarnessIdentity["access"]) => `Choose a ${modeName(mode)} profile below.`,
     chooseMode: (p: HarnessIdentity) => `Select ${profileAccess(p)} · ${p.id}`,
     target: "Account or machine",

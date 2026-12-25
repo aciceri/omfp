@@ -1033,6 +1033,43 @@ function accessSetup(harness: NonNullable<ThreadSummary["harness"]> = maple) {
   return t;
 }
 
+// spec: UI-1783
+test("the native handoff keeps taps away from shifting controls as the two lists arrive", async () => {
+  const t = accessSetup();
+  t.client.answers.delete("handoffs.list");
+  t.client.thread("t1", fixtureEvents("text_reply"));
+  t.flush();
+  await fromMore(t.user, "handoff-open");
+  const dialog = within(await screen.findByTestId("handoff-dialog"));
+  expect(dialog.queryByTestId("handoff-last") === null).toBe(true);
+  await act(async () => t.client.callsTo("handoffs.list").at(-1)?.resolve({ targets: [], links: [] }));
+  expect(dialog.queryByTestId("handoff-last") === null).toBe(true);
+  expect(dialog.queryByTestId("handoff-target") === null).toBe(true);
+  act(() =>
+    t.client
+      .callsTo("harnesses.list")
+      .at(-1)
+      ?.resolve({ profiles: [{ identity: away, offer: grant }] }),
+  );
+  await t.user.click(await dialog.findByTestId("handoff-last"));
+  expect((dialog.getByRole("textbox") as HTMLTextAreaElement).value).toContain("Assistant");
+  expect(dialog.getByTestId("handoff-target").textContent).toContain("Select account");
+  expect(t.client.callsTo("harnesses.handoff")).toHaveLength(0);
+});
+
+// spec: UI-1783
+test("the native handoff can be closed while loading and recovers when the profile read fails", async () => {
+  const t = accessSetup();
+  await fromMore(t.user, "handoff-open");
+  await t.user.click(within(await screen.findByTestId("handoff-dialog")).getByRole("button", { name: "Close" }));
+  expect(screen.queryByTestId("handoff-dialog") === null).toBe(true);
+  await fromMore(t.user, "handoff-open");
+  await act(async () => t.client.callsTo("harnesses.list").at(-1)?.reject(new Error("unavailable")));
+  expect((await screen.findByTestId("handoff-dialog")).querySelector("[role=alert]") !== null).toBe(true);
+  expect(screen.queryByTestId("handoff-access") === null).toBe(true);
+  expect(screen.getByTestId("handoff-target").textContent).toContain("Select account");
+});
+
 // spec: UI-1769
 test("the saved access control explains missing Full YOLO on this machine without changing or sending anything", async () => {
   const t = accessSetup();

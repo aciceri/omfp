@@ -100,6 +100,10 @@ test(
       await capture("resume");
       await screen.tap(menu);
       await screen.tap("[data-testid=handoff-last]");
+      await j.until(
+        "the selected exchange in the editable handoff",
+        "document.querySelector('.omfp-handoff textarea')?.value.includes('resumed')",
+      );
       await screen.tap(choices);
       await screen.tap("[role=option]", "Home · atlas");
       await j.element(".omfp-handoff", homeOrigin);

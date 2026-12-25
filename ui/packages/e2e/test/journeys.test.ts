@@ -42,7 +42,8 @@ test(
     await j.element("[data-testid=harness-account]", "business");
     await j.click("[data-testid=header-more]");
     await j.click("[data-testid=handoff-open]");
-    await j.click("[data-testid=handoff-target] button");
+    const option = "[data-testid=handoff-target] button:not([disabled])";
+    await j.click(option);
     await j.click("[role=option]", "Home · Codex");
     await j.type(".omfp-handoff textarea", "Check the count");
     await j.screenshot("handoff");

@@ -1,4 +1,4 @@
-/** UI-1739, UI-1754, UI-1755, UI-1760, UI-1761, UI-1769. A user sends one edited excerpt to another account or a paired inbox. */
+/** UI-1739, UI-1754, UI-1755, UI-1760, UI-1761, UI-1769, UI-1783. A user sends one edited excerpt to another account or a paired inbox. */
 import type { Handoff, HandoffIndex, HarnessIdentity, HarnessOption, OpenHandoff, ThreadSummary } from "@omfp/protocol";
 import { Button, Dialog, Select, TextArea } from "omfp/kit";
 import {
@@ -305,7 +305,20 @@ export function HandoffDialog({ source, incoming, close }: Props) {
       className="omfp-handoff"
       data-testid="handoff-dialog"
     >
-      {attempt?.sent ? (
+      {source?.harness &&
+      online &&
+      !prompt &&
+      !picked &&
+      !attempt &&
+      !existing &&
+      (list.refreshing || pairs.refreshing) ? (
+        <>
+          <p role="status">{text.loading}</p>
+          <Button variant="quiet" onPress={close}>
+            {text.close}
+          </Button>
+        </>
+      ) : attempt?.sent ? (
         <>
           <p role="status">{text.sent}</p>
           <Link peer={attempt.target} id={attempt.id} />

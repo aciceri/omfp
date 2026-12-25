@@ -396,7 +396,7 @@ test(
           `
           const box = document.querySelector(arguments[0]), names = box.firstElementChild;
           names.scrollTop=names.scrollHeight;
-          const access=box.querySelector("[data-tone]").getBoundingClientRect();
+          const access=box.querySelector("[data-testid=phone-access][data-access=full]").getBoundingClientRect();
           return [innerHeight, names.scrollTop>0 && names.scrollTop + names.clientHeight >= names.scrollHeight - 1,
             access.top>=0 && access.bottom<=innerHeight && access.right<=innerWidth];
       `,

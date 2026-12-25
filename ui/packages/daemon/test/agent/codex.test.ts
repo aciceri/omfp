@@ -59,7 +59,7 @@ async function setup(
   }
 }
 
-// spec: DMN-1765, DMN-1792
+// spec: DMN-1815, DMN-1792
 test("Codex can report readiness separately from the tool list, only for this thread and until withdrawn", async () => {
   for (const variant of ["ready", "absent", "other", "disabled", "unknown", "missing", "partial", "withdrawn"]) {
     const bridge = openBridge(async () => "unused");

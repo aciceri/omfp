@@ -34,10 +34,16 @@ export function installProfiles(dir: string, workspace: string) {
     home,
     command: [process.execPath, fileURLToPath(new URL("../fixtures/codex-peer.ts", import.meta.url)), "normal"],
   };
+  const antigravity = {
+    ...codex,
+    kind: "antigravity",
+    login: undefined,
+    command: [fileURLToPath(new URL("../fixtures/antigravity-peer.ts", import.meta.url))],
+  };
   const write = (profiles: readonly unknown[], node = "local") =>
     writeFileSync(join(dir, "harnesses.json"), JSON.stringify({ version: 1, node, profiles }));
   write([claude, codex]);
-  return { claude, codex, write };
+  return { claude, codex, antigravity, write };
 }
 
 export function configured() {

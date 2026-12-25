@@ -7,8 +7,8 @@ import { EFFECT_UNKNOWN } from "@omfp/protocol";
 import type { Conversation, InteractionAnswer, Said, Taken, Withdrawn } from "../agent/conversation.ts";
 import type { Queue, QueueEdit } from "../agent/operations.ts";
 import type { Does } from "../capability.ts";
-import { refusedBeforeSend } from "../refusal.ts";
 import { RpcFailure } from "../rpc.ts";
+import { nativeRefusal } from "./resources.ts";
 
 type Waiting = Withdrawn["soon"][number];
 type Output = Exclude<AgentEvent, { type: "agent_start" | "agent_settled" | "queue_update" }>;
@@ -212,7 +212,7 @@ export class NativeConversation implements Does<typeof Conversation> {
         if (!flight.accepted) throw new Error("The agent ended a turn without its acceptance receipt.");
       });
     } catch (error) {
-      const refused = !flight.accepted && refusedBeforeSend(error);
+      const refused = !flight.accepted && nativeRefusal(error);
       const failure = refused
         ? error
         : new RpcFailure(

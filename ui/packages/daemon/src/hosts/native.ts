@@ -44,7 +44,8 @@ serveHost<NativeInit>(async (endpoint, init) => {
     };
     const resume = journal.resume();
     const history = journal.history();
-    const bridge = tools === "omfp" ? connectBridge(endpoint) : undefined;
+    // ACP replaces its connection every turn. Its adapter owns a fresh helper on each pipe.
+    const bridge = tools === "omfp" && kind !== "antigravity" ? connectBridge(endpoint) : undefined;
     if (bridge) resources.defer("bridge", () => bridge.close());
     const options = {
       cwd,
@@ -59,7 +60,15 @@ serveHost<NativeInit>(async (endpoint, init) => {
     };
     type Open = () => Promise<Session & { readonly id: string; close(): Promise<unknown> }>;
     const open = {
-      antigravity: () => openAntigravity(options, resume, publish),
+      antigravity: () =>
+        openAntigravity(
+          {
+            ...options,
+            ...(tools === "omfp" && { openTools: (accept: () => void) => connectBridge(endpoint, accept) }),
+          },
+          resume,
+          publish,
+        ),
       codex: () => openCodex(options, resume, publish),
       claude: () => {
         if (!profile.sdk)

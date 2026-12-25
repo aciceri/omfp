@@ -1,5 +1,6 @@
 /** A native worker owns resources only after acquisition. A failed start and a drain use the same release path (DMN-1781). */
 import { isObject } from "@omfp/core";
+import { refusedBeforeSend } from "../refusal.ts";
 import { RpcFailure } from "../rpc.ts";
 
 type Resource = "turn" | "session" | "Claude" | "Codex" | "Antigravity" | "bridge" | "journal";
@@ -12,6 +13,7 @@ function code(error: unknown) {
 }
 
 class Incomplete extends RpcFailure {
+  readonly refused: boolean;
   constructor(
     readonly issues: readonly Issue[],
     primary?: RpcFailure,
@@ -22,7 +24,13 @@ class Incomplete extends RpcFailure {
       `${primary ? `${primary.message} ` : ""}Could not finish closing ${issues.map((issue) => issue.resource).join(", ")}. Check the original session before restarting.`,
       Object.freeze({ ...(isObject(details) && details), cleanup: issues }),
     );
+    this.refused = nativeRefusal(primary);
   }
+}
+
+/** Only this worker's own cleanup may wrap a proven refusal. Wire details cannot release a reservation. */
+export function nativeRefusal(error: unknown): error is RpcFailure {
+  return refusedBeforeSend(error) || (error instanceof Incomplete && error.refused);
 }
 
 export class NativeResources {

@@ -299,7 +299,7 @@ test("each installation owns its home and rejects the other harness's tool decla
   expect(Object.isFrozen(installations)).toBe(true);
 });
 
-// spec: DMN-1795, DMN-1804, PRT-653
+// spec: DMN-1813, DMN-1804, PRT-656
 test("Antigravity takes one local executable, its own store and no unverifiable account claims", () => {
   using f = fixture();
   const agy = { ...f.a, kind: "antigravity", sdk: undefined, login: undefined, command: ["/opt/agy"] };
@@ -326,14 +326,19 @@ test("Antigravity takes one local executable, its own store and no unverifiable 
     AGY_ACP_FORCE_FILE_STORAGE: "1",
     AGY_CLI_DISABLE_AUTO_UPDATE: "true",
   });
-  for (const change of [{ tools: "omfp" }, { checksLogin: true }]) {
+  f.write([{ ...agy, tools: "omfp" }]);
+  const [connected] = loadProfiles(f.root, f.project);
+  if (!connected) throw new Error("Missing programmable Antigravity profile");
+  expect(readBinding(JSON.stringify(connected.binding)).identity).toEqual({ ...identity, tools: "omfp" });
+  expect(() => resolveProfile(f.root, f.project, profile.binding)).toThrow(/original/);
+  for (const change of [{ tools: "unknown" }, { checksLogin: true }, { tools: "omfp", checksLogin: true }]) {
     expect(() => readBinding(JSON.stringify({ ...profile.binding, identity: { ...identity, ...change } }))).toThrow(
       /binding/,
     );
   }
   for (const change of [
     { command: ["/opt/agy", "--extra"] },
-    { tools: "omfp" },
+    { tools: "unknown" },
     { model: "custom" },
     { login: f.a.login },
     { sdk: f.a.sdk },

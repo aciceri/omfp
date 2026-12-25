@@ -51,8 +51,8 @@ export const installations = Object.freeze({
       AGY_ACP_FORCE_FILE_STORAGE: "1",
       AGY_CLI_DISABLE_AUTO_UPDATE: "true",
     }),
-    accepts: ({ command, sdk, login, model, tools }) =>
-      command.length === 1 && sdk === undefined && login === undefined && model === undefined && tools === "native",
+    accepts: ({ command, sdk, login, model }) =>
+      command.length === 1 && sdk === undefined && login === undefined && model === undefined,
     steer: false,
     showResult: () => false,
     state: () => "unavailable",

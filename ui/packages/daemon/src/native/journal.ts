@@ -8,8 +8,8 @@ import { join } from "node:path";
 import { activity, decode, type ThreadEvent } from "@omfp/core";
 import { EFFECT_UNKNOWN } from "@omfp/protocol";
 import { readNotice } from "../capability.ts";
-import { refusedBeforeSend } from "../refusal.ts";
 import { RpcFailure } from "../rpc.ts";
+import { nativeRefusal } from "./resources.ts";
 
 export interface Owner {
   readonly sessionDir: string;
@@ -125,7 +125,7 @@ export function openJournal(owner: Owner) {
       try {
         await send();
       } catch (error) {
-        if (!emitted && refusedBeforeSend(error)) settle(id, prior);
+        if (!emitted && nativeRefusal(error)) settle(id, prior);
         throw error;
       }
       settle(id, id);

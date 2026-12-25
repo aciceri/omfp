@@ -16,9 +16,11 @@ export const WorkspaceTools = Object.freeze({
   cancel: request("kernel.native_cancel", id, nothing),
 });
 
-export function connectBridge(endpoint: Endpoint) {
+export function connectBridge(endpoint: Endpoint, onInvocation?: () => void) {
   const kernel = asking(WorkspaceTools, (name, input, deadline) => endpoint.call(name, input, deadline));
   return openBridge(async (tool, signal) => {
+    // The helper and the agent's event stream use independent pipes.
+    onInvocation?.();
     const id = crypto.randomUUID();
     const cancel = () => {
       void kernel.cancel(id).catch(() => {});

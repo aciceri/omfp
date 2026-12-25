@@ -1,5 +1,5 @@
 /**
- * The installed Antigravity CLI owns authentication and session history (DMN-1795, DMN-1796, DMN-1811).
+ * The installed Antigravity CLI owns authentication and session history (DMN-1813, DMN-1796, DMN-1811).
  * ACP 1 tags callbacks with a session, not a turn. Use each pipe for a single prompt, then
  * resume the same native ID on a fresh pipe. Never attribute a late callback to the next turn.
  */
@@ -7,8 +7,9 @@ import { isObject, type ThreadEvent } from "@omfp/core";
 import { LONG_CALL_DEADLINE_MS } from "../agent/conversation.ts";
 import { RpcFailure } from "../rpc.ts";
 import { admission, type NativeOptions } from "./account.ts";
-import { permission } from "./acp-permission.ts";
+import { omfpTool, permission } from "./acp-permission.ts";
 import { Approvals, type Decision } from "./approvals.ts";
+import type { Bridge } from "./bridge.ts";
 import { Cards } from "./cards.ts";
 import type { Session, Turn } from "./conversation.ts";
 import { type Incoming, lost, requests } from "./requests.ts";
@@ -41,7 +42,10 @@ class Reply {
   readonly #chunks: string[] = [];
   #length = 0;
   #unansweredFailure = false;
-  constructor(readonly turn: Turn) {
+  constructor(
+    readonly turn: Turn,
+    readonly connected: boolean,
+  ) {
     this.cards = new Cards("antigravity", turn);
   }
   update(raw: unknown) {
@@ -76,7 +80,10 @@ class Reply {
       if (typeof toolCallId !== "string") throw lost("Antigravity tool ID");
       this.turn.accept();
       this.flush();
-      if (sessionUpdate === "tool_call") this.cards.announce(toolCallId, typeof kind === "string" ? kind : "tool");
+      if (sessionUpdate === "tool_call") {
+        const tool = this.connected ? omfpTool(raw) : undefined;
+        this.cards.announce(toolCallId, tool ?? (typeof kind === "string" ? kind : "tool"));
+      }
       if (status === "completed" || status === "failed") {
         if (this.cards.finish(toolCallId, status) && status === "failed") this.#unansweredFailure = true;
       }
@@ -135,7 +142,7 @@ function answer(rpc: Peer, frame: Incoming, reply: Reply | undefined, questions:
     rpc.send({ jsonrpc: "2.0", id, error: { code: -32601, message: "This client does not implement that method." } });
     return;
   }
-  const action = reply && !reply.turn.signal.aborted ? permission(params) : undefined;
+  const action = reply && !reply.turn.signal.aborted ? permission(params, reply.connected) : undefined;
   const decide = (choice: Decision) => {
     if (!rpc.waiting) return;
     const optionId = choice === "allow" ? action?.yes : choice === "deny" ? action?.no : undefined;
@@ -149,16 +156,26 @@ function answer(rpc: Peer, frame: Incoming, reply: Reply | undefined, questions:
   else decide("deny");
 }
 
+interface AntigravityOptions extends Omit<NativeOptions, "bridge"> {
+  readonly openTools?: (onInvocation: () => void) => Bridge;
+}
+
+function servers(bridge: Bridge | undefined) {
+  if (!bridge) return [];
+  const { command, args, env } = bridge.config;
+  return [{ name: "omfp", command, args, env: Object.entries(env).map(([name, value]) => ({ name, value })) }];
+}
+
 export async function openAntigravity(
-  options: NativeOptions,
+  options: AntigravityOptions,
   resume: string | undefined,
   publish: (event: ThreadEvent) => void,
 ) {
   const { GEMINI_HOME: store } = options.env;
-  if (!store || options.login || options.organization || options.model || options.bridge)
+  if (!store || options.login || options.organization || options.model || "bridge" in options)
     throw new RpcFailure(
       "unsupported",
-      "Antigravity needs its own local CLI profile with native tools. No prompt was sent. Check the home and remove unsupported settings.",
+      "Antigravity needs its own local CLI profile. No prompt was sent. Check the home and remove unsupported settings.",
     );
   const command = [
     ...options.command,
@@ -189,6 +206,9 @@ export async function openAntigravity(
       "jsonrpc",
       refusal,
     );
+    const owned = new NativeResources();
+    owned.defer("Antigravity", rpc.close);
+    let bridge: Bridge | undefined;
     try {
       const hello = await rpc.ask("initialize", {
         protocolVersion: 1,
@@ -205,13 +225,15 @@ export async function openAntigravity(
         caps.promptCapabilities.image !== true
       )
         throw incompatible();
+      bridge = options.openTools?.(() => reply?.turn.accept());
+      if (bridge) owned.defer("bridge", bridge.close);
       const session = await check(
         () =>
           rpc.ask(
             previous ? "session/resume" : "session/new",
             {
               cwd: options.cwd,
-              mcpServers: [],
+              mcpServers: servers(bridge),
               ...(previous && { sessionId: previous }),
             },
             30_000,
@@ -230,17 +252,19 @@ export async function openAntigravity(
           "Antigravity did not confirm the original session. Nothing was sent. Check the profile and thread.",
         );
       if (!isObject(session.modes) || session.modes.currentModeId !== "default") throw incompatible();
+      // ACP 1 has no per-session tool inventory. Require a tools/list over this exact channel.
+      await bridge?.ready();
       id = received;
     } catch (error) {
-      const owned = new NativeResources();
-      owned.defer("Antigravity", rpc.close);
       return owned.failed(error);
     }
     return {
       id,
-      close: rpc.close,
+      close: owned.close,
+      failed: (error: unknown) => owned.failed(error),
       async run({ text, images }: Message, turn: Turn) {
-        const response = new Reply(turn);
+        const response = new Reply(turn, bridge !== undefined);
+        let leave: (() => void) | undefined;
         let timer: Timer | undefined;
         const interrupt = () => {
           timer = setTimeout(() => void rpc.close(), 12_000);
@@ -254,12 +278,14 @@ export async function openAntigravity(
         try {
           const result = await check(() => {
             reply = response;
+            leave = bridge?.enter(turn.signal);
             turn.signal.addEventListener("abort", interrupt, { once: true });
             const prompt = [...(text ? [{ type: "text", text }] : []), ...(images ?? [])];
             return rpc.ask("session/prompt", { sessionId: id, prompt }, LONG_CALL_DEADLINE_MS);
           }, turn.signal);
           response.finish(result.stopReason);
         } finally {
+          leave?.();
           turn.signal.removeEventListener("abort", interrupt);
           clearTimeout(timer);
           reply = undefined;
@@ -278,13 +304,16 @@ export async function openAntigravity(
       await live?.close();
     },
     async run(input: Message, turn: Turn) {
-      live ??= await connect(id, turn.signal);
+      const current = live ?? (await connect(id, turn.signal));
+      live = current;
       try {
-        await live.run(input, turn);
+        await current.run(input, turn);
+      } catch (error) {
+        return await current.failed(error);
       } finally {
-        await live.close();
         live = undefined;
       }
+      await current.close();
     },
   };
 }

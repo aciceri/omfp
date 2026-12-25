@@ -1,4 +1,4 @@
-/** The helper's handshake proves transport, the harness reports which tools reached this thread (DMN-1765). */
+/** The helper's handshake proves transport, the harness reports which tools reached this thread (DMN-1815). */
 import { isObject } from "@omfp/core";
 import { RpcFailure } from "../rpc.ts";
 import { installations } from "./installations.ts";

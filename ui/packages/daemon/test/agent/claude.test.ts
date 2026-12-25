@@ -193,7 +193,7 @@ test("only a private, confirmed Claude tool registration can start a bridged thr
   }
 });
 
-// spec: DMN-1765, DMN-1784
+// spec: DMN-1815, DMN-1784
 test("the SDK must still offer every tool before a follow-up enters the conversation", async () => {
   const bridge = openBridge(async () => "unused");
   try {
@@ -213,7 +213,7 @@ test("the SDK must still offer every tool before a follow-up enters the conversa
   }
 });
 
-// spec: DMN-1765
+// spec: DMN-1815
 test("a pending tool status can settle, but a stop abandons the check without a retry", async () => {
   const tools = ["omfp_call", "omfp_catalog", "omfp_eval"].map((name) => ({ name }));
   const connected = { name: "omfp", status: "connected", tools };

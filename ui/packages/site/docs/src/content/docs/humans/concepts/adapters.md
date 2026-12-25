@@ -91,6 +91,12 @@ let the agent reshape the workspace, opt into `tools: "omfp"`. The bridge expose
 a call and an evaluation tool. Check the activation and the live task grant again just before
 the operation. A tool discovered before a plugin reload may have the same name and different code.
 
+Codex and Claude Code report their connected tools. Check that inventory as well as the
+private helper's discovery request. [ACP session setup](https://agentclientprotocol.com/protocol/v1/session-setup)
+accepts MCP servers on both creation and resume. Antigravity does not return a tool inventory
+in the session response. Give each pipe its own helper and require a fresh `tools/list` there.
+Verify that an agent can use the tools in a real follow-up, even if discovery succeeds.
+
 Full YOLO is an explicit choice for the run. Verify the harness can use it without waiting for a
 window. Respect a denial. Hand a question back as a blocker if it genuinely needs a human.
 The host's OS account determines what an unrestricted command can do. For a hard boundary,

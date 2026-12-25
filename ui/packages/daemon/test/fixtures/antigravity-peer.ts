@@ -1,6 +1,17 @@
 #!/usr/bin/env bun
 // DMN-1796, DMN-1797. A single stdio peer per ACP prompt. It knows no account and never contacts a provider.
-import { isObject } from "@omfp/core";
+import { decode, isObject } from "@omfp/core";
+import { connectTools } from "./tool-client.ts";
+
+const server = decode.exact(
+  decode.struct({
+    name: decode.oneOf(["omfp"]),
+    command: decode.str,
+    args: decode.bounded(decode.str, 1, 1),
+    env: decode.bounded(decode.exact(decode.struct({ name: decode.str, value: decode.str })), 2, 2),
+  }),
+);
+let tools: Awaited<ReturnType<typeof connectTools>>;
 
 const [variant, ...args] = process.argv[2] === "acp" ? ["normal", ...process.argv.slice(2)] : process.argv.slice(2);
 const home = process.env.GEMINI_HOME;
@@ -59,9 +70,15 @@ for await (const line of console) {
       break;
     case "session/new":
     case "session/resume":
-      if (opened || params.cwd !== process.cwd() || !Array.isArray(params.mcpServers) || params.mcpServers.length)
-        throw new Error("Wrong project or injected servers.");
+      if (opened || params.cwd !== process.cwd() || !Array.isArray(params.mcpServers) || params.mcpServers.length > 1)
+        throw new Error("Wrong project or too many servers.");
       opened = frame.method === "session/new" ? "new" : "resume";
+      if (params.mcpServers.length && !(opened === "resume" && variant === "missing")) {
+        const { command, args, env } = server(params.mcpServers[0]);
+        tools = await connectTools({
+          omfp: { command, args, env: Object.fromEntries(env.map(({ name, value }) => [name, value])) },
+        });
+      }
       if (variant === "login") fail(-32000);
       else if (opened === "resume" && params.sessionId !== sessionId) fail(-32002);
       else
@@ -79,7 +96,36 @@ for await (const line of console) {
       const text: unknown = params.prompt[0];
       if (!isObject(text) || typeof text.text !== "string") throw new Error("The first block should hold the prompt.");
       request = text.text;
-      if (request === "refuse") fail(-32602);
+      if (request.startsWith("tool:")) {
+        // Stdio can beat the ACP tool announcement on the other pipe.
+        chunk(tools ? await tools.invoke(request.slice(5)) : "absent");
+        done();
+      } else if (request === "inspect-mcp" || request === "another-mcp") {
+        const toolCall = {
+          sessionUpdate: "tool_call",
+          toolCallId: "catalog",
+          name: "call_mcp_tool",
+          kind: "execute",
+          rawInput: {
+            ServerName: request === "inspect-mcp" ? "omfp" : "other",
+            ToolName: "omfp_catalog",
+            Arguments: { private: "private-input" },
+          },
+        };
+        update(toolCall);
+        send({
+          id: "question",
+          method: "session/request_permission",
+          params: {
+            sessionId,
+            toolCall,
+            options: [
+              { optionId: "one", kind: "allow_once" },
+              { optionId: "no", kind: "reject_once" },
+            ],
+          },
+        });
+      } else if (request === "refuse") fail(-32602);
       else if (request === "empty") done();
       else if (request.startsWith("failed-tool-")) {
         const call = {
@@ -178,3 +224,4 @@ for await (const line of console) {
       throw new Error("The adapter must not authenticate, switch modes or silently replace a session.");
   }
 }
+await tools?.close();

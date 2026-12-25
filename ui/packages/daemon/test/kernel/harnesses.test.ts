@@ -2,7 +2,6 @@
 import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { INDEX_TOPIC, threadTopic } from "@omfp/protocol";
 import { configured } from "./profiles.ts";
 import { client, RawSocket, removeDir, until } from "./support.ts";
@@ -52,7 +51,7 @@ test("only the chosen workspace suggests unattended swarms and the suggestion ch
   }
 });
 
-// spec: PRT-639, DMN-1735, DMN-1776, PRT-653, DMN-1796
+// spec: PRT-639, DMN-1735, DMN-1776, PRT-656, DMN-1796
 test.each([
   ["claude", "resumed"],
   ["codex", "reply follow"],
@@ -61,16 +60,7 @@ test.each([
   "%s starts and resumes a thread without a Pi worker, including cold reads",
   async (kind, answer) => {
     const f = configured();
-    if (kind === "antigravity")
-      f.write([
-        f.claude,
-        {
-          ...f.codex,
-          kind,
-          login: undefined,
-          command: [fileURLToPath(new URL("../fixtures/antigravity-peer.ts", import.meta.url))],
-        },
-      ]);
+    if (kind === "antigravity") f.write([f.claude, f.antigravity]);
     let t = await f.launch();
     let c = client(t.daemon);
     try {
@@ -309,8 +299,8 @@ test.each(["claude", "codex"] as const)(
   40000,
 );
 
-// spec: DMN-1738
-test.each(["codex", "claude"] as const)(
+// spec: DMN-1738, DMN-1814
+test.each(["codex", "claude", "antigravity"] as const)(
   "a live %s turn installs a board, calls a new tool and follows up without losing its session",
   async (kind) => {
     const f = configured();
@@ -366,8 +356,8 @@ test.each(["codex", "claude"] as const)(
 );
 
 // spec: AGT-550, DMN-1738
-test.each(["codex", "claude"] as const)(
-  "a %s turn uses the active MCP tool catalog to change only its own palette",
+test.each(["codex", "claude", "antigravity"] as const)(
+  "%s uses the active MCP tool catalog to change only its own palette",
   async (kind) => {
     const f = configured();
     f.write([{ ...f[kind], tools: "omfp" }]);
@@ -595,7 +585,7 @@ test.each(["claude", "codex"] as const)(
   20000,
 );
 
-// spec: DMN-1765
+// spec: DMN-1815
 test.each(["claude", "codex"] as const)(
   "a helper can list OMFP tools while %s reports them disabled",
   async (kind) => {

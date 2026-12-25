@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { wireEvent } from "@omfp/core";
 import { NativeConversation, type Session, type Turn } from "../../src/native/conversation.ts";
 import { createJournal, openJournal } from "../../src/native/journal.ts";
+import { NativeResources } from "../../src/native/resources.ts";
 import { RpcFailure } from "../../src/rpc.ts";
 
 function fixture() {
@@ -95,6 +96,29 @@ test("a competing start, worker loss and reopening cannot silently repeat an unc
     }),
   ).rejects.toThrow(/uncertain/);
   expect(sends).toBe(1);
+});
+
+// spec: DMN-1734, DMN-1781, DMN-1782
+test("only a local refusal can return a turn reservation after a cleanup fault", async () => {
+  using f = fixture();
+  using journal = openJournal(f.owner);
+  const resources = new NativeResources();
+  resources.defer("bridge", () => {
+    throw Object.assign(new Error("private-path"), { code: "EIO" });
+  });
+  const primary = new RpcFailure("omp_error", "The agent refused the prompt.");
+  const details = { cleanup: [{ resource: "bridge", code: "EIO" }] };
+  await expect(journal.run("native", () => resources.failed(primary))).rejects.toMatchObject({
+    code: "omp_error",
+    details,
+  });
+  expect(journal.resume()).toBeUndefined();
+  await expect(
+    journal.run("native", async () => {
+      throw new RpcFailure(primary.code, primary.message, details);
+    }),
+  ).rejects.toMatchObject({ code: "omp_error", details });
+  expect(() => journal.resume()).toThrow(/uncertain/);
 });
 
 // spec: ARC-014, DMN-1729, DMN-1734

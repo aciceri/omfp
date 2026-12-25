@@ -12,7 +12,7 @@ export function isThreadToolName(value: unknown): value is string {
 export const ForkOrigin = struct({ threadId: str, title: str, entryId: decode.maybe(str), message: decode.maybe(str) });
 export type ForkOrigin = Readonly<decode.Of<typeof ForkOrigin>>;
 
-/** PRT-653. A profile that cannot attest its login must never masquerade as an enrolled seat. */
+/** PRT-656. A profile that cannot attest its login must never masquerade as an enrolled seat. */
 export const HarnessKind = oneOf(["claude", "codex", "antigravity"]);
 export const HarnessAccess = oneOf(["supervised", "full"]);
 export const HarnessTools = oneOf(["native", "omfp"]);
@@ -26,7 +26,7 @@ export const HarnessIdentity = where(
     tools: HarnessTools,
     checksLogin: bool,
   }),
-  ({ kind, tools, checksLogin }) => kind !== "antigravity" || (tools === "native" && !checksLogin),
+  ({ kind, checksLogin }) => kind !== "antigravity" || !checksLogin,
 );
 export type HarnessIdentity = Readonly<decode.Of<typeof HarnessIdentity>>;
 /** DMN-1752. Configuration and window links use the same canonical origin, without a path, login or fragment. */

@@ -176,7 +176,7 @@ Add the following entry to the `profiles` array after updating both the window a
   "home": "/srv/work/agy-user",
   "command": ["/opt/agents/agy"],
   "access": "supervised",
-  "tools": "native",
+  "tools": "omfp",
   "slots": 1,
   "workspaces": ["/srv/work/atlas"]
 }
@@ -185,7 +185,10 @@ Add the following entry to the `profiles` array after updating both the window a
 omfp supplies `acp` and all arguments itself. The CLI uses its own model, hooks, permissions and
 tools. Omit `model`, `sdk`, `login` and `organization`. ACP cannot confirm the account email for this
 adapter. Check it in the CLI. This profile stays local and cannot be lent to another machine.
-If you need live workspace tools, use a local Claude or Codex profile with the bridge.
+With OMFP tools, Antigravity receives a private MCP server for each turn. No global
+MCP settings change. Try asking it to list the workspace's palette commands using
+`omfp_catalog` and `omfp_call`. In Supervised mode, a request to call the server
+can precede a separate approval for the actual workspace operation.
 
 A reply reopens the same Antigravity session in a new process. Wait for a turn to finish or queue
 the next message. Use omfp tasks for work that needs to keep running beyond a turn. Native background

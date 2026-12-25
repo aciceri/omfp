@@ -25,6 +25,7 @@ import {
 } from "react";
 import { createKeyHandler, THREADS_ATTRIBUTE } from "../keymap/handler.ts";
 import { type Binding, CORE_BINDINGS } from "../keymap/keymap.ts";
+import { usePalette } from "../keymap/palette.ts";
 import { globalKeyTimers, type KeyTimers, WhichKeyState } from "../keymap/which-key.ts";
 import { useBindings } from "../keymap/workspace.tsx";
 import { useShownView } from "../sdk/active-view.ts";
@@ -229,7 +230,8 @@ export function Frame({
   useFileErrorReports(fileErrors);
   // The defaults < the daemon's keymap entries (`Settings.keymap`) < the current workspace's `ctx.keys.bind` < the
   // init files', live (UI-097, UI-210, UI-262).
-  const bindings = useBindings(defaults, settings.keymap, state, init.bindings);
+  const configured = useBindings(defaults, settings.keymap, state, init.bindings);
+  const { bindings } = usePalette(host.commands, configured, workspaceId, state?.palette);
   const [whichKey] = useState(() => new WhichKeyState());
   useKeymap(bindings, now, keyTimers, whichKey);
   const [selectedThread] = useWindowState(SELECTED_THREAD);
@@ -759,7 +761,7 @@ function useFileErrorReports(errors: readonly FileErrorReport[]): void {
  */
 function useKeymap(bindings: readonly Binding[], now: () => number, timers: KeyTimers, whichKey: WhichKeyState): void {
   const { commands } = useHost();
-  useEffect(() => {
+  useLayoutEffect(() => {
     const handler = createKeyHandler({
       bindings,
       commands,

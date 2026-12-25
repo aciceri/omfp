@@ -8,6 +8,8 @@
  * innermost scope around the focused element, then the global one (no scope).
  */
 
+import { type PaletteItem, PaletteItems } from "@omfp/protocol";
+
 /** One runnable command. */
 export interface Command {
   /** Dotted id, e.g. `thread.archive`; the keymap binds to it. */
@@ -61,10 +63,31 @@ export function scopesAt(element: Element | null): string[] {
   return scopes;
 }
 
+const presets = new WeakMap<Command, PaletteItem>();
+export function presetOf(command: Command): PaletteItem | undefined {
+  return presets.get(command);
+}
+
 export class CommandRegistry {
   /** Newest registration last; a later registration of the same id and scope shadows the earlier one. */
   #commands: Command[] = [];
   readonly #listeners = new Set<() => void>();
+  #presets: readonly PaletteItem[] = [];
+  #projection: readonly Command[] | undefined;
+  #generation = 0;
+
+  /** UI-1771. A preset is a literal invocation, never an alias or a command line.
+   * Dispose only this installation, even when a newer workspace has already replaced it. */
+  installPalette(items: readonly PaletteItem[]): () => void {
+    const installed = PaletteItems(items);
+    this.#presets = installed;
+    this.#changed();
+    return () => {
+      if (this.#presets !== installed) return;
+      this.#presets = [];
+      this.#changed();
+    };
+  }
 
   /** Adds `command`; returns the function that removes it. */
   register(command: Command): () => void {
@@ -78,6 +101,7 @@ export class CommandRegistry {
 
   /** Registered commands, newest registration of each (id, scope) only. */
   list(): readonly Command[] {
+    if (this.#projection) return this.#projection;
     const seen = new Set<string>();
     const commands: Command[] = [];
     for (const command of [...this.#commands].reverse()) {
@@ -87,7 +111,42 @@ export class CommandRegistry {
         commands.push(command);
       }
     }
-    return commands.reverse();
+    commands.reverse();
+    if (this.#presets.length > 0) {
+      const taken = new Set(commands.flatMap((c) => [c.id, ...(c.aliases ?? [])]));
+      const byTarget = new Map<string, PaletteItem[]>();
+      for (const preset of this.#presets)
+        if (!taken.has(`quick.${preset.id}`)) {
+          const group = byTarget.get(preset.command) ?? [];
+          group.push(preset);
+          byTarget.set(preset.command, group);
+        }
+      const extra: Command[] = [];
+      for (const target of commands) {
+        for (const action of byTarget.get(target.id) ?? []) extra.push(this.#preset(target, action));
+      }
+      for (const preset of extra) commands.push(preset);
+    }
+    this.#projection = Object.freeze(commands);
+    return this.#projection;
+  }
+
+  #preset(target: Command, action: PaletteItem): Command {
+    const saved = action.args ?? Object.freeze([]);
+    const lifetime = this.#generation;
+    const active = (args?: readonly string[]): boolean =>
+      !args?.length && this.#generation === lifetime && (target.enabled?.(saved) ?? true);
+    const preset = Object.freeze({
+      id: `quick.${action.id}`,
+      title: action.title,
+      ...(target.scope !== undefined && { scope: target.scope }),
+      enabled: active,
+      run: (args: readonly string[], element?: Element) => {
+        if (active(args)) return target.run(saved, element);
+      },
+    });
+    presets.set(preset, action);
+    return preset;
   }
 
   /**
@@ -97,7 +156,7 @@ export class CommandRegistry {
   resolve(name: string, scopes: readonly string[] = [], args?: readonly string[]): Command | undefined {
     const matching = this.list().filter(
       (command) =>
-        (command.enabled?.(args) ?? true) && (command.id === name || (command.aliases?.includes(name) ?? false)),
+        (command.id === name || (command.aliases?.includes(name) ?? false)) && (command.enabled?.(args) ?? true),
     );
     for (const scope of scopes) {
       const scoped = matching.find((command) => command.scope === scope);
@@ -127,6 +186,8 @@ export class CommandRegistry {
   }
 
   #changed(): void {
+    ++this.#generation;
+    this.#projection = undefined;
     for (const listener of [...this.#listeners]) {
       listener();
     }

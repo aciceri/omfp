@@ -815,6 +815,13 @@
       "aliases": []
     },
     {
+      "id": "thread.access",
+      "title": "Access and account",
+      "aliases": [
+        "access"
+      ]
+    },
+    {
       "id": "thread.approvals",
       "title": "Show or set the thread's approval mode (:approvals [yolo|write|always-ask|always-ask-cached])",
       "aliases": [

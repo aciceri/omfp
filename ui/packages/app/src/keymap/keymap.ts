@@ -43,7 +43,7 @@ export function bindingsIn(bindings: readonly Binding[], mode: WindowMode): Bind
  * workspace's `ctx.keys.bind` (`workspace`, UI-210), or an init file's `bind` (`init:user`, `init:workspace`,
  * UI-262).
  */
-export type BindingSource = "config" | "workspace" | "init:user" | "init:workspace";
+export type BindingSource = "config" | "workspace" | "init:user" | "init:workspace" | "palette";
 
 export interface Binding {
   readonly mode: Mode;
@@ -114,9 +114,9 @@ export function keyToken(event: KeyInput): string | undefined {
   const printable = [...name].length === 1;
   const prefix = `${event.ctrlKey ? "Ctrl-" : ""}${event.altKey ? "Alt-" : ""}${event.metaKey ? "Meta-" : ""}`;
   // Ctrl/Alt chords on letters are written in lower case (`Ctrl-d`), whatever Caps Lock did to the key; Shift counts
-  // on Ctrl chords only (`Ctrl-Shift-a`, UI-760), so macOS's Option-Shift letters stay the Alt chord (UI-021).
+  // on Ctrl and Meta chords (UI-760, UI-1772), so macOS's Option-Shift letters stay the Alt chord (UI-021).
   const base = printable && prefix !== "" ? name.toLowerCase() : name;
-  const shifted = event.shiftKey && (!printable || (event.ctrlKey && base !== base.toUpperCase()));
+  const shifted = event.shiftKey && (!printable || ((event.ctrlKey || event.metaKey) && base !== base.toUpperCase()));
   return `${prefix}${shifted ? "Shift-" : ""}${base}`;
 }
 

@@ -81,7 +81,29 @@ for await (const line of console) {
       request = text.text;
       if (request === "refuse") fail(-32602);
       else if (request === "empty") done();
-      else if (request === "bad") done("unknown");
+      else if (request.startsWith("failed-tool-")) {
+        const call = {
+          sessionUpdate: "tool_call",
+          toolCallId: "file",
+          kind: "read",
+          rawInput: { text: "private-input" },
+        };
+        const failure = {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "file",
+          status: "failed",
+          rawOutput: "private-result",
+        };
+        chunk("Preparing a report");
+        update(call);
+        update(failure);
+        if (request === "failed-tool-recovered") chunk("I used the supplied text instead.");
+        if (request === "failed-tool-blank") chunk(" \n\t");
+        update(failure);
+        update({ ...failure, toolCallId: "absent" });
+        update({ ...call, toolCallId: "next", status: "completed" });
+        done();
+      } else if (request === "bad") done("unknown");
       else if (request === "moved") update({ sessionUpdate: "current_mode_update", currentModeId: "auto" });
       else if (request === "die") process.exit(1);
       else if (request === "follow") {

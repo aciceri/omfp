@@ -73,6 +73,31 @@ async function open(
   }
 }
 
+// spec: DMN-1811
+test("a tool failure with no later answer explains the incomplete turn once, even after a successful tool", async () => {
+  await using f = await open();
+  for (const kind of ["quiet", "blank", "recovered"]) {
+    const at = f.events.length;
+    await f.say(`failed-tool-${kind}`);
+    expect(await f.settled.next()).toBe(false);
+    const steps = f.events.slice(at).map(activity);
+    expect(steps.filter((s) => s?.type === "agent_start")).toHaveLength(1);
+    expect(steps.filter((s) => s?.type === "tool_execution_end")).toHaveLength(2);
+    const messages = steps.flatMap((s) =>
+      s?.type === "message_end" && s.message.role === "assistant" ? [s.message] : [],
+    );
+    const errors = messages.filter((m) => m.stopReason === "error");
+    if (kind === "recovered") {
+      expect(errors).toHaveLength(0);
+      expect(JSON.stringify(messages)).toContain("supplied text");
+    } else {
+      expect(errors).toHaveLength(1);
+      expect(messages.at(-1)?.errorMessage).toMatch(/Antigravity.*tool failed.*already.*Check/);
+    }
+    expect(JSON.stringify(steps)).not.toMatch(/private-/);
+  }
+});
+
 // spec: DMN-1795
 test("Antigravity refuses mismatched capabilities, wire, access, identity, login and stale sessions before any prompt", async () => {
   for (const variant of ["version", "mode", "mode-absent", "old", "text-only"])

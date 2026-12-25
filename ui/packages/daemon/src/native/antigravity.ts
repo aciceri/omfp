@@ -1,5 +1,5 @@
 /**
- * The installed Antigravity CLI owns authentication and session history (DMN-1795, DMN-1796).
+ * The installed Antigravity CLI owns authentication and session history (DMN-1795, DMN-1796, DMN-1811).
  * ACP 1 tags callbacks with a session, not a turn. Use each pipe for a single prompt, then
  * resume the same native ID on a fresh pipe. Never attribute a late callback to the next turn.
  */
@@ -40,6 +40,7 @@ class Reply {
   readonly cards: Cards;
   readonly #chunks: string[] = [];
   #length = 0;
+  #unansweredFailure = false;
   constructor(readonly turn: Turn) {
     this.cards = new Cards("antigravity", turn);
   }
@@ -66,6 +67,7 @@ class Reply {
           },
         });
       this.#chunks.push(content.text);
+      if (this.#unansweredFailure && /\S/.test(content.text)) this.#unansweredFailure = false;
       this.turn.emit({
         type: "message_update",
         assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: content.text },
@@ -75,7 +77,9 @@ class Reply {
       this.turn.accept();
       this.flush();
       if (sessionUpdate === "tool_call") this.cards.announce(toolCallId, typeof kind === "string" ? kind : "tool");
-      if (status === "completed" || status === "failed") this.cards.finish(toolCallId, status);
+      if (status === "completed" || status === "failed") {
+        if (this.cards.finish(toolCallId, status) && status === "failed") this.#unansweredFailure = true;
+      }
     }
   }
   flush() {
@@ -104,18 +108,23 @@ class Reply {
       throw lost("Antigravity terminal reason");
     this.turn.accept();
     this.flush();
-    if (reason !== "end_turn" && !(reason === "cancelled" && this.turn.signal.aborted))
-      this.turn.emit({
-        type: "message_end",
-        message: {
-          role: "assistant",
-          timestamp: Date.now(),
-          content: [],
-          stopReason: "error",
-          errorMessage:
-            "Antigravity stopped before finishing this turn. Check the native session and its limits before continuing.",
-        },
-      });
+    if (reason === "cancelled" && this.turn.signal.aborted) return;
+    if (reason === "end_turn" && (!this.#unansweredFailure || this.turn.signal.aborted)) return;
+    const errorMessage =
+      reason === "end_turn"
+        ? "Antigravity returned no answer after a tool failed. Earlier actions may already have run. Check the workspace before retrying."
+        : "Antigravity stopped before finishing this turn. Check the native session and its limits before continuing.";
+    this.turn.emit({
+      type: "message_end",
+      message: {
+        role: "assistant",
+        provider: "antigravity",
+        timestamp: Date.now(),
+        content: [],
+        stopReason: "error",
+        errorMessage,
+      },
+    });
   }
 }
 

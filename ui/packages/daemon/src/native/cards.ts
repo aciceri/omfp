@@ -50,9 +50,10 @@ export class Cards {
     return call;
   }
 
-  finish(key: string, status: Outcome, liveOutput?: string) {
+  /** True only when this status completed a still-open, announced tool. */
+  finish(key: string, status: Outcome, liveOutput?: string): boolean {
     const call = this.#seen.get(key);
-    if (!call) return;
+    if (!call) return false;
     this.#seen.set(key, null);
     const common = { toolName: call.name, toolCallId: call.id, isError: status !== "completed" };
     const text = status === "unknown" ? "No final tool result was received. Inspect the native session." : status;
@@ -68,6 +69,7 @@ export class Cards {
       type: "message_end",
       message: { role: "toolResult", ...common, content: [{ type: "text", text }], timestamp: Date.now() },
     });
+    return true;
   }
   close() {
     for (const [key, call] of this.#seen) if (call) this.finish(key, "unknown");

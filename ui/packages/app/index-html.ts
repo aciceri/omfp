@@ -124,9 +124,9 @@ export function webManifest(): WebManifest {
 
 /**
  * The favicon, the web app manifest, the import map, the bundle's CSS, then the user theme (`/theme.css`, UI-091, so its
- * tokens win), and the app entry. The on-screen keyboard resizes the layout viewport
- * (`interactive-widget=resizes-content`, UI-424), so the app, as tall as the window, ends above it instead of being
- * panned out of view.
+ * tokens win), and the app entry. Android's on-screen keyboard resizes the layout viewport
+ * (`interactive-widget=resizes-content`, UI-424), so the app, as tall as the window, ends above it; iOS ignores that, and
+ * the frame follows the visual viewport instead (UI-1863).
  */
 export function indexHtml({
   importMap,

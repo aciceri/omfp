@@ -40,6 +40,7 @@ import {
   type WorkspaceView,
   withViewColumn,
 } from "./responsive.ts";
+import { followVisualViewport } from "./visual-viewport.ts";
 
 const text = strings.shell.responsive;
 
@@ -408,23 +409,13 @@ export function useFrameBreakpoint(app: RefObject<Element | null>): Breakpoint {
 }
 
 /**
- * On a phone or any touch screen, the app is as tall as the visual viewport (`--vvh` on `<html>`, a runtime value, not
- * a theme token), so the composer stays above the on-screen keyboard (UI-205, UI-414); elsewhere it fills the window.
+ * On a phone or any touch screen, the app stays in the visual viewport (visual-viewport.ts), so the composer stays above
+ * the on-screen keyboard (UI-205, UI-414); elsewhere it fills the window.
  */
 export function useVisualViewport(breakpoint: Breakpoint): void {
   const follow = useMediaQuery(COARSE_POINTER) || breakpoint === "mobile";
   useEffect(() => {
     const viewport = window.visualViewport;
-    const root = document.documentElement;
-    if (!follow || viewport === null || viewport === undefined) {
-      return;
-    }
-    const update = () => root.style.setProperty("--vvh", `${viewport.height}px`);
-    update();
-    viewport.addEventListener("resize", update);
-    return () => {
-      viewport.removeEventListener("resize", update);
-      root.style.removeProperty("--vvh");
-    };
+    return follow && viewport ? followVisualViewport(viewport) : undefined;
   }, [follow]);
 }

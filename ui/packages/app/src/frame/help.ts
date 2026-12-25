@@ -75,6 +75,7 @@ const DESCRIPTIONS: Readonly<Record<string, string>> = {
   "focus.leave": composer.leave,
   "thread.abort": composer.abortCommand,
   "cmdline.open": commandTitles.cmdline,
+  "palette.open": strings.shell.palette.title,
   "help.open": commandTitles.help,
   "help.describeKey": strings.init.describe.key,
   "help.describeCommand": strings.init.describe.command,
@@ -243,8 +244,9 @@ export function helpSections(bindings: readonly Binding[], commands: readonly Co
     insert: (binding) => registered(commands, binding.command, ["composer", undefined]) ?? fallback(binding),
     cmdline: (binding) => registered(commands, binding.command, [undefined]) ?? fallback(binding),
   };
-  const workspace = bindings.filter((binding) => binding.source === "workspace");
-  const shared = bindings.filter((binding) => binding.source !== "workspace");
+  const local = (b: Binding) => b.source === "workspace" || b.source === "palette";
+  const workspace = bindings.filter(local);
+  const shared = bindings.filter((binding) => !local(binding));
   const workspaceRows = (["normal", "threads", "view", "insert", "cmdline"] as const).flatMap((mode) =>
     bindingRows(workspace, mode, (binding) =>
       mode === "normal" ? describeIn.normal(binding) : keyStrings.help.inMode(describeIn[mode](binding), mode),

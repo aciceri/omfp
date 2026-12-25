@@ -16,6 +16,7 @@ import type { CallContext, KernelContext } from "../../kernel/context.ts";
 import { Params, ProtocolError } from "../../kernel/errors.ts";
 import type { ThreadRuntime } from "../../kernel/threads.ts";
 import { RpcFailure } from "../../rpc.ts";
+import { open, readRun } from "../../swarm/book.ts";
 import { approvalMode, isApprovalMode, rememberApprovalMode } from "../approvals.ts";
 import { agentJobsOf } from "../jobs.ts";
 import { hasPendingWork } from "../lifecycle.ts";
@@ -44,6 +45,16 @@ export function installManagement(k: KernelContext): void {
     const thread = k.threads.require(params.string("threadId"));
     const title = params.optionalString("title");
     const mode = optionalApprovalMode(params, call);
+    if (mode !== undefined && thread.row.swarmId)
+      throw new RpcFailure(
+        "conflict",
+        "A swarm sets this thread's permissions. Nothing changed. Check the run's access.",
+      );
+    if (mode !== undefined && thread.row.harness)
+      throw new RpcFailure(
+        "unsupported",
+        "This native thread uses its profile's access. Nothing changed. Choose another profile for a new thread.",
+      );
     if (title !== undefined) k.threads.update(thread.id, { title: title.trim(), titleSource: "set" });
     if (mode !== undefined) rememberApprovalMode(k, thread.id, mode);
     return thread.summary();
@@ -82,7 +93,7 @@ export function installManagement(k: KernelContext): void {
     reorder(k, params.string("threadId"), params.optionalString("workspaceId"), params.optionalString("beforeId"));
     return {};
   });
-  k.methods.define("threads.fork", (raw, call) => fork(k, raw, call));
+  if (k.options.pi !== false) k.methods.define("threads.fork", (raw, call) => fork(k, raw, call));
 
   const cleanup = () => {
     deleteExpired(k, Date.now()).catch((error: unknown) => k.log(`cannot delete archived threads: ${String(error)}`));
@@ -125,6 +136,7 @@ function closeRuns(
   removing: boolean,
   caller: string | undefined,
 ): void {
+  if (thread.row.swarmId && open(readRun(k.store, thread.row.swarmId).view)) thread.requireIndependent();
   const jobs = params.optionalString("jobs");
   if (jobs !== undefined && jobs !== "kill" && jobs !== "keep") throw params.invalid("`jobs` must be `kill` or `keep`");
   const agent = agentJobsOf(k);
@@ -139,7 +151,7 @@ function closeRuns(
     });
   }
   if (jobs === "kill") {
-    agent?.kill(thread.id);
+    void agent?.kill(thread.id);
     for (const child of children) k.threads.stop(child.id, true, caller);
   } else if (removing) agent?.keep(thread.id);
 }
@@ -230,6 +242,12 @@ function reorder(k: KernelContext, threadId: string, workspaceId?: string, befor
   const thread = k.threads.require(threadId);
   const from = thread.row.workspaceId;
   const to = workspaceId ?? from;
+  if (from !== to) thread.requireIndependent();
+  if (from !== to && thread.row.harness)
+    throw new RpcFailure(
+      "unsupported",
+      "A native session is pinned to one workspace. Nothing moved. Start a new thread in the other workspace.",
+    );
   k.workspaces.require(to);
   const order = siblings(k, to).filter((sibling) => sibling.id !== threadId);
   let at = order.length;
@@ -273,6 +291,13 @@ export function forkTitle(source: string): string {
 async function fork(k: KernelContext, raw: unknown, call: CallContext): Promise<ThreadSummary> {
   const params = new Params("threads.fork", raw);
   const source = k.threads.require(params.string("threadId"));
+  source.requireIndependent();
+  if (call.principal.kind === "agent") k.threads.require(call.principal.threadId).requireIndependent();
+  if (source.row.harness)
+    throw new RpcFailure(
+      "unsupported",
+      "This native session cannot be forked. Nothing was copied. Start a new thread with selected context.",
+    );
   const entryId = params.optionalString("entryId");
   const file = await newestSessionFile(source.sessionDir);
   if (file === undefined) throw new RpcFailure("bad_request", `thread ${source.id} has no conversation to fork yet`);

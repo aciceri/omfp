@@ -546,7 +546,7 @@ export class Screen {
   #fill(row: number, from: number, to: number): void {
     const cells = this.#grid[row] as string[];
     this.#work += to - from;
-    for (let col = from; col < to; col++) cells[col] = BLANK;
+    cells.fill(BLANK, from, to);
   }
 
   #eraseLine(mode: number): void {

@@ -1,8 +1,8 @@
 /**
  * `omfp:composer`: queue chips (UI-062) and the composer (UI-060..064) of the selected thread. Multi-line input with
- * image picker, paste and drop (UI-1270), a compact phone layout (UI-1271, UI-1272), large pastes as chips
- * (UI-357..UI-360), `/` command and `@` file completion (React Aria `Autocomplete` + `TextArea` + `Menu` in a non-modal
- * `Popover`, S-11, UI-732), omp's word completion as ghost text
+ * image picker, paste and drop (UI-1270), a phone layout with the saved account (UI-1271, UI-1272, UI-1762, UI-1770),
+ * large pastes as chips (UI-357..UI-360), `/` command and `@` file completion (React Aria `Autocomplete` +
+ * `TextArea` + `Menu` in a non-modal `Popover`, S-11, UI-732), omp's word completion as ghost text
  * (UI-175..UI-179), the send mode on the send button, Esc leaving the composer (never aborting), `Ctrl-C` clearing the
  * draft (restored by `u`) then aborting without restoring the queue (UI-063), `thread.abort` restoring it (the Abort
  * button, `Ctrl-C` in normal mode, UI-368), and drafts per thread. With no thread selected, the composer of the draft
@@ -10,8 +10,10 @@
  */
 
 import type { AvailableSlashCommand } from "@omfp/core";
+import type { HarnessIdentity } from "@omfp/protocol";
 import {
   Autocomplete,
+  Badge,
   Button,
   ComposerBar,
   ComposerHint,
@@ -53,6 +55,7 @@ import {
   keyLabel,
   MODEL_CHANGING,
   type Modifiers,
+  mayHaveRun,
   type OmfpHost,
   queueKeys,
   queueModifier,
@@ -81,6 +84,7 @@ import {
   useComposerParts,
   useHost,
   useReportError,
+  useSupports,
   useThread,
   useThreadActions,
   useThreadSummary,
@@ -99,6 +103,7 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { AttachmentPicker, Attachments } from "./attachments.tsx";
 import { useCompletions } from "./completion.tsx";
@@ -107,11 +112,29 @@ import { useLineKeys } from "./line-keys.ts";
 import { PasteChips, usePastes } from "./pastes.tsx";
 import { testId, type WidgetProps } from "./props.ts";
 import { QueueChips } from "./queue.tsx";
+import { RunButton } from "./run.tsx";
 import { clearedDraftKey, useClock, useObservedElapsed, useSelectedThread } from "./state.ts";
+import { SwarmLaunch } from "./swarm.tsx";
 import { useCoarsePointer } from "./touch.ts";
 import { GhostText, useWordCompletion } from "./word-completion.tsx";
 
 const text = strings.chat.composer;
+
+function useSwarmCommand(available: boolean, open: () => void) {
+  useCommand({
+    id: "swarm.open",
+    aliases: ["swarm"],
+    title: strings.swarm.command,
+    enabled: (args) => available && !args?.length,
+    run: open,
+  });
+}
+
+function ChatSwarm({ workspaceId }: { workspaceId: string }) {
+  const [open, setOpen] = useState(false);
+  useSwarmCommand(useSupports("swarms.start"), () => setOpen(true));
+  return open ? <SwarmLaunch workspaceId={workspaceId} source="chat" close={() => setOpen(false)} /> : null;
+}
 
 export function ComposerWidget(_props: WidgetProps) {
   const { threadId, view } = useSelectedThread();
@@ -120,10 +143,19 @@ export function ComposerWidget(_props: WidgetProps) {
   const parts = useComposerParts(host.composer);
   const held = useComposerHeld(host.composer, threadId);
   const summary = useThreadSummary(threadId);
+  const [launch, setLaunch] = useState(false);
   if (threadId === undefined && draft !== undefined) {
     return (
       <div className="omfp-composer-area">
-        <DraftComposer draft={draft} />
+        <DraftComposer draft={draft} launch={() => setLaunch(true)} />
+        {launch && (
+          <SwarmLaunch
+            key={draft.workspaceId}
+            workspaceId={draft.workspaceId}
+            source="draft"
+            close={() => setLaunch(false)}
+          />
+        )}
       </div>
     );
   }
@@ -150,8 +182,11 @@ export function ComposerWidget(_props: WidgetProps) {
       {parts.map((part) =>
         part.Panel === undefined ? null : <part.Panel key={part.id} threadId={threadId} state={state} />,
       )}
+      {summary && <ChatSwarm key={`swarm/${threadId}`} workspaceId={summary.workspaceId} />}
       <QueueChips threadId={threadId} state={state} />
-      {summary?.readOnly === true ? (
+      {summary?.swarmId ? (
+        <RunButton key={threadId} workspaceId={summary.workspaceId} threadId={threadId} runId={summary.swarmId} />
+      ) : summary?.readOnly === true ? (
         <ReadOnlyNote threadId={threadId} parentId={summary.parentThreadId} abortable={canAbort(state)} />
       ) : held ? (
         <ThreadAbortCommand threadId={threadId} abortable={canAbort(state)} />
@@ -178,7 +213,7 @@ function ThreadAbortCommand({ threadId, abortable }: { threadId: string; abortab
 }
 
 /**
- * In place of the composer of a read-only child (UI-1065, AGT-421): who started it, and Stop for its run; windows send
+ * In place of the composer of a read-only child (UI-1752, AGT-421): who started it, and Stop for its run; windows send
  * it nothing, its parent's agent steers it.
  */
 function ReadOnlyNote({
@@ -196,11 +231,15 @@ function ReadOnlyNote({
   return (
     <div className="omfp-composer omfp-composer--read-only" data-testid="composer-read-only">
       <span className="omfp-composer__note">
-        {text.readOnly}{" "}
+        {text.readOnly}
         {parentId === undefined ? null : (
-          <Button size="sm" variant="quiet" data-testid="read-only-parent" onPress={() => actions.select(parentId)}>
-            {parent === undefined || parent.title.trim() === "" ? parentId : parent.title}
-          </Button>
+          <>
+            {" "}
+            {text.startedBy}{" "}
+            <Button size="sm" variant="quiet" data-testid="read-only-parent" onPress={() => actions.select(parentId)}>
+              {parent === undefined || parent.title.trim() === "" ? parentId : parent.title}
+            </Button>
+          </>
         )}
       </span>
       {abortable && (
@@ -245,7 +284,8 @@ function useThreadAbort(threadId: string, abortable: boolean): () => void {
  * thread yet there are no `/` commands. The composer parts' draft buttons (the flavor's mic, UI-180) may create the
  * thread themselves; nothing is sent while a part holds the draft.
  */
-function DraftComposer({ draft }: { draft: DraftThread }) {
+function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => void }) {
+  const swarms = useSupports("swarms.start");
   const actions = useThreadActions();
   const [message, setMessage] = useWindowState(DRAFT_MESSAGE);
   const [sending, setSending] = useState(false);
@@ -254,10 +294,12 @@ function DraftComposer({ draft }: { draft: DraftThread }) {
   const parts = useComposerParts(host.composer);
   const held = useComposerHeld(host.composer, undefined);
   const [creating] = useWindowState(DRAFT_CREATING);
-  const canSend = useCanSendPrompt(draft.workspaceId);
+  const destination = useSupports(draft.harness ? "harnesses.create" : "threads.create");
+  const canSend = useCanSendPrompt(draft.workspaceId) && destination;
   /** The message is on its way: sent, taken by a part making the thread, or in a `threads.create` still pending
    * after the part gave up. It is read-only and takes no images meanwhile. */
   const locked = sending || creating || held;
+  useSwarmCommand(swarms && !locked, launch);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const reads = draftReads(host);
   const touch = useCoarsePointer();
@@ -270,7 +312,7 @@ function DraftComposer({ draft }: { draft: DraftThread }) {
     inputRef.current?.focus();
   }, [draft]);
   const send = () => {
-    if (!canSendPrompt(host, draft.workspaceId) || locked || (isBlank(message) && reads.size === 0)) {
+    if (!destination || !canSendPrompt(host, draft.workspaceId) || locked || (isBlank(message) && reads.size === 0)) {
       return;
     }
     word.dismiss();
@@ -350,6 +392,12 @@ function DraftComposer({ draft }: { draft: DraftThread }) {
       onDrop={images.onDrop}
       onKeyDownCapture={(event) => keyDown(event, { busy: false, send, leave })}
     >
+      {draft.harness && (
+        <p className="omfp-account" data-testid="draft-account" data-access={draft.harness.identity.access}>
+          <strong>{strings.shell.header.profileName(draft.harness.identity)}</strong>{" "}
+          {strings.shell.header.profileInfo(draft.harness.identity)}
+        </p>
+      )}
       <KitComposer mode={insert ? "insert" : "normal"}>
         {field({
           keys: "Enter Alt+Enter Escape Tab ArrowRight",
@@ -358,6 +406,21 @@ function DraftComposer({ draft }: { draft: DraftThread }) {
         })}
         <ComposerBar hints={keyless ? undefined : <KeyHints abortable={false} interruptHint={false} />}>
           <AttachmentPicker disabled={locked} onFiles={attach} />
+          {swarms &&
+            (keyless ? (
+              <IconButton
+                type="button"
+                icon={<Icon name="git-fork" />}
+                label={strings.swarm.open}
+                isDisabled={locked}
+                onPress={launch}
+                data-testid="swarm-launch"
+              />
+            ) : (
+              <Button type="button" size="sm" isDisabled={locked} onPress={launch} data-testid="swarm-launch">
+                {strings.swarm.open}
+              </Button>
+            ))}
           {parts.map((part) =>
             part.DraftButton === undefined ? null : (
               <part.DraftButton
@@ -981,15 +1044,19 @@ export const Composer = memo(function Composer({
   }, [focusRequest, threadId, setFocusRequest]);
   const mode = sendMode(busy, queueHeld);
   const other = alternative(mode);
-  const commands = useThreadCommands(threadId, known, draft.text.startsWith("/"));
+  // Native harnesses interpret their slash commands. Pi's local routes apply to its command interface only.
+  const routes = useSupports("thread.commands", threadId);
+  const commands = useThreadCommands(threadId, known, routes && draft.text.startsWith("/"));
   const history = usePromptHistory(threadId, draft, setDraft, inputRef);
   useSlashLineCommands(threadId, commands, setDraft, inputRef);
+  const summary = useThreadSummary(threadId);
+  const destination = layout === "mobile" ? summary?.harness : undefined;
   const { insert, pastes, word, onSelect, keyDown, field } = useComposerInput({
     draft,
     setDraft,
     inputRef,
-    commands: slashSuggestions(draft.text, commands),
-    workspaceId: useThreadSummary(threadId)?.workspaceId,
+    commands: routes ? slashSuggestions(draft.text, commands) : [],
+    workspaceId: summary?.workspaceId,
     threadId,
     onCommand: (suggestion) => setDraft((previous) => ({ ...previous, text: complete(suggestion) })),
     touch,
@@ -1043,7 +1110,7 @@ export const Composer = memo(function Composer({
     }
     const message = expandPastes(draft.text, draft.pastes).trim();
     // omp's TUI-only commands are routed to omfp's equivalents or refused, never sent (UI-976, UI-977).
-    const slash = slashAction(message, commands);
+    const slash = slashAction(routes ? message : "", commands);
     if (slash.type === "refuse") {
       reportError(slash.message);
       return;
@@ -1078,12 +1145,11 @@ export const Composer = memo(function Composer({
       (error: unknown) => {
         ended();
         setDraft((previous) => restoreFailedPrompt(previous, sent));
-        // Why it failed, back in the draft (UI-1080); a command omp refused says which.
-        reportError(
-          slash.command === undefined
-            ? text.notSent(errorMessage(error))
-            : text.slash.failed(slash.command, errorMessage(error)),
-        );
+        // Why it failed, back in the draft (UI-1080); a command omp refused says which. An answer that was lost or
+        // never came is no refusal: the message may have been sent (UI-1727).
+        const why = errorMessage(error);
+        const said = mayHaveRun(error) ? text.maybeSent(why) : text.notSent(why);
+        reportError(slash.command === undefined ? said : text.slash.failed(slash.command, why));
       },
     );
   };
@@ -1182,6 +1248,15 @@ export const Composer = memo(function Composer({
       onKeyDownCapture={(event) => keyDown(event, { busy, send, leave })}
       onKeyUpCapture={(event) => setQueueHeld(queueModifier(modifiersOf(event)))}
     >
+      {destination && (
+        <div className="omfp-account omfp-composer__destination" data-testid="composer-account">
+          <div>
+            <strong>{strings.shell.header.profileTitle(destination)}</strong>{" "}
+            {strings.shell.header.profileLocation(destination)}
+          </div>{" "}
+          <PhoneAccess profile={destination} threadId={threadId} />
+        </div>
+      )}
       {row !== undefined && (
         <ActivityRow
           threadId={threadId}
@@ -1218,6 +1293,31 @@ export const Composer = memo(function Composer({
     </form>
   );
 });
+
+/** The header command lives in the mode line on a phone. A custom layout may omit it (UI-1770). */
+function PhoneAccess({ profile, threadId }: { profile: HarnessIdentity; threadId: string }) {
+  const { commands } = useHost();
+  const available = useSyncExternalStore(
+    useCallback((changed: () => void) => commands.subscribe(changed), [commands]),
+    () => commands.resolve("thread.access", [], [threadId]) !== undefined,
+  );
+  const label = strings.shell.header.profileAccess(profile);
+  if (!available) return <Badge tone={profile.access === "full" ? "warning" : "default"}>{label}</Badge>;
+  return (
+    <Button
+      type="button"
+      size="sm"
+      aria-haspopup="dialog"
+      aria-label={`${strings.shell.handoff.access} · ${label}`}
+      data-access={profile.access}
+      data-testid="phone-access"
+      onPress={() => commands.run("thread.access", [threadId])}
+    >
+      {label}
+      <Icon name="chevron-down" />
+    </Button>
+  );
+}
 
 /** The current turn's compact, non-announcing status immediately over the text box (UI-1274). */
 function ActivityRow({
@@ -1314,6 +1414,8 @@ const ComposerActions = memo(function ComposerActions({
   const sendDisabled = !canSend || readingImages || changing.includes(threadId);
   const short = keyless || tight;
   const labels = short ? text.sendShort : text.send;
+  const live = useSupports("thread.steer", threadId);
+  const label = (item: SendMode) => (item === "steer" && !live ? (short ? text.nextShort : text.next) : labels[item]);
   return (
     <ComposerBar
       hints={
@@ -1332,7 +1434,7 @@ const ComposerActions = memo(function ComposerActions({
           isDisabled={sendDisabled}
           onPress={() => onSend(other)}
         >
-          {labels[other]}
+          {label(other)}
         </Button>
       )}
       <Button
@@ -1345,7 +1447,7 @@ const ComposerActions = memo(function ComposerActions({
         data-mode={mode}
         isDisabled={sendDisabled}
       >
-        {labels[mode]}
+        {label(mode)}
       </Button>
     </ComposerBar>
   );

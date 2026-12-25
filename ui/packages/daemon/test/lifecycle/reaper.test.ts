@@ -6,7 +6,7 @@
 import { afterEach, expect, test } from "bun:test";
 import type { ServerFrame } from "@omfp/protocol";
 import type { CallContext } from "../../src/kernel/context.ts";
-import { resultOf, within } from "../kernel/support.ts";
+import { resultOf } from "../kernel/support.ts";
 import { cleanup } from "../threads/support.ts";
 import { answered, created, IDLE_MS, lifecycle, ORIGIN, transcript, untilThread } from "./support.ts";
 
@@ -150,13 +150,7 @@ test("a running turn, a dialog or a live session keeps an unwatched host", async
 // spec: DMN-034
 // spec: AGT-324
 test("a running background job of its agent keeps an unwatched host until it ends", async () => {
-  // The fake host has no handler for the job's end: the failed call, logged, is the last use of the thread.
-  const told = Promise.withResolvers<void>();
-  const life = await lifecycle({
-    log: (line) => {
-      if (line.includes("cannot tell its agent job")) told.resolve();
-    },
-  });
+  const life = await lifecycle();
   const thread = await created(life, "hello");
   await answered(life.k, thread, 2);
   const agent: CallContext = {
@@ -173,7 +167,13 @@ test("a running background job of its agent keeps an unwatched host until it end
   expect(thread.hostState).toBe("running");
 
   resultOf(await life.raw.request("jobs.kill", { jobId: job.id }));
-  await within("the job's end told to the agent", told.promise);
+  await untilThread(
+    life.k,
+    thread,
+    "the job's end told to the agent",
+    (t) => t.state.settled && transcript(t).at(-1) === `custom: job ended ${job.id}`,
+  );
+  await thread.callsDone();
   life.clock.set(life.clock.now() + IDLE_MS);
   expect(thread.hostState).toBe("stopped");
 });

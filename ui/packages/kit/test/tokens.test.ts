@@ -292,7 +292,39 @@ describe("tokens.css", () => {
     expect(differing(dark, { ...SURFACE_TOKENS, "pop-bg": "var(--omfp-surface-container)" })).toEqual({});
   });
 
-  // spec: UI-134, UI-135, UI-136
+  // spec: UI-1798, UI-1800
+  test("short activity marks remain distinct from the light and dark chat surfaces", () => {
+    for (const scheme of [light, dark]) {
+      const colors = Array.from({ length: 8 }, (_, i) => value(scheme, `activity-${i}`));
+      expect(new Set(colors).size).toBe(8);
+      for (const color of colors) {
+        expect(contrast(color, value(scheme, "surface"))).toBeGreaterThanOrEqual(3);
+        expect(contrast(color, value(scheme, "surface-container"))).toBeGreaterThanOrEqual(3);
+      }
+    }
+  });
+
+  // spec: UI-1798, UI-1800
+  test("common tools within a harness also differ in lightness without hue", () => {
+    // Slots pinned by the transcript tests. The 1.4 ratio is a regression floor between marks,
+    // separate from the 3:1 contrast against the chat and the text alternative.
+    for (const scheme of [light, dark]) {
+      const ink = (slot: number) => value(scheme, `activity-${slot}`);
+      for (const [a, b] of [
+        [7, 6],
+        [7, 4],
+        [6, 4], // Antigravity read, execute, edit
+        [7, 5],
+        [6, 5], // Claude Read, Edit, Bash
+        [4, 3],
+        [2, 0], // Codex command/file and catalog/call
+      ] as const) {
+        expect(contrast(ink(a), ink(b))).toBeGreaterThanOrEqual(1.4);
+      }
+    }
+  });
+
+  // spec: UI-1800, UI-135, UI-136
   test("gradients, ok and warn derive from the roles, with the end stop pulled toward on-surface", () => {
     expect(differing(light, DERIVED_TOKENS)).toEqual({});
     expect(differing(dark, DERIVED_TOKENS)).toEqual({});

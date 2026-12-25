@@ -12,9 +12,9 @@ import type { Position, SubscribeResult } from "@omfp/protocol";
 
 /** An event with its position. */
 export interface Sequenced<E> {
-  epoch: string;
-  seq: number;
-  event: E;
+  readonly epoch: string;
+  readonly seq: number;
+  readonly event: E;
 }
 
 /** Receives the serialized `event` frame of every new event. */
@@ -27,8 +27,8 @@ export interface TopicSource {
 
 /** How a subscription starts: the `subscribe` result, and the replayed frames that follow it. */
 export interface Subscription {
-  result: SubscribeResult;
-  replay: string[];
+  readonly result: SubscribeResult;
+  readonly replay: readonly string[];
   /** Stops delivery to the listener. */
   close(): void;
 }
@@ -58,9 +58,14 @@ export class EventLog<E, S> implements TopicSource {
     return this.#state;
   }
 
-  /** The events kept for replay, oldest first. */
+  /** Snapshot of the retained positions, oldest first. As with state, event values belong to the reducer. */
   get tail(): readonly Sequenced<E>[] {
-    return this.#tail;
+    return Object.freeze(this.#tail.slice());
+  }
+
+  /** Visit just the retained events. The copy stays private and stable across a push made by the visitor. */
+  visitRetained(visit: (event: E) => void): void {
+    for (const { event } of this.#tail.slice()) visit(event);
   }
 
   /** How many subscriptions follow the topic now. */
@@ -82,7 +87,7 @@ export class EventLog<E, S> implements TopicSource {
   push(event: E): number {
     this.#state = this.apply(this.#state, event);
     this.#lastSeq += 1;
-    const sequenced = { epoch: this.#epoch, seq: this.#lastSeq, event };
+    const sequenced = Object.freeze({ epoch: this.#epoch, seq: this.#lastSeq, event });
     if (this.capacity > 0) {
       if (this.#tail.length === this.capacity) this.#tail.shift();
       this.#tail.push(sequenced);
@@ -99,31 +104,22 @@ export class EventLog<E, S> implements TopicSource {
    * snapshot of the state (PRT-020). Live events reach the listener from now on.
    */
   subscribe(since: Position | undefined, listener: FrameListener): Subscription {
+    const epoch = this.#epoch;
+    const seq = this.#lastSeq;
+    // The tail is gapless. A client just before its first event can still catch up in full.
+    const beforeTail = seq - this.#tail.length;
+    const canReplay = since?.epoch === epoch && since.seq >= beforeTail && since.seq <= seq;
+    const replay = canReplay ? this.#tail.slice(since.seq - beforeTail).map((item) => this.#frame(item)) : [];
     this.#listeners.add(listener);
-    const close = () => {
-      this.#listeners.delete(listener);
-    };
-    const replay = since === undefined ? undefined : this.#replay(since);
-    if (replay === undefined) {
-      return {
-        result: { mode: "snapshot", epoch: this.#epoch, seq: this.#lastSeq, state: this.#state },
-        replay: [],
-        close,
-      };
-    }
     return {
-      result: { mode: "replay", epoch: this.#epoch, fromSeq: (since?.seq ?? 0) + 1 },
-      replay: replay.map((sequenced) => this.#frame(sequenced)),
-      close,
+      result: canReplay
+        ? { mode: "replay", epoch, fromSeq: since.seq + 1 }
+        : { mode: "snapshot", epoch, seq, state: this.#state },
+      replay: Object.freeze(replay),
+      close: () => {
+        this.#listeners.delete(listener);
+      },
     };
-  }
-
-  /** The events after `since`, or `undefined` when they cannot all be replayed. */
-  #replay(since: Position): Sequenced<E>[] | undefined {
-    if (since.epoch !== this.#epoch || since.seq > this.#lastSeq) return undefined;
-    const oldestKept = this.#tail[0]?.seq ?? this.#lastSeq + 1;
-    if (since.seq + 1 < oldestKept) return undefined;
-    return this.#tail.filter((sequenced) => sequenced.seq > since.seq);
   }
 
   #frame(sequenced: Sequenced<E>): string {

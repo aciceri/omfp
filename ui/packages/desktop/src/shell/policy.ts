@@ -110,6 +110,15 @@ export function redacted(text: string, token: string | undefined): string {
   return token === undefined || token === "" ? text : text.replaceAll(token, "<token>");
 }
 
+/**
+ * The line the shell logs when the system cannot open `url` (UI-1728): the URL without its fragment, where the owner's
+ * token travels, in the error's own words too.
+ */
+export function cannotOpen(url: string, error: unknown): string {
+  const shown = url.replace(/#.*$/s, "#<not logged>");
+  return `omfp desktop: cannot open ${shown}: ${String(error).replaceAll(url, shown)}`;
+}
+
 /** What the window does with a navigation (DMN-182). */
 export type Navigation = "allow" | "external" | "deny";
 

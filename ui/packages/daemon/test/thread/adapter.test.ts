@@ -4,7 +4,8 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 import { replay, type ThreadEvent } from "@omfp/core";
-import { type EvalParams, KernelMethodsForThreads } from "../../src/contracts.ts";
+import { readNotice, readRequest } from "../../src/capability.ts";
+import { type EvalParams, KernelRequests } from "../../src/contracts.ts";
 import { extensionErrorEvent, historyEvent, piEvent } from "../../src/pi/adapter.ts";
 import type { ThreadHostContext } from "../../src/pi/feature.ts";
 import { evalFeature } from "../../src/pi/features/eval.ts";
@@ -12,7 +13,7 @@ import { bindThreadSession, createThreadSession } from "../../src/pi/session.ts"
 import { Endpoint } from "../../src/rpc.ts";
 import { AgentTelemetry } from "../../src/telemetry/agent.ts";
 import { EVAL_CALL } from "../fixtures/faux-eval.ts";
-import { decodeEvent, PiSandbox, transcript } from "./support.ts";
+import { PiSandbox, transcript } from "./support.ts";
 
 const SCRIPT = fileURLToPath(new URL("../fixtures/faux-eval.ts", import.meta.url));
 
@@ -38,15 +39,17 @@ test("a prompt with a tool call folds into the transcript and the thread settles
   // The kernel side of the host's port: it answers `omfp_eval`.
   const kernel: Endpoint = new Endpoint({ postMessage: (message) => queueMicrotask(() => endpoint.receive(message)) });
   const endpoint: Endpoint = new Endpoint({ postMessage: (message) => queueMicrotask(() => kernel.receive(message)) });
-  kernel.handle(KernelMethodsForThreads.eval, async (params) => {
-    evals.push(params as EvalParams);
+  kernel.handle(KernelRequests.eval.name, async (params) => {
+    evals.push(readRequest(KernelRequests.eval, structuredClone(params)));
     return { output: "2" };
   });
   const events: ThreadEvent[] = [];
+  // Copy on send, as a real worker port does, before reading the event on the kernel side.
+  const record = (event: ThreadEvent) => events.push(readNotice(structuredClone(event)));
   const host: ThreadHostContext = {
     init: sandbox.init(SCRIPT),
     endpoint,
-    emit: (event) => events.push(event),
+    emit: record,
     callKernel: () => Promise.reject(new Error("no kernel.call here")),
     session: () => session,
     telemetry: new AgentTelemetry(
@@ -57,20 +60,20 @@ test("a prompt with a tool call folds into the transcript and the thread settles
   };
   const { session, ready } = await createThreadSession(host, [evalFeature]);
   expect(ready.resumed).toBe(false);
-  events.push(historyEvent(ready, session.messages));
+  record(historyEvent(ready, session.messages));
   const settled = Promise.withResolvers<void>();
   session.subscribe((event) => {
     const forwarded = piEvent(event);
-    if (forwarded !== undefined) events.push(forwarded);
+    if (forwarded !== undefined) record(forwarded);
     if (event.type === "agent_settled") settled.resolve();
   });
-  await bindThreadSession(session, (error) => events.push(extensionErrorEvent(error)));
+  await bindThreadSession(session, (error) => record(extensionErrorEvent(error)));
   await session.prompt("What is 1 + 1?");
   await settled.promise;
   session.dispose();
 
-  for (const event of events) decodeEvent(event);
   expect(evals).toEqual([EVAL_CALL]);
+  expect(Object.isFrozen(evals[0])).toBe(true);
 
   const state = replay(events);
   expect(transcript(state)).toEqual(EXPECTED);
@@ -124,9 +127,10 @@ test("events the reducer shows outside the transcript are forwarded as pi sends 
     piEvent({ type: "compaction_start", reason: "manual" }),
     piEvent({ type: "compaction_end", reason: "manual", result: undefined, aborted: true, willRetry: false }),
     extensionErrorEvent({ extensionPath: "<inline:omfp>", event: "session_start", error: "boom" }),
-  ].filter((event) => event !== undefined);
+  ]
+    .filter((event) => event !== undefined)
+    .map(readNotice);
   expect(events).toHaveLength(8);
-  for (const event of events) decodeEvent(event);
   const state = replay(events);
   expect(state.queue).toEqual({ steering: ["now"], follow_up: ["later"] });
   expect(state.notices.map((notice) => notice.frame.type)).toEqual([

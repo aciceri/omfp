@@ -7,6 +7,7 @@
  * shows it (PRT-460), so that scripts find it among the window manager's. It may also name its context (PRT-632).
  */
 
+import { decode } from "@omfp/core";
 import type {
   CheckWidgetParams,
   DesktopWindow,
@@ -22,6 +23,7 @@ import type {
   WindowState,
   WindowSummary,
 } from "@omfp/protocol";
+import { PaletteCommands, type PaletteListParams } from "@omfp/protocol";
 import type { CallContext, KernelContext } from "../../kernel/context.ts";
 import { Params } from "../../kernel/errors.ts";
 import { RpcFailure } from "../../rpc.ts";
@@ -67,7 +69,8 @@ function nativeWindow(raw: unknown): DesktopWindow | null {
 
 /** A report as the daemon keeps it (PRT-043, DMN-205). */
 function trimmed(report: ReportWidgetsParams): ReportWidgetsParams {
-  const { context, ...window } = report.window ?? {};
+  const { context, palette: rawPalette, ...window } = report.window ?? {};
+  const palette = decode.decodeOrUndefined(PaletteCommands, rawPalette);
   const hasContext = context === "thread" || context === "draft" || context === "workspace";
   return {
     ...report,
@@ -86,6 +89,7 @@ function trimmed(report: ReportWidgetsParams): ReportWidgetsParams {
         ? null
         : {
             ...window,
+            ...(palette && { palette }),
             ...(hasContext ? { context } : {}),
             desktop: nativeWindow(window.desktop),
             views: (window.views ?? []).slice(0, MAX_VIEWS).map((view) => ({
@@ -238,6 +242,23 @@ export class WindowReports {
         ? `no omfp window shows workspace ${workspaceId}; windows.list names the open ones and what they show`
         : "no omfp window is open",
     );
+  }
+
+  /** DMN-1810. The newest focused compatible window, scoped to this workspace. */
+  palette({ workspaceId, query = "", offset = 0 }: PaletteListParams) {
+    const window = this.#byFocus().find((w) => shows(w, workspaceId) && w.report.window?.palette !== undefined);
+    const reported = window?.report.window?.palette;
+    if (!window || !reported) return null;
+    const words = query.toLowerCase().trim().split(/\s+/);
+    const matches = reported.filter((c) => {
+      const text = [c.id, c.title, ...c.aliases, ...c.keys.map((k) => k.keys)].join(" ").toLowerCase();
+      return words.every((w) => text.includes(w));
+    });
+    return Object.freeze({
+      windowId: window.id,
+      commands: Object.freeze(matches.slice(offset, offset + 40)),
+      total: matches.length,
+    });
   }
 
   /** `windows.list` (PRT-123). */

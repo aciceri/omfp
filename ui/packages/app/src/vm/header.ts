@@ -4,13 +4,138 @@
  * state (UI-026); the saved model a failed start could not use (UI-751); an approval mode other than `yolo` (UI-1052).
  */
 
-import type { ThreadState } from "@omfp/core";
+import { decode, type ThreadState } from "@omfp/core";
 import { compactNumber } from "@omfp/kit";
-import type { AvailableModel, ThreadSession, ThreadSummary } from "@omfp/protocol";
+import {
+  type AvailableModel,
+  CreatedBy,
+  type Handoff,
+  HarnessCatalog,
+  HarnessIdentity,
+  ProfileName,
+  type ThreadSession,
+  type ThreadSummary,
+} from "@omfp/protocol";
 import { isObject } from "../sdk/json.ts";
 import { strings } from "../strings/index.ts";
 import { needsLogin } from "./login.ts";
 import { displayTitle, isArchived, type ThreadStatus, threadStatus } from "./threads.ts";
+
+/** UI-1754, UI-1761. Copy only finished chat text, never the serialized transcript used for replay.
+ * Capture the chosen suffix on the click. A later model reply cannot change the approved text. */
+export function handoffExcerpt(entries: ThreadState["transcript"], range: "last" | "recent" | "reply") {
+  let left = 60_000,
+    shortened = false;
+  const messages: string[] = [];
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const message = entries[i]?.message;
+    if (!message || (message.role !== "user" && message.role !== "assistant")) continue;
+    if (
+      message.role === "assistant" &&
+      (message.stopReason === "error" ||
+        message.stopReason === "pending" ||
+        message.stopReason === "aborted" ||
+        message.stopReason === "deferred")
+    )
+      continue;
+    const user = message.role === "user";
+    if (user && range === "reply") break;
+    const content: unknown = message.content;
+    const body =
+      typeof content === "string" && user
+        ? content
+        : Array.isArray(content)
+          ? content
+              .flatMap((part: unknown) =>
+                isObject(part) && part.type === "text" && typeof part.text === "string" ? [part.text] : [],
+              )
+              .join("\n")
+          : "";
+    if (body.trim()) {
+      const label = user ? strings.chat.roleUser : strings.chat.roleAssistant;
+      const room = left - label.length - 1 - (messages.length ? 2 : 0);
+      if (messages.length >= 20 || room < 2) {
+        shortened = true;
+        break;
+      }
+      const start = Math.max(0, body.length - room);
+      const next = start && body.charCodeAt(start) >= 0xdc00 && body.charCodeAt(start) <= 0xdfff ? start + 1 : start;
+      messages.push(`${label}\n${body.slice(next)}`);
+      if (start) {
+        shortened = true;
+        break;
+      }
+      if (range === "reply") break;
+      left = room - body.length;
+    }
+    if (user && range === "last") break;
+  }
+  return Object.freeze({ text: messages.reverse().join("\n\n"), shortened });
+}
+
+/** Reject an incomplete profile rather than displaying it as an account choice (PRT-639). */
+export function decodeHarnesses(value: unknown) {
+  const catalog = decode.decodeOrUndefined(HarnessCatalog, value);
+  if (!catalog) return;
+  const offers = new Set(catalog.profiles.map((p) => p.offer));
+  if (offers.size !== catalog.profiles.length) return;
+  for (const profile of catalog.profiles) {
+    Object.freeze(profile.identity);
+    Object.freeze(profile);
+  }
+  Object.freeze(catalog.profiles);
+  return Object.freeze(catalog);
+}
+
+/** A new writable thread on the selected account. A source exists only for a handoff (UI-1739, UI-1749). */
+export function createdThreadId(
+  value: unknown,
+  workspaceId: string,
+  expected: HarnessIdentity | undefined,
+  source?: string,
+) {
+  if (
+    !isObject(value) ||
+    value.workspaceId !== workspaceId ||
+    !isObject(value.provenance) ||
+    value.id === source ||
+    value.parentThreadId != null ||
+    value.forkedFrom != null ||
+    value.swarmId !== undefined ||
+    value.archivedAt != null ||
+    (value.readOnly !== undefined && value.readOnly !== false) ||
+    (value.ephemeral !== undefined && value.ephemeral !== false)
+  )
+    return;
+  const by = decode.decodeOrUndefined(CreatedBy, value.provenance.createdBy);
+  if (by?.kind !== "user" || by.handoffFrom !== source) return;
+  if (expected) {
+    const received = decode.decodeOrUndefined(HarnessIdentity, value.harness);
+    if (!received || JSON.stringify(received) !== JSON.stringify(HarnessIdentity(expected))) return;
+  } else if (value.harness !== undefined) return;
+  return decode.decodeOrUndefined(ProfileName, value.id);
+}
+
+export function handoffThreadId(
+  value: unknown,
+  request: Handoff | Omit<Handoff, "sourceThreadId">,
+  expected: HarnessIdentity | undefined,
+) {
+  if (request.offer === "pi") {
+    if (
+      expected ||
+      !isObject(value) ||
+      (value.approvalMode ?? "yolo") !== (request.access === "full" ? "yolo" : "always-ask")
+    )
+      return;
+  } else if (expected?.access !== request.access) return;
+  return createdThreadId(
+    value,
+    request.workspaceId,
+    expected,
+    "sourceThreadId" in request ? request.sourceThreadId : undefined,
+  );
+}
 
 /** A model as `thread.models` and `thread.state` describe it (the fields the header uses). */
 export type ModelInfo = Readonly<AvailableModel>;

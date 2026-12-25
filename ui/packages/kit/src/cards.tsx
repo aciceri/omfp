@@ -290,17 +290,20 @@ export function OptionText({ label, description }: OptionTextProps) {
 }
 
 export interface ResolvedLineProps extends Omit<HTMLAttributes<HTMLDivElement>, "children"> {
-  /** `denied` shows an error x, anything else an ok check. */
-  outcome: "approved" | "denied" | "answered";
+  /** An unanswered closure has its own neutral mark. */
+  outcome: "approved" | "denied" | "answered" | "closed";
   question: ReactNode;
   answer: ReactNode;
 }
 
-/** What replaces an answered card (UI-164): a check or x, the question cut with an ellipsis, the answer. */
+/** The outcome, question and answer or closure reason (UI-164, UI-1781). */
 export function ResolvedLine({ outcome, question, answer, className, ...props }: ResolvedLineProps) {
   return (
     <div {...props} className={cx("omfp-resolved", className)} data-outcome={outcome}>
-      <Icon name={outcome === "denied" ? "x" : "check"} className="omfp-resolved__icon" />
+      <Icon
+        name={outcome === "closed" ? "minus" : outcome === "denied" ? "x" : "check"}
+        className="omfp-resolved__icon"
+      />
       <span className="omfp-resolved__question">{question}</span>
       <span className="omfp-resolved__answer">{answer}</span>
     </div>

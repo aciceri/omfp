@@ -95,10 +95,19 @@ export function SummaryRow({
       stateLabel={statusLabel(status)}
       markProps={{ "data-status": status }}
       title={
-        lineage === undefined && tools === undefined ? (
+        lineage === undefined && tools === undefined && thread.harness === undefined ? (
           title
         ) : (
           <>
+            {thread.harness && (
+              <span
+                className="omfp-threads__account"
+                data-testid="thread-account"
+                title={strings.shell.header.profileName(thread.harness)}
+              >
+                {thread.harness.account}
+              </span>
+            )}
             {lineage !== undefined && (
               <span className="omfp-threads__forked" title={lineage.label} data-testid="thread-forked">
                 <Icon name="git-fork" />

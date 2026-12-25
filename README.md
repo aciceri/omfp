@@ -10,8 +10,10 @@
 <sub>The f stands for fabulous, right?</sub>
 
 omfp is a local workspace with the [Pi coding agent](https://pi.dev) built in.
-Run several agents in parallel from the desktop app or a browser. The default
-view starts with a chat and an empty side panel that you or an agent can fill.
+Start a conversation on your laptop and
+[keep talking on your phone](ui/packages/site/docs/src/content/docs/humans/concepts/continuing-a-chat.md).
+Switch agents or send a draft to another computer when you want a second opinion.
+The default view starts with a chat and an empty side panel that you or an agent can fill.
 
 For a pull request review, ask an agent to bring the diff and checks into one
 panel and have a second agent look for missing tests. Add a button that sends
@@ -51,9 +53,15 @@ threads in one tab, beside its review.*
 - **Kernel.** Close every window and the work keeps running. The local daemon's
   kernel stores state and supervises workers for threads and workspaces. To
   connect from another device, set up [private access](https://omfp.dev/docs/humans/security/).
-- **Pi SDK.** The daemon hosts a Pi session in a worker for each thread. It
-  doesn't launch the Pi CLI. omfp registers tools and hooks in those sessions,
-  so a workspace can expose an action both as an agent tool and as a button.
+- **Agents.** Pi runs in a worker through its SDK. You can also use
+  [Codex, Claude Code or Antigravity](ui/packages/site/docs/src/content/docs/humans/concepts/harnesses.md)
+  with its own session, account and tools. The local omfp bridge lets Codex and
+  Claude Code change a workspace while they work. Antigravity uses the installed
+  `agy acp` and its own tools on one machine.
+- **Swarms.** Give a coordinator a goal. Let the daemon place new tasks on
+  [selected accounts and machines](ui/packages/site/docs/src/content/docs/humans/concepts/swarms.md)
+  and return results to the original conversation. Optionally require review
+  and a passing test on the combined change before a conditional Git push.
 - **Flavor.** The default flavor gives you a layout, React widgets and
   keybindings. Keep them, change them one at a time, or replace the flavor.
   Your workspace can define its own views, tools and scheduled jobs without
@@ -69,3 +77,5 @@ Early and changing fast. [Architecture](https://omfp.dev/docs/humans/architectur
 works.\*</sub>
 
 <sub>\* OK, this one is AI-generated too, but at least I read it.</sub>
+
+*AI-assisted harness updates by OpenAI Codex (GPT-6). Reasoning effort unavailable.*

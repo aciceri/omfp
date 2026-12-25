@@ -5,7 +5,7 @@
 // children.
 
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { isObject, type ThreadState } from "@omfp/core";
 import { INDEX_TOPIC, type ThreadSummary, threadTopic } from "@omfp/protocol";
@@ -97,6 +97,34 @@ async function failure(call: Promise<unknown>): Promise<string> {
   }
   return "ok";
 }
+
+// spec: AGT-380, AGT-382, AGT-383, AGT-384, AGT-422, DMN-952
+test("yolo tree completes two writes and two nested reviews without a window answering", async () => {
+  const { user, workspaceId, folder } = await daemon();
+  const parent = await user.call("threads.create", {
+    workspace: { id: workspaceId },
+    approvalMode: "yolo",
+    prompt: "review in parallel",
+  });
+  user.subscribe(threadTopic(parent.id));
+  await until(user, "two distinct results to reach the coordinator", (view) => {
+    const state = view.thread(parent.id)?.state;
+    return state?.settled === true && lastReply(state).startsWith("parent saw 2");
+  });
+  const reply = lastReply(user.model.thread(parent.id)?.state);
+  const writers = children(user.model, parent.id);
+  expect(writers).toHaveLength(2);
+  for (const writer of writers) {
+    expect(writer).toMatchObject({ readOnly: true, depth: 1 });
+    const reviewers = children(user.model, writer.id);
+    expect(reviewers).toHaveLength(1);
+    expect(reviewers[0]).toMatchObject({ depth: 2, readOnly: true });
+  }
+  for (const side of ["left", "right"]) {
+    expect(readFileSync(join(folder, `${side}.txt`), "utf8")).toBe(`proof-${side}`);
+    expect(reply.split(`verified proof-${side}`)).toHaveLength(2);
+  }
+});
 
 // spec: AGT-380
 // spec: AGT-385

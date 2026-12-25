@@ -784,6 +784,20 @@
     min-inline-size: 0;
   }
 
+  .omfp-listbox__item.omfp-option--wrap {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: var(--omfp-s1);
+    padding-block: var(--omfp-s2);
+  }
+
+  .omfp-option--wrap :is(.omfp-option__label, .omfp-option__meta) {
+    grid-column: 2;
+    max-inline-size: none;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
   .omfp-option__check {
     display: inline-flex;
     flex: none;
@@ -2320,6 +2334,17 @@
 
   .omfp-resolved[data-outcome="denied"] .omfp-resolved__icon {
     color: var(--omfp-error);
+  }
+
+  .omfp-resolved[data-outcome="closed"] .omfp-resolved__icon {
+    color: var(--omfp-on-surface-variant);
+  }
+
+  .omfp-resolved:is([data-outcome="closed"], [data-outcome="answered"]) .omfp-resolved__answer {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .omfp-resolved__question {

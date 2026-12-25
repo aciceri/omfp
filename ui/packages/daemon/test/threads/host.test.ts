@@ -12,8 +12,8 @@ import { CRASH_RESUME_NOTICE, RESUME_NOTICE } from "../../src/features/threads/i
 import type { DaemonOptions } from "../../src/index.ts";
 import { imageKey } from "../../src/kernel/thread-images.ts";
 import { captureLiveProcess, isSameLiveProcess, processesStillLive } from "../fixtures/process-identity.ts";
-import { type TestDaemon, until } from "../kernel/support.ts";
-import { appeared } from "./appeared.ts";
+import { type TestDaemon, until, within } from "../kernel/support.ts";
+import { disposal } from "./disposal.ts";
 import { SLOW_SUMMARY } from "./faux-ops.ts";
 import { cleanup, client, started, workspaceIds } from "./support.ts";
 
@@ -430,7 +430,7 @@ test("a message's images reach the model with its text, a first message of image
     "user: again",
     "assistant: you said again and showed image/png",
   ]);
-  const first = user.model.thread(thread.id)?.state.transcript[0]?.message as { content: unknown[] };
+  const first = user.model.thread(thread.id)?.state.transcript[0]?.message as { content: readonly unknown[] };
   // The topic carries the image by reference (DMN-1697).
   const { data, ...rest } = PNG;
   const hash = imageKey(rest.mimeType, data);
@@ -519,14 +519,15 @@ test("stopping the daemon waits for the model runtime's credential writes before
   });
   await answered(user, workspaceId, "hello");
   const agentDir = join(daemon.dataDir, "pi-agent");
+  using host = disposal(agentDir, "disposing");
   user.close();
   let stopped = false;
   const stopping = daemon.stop().then(() => {
     stopped = true;
   });
-  await appeared(agentDir, "disposing");
+  await within("the thread host to start its final credential write", host.received);
   expect([stopped, existsSync(join(agentDir, "disposed"))]).toEqual([false, false]);
-  writeFileSync(join(agentDir, "release"), "");
+  host.notify();
   await stopping;
   expect(existsSync(join(agentDir, "disposed"))).toBe(true);
 });
@@ -542,9 +543,10 @@ test.each(["thread.stop", "threads.delete"] as const)(
     });
     const thread = await answered(user, workspaceId, "hello");
     const agentDir = join(daemon.dataDir, "pi-agent");
+    using host = disposal(agentDir, "disposing");
     const draining = performance.now();
     await user.call(method, { threadId: thread.id });
-    await appeared(agentDir, "disposing");
+    await within("the thread host to start its final credential write", host.received);
     user.close();
     // The write is never released: only the drain's deadline ends the worker, and the daemon stop waits for it.
     await daemon.stop();

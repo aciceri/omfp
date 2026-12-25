@@ -3,12 +3,14 @@
  * what the window must forget. Failures land in the {@link ERRORS} slot the frame shows.
  */
 
-import { CallError } from "@omfp/client";
+import { CallError, effectUnknown } from "@omfp/client";
 import { compactNumber } from "@omfp/kit";
-import { type CloseJobs, INDEX_TOPIC, type RunInfo } from "@omfp/protocol";
+import { type CloseJobs, type HarnessOption, INDEX_TOPIC, type RunInfo, type ThreadSummary } from "@omfp/protocol";
 import { useMemo } from "react";
 import { strings } from "../strings/index.ts";
 import { isSkippedCompaction, tokensBefore } from "../vm/compaction.ts";
+import { canReceiveNote } from "../vm/handoffs.ts";
+import { createdThreadId } from "../vm/header.ts";
 import { expandPastes } from "../vm/paste.ts";
 import { adoptDraft, dropDraft } from "../vm/tab-choices.ts";
 import { displayTitle, selectionAfterClosing } from "../vm/threads.ts";
@@ -95,6 +97,11 @@ export function errorMessage(error: unknown): string {
   }
   const tail = error instanceof CallError ? stderrTail(error) : undefined;
   return tail === undefined ? error.message : `${error.message}\n${tail}`;
+}
+
+/** Whether what the failed call asked for may have been done all the same (UI-1727): never say "not sent" then. */
+export function mayHaveRun(error: unknown): boolean {
+  return error instanceof CallError && effectUnknown(error.failure);
 }
 
 /** The daemon's own message of a failed call, without its code; any other error's message. */
@@ -264,6 +271,107 @@ export function useCanSendPrompt(workspaceId?: string): boolean {
   );
 }
 
+/** UI-1760. Recheck the live chat and its local composer after any wait for the other machine's draft.
+ * A heading makes a leading shell command or slash command part of the message. */
+export function copyToChat(host: OmfpHost, selected: ThreadSummary, note: string, sourceId?: string) {
+  return putChatDraft(host, selected, strings.shell.handoff.heading(note), sourceId);
+}
+
+function putChatDraft(host: OmfpHost, selected: ThreadSummary, text: string, sourceId?: string) {
+  const {
+    window,
+    client: { model },
+  } = host;
+  const { workspaceId, id } = selected;
+  const current = model.index.threads.get(id);
+  if (
+    window.get(WORKSPACE_APP) !== undefined ||
+    model.connection.kind !== "connected" ||
+    model.topic(INDEX_TOPIC)?.sync.kind !== "live" ||
+    !model.index.workspaces.has(workspaceId) ||
+    (sourceId !== undefined && model.index.threads.get(sourceId)?.workspaceId !== workspaceId) ||
+    !current ||
+    !canReceiveNote(current, workspaceId, sourceId) ||
+    current.createdAt !== selected.createdAt ||
+    current.approvalMode !== selected.approvalMode ||
+    JSON.stringify(current.harness) !== JSON.stringify(selected.harness)
+  )
+    return "changed";
+  const slot = draftKey(id);
+  const draft = window.get(slot);
+  if (draft.text !== "" || draft.images.length || draft.pastes.length) return "occupied";
+  window.set(slot, Object.freeze({ text, images: Object.freeze([]), pastes: Object.freeze([]) }));
+  window.set(FOCUS_COMPOSER, id);
+  return "copied";
+}
+
+/** UI-1784. Prepare text only. Sending stays with the composer and its live admission checks. */
+export function preparePaletteRequest(
+  host: OmfpHost,
+  workspaceId: string,
+  target:
+    | { readonly kind: "current"; readonly thread: ThreadSummary }
+    | { readonly kind: "new"; readonly profile: HarnessOption | "pi" },
+  request: string,
+) {
+  const {
+    window,
+    client: { model },
+  } = host;
+  if (
+    currentWorkspaceId(host) !== workspaceId ||
+    !request.trim() ||
+    request.length > 2000 ||
+    !model.supports("palette.edit") ||
+    !model.supports("palette.list")
+  )
+    return "changed";
+  const text = strings.shell.palette.prompt(request.trim());
+  if (target.kind === "current") {
+    const { thread } = target;
+    if (
+      window.get(SELECTED_THREAD) !== thread.id ||
+      thread.workspaceId !== workspaceId ||
+      (thread.harness && thread.harness.tools !== "omfp")
+    )
+      return "changed";
+    return putChatDraft(host, thread, text);
+  }
+  const { profile } = target;
+  if (
+    window.get(WORKSPACE_APP) !== undefined ||
+    model.connection.kind !== "connected" ||
+    model.topic(INDEX_TOPIC)?.sync.kind !== "live" ||
+    !model.index.workspaces.has(workspaceId) ||
+    (profile === "pi"
+      ? !model.supports("threads.create")
+      : profile.identity.tools !== "omfp" || !model.supports("harnesses.create"))
+  )
+    return "changed";
+  const existing = window.get(DRAFT_THREAD);
+  const message = window.get(DRAFT_MESSAGE);
+  if (
+    window.get(DRAFT_CREATING) ||
+    message.text !== "" ||
+    message.images.length ||
+    message.pastes.length ||
+    (existing &&
+      (window.get(SELECTED_THREAD) !== undefined ||
+        existing.workspaceId !== workspaceId ||
+        (existing.model !== undefined && profile !== "pi") ||
+        (existing.harness && existing.harness.offer !== (profile === "pi" ? undefined : profile.offer))))
+  )
+    return "occupied";
+  if (!existing) window.set(VIEW_CHOICES, dropDraftView);
+  window.set(
+    DRAFT_THREAD,
+    Object.freeze(profile === "pi" ? { ...existing, workspaceId } : { workspaceId, harness: profile }),
+  );
+  window.set(DRAFT_MESSAGE, Object.freeze({ text, images: Object.freeze([]), pastes: Object.freeze([]) }));
+  window.set(SELECTED_THREAD, undefined);
+  return "copied";
+}
+
 /** Drops what the window keeps for a thread that is archived or deleted: selection, draft, open editors (UI-026). */
 function forget(host: OmfpHost, threadId: string): void {
   const { window } = host;
@@ -296,7 +404,12 @@ function openDraft(host: OmfpHost, workspaceId: string): void {
     window.set(VIEW_CHOICES, dropDraftView);
   }
   // A new object each time: the draft's composer takes the focus again.
-  window.set(DRAFT_THREAD, { ...current, workspaceId });
+  window.set(
+    DRAFT_THREAD,
+    current?.harness !== undefined && current.workspaceId !== workspaceId
+      ? { workspaceId }
+      : { ...current, workspaceId },
+  );
   window.set(SELECTED_THREAD, undefined);
 }
 
@@ -320,33 +433,57 @@ async function createFromDraft(
   // A first message may be images only, as in a thread (UI-060).
   if (
     draft === undefined ||
+    window.get(DRAFT_CREATING) ||
+    !client.model.supports(draft.harness ? "harnesses.create" : "threads.create") ||
     !canSendPrompt(host, draft.workspaceId) ||
     (!empty && prompt === "" && images.length === 0)
   ) {
     return undefined;
   }
+  const before = client.model.index.threads;
+  const identify = (value: unknown) => createdThreadId(value, draft.workspaceId, draft.harness?.identity);
   window.set(DRAFT_CREATING, true);
   try {
-    const thread = await client.call("threads.create", {
-      workspace: { id: draft.workspaceId },
+    const input = {
       ...(prompt === "" ? {} : { prompt }),
       ...(images.length === 0 ? {} : { images: [...images] }),
-      ...(draft.model === undefined ? {} : { model: draft.model }),
-    });
-    created?.(thread.id);
+    };
+    const thread =
+      draft.harness === undefined
+        ? await client.call("threads.create", {
+            workspace: { id: draft.workspaceId },
+            ...input,
+            ...(draft.model === undefined ? {} : { model: draft.model }),
+          })
+        : await client.call("harnesses.create", {
+            workspaceId: draft.workspaceId,
+            offer: draft.harness.offer,
+            access: draft.harness.identity.access,
+            ...input,
+          });
+    const id = identify(thread);
+    const indexed = id && client.model.index.threads.get(id);
+    if (!id || before.has(id) || (indexed && identify(indexed) !== id))
+      throw new Error(strings.shell.handoff.uncertain);
+    created?.(id);
     // The thread keeps the tabs its draft selected (UI-372) and the view chosen on it (UI-367).
-    window.set(TAB_CHOICES, (choices) => adoptDraft(choices, draft.workspaceId, thread.id));
-    adoptView(host, draft, thread.id);
+    window.set(TAB_CHOICES, (choices) => adoptDraft(choices, draft.workspaceId, id));
+    adoptView(host, draft, id);
     if (window.get(DRAFT_THREAD)?.workspaceId === draft.workspaceId) {
       discardDraft(host);
     }
-    window.set(SELECTED_THREAD, thread.id);
-    return thread.id;
+    window.set(SELECTED_THREAD, id);
+    return id;
   } catch (error) {
     if (error instanceof CallError && error.failure.kind === "daemon") {
       const details = error.failure.error.details;
       const threadId = isObject(details) ? details.threadId : undefined;
       if (typeof threadId === "string" && threadId.trim() !== "") {
+        // A failure only supplies an id. Use the independent index before attaching any unsent text or images.
+        if (before.has(threadId) || identify(client.model.index.threads.get(threadId)) !== threadId) {
+          reportError(host, `${strings.shell.handoff.uncertain} ${daemonMessage(error)}`);
+          return;
+        }
         window.set(draftKey(threadId), message);
         window.set(TAB_CHOICES, (choices) => adoptDraft(choices, draft.workspaceId, threadId));
         adoptView(host, draft, threadId);

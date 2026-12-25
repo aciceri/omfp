@@ -3,7 +3,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { sheetGroups } from "../../src/frame/commands-sheet.ts";
 import { Frame } from "../../src/frame/frame.tsx";
 import { messageEntries } from "../../src/frame/messages.tsx";
 import {
@@ -18,6 +17,7 @@ import { MESSAGES_KEPT } from "../../src/sdk/notify.ts";
 import type { WidgetRegistry } from "../../src/view/resolve.ts";
 import { thread, workspace } from "../support/fixtures.ts";
 import { ManualTimers, renderWithHost, testHost } from "../support/host.tsx";
+import { sheetGroups } from "../support/phone-commands.ts";
 
 afterEach(cleanup);
 

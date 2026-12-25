@@ -61,7 +61,10 @@ test(
     // Nested one step under its parent, with the parent's toggle.
     await journey.element("[data-testid=thread-children-toggle][aria-expanded=true]");
     await journey.click(".omfp-thread[data-depth='1'] [data-testid=thread-row]", "Helper");
-    await journey.element("[data-testid=composer-read-only]", "read-only: started by");
+    await journey.element(
+      "[data-testid=composer-read-only]",
+      "You can’t send prompts here. The agent may still edit files.",
+    );
     await journey.element("[data-testid=read-only-stop]");
     await journey.screenshot("subagent");
     // Back to the parent; once the gate opens, the result reaches it as a message its agent answers.

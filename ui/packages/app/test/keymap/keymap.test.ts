@@ -102,8 +102,11 @@ describe("keymap", () => {
     expect(keyLabel("-")).toBe("-");
   });
 
-  // spec: UI-280
-  test("on macOS Alt chords are labelled opt, elsewhere alt", () => {
+  // spec: UI-280, UI-1776
+  test("on macOS Alt and Meta chords read opt and cmd, elsewhere alt and meta", () => {
+    expect(keyLabel("Meta-k", true)).toBe("cmd+k");
+    expect(keyLabel("Meta-Shift-p", true)).toBe("cmd+shift+p");
+    expect(keyLabel("Meta-k", false)).toBe("meta+k");
     expect(keyLabel("Alt-a", true)).toBe("opt+a");
     expect(keyLabel("Ctrl-Alt-Enter", true)).toBe("ctrl+opt+enter");
     expect(keyLabel("Space n", true)).toBe("spc n");

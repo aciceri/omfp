@@ -12,7 +12,7 @@ need.
 - omfp://docs/kit — `omfp/kit`: every component, and the kit replacement of each native form control.
 - omfp://docs/cards — `omfp_card`: a widget drawn in the chat for one moment, and waiting for the user's answer.
 - omfp://docs/jobs — declared jobs (`ctx.jobs.define`) vs a widget's commands (`useJob`) vs your background commands.
-- omfp://docs/keys — key bindings, modes, command ids, `useCommand`, context menu items.
+- omfp://docs/keys — customize commands and shortcuts with `palette_list` and `palette_edit`. Save panels, preview changes and step back in the workspace history with `overlay_inspect`, `overlay_preview` and `overlay_edit`.
 - omfp://docs/window-modules — `ctx.window.load`: code every window runs (`InitApi`: commands, binds, views, events).
 - omfp://docs/settings — `ctx.settings`, `:set`, themes and skins.
 - omfp://docs/telemetry — OpenTelemetry export (`telemetry` setting, `@omfp/otel`, Langfuse): spans, metrics, logs.

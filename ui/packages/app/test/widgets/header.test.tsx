@@ -228,9 +228,9 @@ describe("omfp:header", () => {
     expect(options.map((option) => option.textContent)).toEqual([
       "Opus (anthropic)",
       "Haiku (anthropic)",
-      "Log in to a provider…",
+      "Log in to a Pi provider…",
     ]);
-    await user.click(screen.getByRole("option", { name: "Log in to a provider…" }));
+    await user.click(screen.getByRole("option", { name: "Log in to a Pi provider…" }));
     expect(host.window.get(LOGIN)).toEqual({ providerId: undefined });
     expect(client.callsTo("thread.set_model")).toEqual([]);
   });
@@ -596,7 +596,7 @@ describe("omfp:header", () => {
     const more = await openMore(user);
     expect(within(more).getByTestId("process-action").dataset.action).toBe("restart");
     const login = within(more).getByTestId("header-login");
-    expect(login.textContent).toBe("Log in");
+    expect(login.textContent).toBe("Pi login");
     await user.click(login);
     expect(host.window.get(LOGIN)).toEqual({ providerId: undefined });
     cleanup();
@@ -671,7 +671,7 @@ describe("omfp:header", () => {
     client.index({ workspaces: [workspace("w1")], threads: [thread("t1", "checkout", "w1")] });
     flush();
     const login = await screen.findByTestId("models-login");
-    expect(screen.getByTestId("no-models").textContent).toBe("No modelsLog in");
+    expect(screen.getByTestId("no-models").textContent).toBe("No modelsPi login");
     await userEvent.setup().click(login);
     expect(host.window.get(LOGIN)).toEqual({ providerId: undefined });
 
@@ -874,6 +874,37 @@ describe("copying and exporting from the header", () => {
   });
 });
 
+// spec: UI-1741
+test("a managed thread keeps conversation actions and leaves process controls with the run", async () => {
+  const { user } = setup(
+    thread("t1", "writer", "w1", { process: { state: "running" }, agentMethods: [], swarmId: "team" }),
+  );
+  const menu = within(await openMore(user));
+  expect(menu.queryByTestId("process-action") === null).toBe(true);
+  expect(menu.queryByTestId("copy-conversation") !== null).toBe(true);
+});
+
+// spec: UI-1730
+test("a conversation-only agent never opens a Pi model picker or requests Pi controls, and a new offer takes effect", async () => {
+  const basic = thread("t1", "checkout", "w1", { process: { state: "running" }, agentMethods: [] });
+  const test = setup(basic);
+  const dialog = await openMore(test.user);
+  expect(within(dialog).queryByTestId("compact-context") === null).toBe(true);
+  for (const id of ["model-select", "thinking-select", "no-models"])
+    expect(screen.queryByTestId(id) === null, id).toBe(true);
+  for (const method of ["thread.models", "thread.thinking_levels", "auth.models"] as const)
+    expect(test.client.callsTo(method)).toHaveLength(0);
+  test.client.index({
+    workspaces: [workspace("w1")],
+    threads: [{ ...basic, agentMethods: ["thread.compact", "thread.models", "thread.set_model"] }],
+  });
+  test.flush();
+  await screen.findByTestId("compact-context");
+  await screen.findByTestId("model-select");
+  expect(test.client.callsTo("thread.models")).toHaveLength(1);
+  expect(test.client.callsTo("thread.thinking_levels")).toHaveLength(0);
+});
+
 describe("compacting from the header", () => {
   // spec: UI-912, UI-910, UI-1245
   test("the ⋯ popover compacts with the focus typed, closes and says how big the context was", async () => {
@@ -982,4 +1013,319 @@ describe("one meaning of job in the header", () => {
       "1 background command runs: show them",
     );
   });
+});
+
+const maple = {
+  id: "Antigravity",
+  kind: "antigravity",
+  account: "local",
+  node: "Mac",
+  access: "supervised",
+  tools: "native",
+  checksLogin: false,
+} as const;
+const away = { ...maple, id: "Away", access: "full" } as const;
+const grant = "c".repeat(64);
+
+function accessSetup(harness: NonNullable<ThreadSummary["harness"]> = maple) {
+  const t = setup(thread("t1", "Panel", "w1", { harness, agentMethods: [] }));
+  t.client.answers.set("handoffs.list", () => ({ targets: [], links: [] }));
+  return t;
+}
+
+// spec: UI-1783
+test("the native handoff keeps taps away from shifting controls as the two lists arrive", async () => {
+  const t = accessSetup();
+  t.client.answers.delete("handoffs.list");
+  t.client.thread("t1", fixtureEvents("text_reply"));
+  t.flush();
+  await fromMore(t.user, "handoff-open");
+  const dialog = within(await screen.findByTestId("handoff-dialog"));
+  expect(dialog.queryByTestId("handoff-last") === null).toBe(true);
+  await act(async () => t.client.callsTo("handoffs.list").at(-1)?.resolve({ targets: [], links: [] }));
+  expect(dialog.queryByTestId("handoff-last") === null).toBe(true);
+  expect(dialog.queryByTestId("handoff-target") === null).toBe(true);
+  act(() =>
+    t.client
+      .callsTo("harnesses.list")
+      .at(-1)
+      ?.resolve({ profiles: [{ identity: away, offer: grant }] }),
+  );
+  await t.user.click(await dialog.findByTestId("handoff-last"));
+  expect((dialog.getByRole("textbox") as HTMLTextAreaElement).value).toContain("Assistant");
+  expect(dialog.getByTestId("handoff-target").textContent).toContain("Select account");
+  expect(t.client.callsTo("harnesses.handoff")).toHaveLength(0);
+});
+
+// spec: UI-1783
+test("the native handoff can be closed while loading and recovers when the profile read fails", async () => {
+  const t = accessSetup();
+  await fromMore(t.user, "handoff-open");
+  await t.user.click(within(await screen.findByTestId("handoff-dialog")).getByRole("button", { name: "Close" }));
+  expect(screen.queryByTestId("handoff-dialog") === null).toBe(true);
+  await fromMore(t.user, "handoff-open");
+  await act(async () => t.client.callsTo("harnesses.list").at(-1)?.reject(new Error("unavailable")));
+  expect((await screen.findByTestId("handoff-dialog")).querySelector("[role=alert]") !== null).toBe(true);
+  expect(screen.queryByTestId("handoff-access") === null).toBe(true);
+  expect(screen.getByTestId("handoff-target").textContent).toContain("Select account");
+});
+
+// spec: UI-1769
+test("the saved access control explains missing Full YOLO on this machine without changing or sending anything", async () => {
+  const t = accessSetup();
+  t.client.answers.set("harnesses.list", () => ({
+    profiles: [maple, { ...away, account: "another" }, { ...away, node: "other" }, { ...away, kind: "codex" }].map(
+      (identity, i) => ({ identity, offer: String(i).repeat(64) }),
+    ),
+  }));
+  const button = screen.getByRole("button", { name: /Access.*Supervised/ });
+  await t.user.click(button);
+  const info = await screen.findByTestId("handoff-access");
+  expect(info.textContent).toContain("No matching Full YOLO profile");
+  expect(info.textContent).toContain("harnesses.json");
+  expect(info.textContent).toContain("native tools");
+  expect(screen.queryByTestId("access-choice")).toBeNull();
+  expect(screen.getByTestId("handoff-target").textContent).toContain("Select account");
+  expect(screen.getByTestId("handoff-send").hasAttribute("disabled")).toBe(true);
+  await t.user.keyboard("{Escape}");
+  expect(t.host.window.get(SELECTED_THREAD)).toBe("t1");
+  expect(t.client.callsTo("harnesses.handoff")).toHaveLength(0);
+  expect(t.client.callsTo("thread.prompt")).toHaveLength(0);
+  expect(t.client.callsTo("threads.update")).toHaveLength(0);
+});
+
+// spec: UI-1769, UI-1770
+test("the access command offers a matching mode and requires a separate click, excerpt and send for a linked chat", async () => {
+  const t = accessSetup();
+  t.client.answers.set("harnesses.list", () => ({ profiles: [{ identity: away, offer: grant }] }));
+  expect(t.host.commands.run("thread.access", ["different"])).toBe(false);
+  act(() => {
+    expect(t.host.commands.run("access")).toBe(true);
+  });
+  const choice = await screen.findByTestId("access-choice");
+  expect(choice.textContent).toContain("Full YOLO");
+  expect(choice.textContent).toContain("Away");
+  expect(screen.getByTestId("handoff-access").textContent).toContain("linked chat");
+  expect(screen.getByTestId("handoff-target").textContent).toContain("Select account");
+  expect(screen.queryByTestId("handoff-choice")).toBeNull();
+  await t.user.click(choice);
+  expect(screen.getByTestId("handoff-target").textContent).toContain("Away · Antigravity · local · Mac · Full YOLO");
+  expect(screen.getByRole("alert").textContent).toContain("without asking");
+  expect(screen.getByTestId("handoff-send").hasAttribute("disabled")).toBe(true);
+  await t.user.type(screen.getByRole("textbox"), "Review the plan");
+  expect(t.client.callsTo("harnesses.handoff")).toHaveLength(0);
+  expect(t.host.window.get(SELECTED_THREAD)).toBe("t1");
+  await t.user.click(screen.getByTestId("handoff-send"));
+  expect(t.client.callsTo("harnesses.handoff").map((c) => c.params)).toEqual([
+    { workspaceId: "w1", sourceThreadId: "t1", prompt: "Review the plan", offer: grant, access: "full" },
+  ]);
+  expect(t.client.callsTo("thread.prompt")).toHaveLength(0);
+  expect(t.client.callsTo("threads.update")).toHaveLength(0);
+});
+
+// spec: UI-1769
+test("a full chat can choose supervised access without relabelling the running profile", async () => {
+  const t = accessSetup(away);
+  t.client.answers.set("harnesses.list", () => ({ profiles: [{ identity: maple, offer: grant }] }));
+  await t.user.click(within(await openMore(t.user)).getByTestId("handoff-open"));
+  const choice = await screen.findByTestId("access-choice");
+  expect(choice.textContent).toContain("Supervised");
+  await t.user.click(choice);
+  expect(screen.getByTestId("handoff-target").textContent).toContain("Supervised");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(t.client.callsTo("harnesses.handoff")).toHaveLength(0);
+  expect(screen.getByTestId("harness-account").textContent).toContain("Full YOLO");
+});
+
+// spec: UI-1769
+test("an ambiguous or invalid catalog never selects an access profile", async () => {
+  const t = accessSetup();
+  t.client.answers.set("harnesses.list", () => ({
+    profiles: [
+      { identity: away, offer: grant },
+      { identity: { ...away, id: "Also" }, offer: "a".repeat(64) },
+    ],
+  }));
+  await t.user.click(screen.getByTestId("harness-account"));
+  expect((await screen.findByTestId("handoff-access")).textContent).toContain("Choose a Full YOLO profile");
+  expect(screen.queryByTestId("access-choice")).toBeNull();
+  await t.user.keyboard("{Escape}");
+  t.client.answers.set("harnesses.list", () => ({ profiles: [{ identity: away, offer: "invalid" }] }));
+  await t.user.click(screen.getByTestId("harness-account"));
+  expect((await screen.findByRole("alert")).textContent).toContain("Cannot read the harness list");
+  expect(screen.queryByTestId("handoff-access")).toBeNull();
+  expect(screen.queryByTestId("access-choice")).toBeNull();
+  expect(t.client.callsTo("harnesses.handoff")).toHaveLength(0);
+});
+
+// spec: UI-1768
+test("the header shows a matching profile and harness name once, keeping the account and machine", () => {
+  setup(
+    thread("t1", "Panel", "w1", {
+      harness: {
+        id: "Antigravity",
+        kind: "antigravity",
+        account: "local",
+        node: "Mac",
+        access: "supervised",
+        tools: "native",
+        checksLogin: false,
+      },
+      agentMethods: [],
+    }),
+  );
+  const chip = screen.getByTestId("harness-account");
+  expect(chip.textContent).toBe("Antigravity · local · Mac · Supervised");
+  expect(chip.title).toContain("Native tools only");
+});
+
+// spec: UI-388, UI-1764
+test("a native thread mentioning /login keeps its own sign-in instructions and never offers a Pi login", async () => {
+  const t = setup(
+    thread("t1", "checkout", "w1", {
+      harness: {
+        id: "Work",
+        account: "work",
+        node: "laptop",
+        access: "full",
+        kind: "codex",
+        tools: "native",
+        checksLogin: true,
+      },
+      process: { state: "failed", message: "Run /login in the native client" },
+      agentMethods: [],
+    }),
+  );
+  const dialog = await openMore(t.user);
+  expect(dialog.textContent).toContain("Codex CLI");
+  expect(within(dialog).queryAllByTestId("header-login")).toHaveLength(0);
+  expect(t.client.callsTo("auth.providers")).toHaveLength(0);
+});
+
+// spec: UI-1739
+test("handoff requires a destination and a typed excerpt, then a link opens the original", async () => {
+  const source = thread("t1", "Private plan", "w1");
+  const t = setup(source);
+  const identity = {
+    id: "Home",
+    account: "personal",
+    node: "laptop",
+    access: "full",
+    kind: "claude",
+    tools: "native",
+    checksLogin: true,
+  } as const;
+  const offer = "b".repeat(64);
+  t.client.answers.set("harnesses.list", () => ({ profiles: [{ offer, identity }] }));
+  const created = thread("t2", "New thread", "w1", {
+    harness: identity,
+    agentMethods: [],
+    provenance: { createdBy: { kind: "user", handoffFrom: source.id } },
+  });
+  t.client.answers.set("harnesses.handoff", () => created);
+  await t.user.click(within(await openMore(t.user)).getByTestId("handoff-open"));
+  const dialog = within(await screen.findByTestId("handoff-dialog"));
+  const prompt = dialog.getByRole("textbox");
+  expect((prompt as HTMLTextAreaElement).value).toBe("");
+  await t.user.type(prompt, "Review one file");
+  expect((dialog.getByTestId("handoff-send") as HTMLButtonElement).disabled).toBe(true);
+  await t.user.click(within(dialog.getByTestId("handoff-target")).getByRole("button"));
+  await t.user.click(await screen.findByRole("option", { name: /Home.*personal.*laptop.*Full YOLO/i }));
+  expect(dialog.getByTestId("handoff-target").textContent).toContain("personal · laptop · Full YOLO");
+  expect(dialog.getByTestId("handoff-choice").textContent).toContain("Native tools only");
+  expect(dialog.getByRole("alert").textContent).toContain("local user");
+  await t.user.click(dialog.getByTestId("handoff-send"));
+  expect(t.client.callsTo("harnesses.handoff").map((c) => c.params)).toEqual([
+    {
+      workspaceId: "w1",
+      sourceThreadId: "t1",
+      prompt: "Review one file",
+      access: "full",
+      offer,
+    },
+  ]);
+  expect(t.host.window.get(SELECTED_THREAD)).toBe("t2");
+  expect(t.client.callsTo("threads.fork")).toHaveLength(0);
+  t.client.index({ workspaces: [workspace("w1", [folder("w1", "fe")])], threads: [source, created] });
+  t.flush();
+  const link = within(await openMore(t.user)).getByRole("button", { name: /return to private plan/i });
+  expect(link.textContent).toContain("Handed off from Private plan");
+  await t.user.click(link);
+  expect(t.host.window.get(SELECTED_THREAD)).toBe("t1");
+});
+
+// spec: UI-1739
+test("an unknown handoff result keeps the source visible and prevents an immediate second send", async () => {
+  const t = setup();
+  t.client.answers.set("harnesses.list", () => ({ profiles: [] }));
+  t.client.answers.set("harnesses.handoff", () => thread("elsewhere", "Other", "w2"));
+  await t.user.click(within(await openMore(t.user)).getByTestId("handoff-open"));
+  const dialog = within(await screen.findByTestId("handoff-dialog"));
+  await t.user.click(within(dialog.getByTestId("handoff-target")).getByRole("button"));
+  await t.user.click(await screen.findByRole("option", { name: /Pi.*Supervised/ }));
+  const prompt = dialog.getByRole("textbox");
+  await t.user.type(prompt, "Check the UI");
+  await t.user.click(dialog.getByTestId("handoff-send"));
+  expect(dialog.getByRole("alert").textContent).toContain("may have started");
+  expect((prompt as HTMLTextAreaElement).value).toBe("Check the UI");
+  expect((dialog.getByTestId("handoff-send") as HTMLButtonElement).disabled).toBe(true);
+  expect(t.host.window.get(SELECTED_THREAD)).toBe("t1");
+});
+
+// spec: UI-1754
+test("the handoff keeps the selected text editable while the source receives another reply", async () => {
+  const t = setup();
+  t.client.thread("t1", [
+    {
+      kind: "history",
+      session: { session_id: "s", resumed: true },
+      messages: [
+        { role: "user", content: "Where were we?" },
+        {
+          role: "assistant",
+          content: [
+            { type: "thinking", thinking: "private" },
+            { type: "text", text: "Review changes" },
+          ],
+        },
+      ],
+    },
+  ]);
+  t.flush();
+  t.client.answers.set("harnesses.list", () => ({ profiles: [] }));
+  await t.user.click(within(await openMore(t.user)).getByTestId("handoff-open"));
+  const dialog = within(await screen.findByTestId("handoff-dialog"));
+  const editor = dialog.getByRole("textbox") as HTMLTextAreaElement;
+  await t.user.click(dialog.getByRole("button", { name: "Last exchange" }));
+  expect(editor.value).toBe("You\nWhere were we?\n\nAssistant\nReview changes");
+  await t.user.type(editor, " here");
+  t.client.thread("t1", [
+    {
+      kind: "history",
+      session: { session_id: "s", resumed: true },
+      messages: [{ role: "user", content: "late message" }],
+    },
+  ]);
+  t.flush();
+  expect(editor.value.endsWith("Review changes here")).toBe(true);
+  expect(t.client.callsTo("harnesses.handoff")).toHaveLength(0);
+  expect(dialog.queryByRole("button", { name: "Recent chat" })).toBeNull();
+  await t.user.clear(editor);
+  await t.user.click(dialog.getByRole("button", { name: "Recent chat" }));
+  expect(editor.value).toBe("You\nlate message");
+});
+
+// spec: UI-1757
+test("copy the running chat as a clean link without a login or the current view launch options", async () => {
+  const t = setup(thread("t1", "Sensitive title", "w1"));
+  const original = location.href;
+  try {
+    history.replaceState(null, "", "/app/test/reader?standalone=1#token=omitted&prompt=private");
+    await fromMore(t.user, "copy-chat-link");
+    await waitFor(async () => expect(await navigator.clipboard.readText()).toBe(`${location.origin}/#thread=t1`));
+    expect(t.client.callsTo("harnesses.handoff")).toHaveLength(0);
+    expect(t.client.callsTo("handoffs.send")).toHaveLength(0);
+  } finally {
+    history.replaceState(null, "", original);
+  }
 });

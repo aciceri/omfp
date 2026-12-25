@@ -277,7 +277,7 @@ export function TokenSheet({ guard, onMeasured }: { guard: readonly Adjustment[]
           </span>
         </Line>
       </Section>
-      <Section title="Colors" note="UI-134 · UI-135 · UI-136 · UI-139" wide>
+      <Section title="Colors" note="UI-1800 · UI-135 · UI-136 · UI-139" wide>
         <div className="omfp-gallery__swatches">
           {[...ROLES, ...DERIVED].map((token) => (
             <div key={token} className="omfp-gallery__swatch">

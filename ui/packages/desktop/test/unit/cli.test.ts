@@ -1,7 +1,7 @@
 // `omfp daemon` (`src/cli.ts`) in front of a stand-in daemon: what a terminal's Ctrl+C does to the daemon.
 import { afterAll, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
@@ -58,6 +58,56 @@ test("a terminal's Ctrl+C reaches the daemon once, through `omfp daemon`", async
   launcher.kill("SIGTERM");
   expect(await line((text) => text.startsWith("TERM"))).toBe("TERM 1");
   expect(await exited.promise).toBe(0);
+});
+
+function daemonCommand(root: string, ...args: string[]) {
+  const command = resolve(import.meta.dir, "../../src/cli.ts");
+  const paths = ["--data", join(root, "store"), "--config", join(root, "config"), "--home", join(root, "projects")];
+  const cmd = [process.execPath, command, "daemon", ...paths, "--listen", "127.0.0.1:0", ...args];
+  const binary = resolve(import.meta.dir, "../../../daemon/src/main.ts");
+  return Bun.spawnSync(cmd, {
+    env: { ...process.env, OMFP_DAEMON_BIN: binary, OMFP_ELECTRON: join(dir, "no-tray") },
+    timeout: 10000,
+  });
+}
+
+// spec: DMN-1793
+test("daemon help explains native profiles and migration before starting a tray or opening a store", () => {
+  const root = join(dir, "pilot");
+  for (const flags of [["--help"], ["--tray", "-h"]]) {
+    const result = daemonCommand(root, ...flags);
+    expect(result.exitCode).toBe(0);
+    expect(result.stderr.toString()).toBe("");
+    const help = result.stdout.toString();
+    for (const word of ["omfp daemon", "--config", "harnesses.json", "--no-pi", "--data", "back up"])
+      expect(help).toContain(word);
+    expect(existsSync(root)).toBe(false);
+  }
+});
+
+// spec: DMN-1793
+test("rejected daemon options leave the store alone and keep raw arguments out of diagnostics", () => {
+  const root = join(dir, "rejected");
+  for (const [reason, ...flags] of [
+    ["--no-pi", "--no-pi", "--model", "private-value"],
+    ["unknown", "--private-value"],
+    ["missing", "--token"],
+    ["named options", "private-value"],
+    ["provider/id", "--model", "private-value"],
+    ["minutes", "--idle-timeout", "private-value"],
+    ["port", "--listen", "private-value"],
+  ] as const) {
+    const result = daemonCommand(root, ...flags);
+    expect(result.exitCode).toBe(2);
+    expect(result.stdout.toString()).toBe("");
+    const message = result.stderr.toString();
+    expect(message).toContain(reason);
+    expect(message).toContain("No daemon started");
+    expect(message).toContain("omfp daemon --help");
+    expect(message).not.toContain("private-value");
+    expect(message).not.toContain("TypeError");
+    expect(existsSync(root)).toBe(false);
+  }
 });
 
 // spec: UI-1701

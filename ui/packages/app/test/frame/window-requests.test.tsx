@@ -6,13 +6,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { CallMethod } from "@omfp/client";
 import type { ReportWidgetsParams, WidgetInfo, WindowRequest } from "@omfp/protocol";
-import { act, cleanup, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { Frame } from "../../src/frame/frame.tsx";
 import { SETTLE_MS } from "../../src/frame/window-requests.tsx";
-import { SELECTED_THREAD, useCommand, type WidgetComponent } from "../../src/sdk/index.ts";
+import { visibilityFrames } from "../../src/sdk/frame-store.ts";
+import { createHost, OmfpProvider, SELECTED_THREAD, useCommand, type WidgetComponent } from "../../src/sdk/index.ts";
 import { type WidgetRegistry, widgetUrl } from "../../src/view/resolve.ts";
 import { thread, workspace } from "../support/fixtures.ts";
-import { ManualTimers, renderWithHost, type TestHost, testHost } from "../support/host.tsx";
+import { FakeClient, ManualTimers, renderWithHost, type TestHost, testHost } from "../support/host.tsx";
 
 afterEach(() => {
   cleanup();
@@ -104,7 +105,77 @@ async function settle(test: TestHost): Promise<void> {
 }
 
 describe("the window state", () => {
-  // spec: UI-1160, UI-351, PRT-122
+  // spec: UI-1794, UI-012, AGT-026
+  test("a window hidden mid-frame reports the same thread after reconnect without a paint", async () => {
+    const page = Object.assign(new EventTarget(), { hidden: false });
+    const paint = new Set<() => void>();
+    const timer = new Set<() => void>();
+    const enqueue = (queue: Set<() => void>) => (run: () => void) => {
+      queue.add(run);
+      return () => queue.delete(run);
+    };
+    const hide = (hidden: boolean) => {
+      page.hidden = hidden;
+      page.dispatchEvent(new Event("visibilitychange"));
+    };
+    const run = (queue: Set<() => void>) =>
+      act(() => {
+        for (const wake of [...queue]) {
+          queue.delete(wake);
+          wake();
+        }
+      });
+    const client = new FakeClient();
+    const reportTimers = new ManualTimers();
+    const host = createHost(client, { schedule: visibilityFrames(page, enqueue(paint), enqueue(timer)), reportTimers });
+    client.answers.set("widgets.report", () => ({}));
+    host.window.set(SELECTED_THREAD, "t1");
+    render(
+      <OmfpProvider host={host}>
+        <Frame registry={registry} now={() => 0} />
+      </OmfpProvider>,
+    );
+    host.frames.start();
+    try {
+      await act(async () => {
+        client.connected();
+        client.index({ workspaces: [workspace("w1")], threads: [thread("t1", "checkout", "w1")] });
+        client.views("w1", { manifest: MANIFEST, widgets: [] });
+      });
+      expect(paint.size).toBe(1);
+      run(paint);
+      reportTimers.run();
+      const reports = () => client.callsTo("widgets.report").map((call) => call.params);
+      expect(reports()).toMatchObject([{ workspaceId: "w1", window: { threadId: "t1" } }]);
+      const disconnect = () =>
+        act(async () => {
+          client.model.setConnection({ kind: "reconnecting", attempt: 1, retryInMs: 200, error: "daemon stopped" });
+          client.notify();
+        });
+      await disconnect();
+      expect(paint.size).toBe(1);
+      hide(true);
+      expect(paint.size).toBe(0);
+      await act(async () => client.connected());
+      expect(timer.size).toBe(1);
+      run(timer);
+      reportTimers.run();
+      expect(reports()).toEqual([reports()[0], reports()[0]]);
+      expect(host.frames.getSnapshot().frame).toBe(2);
+      await disconnect();
+      expect(timer.size).toBe(1);
+      hide(false);
+      expect(timer.size).toBe(0);
+      expect(paint.size).toBe(1);
+      host.frames.stop();
+      hide(true);
+      expect(timer.size + paint.size).toBe(0);
+    } finally {
+      host.frames.stop();
+    }
+  });
+
+  // spec: UI-1160, UI-351, UI-1773, UI-1776, PRT-122
   test("the report carries the thread, the focus, the views with their widgets and a widget's command", async () => {
     const test = setup();
     expect(test.report()?.window).toEqual({
@@ -117,6 +188,17 @@ describe("the window state", () => {
         { id: "work", title: "Work", source: "manifest", widgets: ["omfp:chat", "omfp:workspace"] },
       ],
       commands: [],
+      palette: expect.arrayContaining([
+        {
+          id: "palette.open",
+          title: "Command palette",
+          aliases: ["palette"],
+          keys: expect.arrayContaining([
+            { mode: "normal", keys: "Meta-k" },
+            { mode: "normal", keys: "Ctrl-k" },
+          ]),
+        },
+      ]),
       // A browser tab has no native desktop window (UI-1232).
       desktop: null,
     });
@@ -125,6 +207,12 @@ describe("the window state", () => {
     await settle(test);
     const window = test.report()?.window;
     expect(window?.activeView).toBe("ops");
+    expect(window?.palette?.find((c) => c.id === "tests.run")).toEqual({
+      id: "tests.run",
+      title: "Run the tests",
+      aliases: [],
+      keys: [],
+    });
     expect(window?.commands).toEqual([
       {
         id: "tests.run",

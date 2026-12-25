@@ -3,6 +3,41 @@
     "core": [
       {
         "mode": "normal",
+        "keys": "Ctrl-k",
+        "command": "palette.open"
+      },
+      {
+        "mode": "normal",
+        "keys": "Meta-k",
+        "command": "palette.open"
+      },
+      {
+        "mode": "normal",
+        "keys": "Meta-Shift-p",
+        "command": "palette.open"
+      },
+      {
+        "mode": "normal",
+        "keys": "Ctrl-Shift-p",
+        "command": "palette.open"
+      },
+      {
+        "mode": "insert",
+        "keys": "Meta-k",
+        "command": "palette.open"
+      },
+      {
+        "mode": "insert",
+        "keys": "Meta-Shift-p",
+        "command": "palette.open"
+      },
+      {
+        "mode": "insert",
+        "keys": "Ctrl-Shift-p",
+        "command": "palette.open"
+      },
+      {
+        "mode": "normal",
         "keys": ":",
         "command": "cmdline.open"
       },
@@ -468,14 +503,14 @@
   "commands": [
     {
       "id": "auth.login",
-      "title": "Log in to a provider (:login [<provider>]; without one, pick it)",
+      "title": "Log in to a Pi provider (:login [<provider>])",
       "aliases": [
         "login"
       ]
     },
     {
       "id": "auth.logout",
-      "title": "Log out of a provider (:logout <provider>)",
+      "title": "Log out of a Pi provider (:logout <provider>)",
       "aliases": [
         "logout"
       ]
@@ -773,6 +808,27 @@
       ]
     },
     {
+      "id": "overlay.history",
+      "title": "Workspace changes",
+      "aliases": [
+        "changes"
+      ]
+    },
+    {
+      "id": "palette.customize",
+      "title": "Customize palette and shortcuts",
+      "aliases": [
+        "shortcuts"
+      ]
+    },
+    {
+      "id": "palette.open",
+      "title": "Command palette",
+      "aliases": [
+        "palette"
+      ]
+    },
+    {
       "id": "pane.down",
       "title": "Focus the pane below",
       "aliases": []
@@ -800,6 +856,13 @@
       ]
     },
     {
+      "id": "swarm.open",
+      "title": "Open swarms and recent runs",
+      "aliases": [
+        "swarm"
+      ]
+    },
+    {
       "id": "tab.next",
       "title": "Next tab of the focused tabs",
       "aliases": []
@@ -813,6 +876,13 @@
       "id": "thread.abort",
       "title": "Interrupt the agent",
       "aliases": []
+    },
+    {
+      "id": "thread.access",
+      "title": "Access and account",
+      "aliases": [
+        "access"
+      ]
     },
     {
       "id": "thread.approvals",

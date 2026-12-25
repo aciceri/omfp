@@ -12,6 +12,7 @@
 import type { DesktopWindow, ViewSource, WindowCommand, WindowReport, WindowView } from "@omfp/protocol";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { Binding } from "../keymap/keymap.ts";
+import { paletteCatalog } from "../keymap/palette.ts";
 import { type Command, useHost, useWindowState } from "../sdk/index.ts";
 import { HIDDEN_TABS } from "../sdk/keys.ts";
 import { type DeclaredSource, declaredTree, hiddenStill } from "../view/edit.ts";
@@ -172,6 +173,7 @@ export function windowReport(input: WindowStateInput): WindowReport {
     ...context,
     focused,
     activeView: shown?.id ?? null,
+    ...(input.commands.length && { palette: paletteCatalog(input.commands, input.bindings) }),
     defaultView: views.defaultId,
     views: views.views.map((view) =>
       windowView(view, workspaceId, input.live ?? [], input.hidden ?? NO_HIDDEN_TABS, input.source),

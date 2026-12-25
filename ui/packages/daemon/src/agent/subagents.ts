@@ -1,11 +1,7 @@
-/**
- * What the kernel's subagents feature (`features/subagents.ts`) and a thread host's `task` tools
- * (`pi/features/subagents.ts`) say to each other (AGT-422), kept free of pi imports so the kernel does not load the pi
- * SDK for them. A subagent is a child thread: the kernel creates, follows and ends it; the host only asks.
- */
-
-import type { JsonObject } from "@omfp/core";
-import type { ChildAgent, DeclaredThinkingLevel } from "../../../contracts.ts";
+/** AGT-422, AGT-544. The shared child-thread requests. The worker resolves roles and tools.
+ * The daemon owns the admitted batch and the role kept across restarts. */
+import { decode, type JsonObject } from "@omfp/core";
+import { THINKING_LEVELS } from "../contracts.ts";
 
 /** Thread host → kernel: calls (through `kernel.call`, as the thread's agent; anyone else is `unauthorized`). */
 export const SubagentKernelMethods = {
@@ -21,12 +17,6 @@ export const SubagentKernelMethods = {
   running: "subagents.running",
 } as const;
 
-/** Kernel → thread host: calls. */
-export const SubagentHostMethods = {
-  /** `Delivery` → `null`: the results of ended children, as a message that starts a turn (AGT-382). */
-  deliver: "subagents.deliver",
-} as const;
-
 /** `customType` of the message delivering children's results to their parent's session (AGT-382, AGT-387). */
 export const RESULT_MESSAGE = "subagent_result";
 
@@ -37,45 +27,54 @@ export interface UserAgentsDir {
 }
 
 /** Thinking levels exposed by `task.effort` (AGT-529). */
-export const SUBAGENT_EFFORT_LEVELS = [
-  "off",
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-] as const satisfies readonly DeclaredThinkingLevel[];
+export const SUBAGENT_EFFORT_LEVELS = THINKING_LEVELS;
 
-/** One child to start. */
-export interface StartItem {
-  /** Its key in the call's card: the item's `name`, else its position from 1. */
-  key: string;
-  task: string;
-  /** The item's `name`: the child's title; without one the task names it as any first message does. */
-  title?: string;
-  /** Windows may show it but not send it anything (AGT-421). */
-  readOnly: boolean;
-  agent: ChildAgent;
-  /** Its model, when the item or its agent kind chose one; else it runs its parent's. */
-  model?: { provider: string; modelId: string };
-  /** Soft cap on its model requests (AGT-467). */
-  budget?: number;
-  /** Its thinking level, over the one it would inherit (AGT-529). */
-  effort?: (typeof SUBAGENT_EFFORT_LEVELS)[number];
-}
+const { bounded, exact, optional, struct, where, str } = decode;
+const text = where(str, (value) => value.length <= 1_048_576);
+const nonempty = where(text, (value) => value.trim() !== "");
+const name = where(nonempty, (value) => value.length <= 4096);
+
+export { name as ChildName };
+
+// Leave room for an equally large prompt and JSON escaping in a saved role.
+const tools = where(bounded(name, 4096), (list) => list.reduce((n, tool) => n + tool.length, 0) <= 1_048_576);
+/** A stored null keeps the session defaults. An empty list grants no tools. */
+export const ChildAgent = exact(
+  struct({
+    name,
+    prompt: text,
+    tools: (value: unknown) => (value === null ? null : tools(value)),
+  }),
+);
+export type ChildAgent = decode.Of<typeof ChildAgent>;
+
+const StartItem = exact(
+  struct({
+    key: name,
+    task: nonempty,
+    title: optional(name),
+    readOnly: decode.bool,
+    agent: ChildAgent,
+    model: optional(exact(struct({ provider: name, modelId: name }))),
+    budget: optional(where(decode.int, (value) => value >= 1)),
+    effort: optional(decode.oneOf(SUBAGENT_EFFORT_LEVELS)),
+  }),
+);
+export type StartItem = decode.Of<typeof StartItem>;
 
 /** Result of `subagents.running`. */
 export interface RunningChildren {
   threadIds: string[];
 }
 
+export const CHILD_BATCH_LIMIT = 64;
+
 /** Params of `subagents.start`. */
-export interface StartParams {
-  /** The `task` call: its card follows the children (PRT-391). */
-  toolCallId: string;
-  tasks: StartItem[];
-}
+export const StartParams = where(
+  exact(struct({ toolCallId: name, tasks: bounded(StartItem, CHILD_BATCH_LIMIT, 1) })),
+  ({ tasks }) => new Set(tasks.map((item) => item.key.toLowerCase())).size === tasks.length,
+);
+export type StartParams = decode.Of<typeof StartParams>;
 
 /** Result of `subagents.start`. */
 export interface StartAnswer {
@@ -85,12 +84,7 @@ export interface StartAnswer {
 }
 
 /** Params of `subagents.wait`. */
-export interface WaitParams {
-  /** Thread ids or card keys of the children to wait for; all of the caller's without. */
-  ids?: string[];
-  /** Names the wait so `subagents.wait_cancel` can end it. */
-  waitId?: string;
-}
+export const WaitParams = exact(struct({ ids: optional(bounded(name, 4096)), waitId: optional(name) }));
 
 /** Result of `subagents.wait`: what the agent reads, and the result records (`details.results`). */
 export interface WaitAnswer {

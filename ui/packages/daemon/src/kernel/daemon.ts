@@ -16,13 +16,12 @@
  */
 
 import { timingSafeEqual } from "node:crypto";
-import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { adapters } from "../adapters.ts";
 import type { ModelChoice } from "../contracts.ts";
 import { FEATURES } from "../features/index.ts";
 import type { Clock } from "../features/jobs/clock.ts";
 import type { TelemetryVersions } from "../telemetry/sdk.ts";
+import { daemonVersions, hasPi } from "../versions.ts";
 import { CdpRelay } from "./cdp-relay.ts";
 import { CLOSE_GOING_AWAY, Connection, type ConnectionContext, type SocketData } from "./connection.ts";
 import type { Feature } from "./context.ts";
@@ -85,7 +84,9 @@ export interface DaemonOptions {
    * (its daemon-wide settings, DMN-1272); default: none.
    */
   userInit?: string;
-  /** The model of every thread; without one, threads cannot start. */
+  /** Omit Pi, including model, credential and prewarm services. Defaults to whether its packages are installed. */
+  pi?: boolean;
+  /** The model of Pi threads. Native threads use their own profile. */
   model?: ModelChoice;
   /** The thread host's module; default `src/hosts/thread.ts`. Tests pass a fake. */
   threadHost?: URL | string;
@@ -129,26 +130,19 @@ export interface Daemon {
   stop(): Promise<void>;
 }
 
-/** The versions shared by the protocol and all telemetry providers. */
-export async function daemonVersions(): Promise<TelemetryVersions> {
-  const [daemonVersion, piVersion] = await Promise.all([
-    // The workspace version (ui/package.json, ENV-071), not the daemon package's own.
-    manifest(new URL("../../../../package.json", import.meta.url)).then(({ version }) => version),
-    installedVersion("@earendil-works/pi-coding-agent"),
-  ]);
-  return { daemonVersion, piVersion };
-}
-
 /** Starts a daemon. */
 export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   const token = options.token ?? secret();
-  const versions = await daemonVersions();
+  const pi = options.pi !== false && hasPi();
+  if (!pi && options.pi === true)
+    throw new Error("Pi was requested but its packages are missing. No daemon started. Install Pi or choose --no-pi.");
+  const versions = await daemonVersions(pi);
   // One daemon per data directory (DMN-936): claimed before the store opens or any feature recovers state.
   const claim = claimDataDir(options.dataDir);
   let kernel: Kernel | undefined;
   try {
     kernel = new Kernel({
-      daemon: options,
+      daemon: { ...options, pi },
       versions,
       paths: {
         dataDir: options.dataDir,
@@ -157,8 +151,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         configDir: options.configDir,
       },
       workspaces: options.workspaces ?? [],
-      model: options.model,
-      threadHost: options.threadHost ?? new URL("../hosts/thread.ts", import.meta.url),
+      agents: adapters,
       workspaceHost: options.workspaceHost ?? new URL("../hosts/workspace.ts", import.meta.url),
       userHost: options.userHost ?? new URL("../hosts/user.ts", import.meta.url),
       timing: {
@@ -339,27 +332,4 @@ function serve(
       return stopping;
     },
   };
-}
-
-/** The `name` and `version` of a `package.json`. */
-async function manifest(file: URL | string): Promise<{ name: unknown; version: string }> {
-  const value: unknown = await Bun.file(file).json();
-  const { name, version } = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
-  if (typeof version !== "string") throw new Error(`${String(file)} has no version`);
-  return { name, version };
-}
-
-/** The version of the installed package `name`: its `package.json` is the nearest one above its entry point. */
-async function installedVersion(name: string): Promise<string> {
-  let dir = dirname(fileURLToPath(import.meta.resolve(name)));
-  for (;;) {
-    const file = join(dir, "package.json");
-    if (existsSync(file)) {
-      const found = await manifest(file).catch(() => undefined);
-      if (found?.name === name) return found.version;
-    }
-    const parent = dirname(dir);
-    if (parent === dir) throw new Error(`no package.json of ${name}`);
-    dir = parent;
-  }
 }

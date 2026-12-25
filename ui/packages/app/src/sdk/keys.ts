@@ -1,7 +1,7 @@
 /** Window state slots shared by several widgets and the frame. Widget-private slots live next to their widget. */
 
 import type { ImageContent } from "@omfp/core";
-import type { RunInfo } from "@omfp/protocol";
+import type { HarnessOption, InboxEntry, RunInfo } from "@omfp/protocol";
 import { decodeHiddenTabs, type HiddenTabs, NO_HIDDEN_TABS } from "../vm/hidden-tabs.ts";
 import { decodeTabChoices, NO_TAB_CHOICES, type TabChoices } from "../vm/tab-choices.ts";
 import { decodeViewChoices, NO_VIEW_CHOICES, type ViewChoices } from "../vm/view-choices.ts";
@@ -110,11 +110,11 @@ export const PENDING_TAB = windowKey<PendingTab | undefined>("pendingTab", undef
 
 /** A thread being started in a workspace (UI-023): shown while no thread is selected; the daemon thread is created
  * when its first message is sent. One per window. */
-export interface DraftThread {
-  readonly workspaceId: string;
-  /** Explicit `provider/id` for the first prompt; absent means omp's default. */
-  readonly model?: string;
-}
+/** A model belongs to the default Pi draft only. A native offer is scoped to one workspace and daemon. */
+export type DraftThread = { readonly workspaceId: string } & (
+  | { readonly model?: string; readonly harness?: never }
+  | { readonly model?: never; readonly harness: HarnessOption }
+);
 
 /** Threads whose model change is awaiting acknowledgement; their composers cannot send yet (UI-030). */
 export const MODEL_CHANGING = windowKey<readonly string[]>("modelChanging", []);
@@ -127,6 +127,10 @@ export const DRAFT_MESSAGE = windowKey<Draft>("draft/draftThread", EMPTY_DRAFT);
 /** The {@link DRAFT_THREAD}'s `threads.create` is on its way (its composer's send or mic, UI-023): its message stays
  * read-only and unsent until the call settles, whatever became of the live session the mic started. */
 export const DRAFT_CREATING = windowKey<boolean>("draftCreating", false);
+
+/** Handoff review is transient. Neither message text nor a grant belongs in persisted window state. */
+export type HandoffRoute = Pick<InboxEntry, "id"> | InboxEntry;
+export const HANDOFF = windowKey<"inbox" | HandoffRoute | undefined>("handoff", undefined);
 
 /** The workspace whose delete confirmation is open (UI-020, DMN-028). */
 export const DELETE_WORKSPACE = windowKey<string | undefined>("deleteWorkspace", undefined);

@@ -11,19 +11,16 @@
 
 import { join } from "node:path";
 import type { AgentsSettings, AvailableModels, Empty } from "@omfp/protocol";
-import type { KernelContext, Principal } from "../../kernel/context.ts";
-import { Params } from "../../kernel/errors.ts";
-import { LONG_CALL_DEADLINE_MS } from "../../kernel/threads.ts";
 import {
-  isLevel,
   MODEL_APPLIED_NOTICE,
-  type ModelChoiceState,
-  ModelHostMethods,
   RECOVERED_CHOICE_METHOD,
   STORED_CHOICE_METHOD,
   type StoredModelChoice,
   SUCCESSOR_CHOICE_METHOD,
-} from "../../pi/features/models.ts";
+} from "../../agent/model-choice.ts";
+import { isLevel } from "../../contracts.ts";
+import type { KernelContext, Principal } from "../../kernel/context.ts";
+import { Params } from "../../kernel/errors.ts";
 import { createModelRuntime } from "../../pi/models.ts";
 import { RpcFailure } from "../../rpc.ts";
 import { type DeclaredSettings, mergeSettings } from "../../workspace/settings.ts";
@@ -51,7 +48,7 @@ export async function createdChoice(
   params: Params,
   principal: Principal,
 ): Promise<Partial<StoredModelChoice>> {
-  const choice: Partial<StoredModelChoice> = {};
+  let choice: Pick<StoredModelChoice, "provider" | "modelId"> | undefined;
   const model = params.optionalString("model");
   if (model !== undefined) {
     const slash = model.indexOf("/");
@@ -61,16 +58,15 @@ export async function createdChoice(
     await modelDeclarationsReady(k, principal);
     const runtime = await createModelRuntime(join(k.paths.dataDir, "pi-agent"), k.user.registry.modelProviders);
     if (runtime.getModel(provider, modelId) === undefined) throw params.invalid(`unknown model \`${model}\``);
-    choice.provider = provider;
-    choice.modelId = modelId;
+    choice = { provider, modelId };
   }
   const level = params.raw("thinkingLevel");
   if (level !== undefined && level !== null) {
     if (typeof level !== "string" || !isLevel(level))
       throw params.invalid(`unknown thinking level \`${String(level)}\``);
-    choice.thinkingLevel = level;
+    return Object.freeze({ ...choice, thinkingLevel: level });
   }
-  return choice;
+  return Object.freeze(choice ?? {});
 }
 
 /**
@@ -173,17 +169,16 @@ export function installThreadModels(k: KernelContext): void {
      ON CONFLICT (thread_id) DO UPDATE SET thinking_level = ?2`,
   );
 
-  k.threads.extendInit(() => ({ modelProviders: k.user.registry.modelProviders ?? [] }));
   k.methods.define("thread.models", async (params): Promise<AvailableModels> => {
     const thread = k.threads.require(new Params("thread.models", params).string("threadId"));
     // Listing checks every provider's login, which may refresh a token over the network.
-    return (await thread.call(ModelHostMethods.list, null, LONG_CALL_DEADLINE_MS)) as AvailableModels;
+    return await thread.agent.list(null);
   });
   k.methods.define("thread.set_model", async (params): Promise<Empty> => {
     const checked = new Params("thread.set_model", params);
     const thread = k.threads.require(checked.string("threadId"));
     const choice = { provider: checked.string("provider"), modelId: checked.string("modelId") };
-    const state = (await thread.call(ModelHostMethods.set, choice, LONG_CALL_DEADLINE_MS)) as ModelChoiceState;
+    const state = await thread.agent.set(choice);
     // Switching models may clamp the thinking level: both are kept as the host applied them.
     storeModel.run(thread.id, choice.provider, choice.modelId, state.thinkingLevel);
     thread.notify(MODEL_APPLIED_NOTICE, null);
@@ -191,13 +186,13 @@ export function installThreadModels(k: KernelContext): void {
   });
   k.methods.define("thread.thinking_levels", async (params) => {
     const thread = k.threads.require(new Params("thread.thinking_levels", params).string("threadId"));
-    return thread.call(ModelHostMethods.levels, null);
+    return thread.agent.levels(null);
   });
   k.methods.define("thread.set_thinking", async (params): Promise<Empty> => {
     const checked = new Params("thread.set_thinking", params);
     const thread = k.threads.require(checked.string("threadId"));
     const level = checked.string("level");
-    const state = (await thread.call(ModelHostMethods.setThinking, { level })) as ModelChoiceState;
+    const state = await thread.agent.setThinking({ level });
     storeThinking.run(thread.id, state.thinkingLevel);
     return {};
   });

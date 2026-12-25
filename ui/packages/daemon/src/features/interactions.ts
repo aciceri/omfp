@@ -1,16 +1,18 @@
 /**
  * Answers to what a thread's agent waits for (DMN-050..DMN-052, PRT-224): `interaction.respond` answers a pending
  * dialog (the `ask` tool's form, a pi extension's `ctx.ui` select/confirm/input/editor), `card.answer` a waiting
- * `omfp_card` call. Both go to the thread's host (`ThreadHostMethods`), which holds the waiting promise: the first
+ * `omfp_card` call. Both go to the thread's host (`agent/operations.ts`), which holds the waiting promise: the first
  * answer wins there, later ones are `already_resolved`. The host emits `interaction_resolved` itself, in order with
  * the tool's own events. A dialog whose host is gone can no longer be answered: it is closed as cancelled.
  */
 
+import { decode } from "@omfp/core";
+import { response as dialogResponse } from "../agent/conversation.ts";
 import type { KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
 import type { ThreadRuntime } from "../kernel/threads.ts";
 import { RpcFailure } from "../rpc.ts";
-import { type CardAnswerToHost, type InteractionAnswer, ThreadHostMethods } from "./agents/contract.ts";
+import type { CardAnswerToHost, InteractionAnswer } from "./agents/contract.ts";
 
 export function install(k: KernelContext): void {
   k.methods.define("interaction.respond", async (raw, call) => {
@@ -21,8 +23,8 @@ export function install(k: KernelContext): void {
     const params = new Params("interaction.respond", raw);
     const thread = k.threads.require(params.string("threadId"));
     const interactionId = params.string("interactionId");
-    const response = params.raw("response");
-    if (typeof response !== "object" || response === null || Array.isArray(response)) {
+    const response = decode.decodeOrUndefined(dialogResponse, params.raw("response"));
+    if (response === undefined) {
       throw params.invalid(
         "`response` must be an object: `{ value }`, `{ confirmed }`, `{ cancelled: true }`, `{ answers }` or `{ data }`",
       );
@@ -36,10 +38,15 @@ export function install(k: KernelContext): void {
     }
     const answer: InteractionAnswer = {
       interactionId,
-      response: response as InteractionAnswer["response"],
+      response,
       resolution: { by: "client", client: call.client },
     };
-    await thread.call(ThreadHostMethods.respond, answer);
+    if (thread.row.harness && call.principal.kind !== "window")
+      throw new RpcFailure(
+        "unauthorized",
+        "A native approval requires a connected window. No decision was made. Answer from the thread.",
+      );
+    if (!thread.answerTool(answer)) await thread.conversation.answer(answer);
     return {};
   });
 
@@ -60,7 +67,7 @@ export function install(k: KernelContext): void {
       toolCallId,
       answer: kind === "submit" ? { kind, value: answer.raw("value") ?? null } : { kind },
     };
-    await thread.call(ThreadHostMethods.cardAnswer, toHost);
+    await thread.agent.cardAnswer(toHost);
     return {};
   });
 }

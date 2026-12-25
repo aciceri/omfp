@@ -17,6 +17,7 @@
 
 import { isObject } from "@omfp/core";
 import {
+  EFFECT_UNKNOWN,
   type ErrorBody,
   type HelloParams,
   type MethodName,
@@ -79,6 +80,13 @@ export type CallFailure =
   | { kind: "codec"; message: string }
   /** The daemon's `system.hello` did not list the method (`HelloResult.methods`): it was not sent. */
   | { kind: "unsupported"; method: string };
+
+/** Whether what a failed call asked for may have been done all the same: its answer was lost, or never came. */
+export function effectUnknown(failure: CallFailure): boolean {
+  if (failure.kind !== "daemon") return failure.kind === "connection_lost";
+  const { details } = failure.error;
+  return isObject(details) && details.effect === EFFECT_UNKNOWN.effect;
+}
 
 function describeFailure(failure: CallFailure): string {
   switch (failure.kind) {
@@ -234,7 +242,13 @@ export class Client {
     this.#connector = options.connector;
     this.#timer = options.timer ?? systemTimer;
     this.#backoff = options.backoff ?? DEFAULT_BACKOFF;
-    this.#hello = { token: options.token, protocol: PROTOCOL_VERSION, client: options.client, imageUrls: true };
+    this.#hello = {
+      token: options.token,
+      protocol: PROTOCOL_VERSION,
+      client: options.client,
+      imageUrls: true,
+      agentVersion: 1,
+    };
     this.#done = new Promise((resolve) => {
       this.#finish = resolve;
     });

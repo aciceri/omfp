@@ -25,6 +25,7 @@ import {
 } from "react";
 import { createKeyHandler, THREADS_ATTRIBUTE } from "../keymap/handler.ts";
 import { type Binding, CORE_BINDINGS } from "../keymap/keymap.ts";
+import { usePalette } from "../keymap/palette.ts";
 import { globalKeyTimers, type KeyTimers, WhichKeyState } from "../keymap/which-key.ts";
 import { useBindings } from "../keymap/workspace.tsx";
 import { useShownView } from "../sdk/active-view.ts";
@@ -70,6 +71,7 @@ import { AgentFiles } from "./agent-files.tsx";
 import { AgentNotices } from "./agent-notices.tsx";
 import { CommandLine } from "./command-line.tsx";
 import { GlobalCommands } from "./commands.tsx";
+import { PaletteWindow } from "./commands-sheet.tsx";
 import { ContextMenuLayer } from "./context-menu.tsx";
 import { Describe } from "./describe.tsx";
 import { CloseThreadDialog, DeleteWorkspaceDialog, ResetViewsDialog } from "./dialogs.tsx";
@@ -77,6 +79,7 @@ import { FilePickerLine } from "./file-picker.tsx";
 import { FloatingFile } from "./floating-file.tsx";
 import { FloatingWidgets, RevealedWidget } from "./floating-widgets.tsx";
 import { GuestMediaDialog } from "./guest-media.tsx";
+import { HandoffWindow } from "./handoffs.tsx";
 import { Help } from "./help.tsx";
 import { InitErrors, InitLoader, useInit } from "./init.tsx";
 import { useAddWidget, widgetReferences } from "./layout.tsx";
@@ -86,6 +89,7 @@ import { useMode, WindowModeLine } from "./mode-line.tsx";
 import type { NotificationPort } from "./notifications.ts";
 import { Notifier } from "./notifier.tsx";
 import { OpenedUrls } from "./opened-urls.tsx";
+import { usePaletteSwipe } from "./palette-swipe.ts";
 import { PaneCommands } from "./pane-commands.tsx";
 import type { PushBrowser } from "./push.ts";
 import { PushCommand } from "./push-command.tsx";
@@ -228,7 +232,9 @@ export function Frame({
   useFileErrorReports(fileErrors);
   // The defaults < the daemon's keymap entries (`Settings.keymap`) < the current workspace's `ctx.keys.bind` < the
   // init files', live (UI-097, UI-210, UI-262).
-  const bindings = useBindings(defaults, settings.keymap, state, init.bindings);
+  const configured = useBindings(defaults, settings.keymap, state, init.bindings);
+  const palette = usePalette(host.commands, configured, workspaceId, state?.palette);
+  const { bindings } = palette;
   const [whichKey] = useState(() => new WhichKeyState());
   useKeymap(bindings, now, keyTimers, whichKey);
   const [selectedThread] = useWindowState(SELECTED_THREAD);
@@ -257,6 +263,7 @@ export function Frame({
   const asideRef = useRef<HTMLElement>(null);
   // The frame's own width picks the layout (UI-200); a short touch screen is a phone (UI-414).
   const breakpoint = useFrameBreakpoint(appRef);
+  usePaletteSwipe(appRef, breakpoint === "mobile");
   useLeftDrawer(breakpoint, asideRef);
   // Widgets read the layout (the chat header gives way on a phone, UI-419); set before paint, so no frame flashes.
   const [, setLayout] = useWindowState(FRAME_LAYOUT);
@@ -313,6 +320,7 @@ export function Frame({
             className="omfp-app"
             data-testid="app"
             data-layout={breakpoint}
+            data-views={state ? "daemon" : cached ? "cache" : "fallback"}
             data-launching={(launching && !launched) || undefined}
           >
             <ConnectionBanner />
@@ -472,9 +480,18 @@ export function Frame({
             <ResetViewsDialog />
             <CloseThreadDialog />
             <GuestMediaDialog />
+            {!standalone && <HandoffWindow />}
             <Help bindings={bindings} now={now} />
             <Messages />
             <Describe bindings={bindings} />
+            <PaletteWindow
+              key={workspaceId}
+              workspaceId={workspaceId}
+              state={palette}
+              views={modeViews}
+              phone={breakpoint === "mobile"}
+              standalone={standalone}
+            />
             <GlobalCommands
               viewIds={viewIds}
               currentView={view?.id}
@@ -756,7 +773,7 @@ function useFileErrorReports(errors: readonly FileErrorReport[]): void {
  */
 function useKeymap(bindings: readonly Binding[], now: () => number, timers: KeyTimers, whichKey: WhichKeyState): void {
   const { commands } = useHost();
-  useEffect(() => {
+  useLayoutEffect(() => {
     const handler = createKeyHandler({
       bindings,
       commands,

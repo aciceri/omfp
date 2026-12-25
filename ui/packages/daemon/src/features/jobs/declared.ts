@@ -15,7 +15,7 @@
 import { rm } from "node:fs/promises";
 import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import type { ThreadEvent } from "@omfp/core";
+import { activity, type ThreadEvent } from "@omfp/core";
 import type {
   CreatedBy,
   JobCounts,
@@ -37,14 +37,13 @@ import {
   type JobRun,
   type JobStop,
   type Registry,
-  ThreadMethods,
   WorkspaceMethods,
 } from "../../contracts.ts";
 import type { CallContext, KernelContext } from "../../kernel/context.ts";
 import { toErrorBody } from "../../kernel/errors.ts";
 import type { EventLog } from "../../kernel/event-log.ts";
 import { ulid } from "../../kernel/ids.ts";
-import { LONG_CALL_DEADLINE_MS, type ThreadRuntime } from "../../kernel/threads.ts";
+import type { ThreadRuntime } from "../../kernel/threads.ts";
 import { RpcFailure } from "../../rpc.ts";
 import { tracer } from "../../telemetry/signals.ts";
 import { isApprovalMode, rememberApprovalMode } from "../approvals.ts";
@@ -920,7 +919,7 @@ export class DeclaredJobs {
       await context.with(trace.setSpan(context.active(), span), async () => {
         await thread.start();
         if (created) await this.#applySettings(space, name, thread, prompt);
-        await thread.prompt({ text: prompt.text });
+        await thread.conversation.say({ text: prompt.text, when: "alone" });
       });
     } catch (error) {
       endJobSpan(span, "failed", toErrorBody(error).message);
@@ -997,17 +996,17 @@ export class DeclaredJobs {
         resolve({ ok: false, reason: "the thread's agent stopped before the prompt ended" });
         return;
       }
-      if (event.kind !== "pi") return;
-      const pi = event.event;
-      if (pi.type === "agent_start") {
+      const step = activity(event);
+      if (!step) return;
+      if (step.type === "agent_start") {
         started = true;
-      } else if (pi.type === "message_end" && pi.message.role === "assistant") {
-        const reply = pi.message;
+      } else if (step.type === "message_end" && step.message.role === "assistant") {
+        const reply = step.message;
         failure = reply.stopReason === "error" ? (reply.errorMessage ?? "the model failed") : undefined;
-      } else if (pi.type === "agent_settled" && started) {
+      } else if (step.type === "agent_settled" && started) {
         stop();
         resolve(
-          pi.aborted
+          step.aborted
             ? { ok: false, reason: "aborted" }
             : failure === undefined
               ? { ok: true }
@@ -1047,8 +1046,7 @@ export class DeclaredJobs {
         this.#engine.kill(runId, running.stopReason);
       } else if (running.kind === "prompt") {
         const thread = running.info.threadId === null ? undefined : this.#k.threads.get(running.info.threadId ?? "");
-        if (thread !== undefined && thread.hostState === "running")
-          await thread.call(ThreadMethods.abort, null, LONG_CALL_DEADLINE_MS);
+        if (thread !== undefined && thread.hostState === "running") await thread.conversation.stop(null);
       } else {
         await this.#k.workspaces.call(space.id, WorkspaceMethods.jobStop, { runId } satisfies JobStop);
       }

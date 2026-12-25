@@ -32,6 +32,29 @@ omfp://protocol/methods.
 | `useFileUrl(path)` | A URL of the file's raw bytes for `<img>`, `<video>`, `<audio>`, `fetch`: any size, byte ranges; `?v=<hash>` reloads it, `?rev=base` gives the provider's base version. Never print or send it out of the window. |
 | `parseYaml(text)` | `Promise<{ ok: true, documents } \| { ok: false, message, line, column }>`. |
 
+## Choosing and following a harness
+
+For a button that compacts a thread, call `useSupports("thread.compact", threadId)`. Its second argument checks the operations the current agent offers. Use the one-argument form for a daemon method such as `swarms.start`. Outside React, `supports(host, method, threadId?)` performs the same check. A legacy daemon can omit the agent's list. The daemon still makes the decision at call time.
+
+| Export | What it gives |
+| --- | --- |
+| `decodeHarnesses(value)` | Reads local profiles from `harnesses.list` and remote ones from `swarms.offers`. Show the machine, account, access, tool policy and any reported busy state. A remote offer is valid only for a full swarm. For checked delivery it must also carry `staging: true`. Explain that Git history travels through the configured repository. |
+| `handoffThreadId(value, request, expected)` | Returns the new thread ID only when the handoff reply matches the source, workspace and destination. Pass the selected profile identity, or `undefined` for Pi. An unconfirmed reply can still mean a thread started. Check the thread list before trying again. |
+| `readTargets(value)` | Reads the branches returned by `swarms.targets`. A target authorises a checked push when the user explicitly includes it in the plan. |
+| `swarmRequestId()` | A fresh ID for a new plan. Keep it with that plan if the acknowledgement gets lost. |
+| `readPlan(value)` | Parses a proposed run, including access, pool, task graph and limits. For checked delivery, optional `repairOn` names a selected local account for one repair attempt. Omit it to stop on a merge conflict or failed check. |
+| `readSwarmList(value)` | Reads the recent summaries in a page of `swarms.list`. |
+| `readStartedSwarm(value, plan, options)` | Checks a launch reply against the requested plan and the local and remote profiles from `decodeHarnesses`. A retry may include later children. An unconfirmed run may have started. Keep its request ID. |
+| `readSwarm(value, scope?)` | Reads a run. Pass `{ workspaceId, runId }` when reading or controlling a specific run. |
+| `readSwarmAmount(input)` | Reads a positive whole number of turns or estimated US cents. Returns `undefined` for invalid input. |
+| `swarmSpend(run)` | Counts reserved and consumed turns or the owner's estimated cost in cents. A confirmed refusal releases its reservation. Provider bills can differ. |
+| `isSwarmSuspended(error, runId)` | After a failed `swarms.get`, show Stop only for a suspension naming this run. Refresh after the stop. |
+| `swarmStatus(run)` | Derives the overall state, including pending stops, unresolved attempts and publication. |
+
+The readers return `undefined` for an invalid response. After an uncertain push, use `swarms.control` with `action` set to `inspect` and the existing run ID. This only reads the target.
+
+AI-assisted section by OpenAI Codex (GPT-6). Reasoning effort unavailable.
+
 ## Threads, workspaces, the window
 
 | Export | What it gives |

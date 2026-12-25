@@ -1,7 +1,7 @@
 /*
  * Styles of the conversation widgets (`omfp:chat`, transcript, interactions, composer) and the thread header, in the
  * Crush look (09-design.md). The kit draws the pieces (`omfp-msg`, `omfp-tool`, `omfp-request`, `omfp-compose`, …);
- * these rules lay them out and style what is the app's own. Only `--omfp-*` tokens (UI-125, UI-134).
+ * these rules lay them out and style what is the app's own. Only `--omfp-*` tokens (UI-125, UI-1800).
  * Layered after the kit so user themes (unlayered) still win.
  */
 @layer omfp-tokens, omfp-kit, omfp-widgets;
@@ -392,6 +392,85 @@
     color: var(--omfp-on-surface-variant);
   }
 
+  /* Status-only calls (UI-1797..UI-1799). Keep a full-height touch target and a single line of ink.
+     The one-pixel gutters belong to the marks, so the pointer never falls between adjacent calls. */
+  .omfp-tool-strip {
+    display: flex;
+    max-inline-size: 100%;
+    min-inline-size: 0;
+    inline-size: fit-content;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: thin;
+    overscroll-behavior-inline: contain;
+    outline-offset: 1px;
+  }
+
+  .omfp-tool-strip__mark {
+    flex: none;
+    display: grid;
+    align-items: center;
+    padding-inline: 1px;
+    block-size: var(--omfp-row-h);
+    cursor: help;
+  }
+
+  .omfp-tool-strip__mark::before {
+    content: "";
+    display: block;
+    block-size: var(--omfp-activity-cell);
+    inline-size: calc(var(--omfp-activity-seconds) * var(--omfp-activity-cell));
+    background: currentColor;
+  }
+
+  .omfp-tool-strip__mark[data-ink="0"] {
+    color: var(--omfp-activity-0);
+  }
+  .omfp-tool-strip__mark[data-ink="1"] {
+    color: var(--omfp-activity-1);
+  }
+  .omfp-tool-strip__mark[data-ink="2"] {
+    color: var(--omfp-activity-2);
+  }
+  .omfp-tool-strip__mark[data-ink="3"] {
+    color: var(--omfp-activity-3);
+  }
+  .omfp-tool-strip__mark[data-ink="4"] {
+    color: var(--omfp-activity-4);
+  }
+  .omfp-tool-strip__mark[data-ink="5"] {
+    color: var(--omfp-activity-5);
+  }
+  .omfp-tool-strip__mark[data-ink="6"] {
+    color: var(--omfp-activity-6);
+  }
+  .omfp-tool-strip__mark[data-ink="7"] {
+    color: var(--omfp-activity-7);
+  }
+
+  .omfp-tool-strip__mark[aria-selected="true"]::before {
+    box-shadow:
+      0 2px currentColor,
+      0 -2px currentColor;
+  }
+
+  @media (forced-colors: active) {
+    .omfp-tool-strip__mark::before {
+      forced-color-adjust: none;
+      background: CanvasText;
+    }
+
+    .omfp-tool-strip__mark[aria-selected="true"]::before {
+      background: Highlight;
+    }
+  }
+
+  .omfp-tool-strip__tip {
+    font-family: var(--omfp-font-code);
+    overflow-wrap: anywhere;
+    pointer-events: none;
+  }
+
   /* A read group (UI-765): open, its reads' cards in a padded column; collapsed, its failed reads and its reads'
      images under the head. */
   .omfp-read-group {
@@ -400,7 +479,8 @@
     gap: var(--omfp-s1);
   }
 
-  .omfp-read-group__reads {
+  .omfp-read-group__reads,
+  .omfp-calls__list {
     display: flex;
     flex-direction: column;
     gap: var(--omfp-s1);
@@ -1164,6 +1244,24 @@
     margin-block-end: var(--omfp-s2);
   }
 
+  /* Keep the saved recipient and access together at the point of sending (UI-1762). */
+  .omfp-composer__destination {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    align-items: center;
+    gap: var(--omfp-s2);
+  }
+
+  /* Leave the actions above the keyboard even when all three labels are 63 characters long. */
+  .omfp-composer__destination > div {
+    max-block-size: max(2lh, calc(var(--vvh, 100dvh) / 5));
+    overflow: auto;
+  }
+
+  .omfp-composer__destination .omfp-button[data-access="full"] {
+    color: var(--omfp-warning);
+  }
+
   /* Current turn activity sits immediately over the text box: spinner, elapsed time, intent and the one Abort (UI-1274).
    * The gap under it keeps the Abort button, taller than the text, off the box's border. */
   .omfp-composer__activity {
@@ -1340,6 +1438,7 @@
   }
 
   .omfp-composer[data-phone] .omfp-compose__actions {
+    gap: var(--omfp-s1);
     flex-wrap: nowrap;
   }
 
@@ -1442,5 +1541,138 @@
 
   .omfp-composer__description {
     flex: 1 1 auto;
+  }
+}
+
+@layer omfp-widgets {
+  .omfp-modal:has(.omfp-swarm) {
+    inline-size: min(var(--omfp-measure), 94%);
+    scroll-padding-block-end: calc(2 * var(--omfp-touch));
+  }
+  .omfp-handoff .omfp-select__button {
+    inline-size: 100%;
+    justify-content: space-between;
+  }
+  .omfp-handoff__link,
+  .omfp-handoff__links .omfp-button,
+  .omfp-handoff [data-testid="handoff-pending"] {
+    display: flex;
+    align-items: center;
+    min-block-size: var(--omfp-ctl-h);
+    block-size: auto;
+    padding: var(--omfp-s2);
+    white-space: normal;
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
+  .omfp-handoff__link {
+    color: var(--omfp-primary);
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+  .omfp-handoff__links {
+    max-block-size: 9rem;
+    overflow: auto;
+  }
+  .omfp-handoff__context {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--omfp-s2);
+  }
+  .omfp-handoff__context .omfp-button {
+    flex: auto;
+    min-block-size: var(--omfp-ctl-h);
+  }
+  .omfp-handoff .omfp-textarea {
+    max-block-size: min(17rem, 36dvh);
+    overflow: auto;
+  }
+  .omfp-handoff .omfp-select,
+  .omfp-handoff .omfp-select__button,
+  .omfp-swarm .omfp-select,
+  .omfp-swarm .omfp-select__button {
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+  /* Account, machine and access must also fit after the menu closes (UI-1745, UI-1751). */
+  .omfp-swarm .omfp-select__button,
+  .omfp-handoff .omfp-select__button,
+  .omfp-handoff [data-testid="access-choice"],
+  .omfp-swarm__recent .omfp-button {
+    block-size: auto;
+    min-block-size: var(--omfp-ctl-h-sm);
+    padding-block: var(--omfp-s1);
+    white-space: normal;
+    text-align: start;
+  }
+  .omfp-handoff,
+  .omfp-swarm {
+    overflow-wrap: anywhere;
+    font-size: var(--omfp-fs-sm);
+  }
+  .omfp-swarm__recent {
+    display: grid;
+    gap: var(--omfp-s1);
+    max-block-size: calc(18 * var(--omfp-s2));
+    overflow: auto;
+  }
+  .omfp-swarm__recent .omfp-button {
+    min-block-size: var(--omfp-ctl-h);
+    line-height: var(--omfp-lh-ui);
+    justify-content: flex-start;
+  }
+  .omfp-swarm__report textarea {
+    max-block-size: min(40dvh, calc(48 * var(--omfp-s2)));
+    overflow: auto;
+  }
+  .omfp-swarm__result {
+    white-space: pre-wrap;
+  }
+  .omfp-swarm__stack,
+  .omfp-swarm__task {
+    display: grid;
+    gap: var(--omfp-s2);
+    min-inline-size: 0;
+  }
+  .omfp-swarm__task {
+    padding: var(--omfp-s3);
+    background: var(--omfp-app-bg);
+    border: var(--omfp-bw) solid var(--omfp-pop-border);
+    border-radius: var(--omfp-r-card);
+  }
+  .omfp-swarm__limits {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--omfp-s3);
+  }
+  .omfp-swarm__row,
+  .omfp-swarm__access {
+    display: flex;
+    flex-flow: row wrap;
+    gap: var(--omfp-s3);
+    align-items: center;
+  }
+  .omfp-swarm__access > :first-child {
+    flex-basis: 100%;
+  }
+  .omfp-handoff p,
+  .omfp-swarm p,
+  .omfp-swarm small {
+    display: block;
+    margin: 0;
+    color: var(--omfp-on-surface-variant);
+    font-size: var(--omfp-fs-xs);
+  }
+  .omfp-handoff [role="alert"],
+  .omfp-swarm [role="alert"],
+  .omfp-swarm .omfp-swarm__warning {
+    color: var(--omfp-error);
+  }
+  .omfp-handoff .omfp-dialog__actions,
+  .omfp-swarm .omfp-dialog__actions {
+    position: sticky;
+    inset-block-end: 0;
+    background: var(--omfp-pop-bg);
+    padding-block: var(--omfp-s2);
   }
 }

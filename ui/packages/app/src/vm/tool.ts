@@ -63,6 +63,8 @@ export interface ToolCard {
   readonly durationMs: number | undefined;
   /** Pretty JSON, of the arguments parsed so far while composing (UI-054); their text when it holds no object. */
   readonly args: string;
+  /** Native status cards can omit the argument record entirely (UI-1782). */
+  readonly argumentsUnavailable?: true;
   /** Text parts of the result (or of the latest partial result), else its pretty JSON. */
   readonly result: string | undefined;
   /** The result's images, with their alt text (UI-472). */
@@ -211,6 +213,9 @@ export function toolCard(
       job === null && calledAt !== undefined && finishedAt !== undefined && calledAt > 0 && finishedAt >= calledAt
         ? finishedAt - calledAt
         : undefined,
+    ...(args === undefined &&
+      partial === undefined &&
+      /^(?:antigravity|codex|claude)\./.test(name) && { argumentsUnavailable: true }),
     args:
       args === undefined
         ? (partial ?? "{}")

@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PROTOCOL_VERSION, type WorkspaceList } from "@omfp/protocol";
 import { type Daemon, startDaemon } from "../../daemon/src/index.ts";
+import { installProfiles } from "../../daemon/test/kernel/profiles.ts";
 import { ChromeDriver, type ElementRef, Keys, Session } from "./webdriver.ts";
 
 /** How long a wait may take before the journey fails. */
@@ -54,8 +55,8 @@ export interface JourneyOptions {
   home?: Record<string, string>;
   /** Names of empty workspace folders in the root. */
   folders?: string[];
-  /** `false`: the daemon has no model (the first-run welcome shows until a login). Default: the faux model. */
-  model?: false;
+  /** Default to faux Pi. Use false for first-run login, or a workspace name for two scripted native accounts without Pi. */
+  model?: false | { readonly native: string };
   /** The window's size; default 1400 × 1000. */
   size?: { width: number; height: number };
   /**
@@ -119,18 +120,19 @@ export class Journey {
       mkdirSync(join(home, path, ".."), { recursive: true });
       writeFileSync(join(home, path), content);
     }
-    let userInit: string | undefined;
-    if (options.flavor !== false) {
-      userInit = join(dir, "config", "init.ts");
-      mkdirSync(join(dir, "config"));
-      writeFileSync(userInit, FLAVOR_INIT);
-    }
+    const configDir = join(dir, "config");
+    mkdirSync(configDir);
+    const userInit = options.flavor === false ? undefined : join(configDir, "init.ts");
+    if (userInit) writeFileSync(userInit, FLAVOR_INIT);
+    if (options.model) installProfiles(configDir, join(home, options.model.native));
     const daemon = await startDaemon({
       dataDir: join(dir, "data"),
       home,
       webDir: web,
       ...(userInit === undefined ? {} : { userInit }),
-      ...(options.model === false ? {} : { model: { faux: FAUX } }),
+      configDir,
+      ...(options.model && { pi: false }),
+      ...(options.model === undefined && { model: { faux: FAUX } }),
       log: (line) => console.error(`[${name}] ${line}`),
     });
     let driver: ChromeDriver | undefined;

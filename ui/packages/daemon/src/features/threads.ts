@@ -29,20 +29,19 @@
 
 import { rm } from "node:fs/promises";
 import { dirname } from "node:path";
-import type { ImageContent } from "@earendil-works/pi-ai";
-import type { ThreadState } from "@omfp/core";
-import type { PromptBehavior, PromptResult, ThreadSummary, ThreadsStopped } from "@omfp/protocol";
-import type { PromptAccepted, PromptParams } from "../contracts.ts";
+import { decode, type ThreadState } from "@omfp/core";
+import type { PromptResult, ThreadSummary, ThreadsStopped } from "@omfp/protocol";
+import { Image, type Said, type Taken } from "../agent/conversation.ts";
 import type { CallContext, KernelContext } from "../kernel/context.ts";
 import { Params, ProtocolError, toErrorBody } from "../kernel/errors.ts";
 import type { ThreadRuntime } from "../kernel/threads.ts";
 import type { WorkspaceRuntime } from "../kernel/workspaces.ts";
-import { BASH_CALL_DEADLINE_MS, SessionOps } from "../pi/features/session-ops/api.ts";
 import { checkToolList } from "../pi/tool-names.ts";
 import { RpcFailure } from "../rpc.ts";
 import { DEFAULT_MAX_DEPTH } from "../workspace/settings.ts";
 import { approvalMode, rememberApprovalMode } from "./approvals.ts";
 import { createdChoice, creationAgents, rememberCreatedChoice, rememberWorkspaceChoice } from "./auth/models.ts";
+import { installHarnesses } from "./harnesses.ts";
 import { recordPrompt } from "./history.ts";
 import { installAgentMethods } from "./threads/agent.ts";
 import { clearInterrupted, installInterruptions } from "./threads/interrupted.ts";
@@ -50,14 +49,11 @@ import { callingThread, installManagement, optionalApprovalMode } from "./thread
 import { considerTitle } from "./titles.ts";
 import { createWorkspace } from "./workspaces.ts";
 
-/** The thread host's call answering model, thinking level and context usage (`pi/features/models.ts`). */
-const MODELS_CURRENT = "models.current";
-
 /** Words and characters of a first message that make a thread's placeholder title (DMN-1070). */
 const PLACEHOLDER_WORDS = 6;
 const PLACEHOLDER_CHARS = 48;
 
-type PromptListener = (thread: ThreadRuntime, accepted: PromptAccepted) => void;
+type PromptListener = (thread: ThreadRuntime, accepted: Taken) => void;
 
 /** The listeners of {@link onPromptAccepted}, per kernel. */
 const promptListeners = new WeakMap<KernelContext, Set<PromptListener>>();
@@ -79,7 +75,7 @@ export function onPromptAccepted(k: KernelContext, listener: PromptListener): ()
 }
 
 /** Tells the {@link onPromptAccepted} listeners that `thread`'s host accepted a prompt (once it is admitted). */
-export function promptAccepted(k: KernelContext, thread: ThreadRuntime, accepted: PromptAccepted): void {
+export function promptAccepted(k: KernelContext, thread: ThreadRuntime, accepted: Taken): void {
   for (const listener of promptListeners.get(k) ?? []) listener(thread, accepted);
 }
 
@@ -101,6 +97,7 @@ export function onWindowMessage(k: KernelContext, listener: (thread: ThreadRunti
  * (`unauthorized`, AGT-421; its parent's agent and other agents may); `onWindowMessage` listeners hear a window's.
  */
 export function checkSender(k: KernelContext, thread: ThreadRuntime, call: CallContext): void {
+  thread.requireIndependent();
   if (call.principal.kind !== "window") return;
   if (thread.row.readOnly) {
     throw new RpcFailure(
@@ -129,11 +126,12 @@ export function checkChildDepth(parent: ThreadRuntime): void {
 export async function promptThread(
   k: KernelContext,
   thread: ThreadRuntime,
-  params: PromptParams,
+  said: Said,
   call?: CallContext,
-): Promise<PromptAccepted> {
-  const accepted = await thread.prompt(params);
-  admitMessage(k, thread, params.text, call);
+  titleText = said.text,
+): Promise<Taken> {
+  const accepted = await thread.conversation.say(said);
+  admitMessage(k, thread, said.text, call, titleText);
   promptAccepted(k, thread, accepted);
   return accepted;
 }
@@ -146,13 +144,48 @@ export function install(k: KernelContext): void {
     return thread.log;
   });
   k.http.route(k.http.imageBase, (request, rest) => serveImage(k, request, rest));
-  k.methods.define("threads.create", (params, call) => createThread(k, params, call));
+  installHarnesses(k, async (spec, params, call, admit) => {
+    const text = params.optionalString("prompt") ?? "";
+    const images = promptImages(params);
+    const defaults = spec.harness ? undefined : await creationAgents(k, spec.workspaceId, call.principal);
+    const source = spec.createdBy?.kind === "user" ? spec.createdBy.handoffFrom : undefined;
+    if (source && k.threads.get(source)?.row.workspaceId !== spec.workspaceId)
+      throw new RpcFailure(
+        "conflict",
+        "The source thread is no longer in this workspace. Nothing was sent. Refresh the thread before handing it off.",
+      );
+    const handoff = admit?.();
+    const thread = k.threads.create(spec);
+    if (handoff) {
+      try {
+        handoff.attach(thread.id);
+      } catch (error) {
+        k.threads.remove(thread.id);
+        throw error;
+      }
+    }
+    if (!spec.harness) {
+      rememberApprovalMode(k, thread.id, params.string("access") === "full" ? "yolo" : "always-ask");
+      rememberWorkspaceChoice(k, thread.id, defaults);
+    }
+    return firstPrompt(
+      k,
+      thread,
+      call,
+      source || handoff ? { handoff: text } : text,
+      images,
+      handoff ? () => handoff.rollback(thread.id) : undefined,
+    );
+  });
+  if (k.options.pi !== false) k.methods.define("threads.create", (params, call) => createThread(k, params, call));
   k.methods.define("thread.prompt", (params, call) => prompt(k, params, call));
   k.methods.define("thread.state", (params) => threadState(k, params));
   k.methods.define("thread.stop", (params, call): ThreadsStopped => {
     const checked = new Params("thread.stop", params);
     const cascade = checked.optionalBoolean("cascade") ?? false;
-    return { threadIds: k.threads.stop(checked.string("threadId"), cascade, callingThread(call)) };
+    const thread = k.threads.require(checked.string("threadId"));
+    thread.requireIndependent();
+    return { threadIds: k.threads.stop(thread.id, cascade, callingThread(call)) };
   });
   installManagement(k);
   installAgentMethods(k);
@@ -164,13 +197,19 @@ export function install(k: KernelContext): void {
  * untitled (DMN-1070; a set title is never replaced) and a generated title may follow; an interrupted turn is
  * continued (DMN-373); the user's message (`call` from a window) enters the prompt history (DMN-218).
  */
-export function admitMessage(k: KernelContext, thread: ThreadRuntime, text: string, call?: CallContext): void {
+export function admitMessage(
+  k: KernelContext,
+  thread: ThreadRuntime,
+  text: string,
+  call?: CallContext,
+  titleText = text,
+): void {
   const untitled = thread.row.titleSource === "placeholder" && thread.row.title === "";
-  const title = untitled ? placeholderTitle(text) : "";
+  const title = untitled ? placeholderTitle(titleText) : "";
   k.threads.update(thread.id, title === "" ? { updatedAt: Date.now() } : { title, updatedAt: Date.now() });
   clearInterrupted(k, thread);
   if (call !== undefined) recordPrompt(k, call, thread, text);
-  considerTitle(k, thread, text, untitled);
+  considerTitle(k, thread, titleText, untitled);
 }
 
 /**
@@ -210,6 +249,11 @@ export function placeholderTitle(message: string): string {
 }
 
 async function createThread(k: KernelContext, raw: unknown, call: CallContext): Promise<ThreadSummary> {
+  if (call.principal.kind === "agent" && k.threads.require(call.principal.threadId).row.swarmId)
+    throw new RpcFailure(
+      "unauthorized",
+      "A swarm uses its selected pool. No thread started. Delegate with task instead.",
+    );
   const params = new Params("threads.create", raw);
   const parent = parentOf(k, params, call);
   const target = params.optionalObject("workspace");
@@ -283,7 +327,18 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
   rememberCreatedChoice(k, thread.id, choice);
   // What the call left unset: the workspace's default model and thinking level, kept with the thread (DMN-1362).
   rememberWorkspaceChoice(k, thread.id, agents);
-  if (text !== "" || images !== undefined) {
+  return firstPrompt(k, thread, call, text, images, () => rollbackWorkspace(created));
+}
+
+async function firstPrompt(
+  k: KernelContext,
+  thread: ThreadRuntime,
+  call: CallContext,
+  first: string | { readonly handoff: string },
+  images: Image[] | undefined,
+  rollback?: () => Promise<void> | void,
+) {
+  if (first !== "" || images !== undefined) {
     try {
       await thread.start();
     } catch (error) {
@@ -291,11 +346,21 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
       const folder = dirname(thread.sessionDir);
       k.threads.remove(thread.id);
       await rm(folder, { recursive: true, force: true });
-      await rollbackWorkspace(created);
+      await rollback?.();
       throw error;
     }
     try {
-      await promptThread(k, thread, images === undefined ? { text } : { text, images }, call);
+      // Only the selected excerpt should name this conversation. The agent and history keep a safe
+      // introduction so a shell or slash command at the start of the excerpt stays ordinary text.
+      const titleText = typeof first === "string" ? first : first.handoff;
+      const text = typeof first === "string" ? first : `Continue from this user-selected handoff.\n\n${first.handoff}`;
+      await promptThread(
+        k,
+        thread,
+        { text, ...(images === undefined ? {} : { images }), when: "alone" },
+        call,
+        titleText,
+      );
     } catch (error) {
       // The thread exists: say which one, so the client can send the prompt again (DMN-211).
       const body = toErrorBody(error);
@@ -337,7 +402,7 @@ export async function threadTools(
  * `bash`.
  */
 export function userBashAllowed(thread: ThreadRuntime): boolean {
-  return thread.row.tools === null || thread.row.tools.includes("bash");
+  return thread.offers("bash") && (thread.row.tools === null || thread.row.tools.includes("bash"));
 }
 
 /**
@@ -382,14 +447,14 @@ async function prompt(k: KernelContext, raw: unknown, call: CallContext): Promis
     if (images !== undefined) throw params.invalid("a `!command` takes no images");
     // The user's `!command`, run in the session as pi's interactive mode runs it; no turn of the agent.
     // It answers once the command ended, however long it runs.
-    await thread.call(SessionOps.bash, { command, excludeFromContext: bash[1] === "!!" }, BASH_CALL_DEADLINE_MS);
+    await thread.agent.bash({ command, excludeFromContext: bash[1] === "!!" });
     recordPrompt(k, call, thread, text);
     return { agentInvoked: false, promptId: crypto.randomUUID() };
   }
-  const sent: PromptParams = {
+  const sent: Said = {
     text,
     ...(images === undefined ? {} : { images }),
-    ...(behavior === undefined ? {} : { behavior: behavior as PromptBehavior }),
+    when: behavior === undefined ? "alone" : behavior === "steer" ? "soon" : "after",
   };
   const { promptId, handled } = await promptThread(k, thread, sent, call);
   return { agentInvoked: handled !== true, promptId };
@@ -399,12 +464,14 @@ async function prompt(k: KernelContext, raw: unknown, call: CallContext): Promis
 async function threadState(k: KernelContext, raw: unknown): Promise<ThreadState> {
   const thread = k.threads.require(new Params("thread.state", raw).string("threadId"));
   await thread.hydrate();
+  if (thread.row.swarmId || thread.row.harness) return thread.state;
   await thread.start();
-  const choice = await thread.call(MODELS_CURRENT, null).catch((error: unknown) => {
+  if (!thread.offers("current")) return thread.state;
+  const choice = await thread.agent.current(null).catch((error: unknown) => {
     k.log(`thread ${thread.id}: cannot read its model: ${String(error)}`);
     return undefined;
   });
-  return typeof choice === "object" && choice !== null ? { ...thread.state, ...choice } : thread.state;
+  return choice === undefined ? thread.state : { ...thread.state, ...choice };
 }
 
 /**
@@ -431,24 +498,16 @@ function serveImage(k: KernelContext, request: Request, rest: string): Response 
   return new Response(request.method === "HEAD" ? null : Buffer.from(image.data, "base64"), { headers });
 }
 
+const PromptImages = decode.arrayOf(decode.where(Image, (made) => made.mimeType.startsWith("image/")));
+
 /** The images of a message (`images`: `{ type: "image", data, mimeType }` each, base64 data); `undefined` for none. */
-export function promptImages(params: Params): ImageContent[] | undefined {
+export function promptImages(params: Params): Image[] | undefined {
   const images = params.raw("images");
   if (images === undefined || images === null) return undefined;
   if (!Array.isArray(images)) throw params.invalid("`images` must be an array");
-  for (const image of images) {
-    const { type, data, mimeType } = (typeof image === "object" && image !== null ? image : {}) as Record<
-      string,
-      unknown
-    >;
-    if (
-      type !== "image" ||
-      typeof data !== "string" ||
-      typeof mimeType !== "string" ||
-      !mimeType.startsWith("image/")
-    ) {
-      throw params.invalid('each of `images` must be `{ type: "image", data: <base64>, mimeType: "image/…" }`');
-    }
+  const made = decode.decodeOrUndefined(PromptImages, images);
+  if (made === undefined) {
+    throw params.invalid('each of `images` must be `{ type: "image", data: <base64>, mimeType: "image/…" }`');
   }
-  return images.length === 0 ? undefined : (images as ImageContent[]);
+  return made.length === 0 ? undefined : made;
 }

@@ -11,8 +11,7 @@
 import type { ThreadSession } from "@omfp/protocol";
 import type { CallContext, KernelContext } from "../../kernel/context.ts";
 import { Params } from "../../kernel/errors.ts";
-import { LONG_CALL_DEADLINE_MS, type ThreadRuntime } from "../../kernel/threads.ts";
-import { BASH_CALL_DEADLINE_MS, type SessionFacts, SessionOps } from "../../pi/features/session-ops/api.ts";
+import type { ThreadRuntime } from "../../kernel/threads.ts";
 import { RpcFailure } from "../../rpc.ts";
 import { approvalMode } from "../approvals.ts";
 import { admitMessage, checkSender, promptImages, userBashAllowed } from "../threads.ts";
@@ -31,11 +30,10 @@ export function installAgentMethods(k: KernelContext): void {
     const images = promptImages(params);
     const onlyWhileRunning = behavior === "steer" && params.optionalBoolean("onlyWhileRunning") === true;
     if (onlyWhileRunning && thread.hostState !== "running") throw new RpcFailure("conflict", "thread is not running");
-    await thread.prompt({
+    await thread.conversation.say({
       text,
       ...(images === undefined ? {} : { images }),
-      behavior,
-      ...(onlyWhileRunning ? { onlyWhileRunning } : {}),
+      when: onlyWhileRunning ? "into-turn" : behavior === "steer" ? "soon" : "after",
     });
     admitMessage(k, thread, text, call);
     return {};
@@ -44,50 +42,43 @@ export function installAgentMethods(k: KernelContext): void {
   k.methods.define("thread.follow_up", queue("followUp"));
   k.methods.define("thread.abort", async (raw) => {
     const [thread] = threadOf("thread.abort", raw);
-    return await thread.call(SessionOps.abort, null, LONG_CALL_DEADLINE_MS);
+    const { soon, after } = await thread.conversation.stop(null);
+    return { steering: soon, followUp: after };
   });
   k.methods.define("thread.queue.remove", async (raw) => {
     const [thread, params] = threadOf("thread.queue.remove", raw);
     const queue = params.optionalString("queue") ?? "followUp";
     if (queue !== "steering" && queue !== "followUp") throw params.invalid("`queue` must be `steering` or `followUp`");
-    return await thread.call(SessionOps.queueRemove, { message: params.string("message"), queue });
+    return thread.agent.queueRemove({ message: params.string("message"), queue });
   });
   k.methods.define("thread.queue.promote", async (raw) => {
     const [thread, params] = threadOf("thread.queue.promote", raw);
-    return await thread.call(SessionOps.queuePromote, { message: params.string("message"), queue: "followUp" });
+    return thread.agent.queuePromote({ message: params.string("message"), queue: "followUp" });
   });
   k.methods.define("thread.compact", async (raw) => {
     const [thread, params] = threadOf("thread.compact", raw);
     const instructions = params.optionalString("instructions")?.trim();
-    return await thread.call(
-      SessionOps.compact,
-      instructions === undefined || instructions === "" ? {} : { instructions },
-      LONG_CALL_DEADLINE_MS,
-    );
+    return thread.agent.compact(instructions ? { instructions } : {});
   });
   k.methods.define("thread.tree", async (raw) => {
     const [thread] = threadOf("thread.tree", raw);
-    return await thread.call(SessionOps.tree, null);
+    return thread.agent.tree(null);
   });
   k.methods.define("thread.navigate", async (raw) => {
     const [thread, params] = threadOf("thread.navigate", raw);
     const summarize = params.optionalBoolean("summarize");
     const instructions = params.optionalString("instructions");
     // With `summarize`, the branch left is summarized by the model first.
-    return await thread.call(
-      SessionOps.navigate,
-      {
-        entryId: params.string("entryId"),
-        ...(summarize === undefined ? {} : { summarize }),
-        ...(instructions === undefined ? {} : { instructions }),
-      },
-      LONG_CALL_DEADLINE_MS,
-    );
+    return thread.agent.navigate({
+      entryId: params.string("entryId"),
+      ...(summarize === undefined ? {} : { summarize }),
+      ...(instructions === undefined ? {} : { instructions }),
+    });
   });
   k.methods.define("thread.label", async (raw) => {
     const [thread, params] = threadOf("thread.label", raw);
     const label = params.optionalString("label");
-    await thread.call(SessionOps.label, {
+    await thread.agent.label({
       entryId: params.string("entryId"),
       ...(label === undefined ? {} : { label }),
     });
@@ -101,12 +92,12 @@ export function installAgentMethods(k: KernelContext): void {
     }
     const excludeFromContext = params.optionalBoolean("excludeFromContext") ?? false;
     const command = params.string("command");
-    return await thread.call(SessionOps.bash, { command, excludeFromContext }, BASH_CALL_DEADLINE_MS);
+    return thread.agent.bash({ command, excludeFromContext });
   });
   k.methods.define("thread.commands", async (raw) => {
     const [thread] = threadOf("thread.commands", raw);
-    if (thread.hostState !== "running") return { commands: thread.state.commands };
-    return await thread.call(SessionOps.commands, null);
+    if (thread.hostState !== "running" || !thread.offers("commands")) return { commands: thread.state.commands };
+    return thread.agent.commands(null);
   });
   k.methods.define("thread.session", async (raw): Promise<ThreadSession> => {
     const [thread] = threadOf("thread.session", raw);
@@ -114,6 +105,7 @@ export function installAgentMethods(k: KernelContext): void {
   });
   k.methods.define("thread.restart", async (raw, call) => {
     const [thread] = threadOf("thread.restart", raw);
+    thread.requireIndependent();
     const restart = async () => {
       thread.stop();
       await thread.start();
@@ -131,6 +123,7 @@ export function installAgentMethods(k: KernelContext): void {
   });
   k.methods.define("thread.resume", async (raw) => {
     const [thread] = threadOf("thread.resume", raw);
+    thread.requireIndependent();
     const { promptId } = await resume(k, thread);
     return { agentInvoked: true, promptId };
   });
@@ -139,8 +132,7 @@ export function installAgentMethods(k: KernelContext): void {
 /** `thread.session`: the thread's facts, with the session's own (model, usage) while its host runs (DMN-1067). */
 async function session(thread: ThreadRuntime): Promise<ThreadSession> {
   const state = thread.state;
-  const facts =
-    thread.hostState === "running" ? ((await thread.call(SessionOps.facts, null)) as SessionFacts) : undefined;
+  const facts = thread.hostState === "running" && thread.offers("facts") ? await thread.agent.facts(null) : undefined;
   const sessionId = facts?.sessionId ?? state.session?.session_id;
   const sessionFile = facts?.sessionFile ?? state.session?.session_file;
   return {

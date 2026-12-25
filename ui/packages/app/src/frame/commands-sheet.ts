@@ -1,67 +1,50 @@
-/**
- * The content of the phone's commands sheet (UI-462, UI-463): what the `:` line can run with the focus where it was
- * (UI-407), less what a phone does otherwise, in the which-key panel's groups (UI-326), each command once with its
- * title (without its usage) and the name the line takes; the search also looks in the usage and the description.
- */
+/** UI-462, UI-1775. Phones retain the same groups as which-key. Search on desktop uses relevance order. */
+import { commandGroup, KEY_GROUPS } from "../keymap/which-key.ts";
+import { strings } from "../strings/index.ts";
+import type { Choice, parsePaletteQuery, Shelf } from "./palette-model.ts";
 
-import { commandGroup, KEY_GROUPS, type KeyGroup } from "../keymap/which-key.ts";
-import type { Command } from "../sdk/index.ts";
-import { available } from "./cmdline.ts";
-import { builtinDescription } from "./help.ts";
-
-/** One row of the sheet. */
-export interface SheetCommand {
-  readonly id: string;
-  /** What the `:` line takes: the first alias, else the id. */
-  readonly name: string;
-  /** The command's title without its usage (`Switch view`, not `Switch view (:view <id>)`). */
+const text = strings.shell.palette;
+const phoneOrder = ["pinned", "recent", "suggested", ...KEY_GROUPS, "view", "chats"];
+function groupOf(item: Choice, phone: boolean, shelf: Shelf) {
+  if (item.kind === "thread")
+    return { key: "chats", title: item.archived ? text.pastChats : shelf === "all" ? text.chats : text.activeChats };
+  if (item.kind === "view") return { key: "view", title: text.shelves.views };
+  if (
+    item.section === "pinned" ||
+    item.section === "recent" ||
+    (item.section === "suggested" && (!phone || shelf === "all"))
+  )
+    return { key: item.section, title: text[item.section] };
+  if (phone) {
+    const key = commandGroup(item.id);
+    return { key, title: strings.shell.commandsSheet.groups[key] };
+  }
+  return { key: "commands", title: text.shelves.commands };
+}
+interface Group {
+  readonly key: string;
   readonly title: string;
-  /**
-   * It completes a first argument now (`args`, which every `useCommand` command has, gives some): choosing it opens
-   * the `:` line on its name, with those completions.
-   */
-  readonly takesArgs: boolean;
+  readonly rows: readonly Choice[];
 }
-
-export interface SheetGroup {
-  readonly group: KeyGroup;
-  readonly commands: readonly SheetCommand[];
-}
-
-/**
- * Commands a phone does otherwise: `threads.toggle` is the area bar's Threads button, `composer.focus` a tap on the
- * composer. The `navigation` group (the moves of the keyboard focus through lists and messages, the newest notice that
- * the mode line shows as a button) is left out as a whole.
- */
-const DONE_OTHERWISE: Readonly<Record<string, true>> = { "threads.toggle": true, "composer.focus": true };
-
-/** A parenthesised usage in a title: `(:view <id>)`, `(opens :view with …)`, `(:open <path>[:<line>])`. */
-const USAGE = /\s*\([^()]*(?::\w|<)[^()]*\)/g;
-
-/** The commands available in `scopes` matching `query`, by group in {@link KEY_GROUPS} order, by title in a group. */
-export function sheetGroups(commands: readonly Command[], scopes: readonly string[], query: string): SheetGroup[] {
-  const needle = query.trim().toLowerCase();
-  const rows = available(commands, scopes)
-    .filter((command) => DONE_OTHERWISE[command.id] === undefined && commandGroup(command.id) !== "navigation")
-    .filter((command) => needle === "" || haystack(command).includes(needle))
-    .map(
-      (command): SheetCommand => ({
-        id: command.id,
-        name: command.aliases?.[0] ?? command.id,
-        title: command.title.replace(USAGE, ""),
-        takesArgs: (command.args?.([]) ?? []).length > 0,
-      }),
-    )
-    .sort((a, b) => a.title.localeCompare(b.title));
-  return KEY_GROUPS.flatMap((group) => {
-    const inGroup = rows.filter((row) => commandGroup(row.id) === group);
-    return inGroup.length === 0 ? [] : [{ group, commands: inGroup }];
-  });
-}
-
-/** What the search looks in, lower case: the id, the aliases, the whole title and the description. */
-function haystack(command: Command): string {
-  return [command.id, ...(command.aliases ?? []), command.title, command.description ?? builtinDescription(command.id)]
-    .join("\n")
-    .toLowerCase();
+export function grouped(
+  rows: readonly Choice[],
+  phone: boolean,
+  query: ReturnType<typeof parsePaletteQuery>,
+): readonly Group[] {
+  if (query.search && !phone) return Object.freeze([Object.freeze({ key: "matches", title: text.matches, rows })]);
+  const groups = new Map<string, { key: string; title: string; rows: Choice[] }>();
+  for (const item of rows) {
+    const group = groupOf(item, phone, query.shelf);
+    const bucket = groups.get(group.key) ?? { ...group, rows: [] };
+    bucket.rows.push(item);
+    groups.set(group.key, bucket);
+  }
+  const result = [...groups.values()];
+  if (phone && !query.search) {
+    result.sort((a, b) => phoneOrder.indexOf(a.key) - phoneOrder.indexOf(b.key));
+    for (const g of result)
+      if (g.key !== "recent" && g.key !== "chats" && g.key !== "suggested")
+        g.rows.sort((a, b) => a.title.localeCompare(b.title));
+  }
+  return Object.freeze(result.map((group) => Object.freeze({ ...group, rows: Object.freeze(group.rows) })));
 }

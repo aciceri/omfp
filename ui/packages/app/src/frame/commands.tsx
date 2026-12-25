@@ -90,8 +90,12 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
   const [workspaceApp] = useWindowState(WORKSPACE_APP);
   const standalone = workspaceApp !== undefined;
   const summary = () => (selected === undefined ? undefined : host.frames.getSnapshot().index.threads.get(selected));
-  const live = () => {
+  const independent = () => {
     const thread = summary();
+    return thread?.swarmId ? undefined : thread;
+  };
+  const live = () => {
+    const thread = independent();
     return thread !== undefined && !isArchived(thread);
   };
   const onSelected = (run: (threadId: string) => unknown) => () => {
@@ -327,7 +331,7 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
     title: titles.approvals,
     description: titles.approvalsDescription,
     aliases: ["approvals"],
-    enabled: live,
+    enabled: () => live() && summary()?.harness === undefined,
     args: (before) => (before.length === 0 ? [...APPROVAL_MODES] : []),
     run: ([mode] = []) =>
       onSelected(async (threadId) => {
@@ -353,7 +357,7 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
     title: titles.stop,
     description: titles.stopDescription,
     aliases: ["stop"],
-    enabled: () => ["running", "starting"].includes(summary()?.process.state ?? ""),
+    enabled: () => ["running", "starting"].includes(independent()?.process.state ?? ""),
     run: onSelected(actions.stop),
   });
   useCommand({
@@ -362,7 +366,7 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
     aliases: ["stop!"],
     // Offered when the selected thread spawned threads (UI-242).
     enabled: () =>
-      selected !== undefined &&
+      independent() !== undefined &&
       [...host.frames.getSnapshot().index.threads.values()].some((thread) => spawnerOf(thread) === selected),
     run: onSelected(async (threadId) => {
       try {
@@ -379,7 +383,7 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
     id: "thread.restart",
     title: titles.restart,
     aliases: ["restart"],
-    enabled: () => ["stopped", "failed"].includes(summary()?.process.state ?? ""),
+    enabled: () => ["stopped", "failed"].includes(independent()?.process.state ?? ""),
     run: onSelected(actions.restart),
   });
   // `:resume` (UI-934): the Resume of the chat's notice of a turn a daemon restart interrupted (UI-932).
@@ -388,7 +392,7 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
     title: titles.resume,
     description: titles.resumeDescription,
     aliases: ["resume"],
-    enabled: () => summary()?.interruptedAt != null,
+    enabled: () => independent()?.interruptedAt != null,
     run: onSelected(actions.resume),
   });
   // The whole conversation; the transcript's `:copy` copies its focused message (UI-790, UI-791).
@@ -414,7 +418,7 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
     title: titles.compact,
     description: titles.compactDescription,
     aliases: ["compact"],
-    enabled: () => live() && supports(host, "thread.compact"),
+    enabled: () => live() && supports(host, "thread.compact", selected),
     run: (args) => onSelected((threadId) => actions.compact(threadId, args.join(" ")))(),
   });
   useCommand({

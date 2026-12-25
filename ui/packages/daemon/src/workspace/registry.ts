@@ -22,6 +22,7 @@ import type {
 import type { AgentReader } from "./readers.ts";
 import type { SearchProvider } from "./search-providers.ts";
 import type { DeclaredSettings } from "./settings.ts";
+import { registration } from "./staged.ts";
 import type { AgentTool } from "./tools.ts";
 import type { AgentUri } from "./uris.ts";
 import type { VcsProvider } from "./vcs.ts";
@@ -78,10 +79,17 @@ let nextSeq = 0;
 export class Stacks<T> {
   private readonly stacks = new Map<string, Placed<T>[]>();
 
-  constructor(private readonly changed: () => void) {}
+  constructor(
+    private readonly changed: () => void,
+    private readonly modulePath?: (value: T) => string,
+  ) {}
 
   /** Declares `key` on top of its earlier declarations; the returned function removes this declaration only. */
   add(key: string, value: T, origin: string): () => void {
+    return registration(() => this.#place(key, value, origin), this.modulePath?.(value));
+  }
+
+  #place(key: string, value: T, origin: string) {
     const declared: Placed<T> = { value, origin, seq: nextSeq++ };
     const stack = this.stacks.get(key);
     if (stack) stack.push(declared);
@@ -143,50 +151,43 @@ export class Stacks<T> {
 
 /** Everything a workspace host declares now. */
 export class Declarations {
-  readonly methods: Stacks<MethodHandler<never>>;
-  readonly views: Stacks<ViewSpec>;
-  readonly widgets: Stacks<string>;
-  readonly keys: Stacks<WorkspaceBinding>;
-  readonly jobs: Stacks<Job>;
-  readonly windowModules: Stacks<string>;
-  readonly agents: Stacks<AgentsContext>;
-  readonly agentPrompts: Stacks<string>;
-  readonly slots: Stacks<string>;
-  readonly toolHooks: Stacks<ToolHook>;
-  readonly mcp: Stacks<Record<string, unknown>>;
-  readonly tools: Stacks<AgentTool>;
-  readonly searchProviders: Stacks<SearchProvider>;
-  readonly uris: Stacks<AgentUri>;
-  readonly readers: Stacks<AgentReader>;
-  readonly settings: Stacks<DeclaredSettings>;
-  readonly modelProviders: Stacks<DeclaredModelProvider>;
-  readonly vcs: Stacks<VcsProvider>;
+  /** Every stack tells the host that what it declares changed. */
+  private readonly renew = () => this.changed();
+  #activation: string = crypto.randomUUID();
+  private readonly activate = () => {
+    this.#activation = crypto.randomUUID();
+    this.changed();
+  };
+  activated() {
+    this.activate();
+  }
+  get activation() {
+    return this.#activation;
+  }
+  readonly methods = new Stacks<MethodHandler<never>>(this.activate);
+  readonly views = new Stacks<ViewSpec>(this.activate);
+  readonly widgets = new Stacks<string>(this.activate, (path) => path);
+  readonly keys = new Stacks<WorkspaceBinding>(this.renew);
+  readonly jobs = new Stacks<Job>(this.renew);
+  readonly windowModules = new Stacks<string>(this.renew);
+  readonly agents = new Stacks<AgentsContext>(this.renew);
+  readonly agentPrompts = new Stacks<string>(this.renew);
+  readonly slots = new Stacks<string>(this.renew);
+  readonly toolHooks = new Stacks<ToolHook>(this.activate);
+  readonly mcp = new Stacks<Record<string, unknown>>(this.renew);
+  readonly tools = new Stacks<AgentTool>(this.activate);
+  readonly searchProviders = new Stacks<SearchProvider>(this.renew);
+  readonly uris = new Stacks<AgentUri>(this.renew);
+  readonly readers = new Stacks<AgentReader>(this.renew);
+  readonly settings = new Stacks<DeclaredSettings>(this.renew);
+  readonly modelProviders = new Stacks<DeclaredModelProvider>(this.renew);
+  readonly vcs = new Stacks<VcsProvider>(this.renew);
   private errors: InitError[] = [];
   private scheduled = false;
   private jobsBeforeReload: Registry["jobs"] | undefined;
   private sent: string | undefined;
 
-  constructor(private readonly send: (registry: Registry) => void) {
-    const changed = () => this.changed();
-    this.methods = new Stacks(changed);
-    this.views = new Stacks(changed);
-    this.widgets = new Stacks(changed);
-    this.keys = new Stacks(changed);
-    this.jobs = new Stacks(changed);
-    this.windowModules = new Stacks(changed);
-    this.agents = new Stacks(changed);
-    this.agentPrompts = new Stacks(changed);
-    this.slots = new Stacks(changed);
-    this.toolHooks = new Stacks(changed);
-    this.mcp = new Stacks(changed);
-    this.tools = new Stacks(changed);
-    this.searchProviders = new Stacks(changed);
-    this.uris = new Stacks(changed);
-    this.readers = new Stacks(changed);
-    this.settings = new Stacks(changed);
-    this.modelProviders = new Stacks(changed);
-    this.vcs = new Stacks(changed);
-  }
+  constructor(private readonly send: (registry: Registry) => void) {}
 
   /** Replaces the errors of the last load of the init files. */
   setErrors(errors: InitError[]): void {

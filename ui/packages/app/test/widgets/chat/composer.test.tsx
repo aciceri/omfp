@@ -1,6 +1,7 @@
 /** L4: `omfp:composer` (queue chips and composer) over recorded fixtures. */
 
 import { afterEach, describe, expect, test } from "bun:test";
+import { CallError } from "@omfp/client";
 import type { JsonObject, ThreadEvent } from "@omfp/core";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -19,7 +20,7 @@ import { DEFAULT_BINDINGS } from "../../support/fixtures.ts";
 import type { FakeClient } from "../../support/host.tsx";
 import { PointerMedia } from "../../support/pointer.ts";
 import { installResizeObserver, resize } from "../../support/resize.ts";
-import { candidates, eventsUntil, fixtureEvents, isEvent } from "./fixtures.ts";
+import { candidates, eventsUntil, fixtureEvents, isEvent, summary } from "./fixtures.ts";
 import { ManualClock, renderThread, THREAD } from "./harness.tsx";
 
 let removeKeymap: (() => void) | undefined;
@@ -148,6 +149,19 @@ describe("composer", () => {
     ).toEqual(["/zebra Stripes"]);
   });
 
+  // spec: UI-1730
+  test("a native slash command stays on its thread even if Pi would run it in the window", async () => {
+    const test = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+    test.client.index({ threads: [{ ...summary(THREAD), agentMethods: [] }] });
+    test.flush();
+    await userEvent.click(input());
+    await userEvent.keyboard("/compact keep the plan{Enter}");
+    expect(test.client.callsTo("thread.prompt").map((call) => call.params)).toEqual([
+      { threadId: THREAD, text: "/compact keep the plan" },
+    ]);
+    expect(test.client.callsTo("thread.commands")).toHaveLength(0);
+  });
+
   // spec: UI-998, UI-060
   test("a thread without announced commands asks thread.commands once `/` is typed, not when shown", async () => {
     const { client } = renderThread(<ComposerWidget />, []);
@@ -196,8 +210,8 @@ describe("composer", () => {
         .getAllByTestId("slash-suggestion")
         .map((item) => [item.textContent, item.getAttribute("aria-disabled")]),
     ).toEqual([
-      ["/login [<provider>] Log in to a provider (:login)", null],
-      ["/logout [<provider>] Log out of a provider (:logout)", null],
+      ["/login [<provider>] Log in to a Pi provider (:login)", null],
+      ["/logout [<provider>] Log out of a Pi provider (:logout)", null],
     ]);
     await userEvent.keyboard("{Tab}");
     expect(input().value).toBe("/login ");
@@ -291,6 +305,49 @@ describe("composer", () => {
       "Message not sent: offline",
     ]);
     expect(input().value).toBe("hello");
+  });
+
+  // spec: UI-1727, UI-1080, PRT-658
+  test("a previous turn of unknown outcome leaves the blocked follow-up in the editor as unsent", async () => {
+    const { client, host } = renderThread(<ComposerWidget />, withCommands());
+    await userEvent.click(input());
+    await userEvent.keyboard("Please carry on{Enter}");
+    const blocked = new CallError({
+      kind: "daemon",
+      error: {
+        code: "thread_failed",
+        message: "The previous turn has an uncertain outcome. Check the original session.",
+        details: { previousEffect: "unknown" },
+      },
+    });
+    await act(async () => client.callsTo("thread.prompt")[0]?.reject(blocked));
+    expect(input().value).toBe("Please carry on");
+    expect(client.callsTo("thread.prompt")).toHaveLength(1);
+    expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual([
+      "Message not sent: The previous turn has an uncertain outcome. Check the original session. (thread_failed)",
+    ]);
+  });
+
+  // spec: UI-1727
+  test("a message whose answer was lost, or never came, says it may have been sent, and the draft comes back", async () => {
+    const { client, host } = renderThread(<ComposerWidget />, withCommands());
+    const unknown = {
+      code: "thread_failed",
+      message: "thread.prompt did not answer",
+      details: { effect: "unknown" },
+    } as const;
+    const failures = [new CallError({ kind: "connection_lost" }), new CallError({ kind: "daemon", error: unknown })];
+    for (const [index, failure] of failures.entries()) {
+      await userEvent.clear(input());
+      await userEvent.click(input());
+      await userEvent.keyboard("hello{Enter}");
+      await act(async () => client.callsTo("thread.prompt")[index]?.reject(failure));
+      expect(input().value).toBe("hello");
+    }
+    expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual([
+      "Message may have been sent: the connection was lost before the response arrived. Look at the thread before you send it again.",
+      "Message may have been sent: thread.prompt did not answer (thread_failed). Look at the thread before you send it again.",
+    ]);
   });
 
   // spec: UI-732, UI-1711
@@ -543,6 +600,26 @@ describe("composer", () => {
     expect(client.callsTo("thread.prompt")[0]?.params).toMatchObject({
       images: [{ type: "image", data: "AQID", mimeType: "image/jpeg" }],
     });
+  });
+
+  // spec: UI-1742
+  test("the busy composer distinguishes a priority draft from live steering", async () => {
+    const test = renderThread(<ComposerWidget />, busyEvents());
+    const set = (agentMethods: string[]) => {
+      test.client.index({ threads: [{ ...summary(THREAD), agentMethods }] });
+      test.flush();
+    };
+    set(["thread.queue.promote"]);
+    expect(screen.getByTestId("send").textContent).toBe("Queue nextenter");
+    await userEvent.click(input());
+    await userEvent.keyboard("Please focus here{Enter}");
+    expect(test.client.callsTo("thread.prompt")[0]?.params).toEqual({
+      threadId: THREAD,
+      text: "Please focus here",
+      behavior: "steer",
+    });
+    set(["thread.steer"]);
+    expect(screen.getByTestId("send").textContent).toBe("Steer nowenter");
   });
 
   // spec: UI-061, UI-148, UI-172
@@ -923,6 +1000,93 @@ describe("the composer's bar by pointer and width", () => {
       "Abort",
       "Steer nowenter",
     ]);
+  });
+
+  // spec: UI-1770
+  test("a phone opens access for this chat without submitting the draft, and retains a passive badge without a handler", async () => {
+    const { client, flush, host } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+    const harness = {
+      id: "Away",
+      kind: "codex",
+      account: "office",
+      node: "desk",
+      access: "supervised",
+      tools: "native",
+      checksLogin: false,
+    } as const;
+    client.index({ threads: [{ ...summary(THREAD), harness, agentMethods: [] }] });
+    flush();
+    act(() => host.window.set(FRAME_LAYOUT, "mobile"));
+    await userEvent.click(input());
+    await userEvent.keyboard("keep my draft");
+    const pane = within(screen.getByTestId("composer-account"));
+    expect(pane.queryByRole("button")).toBeNull();
+    const seen: (readonly string[])[] = [];
+    let unregister: () => void = () => {};
+    act(() => {
+      unregister = host.commands.register({
+        id: "thread.access",
+        title: "Access",
+        run: (args) => {
+          seen.push(args);
+        },
+      });
+    });
+    await userEvent.click(pane.getByRole("button", { name: /Access.*Supervised/ }));
+    expect(seen).toEqual([[THREAD]]);
+    expect(client.callsTo("thread.prompt")).toHaveLength(0);
+    expect(input().value).toBe("keep my draft");
+    act(unregister);
+    expect(pane.queryByRole("button")).toBeNull();
+  });
+
+  // spec: UI-1762
+  test("a phone keeps the native destination next to its draft and clears it on a Pi thread", async () => {
+    const { client, flush, host } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+    const work = {
+      id: "Work",
+      kind: "claude",
+      account: "office",
+      node: "desk",
+      access: "full",
+      tools: "native",
+      checksLogin: true,
+    } as const;
+    const home = { ...work, kind: "codex", account: "personal", node: "laptop", access: "supervised" } as const;
+    client.index({
+      threads: [
+        { ...summary(THREAD), harness: work, agentMethods: [] },
+        { ...summary("02T"), harness: home, agentMethods: [] },
+        summary("03T"),
+      ],
+    });
+    flush();
+    expect(client.model.index.threads.get(THREAD)?.harness?.account).toBe("office");
+    const destination = () => screen.queryByTestId("composer-account")?.textContent;
+    expect(destination()).toBeUndefined();
+    act(() => host.window.set(FRAME_LAYOUT, "mobile"));
+    await userEvent.click(input());
+    await userEvent.keyboard("for Work");
+    expect(screen.getByTestId("composer").dataset.phone).toBe("true");
+    expect(destination()).toBe("Work · Claude Code office on desk Full YOLO");
+    const tone = () =>
+      screen.queryByTestId("composer-account")?.querySelector(".omfp-badge")?.getAttribute("data-tone");
+    expect(tone()).toBe("warning");
+    const open = (id: string) => {
+      act(() => host.window.set(SELECTED_THREAD, id));
+      client.thread(id, fixtureEvents("text_reply"));
+      flush();
+    };
+    open("02T");
+    expect(destination()).toBe("Work · Codex personal on laptop Supervised");
+    expect(tone()).toBe("default");
+    expect(input().value).toBe("");
+    open("03T");
+    expect(destination()).toBeUndefined();
+    open(THREAD);
+    expect(destination()).toBe("Work · Claude Code office on desk Full YOLO");
+    expect(input().value).toBe("for Work");
+    expect(client.callsTo("thread.prompt")).toHaveLength(0);
   });
 
   // spec: UI-1273, UI-421

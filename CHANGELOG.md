@@ -7,8 +7,32 @@ The version's section is also the source of the GitHub release notes.
 
 ## Unreleased
 
+**Before upgrading**, stop the daemon and back up the entire data directory. Opening it migrates the
+store even if you only use Pi. To try the new version separately, start it with a fresh `--data` directory.
+To roll back, reconcile outstanding runs and Git updates, stop the new daemon and point the old one at
+the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a backup cannot undo a push.
+
+*AI-assisted migration and harness notes by OpenAI Codex (GPT-6). Reasoning effort unavailable.*
+
 ### Added
 
+- Choose Pi, Codex, Claude Code or Antigravity for a new conversation. A reply stays with the original session and
+  account. To switch, hand off selected text to a new linked thread.
+- See which sign-in each harness uses before choosing an account. The provider picker and
+  `:login` are for Pi. Claude Code, Codex and Antigravity each use their own CLI profile.
+- On macOS, keep your login home for Keychain and give each Claude profile its own private
+  `claudeConfigDir`. Upgrade the daemon before adding this optional field.
+- Start the daemon with `--no-pi` to use only native profiles. Keep the agent's own tools or
+  give Codex and Claude Code access to omfp workspace tools and live plugin changes.
+- Start a swarm with selected accounts on one or more machines. New tasks can use free slots elsewhere.
+  Choose supervised access or Full YOLO for the run. The optional `defaultFullSwarmsIn` list in
+  `harnesses.json` preselects Full YOLO for exact workspace paths. Choose accounts each time. Full
+  access can affect anything the operating system user can change.
+- Optionally require review and a combined test before a swarm pushes to a configured branch. See the
+  tested commit, any blockers and whether the push was confirmed. You can allow one repair attempt.
+
+- `:login` and the provider picker also take API keys, for providers without a browser login: `:login google` asks for a
+  Gemini API key.
 - Desktop web pages ask before using the microphone or camera, with an option to remember the choice for that site.
 - Desktop `WebView` widgets can reserve shortcuts with `shortcuts` and `onShortcut`, even when a cross-origin child
   frame has keyboard focus. Other keys stay with the page; widget scripts and messaging remain top-frame only.
@@ -17,6 +41,10 @@ The version's section is also the source of the GitHub release notes.
   closes such a page at once.
 - Open a workspace view without a thread or draft with `:app-standalone` or `omfp desktop --standalone`.
 - Set subagent thinking effort to `minimal`, `xhigh` or `max` with `task.effort`, subject to the model's supported levels.
+- The home-manager module runs the daemon on macOS too, under [SystemL](https://github.com/cognivore/systeml). Without
+  SystemL, `services.omfp.enable` on macOS now fails with an explanation instead of silently installing no service.
+- On macOS the home-manager module also copies `omfp.app` to `~/Applications`, so that Spotlight lists it. An
+  `omfp.app` you put there yourself stays. The Nix package seals the app with an ad-hoc signature before copying it.
 
 ### Changed
 
@@ -40,8 +68,25 @@ The version's section is also the source of the GitHub release notes.
 
 ### Fixed
 
+- A window the daemon refuses for its protocol version now says that reloading it loads the app that fits the daemon.
+- The desktop shell no longer writes the access token to its log when the system cannot open the daemon's page in a
+  browser.
+- A message whose answer was lost (a dropped connection, a thread that did not answer in time) is no longer reported
+  as `Message not sent`: the window says it may have been sent and to look at the thread first.
+- The daemon refuses to open a store with newer migrations. Older builds can report a missing `threads`
+  table on an upgraded directory. Use the pre-upgrade backup to roll back.
+- Outside `yolo`, an agent is now asked before `mcp.test`, `mcp.tools` and `workspaces.check` (they start MCP servers
+  or load init files) and before a card that brings its own code; a question for a protocol call shows its params.
+- A session whose saved messages hold content in a shape omfp does not know no longer breaks the thread's state: the
+  message is kept as it is.
+- A thread's or workspace's host that keeps crashing is no longer started again by every use of it: after three
+  restarts within a minute it stays failed, says why, and is tried again once a minute has passed.
+- One workspace can no longer stop the whole daemon: a widget declared at a path the daemon may not look at, or any
+  message of a host the daemon cannot take, now fails at most that workspace's or thread's host, which restarts.
+- On macOS the Nix package's desktop app is named omfp in the Dock, the menu bar and permission dialogs, not Electron.
 - Desktop `WebView` pages report `userGesture: false` for windows a script opens without the user's input, and such
   a `window.open` no longer becomes a popup with its opener.
+- The first run's welcome shows an API key's entry in `auth.json` as the JSON it has to be, not as a `NAME=…` line.
 - Stopping or restarting a thread while Pi refreshes an OAuth login no longer loses that login: the thread waits up
   to 20 s for the new token to be saved. A daemon stop now forces its exit after 25 s instead of 10 s.
 - Links in replies and Markdown that cannot open anything (`local://`, `pr://`, anchors, paths where nothing opens
@@ -57,6 +102,13 @@ The version's section is also the source of the GitHub release notes.
   restores the window's previous mode, including on macOS during a native fullscreen transition.
 - Touchpad pinch magnifies a native desktop web view around the pointer without reflowing the page;
   two-finger scrolling pans the magnified view.
+
+### Security
+
+- Updated Electron to 45.8.2, with the Chromium fixes released since 45.4.1, and Bun to 1.4.5, which fixes a
+  use-after-free in HTTP/3 header decoding.
+- Updated the JavaScript dependencies with known advisories: DOMPurify, ws, semver, domutils and css-what;
+  standardwebhooks no longer brings the affected `@stablelib/ed25519`.
 
 ## 0.5.3 — 2026-12-12
 

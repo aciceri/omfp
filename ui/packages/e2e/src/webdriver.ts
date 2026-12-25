@@ -145,6 +145,35 @@ export class Session {
     return command(this.base, method, `/session/${this.id}${path}`, body);
   }
 
+  /** Chromium identifies a tab's CDP target with its window handle, including when several tabs share an origin. */
+  async activeTarget() {
+    const handle = await this.send("GET", "/window");
+    if (typeof handle !== "string" || !handle) throw new Error("Chromium did not identify its active tab");
+    return handle.replace(/^CDwindow-/, "");
+  }
+
+  /** Follow one separate-origin link. A second popup or failure to open is a test failure. */
+  async followNewTab(tap: () => Promise<void>) {
+    const handles = async () => {
+      const values = await this.send("GET", "/window/handles");
+      if (!Array.isArray(values) || !values.every((v) => typeof v === "string"))
+        throw new Error("Expected browser window ids");
+      return values;
+    };
+    const before = new Set(await handles());
+    await tap();
+    const until = performance.now() + 8000;
+    do {
+      const fresh = (await handles()).filter((h) => !before.has(h));
+      if (fresh.length > 1) throw new Error("One link opened several windows");
+      if (fresh.length === 1) {
+        await this.send("POST", "/window", { handle: fresh[0] });
+        return;
+      }
+    } while (performance.now() < until);
+    throw new Error("The handoff did not open a new tab");
+  }
+
   async navigate(url: string): Promise<void> {
     await this.send("POST", "/url", { url });
   }

@@ -4,9 +4,10 @@
  * supervised `Worker` (`supervisor.ts`). The protocol windows speak is `@omfp/protocol`; nothing here reaches a window.
  */
 
-import type { ImageContent } from "@earendil-works/pi-ai";
-import type { ThreadEvent, ThreadState } from "@omfp/core";
+import { decode, type ThreadEvent, type ThreadState } from "@omfp/core";
 import type { AgentQueueMode, JobDefinition, ThreadSummary, WorkspaceBinding } from "@omfp/protocol";
+import type { ChildAgent } from "./agent/subagents.ts";
+import { request } from "./capability.ts";
 import type { DeclaredSettings } from "./workspace/settings.ts";
 
 // ── Thread host: one pi session ──────────────────────────────────────────────────────────────────────────────────
@@ -21,16 +22,24 @@ export type ModelChoice =
    */
   | { faux: string };
 
-/** Init data of a thread host. */
-export interface ThreadInit {
+/** Facts the kernel assigns to every worker generation (DMN-1727). */
+export interface AgentScope {
   /** Wall-clock deadline of the kernel's init RPC, when sent by the supervisor. */
   initDeadlineAt?: number;
   threadId: string;
   workspaceId: string;
-  /** The workspace folder: the session's cwd. */
+  /** The session's cwd, either its assigned checkout or the workspace folder. */
   cwd: string;
   /** The thread's own session directory: its newest session is resumed, else a new one is created there. */
   sessionDir: string;
+  /** The thread's depth: 0 without a parent, 1 for a child (AGT-420). */
+  depth: number;
+}
+
+/** Pi-specific input for its thread host. */
+export interface ThreadInit extends AgentScope {
+  /** Eligible aliases for managed, asynchronous delegation. */
+  readonly swarm?: readonly string[];
   /** pi's agent directory of this daemon (credentials, settings); never the user's `~/.pi/agent`. */
   agentDir: string;
   model: ModelChoice;
@@ -49,8 +58,6 @@ export interface ThreadInit {
   retry: SessionRetry;
   /** How pi delivers queued steers and follow-ups: the workspace's `agents.queue` when the host starts (DMN-1361). */
   queue: SessionQueue;
-  /** The thread's depth: 0 without a parent, 1 for a child (AGT-420). */
-  depth: number;
   /** The `local://` folder (DMN-1020): its own, or for a child its topmost parent's, which it shares (AGT-422). */
   localDir: string;
   /** The agent kind of a child `task` started (AGT-422); absent for any other thread. */
@@ -84,15 +91,6 @@ export interface SessionQueue {
   followUp: AgentQueueMode;
 }
 
-/** The agent kind a child thread runs (AGT-385, AGT-422), fixed when `task` created it. */
-export interface ChildAgent {
-  name: string;
-  /** Appended to pi's system prompt: the kind's prompt and the `task` call's shared context. */
-  prompt: string;
-  /** pi tool names: its whole tool set; `null` keeps a thread's own. */
-  tools: string[] | null;
-}
-
 /** What a thread host's `init` answers. */
 export interface ThreadReady {
   sessionId: string;
@@ -101,38 +99,10 @@ export interface ThreadReady {
   resumed: boolean;
 }
 
-/** Kernel → thread host: calls. */
-export const ThreadMethods = {
-  /** `{ text, behavior? }` → `PromptAccepted`: answers once pi accepted the prompt, before the run ends. */
-  prompt: "thread.prompt",
-  /** `null` → `null`: aborts the running turn, if any. */
-  abort: "thread.abort",
-  /** `{ turns: VoiceLogTurn[] }` → `null`: records a voice transcript without a model run (DMN-1669). */
-  recordVoiceLog: "thread.voice_log",
-} as const;
-
 /** A finalized spoken turn in a Live transcript; neither role carries any instruction authority. */
 export interface VoiceLogTurn {
   role: "user" | "assistant";
   text: string;
-}
-
-/** Params of `thread.prompt`. */
-export interface PromptParams {
-  text: string;
-  /** The message's images (pi resizes them to the model's limits). */
-  images?: ImageContent[];
-  /** While the agent runs: steer the current run, or queue a follow-up (pi's `streamingBehavior`). */
-  behavior?: "steer" | "followUp";
-  /** PRT-622: queue a literal steer while the agent runs; refuse instead of starting another turn. */
-  onlyWhileRunning?: true;
-}
-
-/** Result of `thread.prompt`. */
-export interface PromptAccepted {
-  promptId: string;
-  /** pi handled it without a run of the agent (an extension command such as `/mcp`, an input hook's answer). */
-  handled?: true;
 }
 
 /** Thread host → kernel: notices. */
@@ -157,14 +127,33 @@ export const KernelMethodsForThreads = {
 
 /** Params of `kernel.call`. */
 export interface KernelCall {
-  method: string;
-  params: unknown;
+  readonly method: string;
+  readonly params: unknown;
 }
+
+/** Only an installed adapter may grant these calls (DMN-1777). The named method owns its payload and result. */
+const opaque = (value: unknown) => value;
+export const KernelRequests = Object.freeze({
+  call: request(
+    KernelMethodsForThreads.call,
+    decode.exact(decode.record<KernelCall>({ method: decode.str, params: opaque })),
+    opaque,
+  ),
+  eval: request(
+    KernelMethodsForThreads.eval,
+    decode.exact(decode.struct({ code: decode.str, name: decode.optional(decode.str) })),
+    decode.record<EvalResult>({ output: decode.str }),
+  ),
+});
 
 // ── Workspace host: `.omfp/init.ts` and live eval ──────────────────────────────────────────────────────────────
 
 /** Init data of a workspace host. */
 export interface WorkspaceInit {
+  /** The window bundle's import-map exports for a staged widget (DMN-1798). */
+  readonly webDir?: string;
+  /** Ignore user model declarations when their runtime is absent (DMN-1764). */
+  readonly models?: boolean;
   workspaceId: string;
   /** The workspace folder; its `.omfp/init.ts`, when present, is loaded as a cordis plugin. */
   path: string;
@@ -196,8 +185,8 @@ export interface WorkspaceInit {
 export interface UserInit {
   /** The user's init file (`~/.config/omfp/init.ts` by default); an absent file declares nothing. */
   userInit: string;
-  /** Where the daemon keeps its pi credentials, as `ThreadInit.agentDir`. */
-  agentDir: string;
+  /** Only supplied when the user host may access the model runtime (DMN-1764). */
+  readonly agentDir?: string;
   /** The host's own cache folder (`<dataDir>/cache/user`), emptied at every start, as `WorkspaceInit.cacheDir`. */
   cacheDir: string;
   /** Where its plugins keep their data (`<dataDir>/plugins`), as `WorkspaceInit.pluginsDir`. */
@@ -233,6 +222,9 @@ export const WorkspaceMethods = {
   call: "workspace.call",
   /** `EvalParams` → `EvalResult`. */
   eval: "workspace.eval",
+  prepare: "workspace.plugin_prepare",
+  activate: "workspace.plugin_activate",
+  discard: "workspace.plugin_discard",
   /**
    * `null` → `WorkspaceReady`: disposes the init files' plugins and loads them again with their whole import graph
    * fresh (Emacs' `load-file`); evals stay. Editing an init file does nothing until this is called.
@@ -252,6 +244,7 @@ export const WorkspaceMethods = {
    * one); its partial results come as `workspace.tool_update` notices before. A run that throws fails the call with
    * its message; a cancelled run fails with `aborted` at once.
    */
+  toolCatalog: "workspace.tool_catalog",
   toolRun: "workspace.tool_run",
   /** `ToolCancel` → `null`: aborts the run's signal; a cancel that comes before its run keeps it from running. */
   toolCancel: "workspace.tool_cancel",
@@ -301,6 +294,7 @@ export interface MethodCall {
 
 /** Params of an eval: TypeScript run as a cordis plugin body with `ctx` in scope. */
 export interface EvalParams {
+  readonly activation?: string;
   code: string;
   /**
    * The eval's name: a later eval with the same name replaces it, and every registration of the earlier one is
@@ -314,7 +308,7 @@ export interface EvalParams {
  * throw, synchronous timeout) answers an `RpcFailure` with code `eval_failed`.
  */
 export interface EvalResult {
-  output: string;
+  readonly output: string;
 }
 
 /** Params of `workspace.tool_before`: a tool call an agent is about to make. */
@@ -325,7 +319,7 @@ export interface ToolCall {
 }
 
 /** What a `tool/before` hook decides: run the call, refuse it, or ask the user this question first. */
-export type ToolDecision = "allow" | "deny" | { ask: string };
+export type { ToolDecision } from "./agent/approval.ts";
 
 /** Params of `workspace.job_run`; the kernel picks `runId`. */
 export interface JobRun {
@@ -362,8 +356,15 @@ export interface ToolResult {
   details?: unknown;
 }
 
+/** A coherent view of workspace tools and hooks in one worker generation (DMN-1736). */
+export interface ToolCatalog {
+  readonly activation: string;
+  readonly tools: readonly DeclaredTool[];
+}
+
 /** Params of `workspace.tool_run`; the kernel picks `runId`. */
 export interface ToolRun {
+  readonly activation?: string;
   runId: string;
   name: string;
   threadId: string;
@@ -377,7 +378,11 @@ export interface ToolCancel {
 }
 
 /** A pi thinking level, the keys of a model's `thinkingLevelMap` and `samplingParamsByThinkingLevel`. */
-export type DeclaredThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+export const THINKING_LEVELS = Object.freeze(["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const);
+export type DeclaredThinkingLevel = (typeof THINKING_LEVELS)[number];
+export function isLevel(level: string): level is DeclaredThinkingLevel {
+  return THINKING_LEVELS.some((l) => l === level);
+}
 
 /** How pi sends the thinking level to a declared model, a subset of pi's `openai-completions` compat. */
 export type DeclaredThinkingFormat =
@@ -542,7 +547,7 @@ export const KernelMethodsForHosts = {
    * `KernelCall` → the method's result: any protocol method, run with the workspace (a workspace host) or the user
    * (the user host) as principal.
    */
-  call: "kernel.call",
+  call: KernelRequests.call.name,
   /** `AuthToken` → `string | null`: the provider's current access token (OAuth refreshed as pi does); user host only. */
   authToken: "kernel.auth_token",
   /**

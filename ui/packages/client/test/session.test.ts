@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { emptyThreadState, type ThreadState } from "@omfp/core";
 import { INDEX_TOPIC, jobTopic, PROTOCOL_VERSION, type Topic, threadTopic, viewsTopic } from "@omfp/protocol";
 import type { ConnectionStatus, TopicSync } from "../src/index.ts";
-import { SUBSCRIBE_PROBE_MS } from "../src/session.ts";
+import { effectUnknown, SUBSCRIBE_PROBE_MS } from "../src/session.ts";
 import { type CallCell, type Frame, flush, hello, Rig, type ServerEnd, TOKEN } from "./fake.ts";
 import { summary } from "./support.ts";
 
@@ -105,7 +105,7 @@ describe("session", () => {
         type: "request",
         id: frames[0]?.id,
         method: "system.hello",
-        params: { token: TOKEN, protocol: PROTOCOL_VERSION, client: "test/l1", imageUrls: true },
+        params: { token: TOKEN, protocol: PROTOCOL_VERSION, client: "test/l1", imageUrls: true, agentVersion: 1 },
       },
     ]);
     expect(rig.status).toEqual({ kind: "connecting" });
@@ -391,6 +391,10 @@ describe("session", () => {
       id: "l5",
       request: { kind: "login_input", ...login, message: "Code", placeholder: "code#state" },
     });
+    const key = { kind: "login_input", ...login, message: "Enter Gemini API key", placeholder: null, secret: true };
+    server.send({ type: "window_request", id: "k1", request: key });
+    // Anything but `true` is no secret.
+    server.send({ type: "window_request", id: "k2", request: { ...key, secret: "yes" } });
     const closed = { type: "window_request", id: "l6", request: { kind: "login_input_closed", requestId: "l5" } };
     server.send(closed);
     // Invalid: no URL, a number message, no request ID.
@@ -419,6 +423,12 @@ describe("session", () => {
         type: "window_request",
         id: "l5",
         request: { kind: "login_input", ...login, message: "Code", placeholder: "code#state" },
+      },
+      { type: "window_request", id: "k1", request: key },
+      {
+        type: "window_request",
+        id: "k2",
+        request: { kind: "login_input", ...login, message: "Enter Gemini API key", placeholder: null },
       },
       closed,
     ]);
@@ -834,4 +844,16 @@ describe("session", () => {
     rig.timer.fire();
     expect(rig.net.attempts).toBe(2);
   });
+});
+
+// spec: PRT-635
+test("a call's effect is unknown when its answer was lost or its error says so, and known otherwise", () => {
+  const daemon = (details?: unknown) =>
+    ({ kind: "daemon", error: { code: "thread_failed", message: "no answer", details } }) as const;
+  expect(effectUnknown({ kind: "connection_lost" })).toBe(true);
+  expect(effectUnknown(daemon({ effect: "unknown" }))).toBe(true);
+  for (const known of [daemon(), daemon({ effect: "applied" }), daemon("unknown"), { kind: "closed" } as const]) {
+    expect(effectUnknown(known)).toBe(false);
+  }
+  expect(effectUnknown({ kind: "unsupported", method: "thread.prompt" })).toBe(false);
 });

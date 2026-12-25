@@ -1,7 +1,10 @@
 # 01 — Development environment and versions
 
+AI-assisted macOS package notes by OpenAI Codex (GPT-6). Reasoning effort unavailable.
+
 The dev shell of the flake provides Bun and the tools the daemon and its tests use, plus Electron for the
-desktop shell (D-25). JavaScript dependencies come from `ui/bun.lock` through `bun2nix` (`ui/bun.nix`), so builds and
+desktop shell (D-25), at least the version `ui/packages/desktop/package.json` pins even while nixpkgs trails it
+(`nix/electron.nix`). JavaScript dependencies come from `ui/bun.lock` through `bun2nix` (`ui/bun.nix`), so builds and
 tests run offline under Nix. pi (`@earendil-works/pi-coding-agent` and its `pi-*` packages) and cordis are pinned to
 exact versions there (D-23, D-29); upgrading them is a change of its own, with the contract tests of
 [06](06-testing.md) as the check.
@@ -9,13 +12,14 @@ exact versions there (D-23, D-29); upgrading them is a change of its own, with t
 ## Dev shell
 
 `nix develop` gives: Bun (runtime, package manager, test runner), Biome, bun2nix, `fd` and `ripgrep` (pi's `find` and
-`grep` tools run them from `PATH`), git, just, jq, actionlint, Chromium and chromedriver (the journeys), Xvfb,
-`dbus-daemon` and Electron (the desktop shell).
+`grep` tools run them from `PATH`), git, just, jq, actionlint, Chromium and chromedriver (the journeys; on macOS
+chromedriver alone, which drives the installed Google Chrome of the same major version), Xvfb, `dbus-daemon` and
+Electron (the desktop shell).
 
 | ID | Requirement |
 | --- | --- |
 | ENV-001 | Every tool needed by `just ci` MUST come from the dev shell; nothing is installed with `cargo install`, `npm` or downloaded by tools at run time. The JavaScript dependencies of `ui/` come from Nix too: `bun2nix` turns `ui/bun.lock` into `ui/bun.nix` (`just gen-bun-nix`, committed; `just check-bun-nix`, run by `just ui-install`, fails when it is stale), Nix builds Bun's install cache from it (`OMFP_BUN_CACHE`), and `just ui-install` runs `bun install --frozen-lockfile --offline` against that cache. |
-| ENV-034 | The flake's `nixConfig` MUST name the project's binary cache (`https://omfp.cachix.org`, key `omfp.cachix.org-1:WcxTiZMXSYmi9k6fxowUuIMmszu9aWymk2djl9kXjHc=`) as `extra-substituters`/`extra-trusted-public-keys`; Nix asks the user to accept it (or `--accept-flake-config`). |
+| ENV-085 | The flake's `nixConfig` MUST name the project's binary cache (`https://omfp.cachix.org`) as `extra-substituters` and, as `extra-trusted-public-keys`, exactly the keys its paths are signed with: its own (`omfp.cachix.org-1:WcxTiZMXSYmi9k6fxowUuIMmszu9aWymk2djl9kXjHc=`) and that of its upstream cache nix-community (`nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs=`), so that Nix ignores none of them; Nix asks the user to accept it (or `--accept-flake-config`). |
 | ENV-040 | `nix develop` MUST work on `aarch64-darwin`. The desktop shell MUST link for macOS 14.0 (`otool -l`: `LC_BUILD_VERSION` `minos 14.0`), the floor of WKWebView's data store identifiers; the Info.plist's `LSMinimumSystemVersion` is 14.5, the first WebKit with the `light-dark()` the themes use. |
 
 ## Packages
@@ -27,6 +31,11 @@ exact versions there (D-23, D-29); upgrading them is a change of its own, with t
 | ENV-066 | The flake MUST export the home-manager module `homeManagerModules.default`: `services.omfp.enable` runs `omfp daemon` as the systemd user service `omfp.service` (options `package`, `extraArgs`), restarted on failure, wanted by `default.target`. It MUST set `OOMPolicy=continue` so an OOM-killed command does not stop the daemon. |
 | ENV-067 | On Linux the desktop package MUST ship the systemd user unit `lib/systemd/user/omfp.service` running the package's `bin/omfp daemon` with the settings of ENV-066, including `OOMPolicy=continue`, wanted by `default.target`. |
 | ENV-080 | With home-manager's XDG directories on (`xdg.enable`), the home-manager module's unit MUST set `XDG_DATA_HOME` and `XDG_CONFIG_HOME` to `xdg.dataHome` and `xdg.configHome`, so that the daemon keeps its places (DMN-1410) where the session's `omfp` looks for them; without them it sets neither XDG variable. |
+| ENV-081 | On macOS the home-manager module's unit runs under SystemL, a systemd-compatible user service manager whose home-manager module makes `systemd.user.services` work there. The unit MUST set `PATH` to the profile's, the user's and the system's program directories, since SystemL has macOS's bare one. Without SystemL (`systemd.user.enable` off), and with `services.omfp.tray` on, the configuration MUST fail with a message that says what to do, instead of installing no service. |
+| ENV-082 | On macOS the desktop package's `Applications/omfp.app` MUST be Electron's bundle renamed: its executable, `CFBundleName` and `CFBundleDisplayName` are `omfp`, and `bin/omfp desktop` runs the same bundle, so that the Dock, the menu bar and permission dialogs name omfp and not Electron. |
+| ENV-083 | A copy of the desktop package's `Applications/omfp.app` outside the Nix store MUST work like the original: its `Resources/omfp/bin/omfp` runs that package's omfp. |
+| ENV-084 | On macOS the home-manager module MUST put a copy of the package's `omfp.app` in `~/Applications`, where Spotlight lists it, and replace that copy whole when the package changes. It MUST leave an `omfp.app` alone that it did not put there, with a warning, and copy nothing when `targets.darwin.copyApps` is on, which copies every app already. |
+| ENV-086 | On macOS the Nix desktop package MUST seal the assembled `omfp.app` with an ad-hoc signature under `dev.omfp.desktop`. The Home Manager copy MUST keep the sealed contents intact and keep the installation receipt outside the bundle. |
 
 ## Release packages
 

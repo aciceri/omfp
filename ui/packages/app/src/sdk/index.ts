@@ -114,13 +114,17 @@ export type {
   SwipeCard as FormCard,
   TextField as FormTextField,
 } from "../vm/form/parse.ts";
+export { canReceiveNote, handoffAddress, pairedChats, receivedHandoff, sameDraft } from "../vm/handoffs.ts";
 export {
   compactionsEnded,
   costLabel,
+  decodeHarnesses,
   decodeModels,
   decodeSession,
   decodeThinkingLevels,
   type HeaderView,
+  handoffExcerpt,
+  handoffThreadId,
   headerView,
   modelOption,
   NO_DETAILS,
@@ -250,6 +254,19 @@ export {
   stepSearch,
 } from "../vm/search.ts";
 export { type SlashRoute, slashAction, slashLineCommands, withSlashCommand } from "../vm/slash.ts";
+export {
+  isSwarmSuspended,
+  readPlan,
+  readStartedSwarm,
+  readSwarm,
+  readSwarmAmount,
+  readSwarmList,
+  readTargets,
+  swarmRequestId,
+  swarmSpend,
+  swarmStartRefused,
+  swarmStatus,
+} from "../vm/swarm.ts";
 export type { SystemRow } from "../vm/system.ts";
 export {
   type ForkLineage,
@@ -327,9 +344,11 @@ export { type FolderRow, type WorkspaceRow, workspaceRow } from "../vm/workspace
 export {
   canSendPrompt,
   closeThread,
+  copyToChat,
   currentWorkspaceId,
   daemonMessage,
   errorMessage,
+  mayHaveRun,
   removeWorkspace,
   reportError,
   reportSuccess,
@@ -472,6 +491,7 @@ export {
   FOCUS_COMPOSER,
   FRAME_LAYOUT,
   type FrameLayout,
+  HANDOFF,
   LOGIN,
   type LoginRequest,
   MODEL_CHANGING,
@@ -561,7 +581,7 @@ export {
   useTerminal,
   useToolRun,
 } from "./sources.ts";
-export { ThreadLink } from "./thread-link.tsx";
+export { ThreadLink, threadLaunchPath } from "./thread-link.tsx";
 export {
   type TranscriptScrollListener,
   type TranscriptView,

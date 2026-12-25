@@ -54,6 +54,8 @@ export const chat = {
     /** A run of consecutive reads shown as one card (UI-765): its label and the count in its head. */
     readGroup: (count: number) => `Read ${count} files`,
     readGroupFiles: (count: number) => `${count} files`,
+    channels: { codex: "Codex", claude: "Claude Code", antigravity: "Antigravity", pi: "Pi" },
+    calls: (count: number, source: string) => `${count} calls · ${source}`,
     result: "Result",
     status: {
       composing: "writing arguments",
@@ -86,6 +88,10 @@ export const chat = {
     cwd: (cwd: string) => `in ${cwd}`,
     output: "Output",
     noOutput: "No output",
+    argumentsUnavailable: "Arguments weren’t recorded for this native tool.",
+    completedTools: (n: number) => (n === 1 ? "1 completed tool" : `${n} completed tools`),
+    completedTool: (name: string, at: number, count: number, duration: string | undefined) =>
+      `${name} · completed · ${duration ?? "Duration unavailable"} · ${at} of ${count}`,
     /** The calls a tool made itself (a `codemode` script's, UI-1162): the list's rule and its accessible name. */
     nestedCalls: (count: number) => (count === 1 ? "1 tool call" : `${count} tool calls`),
     error: "Error",
@@ -201,13 +207,16 @@ export const chat = {
   },
   composer: {
     label: "Message",
-    /** A read-only child's note in place of the composer, before its parent (UI-1065). */
-    readOnly: "read-only: started by",
+    /** A read-only child's note in place of the composer, before its parent (UI-1752). */
+    readOnly: "You can’t send prompts here. The agent may still edit files.",
+    startedBy: "Started by",
     stopReadOnly: "Stop",
     placeholderIdle: "Message (/ for commands)",
     placeholderBusy: "Steer the agent (ctrl+enter queues, ctrl+c interrupts)",
     /** A touch screen has none of those keys (UI-1273). */
     placeholderBusyTouch: "Steer the agent, or queue a follow-up",
+    next: "Queue next",
+    nextShort: "Next",
     send: { prompt: "Send", "follow-up": "Queue follow-up", steer: "Steer now" },
     /** The send buttons' short labels on a touch screen (UI-1273) and in a tight composer (UI-481), all on one row. */
     sendShort: { prompt: "Send", "follow-up": "Queue", steer: "Steer" },
@@ -249,6 +258,7 @@ export const chat = {
     restoreCommand: "Restore this thread's last Ctrl-C-cleared draft, including images and pastes (normal-mode u)",
     /** A message `thread.prompt` refused, back in the draft (UI-1080). */
     notSent: (error: string) => `Message not sent: ${error}`,
+    maybeSent: (error: string) => `Message may have been sent: ${error}. Look at the thread before you send it again.`,
     /** The readline keys' command titles (UI-760). */
     lineKeys: {
       "composer.lineStart": "Move to the start of the line",
@@ -275,8 +285,8 @@ export const chat = {
     slash: {
       /** A routed builtin's description in the suggestions, by pi's name (UI-976, UI-978). */
       routed: {
-        login: "Log in to a provider (:login)",
-        logout: "Log out of a provider (:logout)",
+        login: "Log in to a Pi provider (:login)",
+        logout: "Log out of a Pi provider (:logout)",
         model: "Pick the thread's model in the header (:model)",
         compact: "Compact the conversation (:compact), focused on what follows",
         fork: "Fork this conversation into a new thread",

@@ -124,6 +124,19 @@
     --omfp-warning: light-dark(#7e4600, #ffb868);
     --omfp-on-warning: light-dark(#ffffff, #4a2800);
 
+    /* Categorical tool marks only. Blue, orange, teal and purple carry the common calls, with a
+       separate light/dark contrast adjustment. Every mark has a text equivalent (UI-1798, UI-1800). */
+    --omfp-activity-0: light-dark(#484e57, #a0a5b8);
+    --omfp-activity-1: light-dark(#ad3f19, #ff946e);
+    --omfp-activity-2: light-dark(#008462, #54dcb0);
+    --omfp-activity-3: light-dark(#348ab0, #72ccf6);
+    --omfp-activity-4: light-dark(#492355, #f1deff);
+    --omfp-activity-5: light-dark(#721848, #ffddea);
+    --omfp-activity-6: light-dark(#bd6300, #ffad42);
+    --omfp-activity-7: light-dark(#005d9c, #6b95ea);
+    --omfp-activity-cell: 4px;
+    --omfp-activity-seconds: 1;
+
     /* Fonts (UI-121, UI-142) */
     --omfp-font-prose: "IBM Plex Serif", ui-serif, Georgia, serif;
     --omfp-font-code: "Commit Mono", ui-monospace, monospace;

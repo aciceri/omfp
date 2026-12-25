@@ -1,10 +1,12 @@
 /**
  * The omfp agent tools of every thread (#396): the tools acting through the kernel (`tools/omfp.ts`), `ask`
  * and `omfp_card` (`tools/interactions.ts`), and the routing of pi extensions' `ctx.ui` dialogs to the windows. The
- * kernel's `interaction.respond` and `card.answer` reach this host as `ThreadHostMethods`.
+ * kernel's `interaction.respond` and `card.answer` reach this host through `agent/operations.ts`.
  */
 
-import { type CardAnswerToHost, type InteractionAnswer, ThreadHostMethods } from "../../features/agents/contract.ts";
+import { Cards as CardOperations } from "../../agent/operations.ts";
+import { serve } from "../../capability.ts";
+import type { InteractionAnswer } from "../../features/agents/contract.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
 import { Cards, Dialogs, registerInteractionTools } from "./tools/interactions.ts";
 import { registerOmfpTools } from "./tools/omfp.ts";
@@ -21,6 +23,9 @@ function waitsOf(host: ThreadHostContext): { dialogs: Dialogs; cards: Cards } {
   return found;
 }
 
+/** A conversation's `answer` with pi: the dialog of its extension UI that waits for it. */
+export const answer = (host: ThreadHostContext, answered: InteractionAnswer) => waitsOf(host).dialogs.respond(answered);
+
 export const tools: ThreadFeature = {
   name: "tools",
   extension(pi, host) {
@@ -31,8 +36,7 @@ export const tools: ThreadFeature = {
     pi.on("session_start", () => dialogs.install(host.session().extensionRunner));
   },
   attach(host) {
-    const { dialogs, cards } = waitsOf(host);
-    host.endpoint.handle(ThreadHostMethods.respond, (params) => dialogs.respond(params as InteractionAnswer));
-    host.endpoint.handle(ThreadHostMethods.cardAnswer, (params) => cards.answer(params as CardAnswerToHost));
+    const { cards } = waitsOf(host);
+    serve(host.endpoint, CardOperations, { cardAnswer: (params) => cards.answer(params) });
   },
 };

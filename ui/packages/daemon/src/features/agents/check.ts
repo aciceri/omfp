@@ -34,7 +34,7 @@ import {
   type WorkspaceReady,
 } from "../../contracts.ts";
 import type { CallContext, KernelContext } from "../../kernel/context.ts";
-import type { WorkspaceRuntime } from "../../kernel/workspaces.ts";
+import { parseRegistry, type WorkspaceRuntime } from "../../kernel/workspaces.ts";
 import { RpcFailure } from "../../rpc.ts";
 import { Host } from "../../supervisor.ts";
 import { hubOf } from "../views/hub.ts";
@@ -274,7 +274,7 @@ async function dryRun(
     {
       attach(endpoint) {
         endpoint.onNotice(WorkspaceNotices.registry, (payload) => {
-          registry = payload as Registry;
+          registry = parseRegistry(payload);
         });
         endpoint.handle(KernelMethodsForHosts.call, () => {
           throw new RpcFailure("bad_request", "a dry run of the init files cannot call omfp's methods");

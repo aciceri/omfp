@@ -261,7 +261,7 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
   const reportError = useReportError();
   // A fork finds its entry in the session tree, then forks there.
   const forksThreads = useSupports("threads.fork");
-  const readsTree = useSupports("thread.tree");
+  const readsTree = useSupports("thread.tree", threadId);
   const canFork = forksThreads && readsTree;
   const latestState = useRef(state);
   latestState.current = state;

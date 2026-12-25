@@ -70,7 +70,9 @@ function blockMarkdown(block: Block): string {
     case "tool":
       return toolMarkdown(block.card);
     case "readGroup":
-      // A read group (UI-765) is its reads, each one line with its result like any call.
+    case "activity":
+    case "omfpGroup":
+      // Disclosure in chat never changes what gets exported (UI-765, UI-1796, UI-1797).
       return block.cards.map(toolMarkdown).join("\n\n");
     case "record":
       return block.summary;

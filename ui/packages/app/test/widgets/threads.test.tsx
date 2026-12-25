@@ -537,6 +537,7 @@ describe("omfp:threads", () => {
   // spec: UI-020, DMN-028
   test("deleting a workspace with threads lists them and deletes them first once asked to", async () => {
     const { client, host, user } = setup();
+    const beforeDelete = client.calls.length;
     act(() => within(section("w2")).getByTestId("workspace-collapse").focus());
     act(() => {
       host.commands.run("nav.delete", [], ["threads"]);
@@ -549,7 +550,7 @@ describe("omfp:threads", () => {
     await user.click(within(dialog).getByTestId("delete-workspace-threads"));
     await user.click(within(dialog).getByTestId("confirm-delete-workspace"));
     await waitFor(() => expect(client.callsTo("workspaces.remove")).toHaveLength(1));
-    expect(client.calls.map((call) => [call.method, call.params])).toEqual([
+    expect(client.calls.slice(beforeDelete).map((call) => [call.method, call.params])).toEqual([
       ["threads.delete", { threadId: "t2", jobs: "kill" }],
       ["threads.delete", { threadId: "t3", jobs: "kill" }],
       ["workspaces.remove", { workspaceId: "w2" }],

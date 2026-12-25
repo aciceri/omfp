@@ -558,7 +558,8 @@ test("a change of the agents settings a host starts with restarts the idle threa
     const replies = await hostReplies(kernel, id, (replies) => Bun.deepEquals(replies.at(-1), expected));
     expect(replies.at(-1)).toEqual(expected);
   }
-});
+  // The host starts five times. Each restart and reply still has its own five-second deadline.
+}, 20_000);
 
 // spec: UI-1100
 test("ui.desktop takes a downloads folder, permission lists and the popup wait, merged key by key", () => {

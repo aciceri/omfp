@@ -6,6 +6,9 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { WorkspaceList } from "@omfp/protocol";
+import { enroll, permitWorker } from "../../daemon/test/kernel/enrolled.ts";
+import { configured } from "../../daemon/test/kernel/profiles.ts";
+import { client, removeDir } from "../../daemon/test/kernel/support.ts";
 import { initFile, JOURNEY_MS, start, stopJourneys } from "./support.ts";
 
 afterEach(stopJourneys);
@@ -19,6 +22,116 @@ test(
     const names = await journey.texts("[data-testid=workspace-section-name]");
     expect(names).toEqual(["alpha", "beta"]);
     await journey.screenshot("listed");
+  },
+  JOURNEY_MS,
+);
+
+// spec: UI-1731, UI-1737, UI-1739
+test(
+  "without Pi, start with a work account and hand selected text to a new personal thread",
+  async () => {
+    const j = await start("native", { folders: ["alpha"], model: { native: "alpha" } });
+    await j.click("[data-testid=add-thread]");
+    // Without Pi the picker is disabled until the first account list has arrived.
+    await j.click("[data-testid=harness-select] button:not([disabled])");
+    await j.element("[role=option]", "Work · Claude Code");
+    expect(await j.texts("[role=option]")).toHaveLength(2);
+    await j.screenshot("accounts");
+    await j.click("[role=option]", "Work · Claude Code");
+    await j.type("[data-testid=composer-input]", "Original request", { enter: true });
+    await j.element("[data-testid=message]", "started");
+    await j.element("[data-testid=harness-account]", "business");
+    await j.click("[data-testid=header-more]");
+    await j.click("[data-testid=handoff-open]");
+    const option = "[data-testid=handoff-target] button:not([disabled])";
+    await j.click(option);
+    await j.click("[role=option]", "Home · Codex");
+    await j.type(".omfp-handoff textarea", "Check the count");
+    await j.screenshot("handoff");
+    await j.click("[data-testid=handoff-send]");
+    await j.element("[data-testid=message]", "reply Continue from this user-selected handoff.");
+    await j.element("[data-testid=harness-account]", "personal");
+    const messages = await j.texts("[data-testid=message]");
+    expect(messages.find((message) => message.includes("reply "))).toContain("Check the count");
+    expect(messages.join(" ")).not.toContain("Original request");
+    await j.screenshot("account");
+    await j.click("[data-testid=header-more]");
+    await j.click("[data-testid=fork-lineage]", "Handed off from");
+    await j.element("[data-testid=message]", "Original request");
+    await j.element("[data-testid=harness-account]", "business");
+  },
+  JOURNEY_MS,
+);
+
+// spec: UI-1732, UI-1733, UI-1735, UI-1737, UI-1740, UI-1751
+test(
+  "the pool keeps the remote Claude account visible while a pinned child waits for Work",
+  async () => {
+    const j = await start("pool", { folders: ["alpha"], model: { native: "alpha" } });
+    const f = configured();
+    // The local Codex profile is also called Home. The two profiles must remain distinguishable.
+    f.write(
+      [{ ...f.claude, id: "Home", account: "personal", model: "personal", login: "personal@example.invalid" }],
+      "laptop",
+    );
+    const home = await f.launch();
+    const c = client(j.daemon);
+    try {
+      const account = permitWorker(home, "local", "laptop", "Home", "personal");
+      enroll({ dir: join(j.dir, "config") }, [account.outgoing(home, join(j.home, "alpha"))], []);
+      const workspaceId = await j.workspaceId("alpha");
+      const work = (await c.call("harnesses.list", { workspaceId })).profiles.find((p) => p.identity.id === "Work");
+      if (!work) throw new Error("The test needs a local Work account.");
+      const { id: threadId } = await c.call("harnesses.create", {
+        workspaceId,
+        offer: work.offer,
+        access: "full",
+        prompt: "wait",
+      });
+      const panel = ".omfp-swarm";
+      await j.click("[data-testid=add-thread]");
+      await j.type("[data-testid=composer-input]", "Compare both implementations");
+      await j.click("[data-testid=swarm-launch]");
+      await j.click(".omfp-swarm label", "Full YOLO");
+      await j.click(".omfp-swarm label", "Work · Claude Code");
+      await j.click(".omfp-swarm label", "Home · Claude Code");
+      await j.element(panel, "Sign-ins stay on their own machines.");
+      await j.click(".omfp-swarm .omfp-select button", "Work · Claude Code");
+      await j.click("[role=option]", "Balance across the pool");
+      await j.screenshot("choices");
+      await j.click(".omfp-swarm button", "Add task");
+      await j.type(".omfp-swarm__task textarea", "Check the local change");
+      await j.click(".omfp-swarm__task .omfp-select button", "Balance across the pool");
+      await j.click("[role=option]", "Work · Claude Code");
+      await j.click(".omfp-swarm button", "Start swarm");
+      await j.element(panel, "Waiting for children");
+      await j.element(panel, "task-1 · Queued");
+      await j.element(".omfp-swarm__task", "Home · Claude Code · personal · laptop");
+      await j.screenshot("waiting");
+      const readReport = async () => {
+        await j.click(".omfp-swarm button", "Show report");
+        await j.element(panel, "Copy report");
+        return j.session.execute("return document.querySelector('.omfp-swarm__report textarea').value", []);
+      };
+      expect(await readReport()).toContain("Run on · Work · Claude Code · business · local");
+      await j.click(".omfp-swarm button", "Hide report");
+      await c.call("thread.abort", { threadId });
+      await j.element(panel, "2 of 2 tasks complete");
+      await j.element(".omfp-swarm__result", "resumed");
+      await j.screenshot("done");
+      const tasks = await j.texts(".omfp-swarm__recent button");
+      expect(tasks[0]).toContain("personal · laptop");
+      expect(tasks[1]).toContain("business · local");
+      const report = await readReport();
+      expect(report).not.toContain("Run on ·");
+      expect(report).toContain("Home · Claude Code · personal · laptop");
+      expect(report).toContain("Work · Claude Code · business · local");
+      expect(report).not.toContain("Codex");
+    } finally {
+      c.close();
+      await home.stop();
+      removeDir(home);
+    }
   },
   JOURNEY_MS,
 );
@@ -84,6 +197,7 @@ const WIDGET = `export default function Hello() {
 }
 `;
 
+// spec: UI-302
 test(
   "a workspace's init.ts adds a view with a widget; after an edit and a reload, the new view appears",
   async () => {
@@ -91,9 +205,9 @@ test(
       home: { "alpha/.omfp/init.ts": INIT("garden"), "alpha/.omfp/hello.tsx": WIDGET, "alpha/README.md": "x\n" },
     });
     const id = await journey.workspaceId("alpha");
-    const thread = await journey.call<{ id: string }>("threads.create", { workspace: { id }, prompt: "hi" });
-    await journey.click(`[data-testid=thread-row][data-thread-id="${thread.id}"]`);
-    await journey.element("[data-testid=view]");
+    await journey.openThread("alpha", "hi");
+    // The built-in view can render before the workspace commands have the declared views.
+    await journey.element("[data-testid=mode-view]", "garden");
     await journey.command("view garden");
     await journey.element("[data-testid=view][data-view=garden]");
     await journey.element("[data-testid=hello-widget]", "hello from the widget");
@@ -103,6 +217,7 @@ test(
     mkdirSync(join(init, ".."), { recursive: true });
     writeFileSync(init, INIT("orchard"));
     await journey.call("workspaces.reload_init", { workspaceId: id });
+    await journey.element("[data-testid=mode-view]", "orchard");
     await journey.command("view orchard");
     await journey.element("[data-testid=view][data-view=orchard]");
     await journey.element("[data-testid=hello-widget]", "hello from the widget");

@@ -1,11 +1,13 @@
-/** Narrow-phone journeys for the thread and draft composers (UI-1270, UI-1271, UI-1272). */
+/** Narrow-phone journeys for the thread and draft composers (UI-1270, UI-1271, UI-1272, UI-1762). */
 
 import { afterEach, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Cdp } from "../../browser/src/cdp.ts";
+import type { HarnessCatalog, ThreadSummary } from "@omfp/protocol";
+import { installProfiles } from "../../daemon/test/kernel/profiles.ts";
 import type { Journey } from "../src/journey.ts";
 import { Keys } from "../src/webdriver.ts";
+import { phone } from "./phone.ts";
 import { JOURNEY_MS, start, stopJourneys } from "./support.ts";
 
 const COMPOSER = "[data-testid=composer]";
@@ -21,39 +23,6 @@ const MULTILINE_VALUE = "first line\nsecond line";
 
 afterEach(stopJourneys);
 
-/** Emulate a touch pointer at the exact CSS width; an outer window resize can hit Chromium's minimum width. */
-async function phone(journey: Journey, width: number): Promise<Cdp> {
-  const [port, path] = readFileSync(join(journey.dir, "profile", "DevToolsActivePort"), "utf8").split("\n");
-  if (!port || !path) throw new Error("Chromium did not publish its DevTools endpoint");
-  const cdp = await Cdp.connect(`ws://127.0.0.1:${port}${path}`);
-  try {
-    const { targetInfos } = await cdp.send<{ targetInfos: { targetId: string; type: string; url: string }[] }>(
-      "Target.getTargets",
-    );
-    const target = targetInfos.find(({ type, url }) => type === "page" && url.startsWith(`${journey.origin}/`));
-    if (!target) throw new Error("No Chromium target is showing the journey");
-    const { sessionId } = await cdp.send<{ sessionId: string }>("Target.attachToTarget", {
-      targetId: target.targetId,
-      flatten: true,
-    });
-    await cdp.send(
-      "Emulation.setDeviceMetricsOverride",
-      { width, height: 800, deviceScaleFactor: 1, mobile: false },
-      sessionId,
-    );
-    await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true }, sessionId);
-    await journey.element("[data-testid=app][data-layout=mobile]");
-    expect(await journey.session.execute("return [innerWidth, matchMedia('(pointer: coarse)').matches];")).toEqual([
-      width,
-      true,
-    ]);
-    return cdp;
-  } catch (error) {
-    cdp.close();
-    throw error;
-  }
-}
-
 /** Check the real button boxes and hit areas, not just whether the page itself has a scrollbar. */
 async function expectLayout(journey: Journey, width: number, busy = false): Promise<void> {
   const issues = await journey.session.execute(
@@ -63,7 +32,7 @@ async function expectLayout(journey: Journey, width: number, busy = false): Prom
     const box = form.getBoundingClientRect();
     const issues = [];
     const check = (ok, message) => { if (!ok) issues.push(message); };
-    const ids = ['attach-files', 'live-mic', ...(busy ? ['send-alternative'] : []), 'send'];
+    const ids = ['attach-files', ...(form.dataset.draft ? ['swarm-launch'] : []), 'live-mic', ...(busy ? ['send-alternative'] : []), 'send'];
     const field = form.querySelector('textarea');
     const fieldBox = field.getBoundingClientRect();
     const fits = (rect, container) => rect.left >= container.left - 1 && rect.right <= container.right + 1;
@@ -314,5 +283,218 @@ test(
 test(
   "360 CSS px: phone composers fit their previews, attachments, and one touch-sized action row",
   () => phoneComposers(360),
+  JOURNEY_MS,
+);
+
+// spec: UI-1732, UI-1733, UI-1738, UI-1739, UI-1740
+test(
+  "a narrow phone can start, inspect and reopen a managed thread",
+  async () => {
+    const j = await start("swarm", { folders: ["alpha"] });
+    const cdp = await phone(j, 320);
+    const panel = ".omfp-swarm";
+    const fits = async (target = panel) => {
+      expect(
+        await j.session.execute(
+          `
+    const dialog = document.querySelector(arguments[0]);
+    return [document.documentElement.scrollWidth <= innerWidth, dialog.scrollWidth <= dialog.clientWidth + 1,
+      [...dialog.querySelectorAll("button,input,textarea")].every(el => {
+        const rect = el.getBoundingClientRect();
+        return rect.left >= 0 && rect.right <= innerWidth;
+      })];`,
+          [target],
+        ),
+      ).toEqual([true, true, true]);
+    };
+    try {
+      await j.call("threads.create", { workspace: { id: await j.workspaceId("alpha") }, prompt: "hello" });
+      await j.click("[data-testid=area-button][data-area=threads]");
+      await j.click("[data-testid=add-thread]");
+      await j.type(FIELD, "Collect the observations");
+      await j.click("[data-testid=swarm-launch]");
+      await j.element(panel, "Start a swarm");
+      await j.click(".omfp-swarm label", "Full YOLO");
+      await j.click(".omfp-swarm label", "Pi · local daemon");
+      await j.element(panel, "Coordinator");
+      await j.click(".omfp-swarm label", "Set a shared allowance");
+      await j.type("[data-testid=swarm-allowance]", "3");
+      await j.screenshot("settings");
+      await fits();
+      await j.click(".omfp-swarm button", "Start swarm");
+      await j.element(panel, "Done");
+      await j.element(panel, "1 of 3 turns");
+      await j.screenshot("activity");
+      await fits();
+      await j.click(".omfp-swarm button", "Show report");
+      await j.element(panel, "Copy report");
+      await j.screenshot("report");
+      await fits();
+      await j.click(".omfp-swarm button", "Hide report");
+      await j.click(".omfp-swarm button", "Open thread");
+      await j.gone(panel);
+      await j.element("[data-testid=message]", "you said Collect the observations");
+      await j.gone(FIELD);
+      await j.click("[data-testid=swarm-open]");
+      await j.element(panel, "Done");
+      await j.keys(Keys.escape);
+      await j.gone(panel);
+      await j.click("[data-testid=header-more]");
+      await j.click("[data-testid=handoff-open]");
+      await j.click("[data-testid=handoff-target] button");
+      await j.click("[role=option]", "Pi · Supervised");
+      await j.type(".omfp-handoff textarea", "Check one result");
+      await j.screenshot("handoff");
+      await fits(".omfp-handoff");
+      await j.click("[data-testid=handoff-send]");
+      await j.gone(".omfp-handoff");
+      await j.element("[data-testid=message]", "Check one result");
+      await j.click("[data-testid=header-more]");
+      await j.click("[data-testid=fork-lineage]", "Handed off from");
+      await j.element("[data-testid=message]", "you said Collect the observations");
+    } finally {
+      cdp.close();
+    }
+  },
+  JOURNEY_MS,
+);
+
+// spec: UI-1271, UI-1762
+test(
+  "a short phone can send with the longest account, profile and node labels",
+  async () => {
+    const j = await start("phone-labels", { folders: ["atlas"], model: { native: "atlas" } });
+    const dir = mkdtempSync(join(j.dir, "profiles-"));
+    const profiles = installProfiles(dir, join(j.home, "atlas"));
+    const id = "P".repeat(63),
+      account = "A".repeat(63),
+      node = "N".repeat(63);
+    profiles.write([{ ...profiles.claude, id, account }], node);
+    copyFileSync(join(dir, "harnesses.json"), join(j.dir, "config", "harnesses.json"));
+    const workspaceId = await j.workspaceId("atlas");
+    const {
+      profiles: [work],
+    } = await j.call<HarnessCatalog>("harnesses.list", { workspaceId });
+    if (!work) throw new Error("The daemon did not offer the long profile for this workspace.");
+    const thread = await j.call<ThreadSummary>("harnesses.create", {
+      workspaceId,
+      offer: work.offer,
+      access: "full",
+      prompt: "Start here",
+    });
+    await j.click(`[data-thread-id="${thread.id}"][data-testid=thread-row]`);
+    await j.element("[data-testid=message]", "started");
+    // Match the space left above a software keyboard.
+    const screen = await phone(j, 320, { mobile: true, height: 320 });
+    try {
+      const recipient = "[data-testid=composer-account]";
+      await j.element(recipient, node);
+      expect(await j.texts(recipient)).toEqual([`${id} · Claude Code ${account} on ${node} Full YOLO`]);
+      // Scrolling to the end of the names must leave access visible and the actions usable.
+      expect(
+        await j.session.execute(
+          `
+          const box = document.querySelector(arguments[0]), names = box.firstElementChild;
+          names.scrollTop=names.scrollHeight;
+          const access=box.querySelector("[data-testid=phone-access][data-access=full]").getBoundingClientRect();
+          return [innerHeight, names.scrollTop>0 && names.scrollTop + names.clientHeight >= names.scrollHeight - 1,
+            access.top>=0 && access.bottom<=innerHeight && access.right<=innerWidth];
+      `,
+          [recipient],
+        ),
+      ).toEqual([320, true, true]);
+      await j.type(FIELD, "Follow up");
+      await expectLayout(j, 320);
+      await screen.tap(SEND);
+      await j.element("[data-testid=message]", "Follow up");
+      await j.until("an answer to the follow-up", "document.querySelectorAll('[data-testid=message]').length===4");
+    } finally {
+      screen.close();
+    }
+  },
+  JOURNEY_MS,
+);
+
+// spec: UI-1745, UI-1751, UI-1754, UI-1762, UI-1783
+test(
+  "320 CSS px: read the account, node, tools and access before sending",
+  async () => {
+    const j = await start("phone-accounts", { folders: ["alpha"], model: { native: "alpha" } });
+    const cdp = await phone(j, 320);
+    const fits = async (selector: string) => {
+      const clipped = await j.session.execute(
+        `const elements = [...document.querySelectorAll(arguments[0])];
+         if (!elements.length) return ["no matching element"];
+         return elements.filter(el => {
+          const box = el.getBoundingClientRect();
+          return !box.width || box.left < 0 || box.right > innerWidth
+            || el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1;
+        }).map(el => el.className);`,
+        [selector],
+      );
+      expect(clipped).toEqual([]);
+    };
+    try {
+      await j.click("[data-testid=area-button][data-area=threads]");
+      await j.click("[data-testid=add-thread]");
+      await j.element("[data-testid=harness-select] button", "Select account");
+      await fits("[data-testid=harness-select] .omfp-select__value");
+      await cdp.tap("[data-testid=harness-select] button:not([disabled])");
+      await j.element("[role=option]", "Unattended access as the local user");
+      await j.screenshot("choices");
+      await fits("[role=option] :is(.omfp-option__label,.omfp-option__meta)");
+      await j.click("[role=option]", "Work · Claude Code");
+      await j.element("[data-testid=draft-account]", "business · local · Full YOLO");
+      await j.screenshot("selected");
+      await fits("[data-testid=draft-account], [data-testid=harness-select] button");
+      await expectLayout(j, 320);
+      await j.type(FIELD, "First message");
+      await j.click(SEND);
+      await j.element("[data-testid=message]", "started");
+      await fits("[data-testid=composer-account]");
+      await j.click("[data-testid=header-more]");
+      await j.element("[data-testid=header-more-dialog]", "business · local · Full YOLO");
+      await fits("[data-testid=header-more-dialog] [data-testid=harness-account]");
+      await j.screenshot("thread");
+      await j.keys(Keys.escape);
+      await j.gone("[data-testid=header-more-dialog]");
+      await cdp.tap("[data-testid=phone-continue]");
+      await j.element("[data-testid=handoff-last]");
+      await fits(".omfp-handoff__context button");
+      await cdp.tap("[data-testid=handoff-last]");
+      await cdp.tap("[data-testid=handoff-target] button:not([disabled])");
+      await cdp.tap("[role=option]", "Home · Codex");
+      expect(await j.session.execute('return document.querySelector(".omfp-handoff textarea").value')).toBe(
+        "You\nFirst message\n\nAssistant\nstarted",
+      );
+      await j.screenshot("continue");
+      await fits(".omfp-handoff .omfp-select__button, [data-testid=handoff-send]");
+      await j.keys(Keys.escape);
+      await j.gone(".omfp-handoff");
+      await j.click("[data-testid=area-button][data-area=threads]");
+      await j.click("[data-testid=add-thread]");
+      await j.type(FIELD, "Check the result");
+      await j.click("[data-testid=swarm-launch]");
+      await j.click(".omfp-swarm label", "Full YOLO");
+      await j.click(".omfp-swarm label", "Work · Claude Code");
+      await j.click(".omfp-swarm label", "Home · Codex");
+      await j.click(".omfp-swarm button", "Add task");
+      await j.type(".omfp-swarm__task textarea", "Run the checks");
+      await j.click(".omfp-swarm__task .omfp-select button");
+      await j.click("[role=option]", "Home · Codex");
+      await j.gone("[role=option]");
+      await j.element(".omfp-swarm__task .omfp-select__value", "Home · Codex · personal · local · Full YOLO");
+      await j.screenshot("pins");
+      await fits(".omfp-swarm :is(.omfp-select__value,.omfp-select__button)");
+      await j.click(".omfp-swarm button", "Start swarm");
+      await j.element(".omfp-swarm", "2 of 2 tasks complete");
+      await j.screenshot("tasks");
+      await fits(".omfp-swarm__recent button");
+      await j.click(".omfp-swarm__recent button", "personal");
+      await j.element(".omfp-swarm__task", "Home · Codex · personal · local");
+    } finally {
+      cdp.close();
+    }
+  },
   JOURNEY_MS,
 );

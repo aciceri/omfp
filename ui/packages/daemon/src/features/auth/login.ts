@@ -1,6 +1,7 @@
 /**
- * `auth.login` (PRT-130..PRT-132, DMN-220..DMN-222, DMN-290, DMN-940): runs a provider's pi-ai OAuth flow in the
- * daemon and stores the credential in omfp's `auth.json`. The flow reaches one window as `login_*` window requests —
+ * `auth.login` (PRT-130..PRT-132, DMN-1714, DMN-221, DMN-222, DMN-290, DMN-940): runs a provider's pi-ai OAuth flow
+ * in the daemon, or asks for the API key of a provider without one, and stores the credential in omfp's `auth.json`.
+ * The key goes nowhere else (PRT-634). The flow reaches one window as `login_*` window requests —
  * the page to open (`login_url`), progress (`login_progress`), text to paste (`login_input`, answered with
  * `windows.answer`, retired by `login_input_closed` if the callback wins, PRT-627) — and every window sees it on
  * the `index` topic's `login`, including the provider's sign-in notice (PRT-629). A choice with a default takes it
@@ -9,7 +10,7 @@
  * call fails with `conflict`.
  */
 
-import type { AuthEvent, AuthInteraction, AuthPrompt } from "@earendil-works/pi-ai";
+import type { AuthEvent, AuthInteraction, AuthPrompt, AuthType, Provider } from "@earendil-works/pi-ai";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { LoggedIn, LoginActivity, WindowRequest } from "@omfp/protocol";
 import type { CallContext, KernelContext } from "../../kernel/context.ts";
@@ -17,6 +18,31 @@ import { RpcFailure } from "../../rpc.ts";
 
 /** How long a login and each of its `login_input`s may take. */
 const LOGIN_TIMEOUT_MS = 10 * 60_000;
+
+/** How omfp logs in to a provider. */
+export interface LoginMethod {
+  type: AuthType;
+  /** What the user reads: the OAuth login's name, else the provider's. */
+  name: string;
+  /** What the API key it asks for is called; absent with OAuth. */
+  keyName?: string;
+}
+
+/** The provider's OAuth login, else the API key pi can ask for; `undefined` when it has neither. */
+function loginMethod({ name, auth: { oauth, apiKey } }: Provider): LoginMethod | undefined {
+  if (oauth !== undefined) return { type: "oauth", name: oauth.name };
+  return apiKey?.login === undefined ? undefined : { type: "api_key", name, keyName: apiKey.name };
+}
+
+/** The providers omfp can log in to, in pi's order, the ones with OAuth first (PRT-633). */
+export function loginMethods(models: ModelRuntime): Map<string, LoginMethod> {
+  const methods = models.getProviders().flatMap((provider): [string, LoginMethod][] => {
+    const method = loginMethod(provider);
+    return method === undefined ? [] : [[provider.id, method]];
+  });
+  const keyed = ([, { type }]: [string, LoginMethod]) => type === "api_key";
+  return new Map([...methods.filter((entry) => !keyed(entry)), ...methods.filter(keyed)]);
+}
 
 /** The running login. */
 interface Running {
@@ -64,17 +90,15 @@ export class Logins {
 
   async login(providerId: string, call: CallContext): Promise<LoggedIn> {
     const models = await this.runtime();
-    const oauth = models.getProvider(providerId)?.auth.oauth;
-    if (oauth === undefined) {
-      const known = models
-        .getProviders()
-        .filter((provider) => provider.auth.oauth !== undefined)
-        .map((provider) => provider.id);
-      throw new RpcFailure("bad_request", `unknown login provider ${providerId}; known: ${known.join(", ")}`);
+    const methods = loginMethods(models);
+    const method = methods.get(providerId);
+    if (method === undefined) {
+      const known = [...methods.keys()].join(", ");
+      throw new RpcFailure("bad_request", `unknown login provider ${providerId}; known: ${known}`);
     }
     const connection = this.#window(call);
     this.cancel();
-    const name = oauth.name;
+    const { name } = method;
     const cancelled = Promise.withResolvers<never>();
     const running: Running = {
       providerId,
@@ -90,7 +114,7 @@ export class Logins {
       if (this.#running === running) this.cancel();
     }, LOGIN_TIMEOUT_MS);
     try {
-      await Promise.race([models.login(providerId, "oauth", this.#interaction(running)), cancelled.promise]);
+      await Promise.race([models.login(providerId, method.type, this.#interaction(running)), cancelled.promise]);
     } catch (error) {
       if (error instanceof RpcFailure) throw error;
       // The flow failed on its own (or was aborted because a prompt was cancelled).
@@ -165,7 +189,14 @@ export class Logins {
         const answer = await this.k.windows
           .request(
             connection,
-            { kind: "login_input", providerId, name, message, placeholder },
+            {
+              kind: "login_input",
+              providerId,
+              name,
+              message,
+              placeholder,
+              ...(prompt.type === "secret" ? { secret: true } : {}),
+            },
             {
               timeoutMs: LOGIN_TIMEOUT_MS,
               signal,

@@ -9,17 +9,16 @@ import { fileURLToPath } from "node:url";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
 import { type AgentSession, SessionManager } from "@earendil-works/pi-coding-agent";
 import { type AvailableModels, threadTopic } from "@omfp/protocol";
-import type { KernelContext } from "../../src/kernel/context.ts";
-import type { ThreadHostContext } from "../../src/pi/feature.ts";
 import {
-  type ModelChoiceState,
-  ModelHostMethods,
-  models,
   RECOVERED_CHOICE_METHOD,
   STORED_CHOICE_METHOD,
   type StoredModelChoice,
   SUCCESSOR_CHOICE_METHOD,
-} from "../../src/pi/features/models.ts";
+} from "../../src/agent/model-choice.ts";
+import { type ModelChoiceState, Models } from "../../src/agent/operations.ts";
+import type { KernelContext } from "../../src/kernel/context.ts";
+import type { ThreadHostContext } from "../../src/pi/feature.ts";
+import { models } from "../../src/pi/features/models.ts";
 import { DEFAULT_MODEL, extraProviders } from "../../src/pi/models.ts";
 import { createThreadSession } from "../../src/pi/session.ts";
 import { Endpoint } from "../../src/rpc.ts";
@@ -68,12 +67,12 @@ async function started(stored: StoredModelChoice | null, prepare?: (session: Age
 // spec: DMN-944
 test("thinking levels are the model's and a set level is applied", async () => {
   const { kernel, session } = await started(null);
-  const { levels } = (await kernel.call(ModelHostMethods.levels, null)) as { levels: string[] };
+  const { levels } = (await kernel.call(Models.levels.name, null)) as { levels: string[] };
   expect(levels).toContain("high");
-  const state = (await kernel.call(ModelHostMethods.setThinking, { level: "high" })) as ModelChoiceState;
+  const state = (await kernel.call(Models.setThinking.name, { level: "high" })) as ModelChoiceState;
   expect(state).toEqual({ model: { id: "faux-1", name: "Faux 1", provider: "faux" }, thinkingLevel: "high" });
   expect(session.thinkingLevel).toBe("high");
-  await expect(kernel.call(ModelHostMethods.setThinking, { level: "loud" })).rejects.toThrow("unknown thinking level");
+  await expect(kernel.call(Models.setThinking.name, { level: "loud" })).rejects.toThrow("unknown thinking level");
   session.dispose();
 });
 
@@ -81,11 +80,11 @@ test("thinking levels are the model's and a set level is applied", async () => {
 test("a model needs a credential; a credential written while the session runs makes it usable", async () => {
   const { kernel, session } = await started(null);
   const choice = { provider: DEFAULT_MODEL.provider, modelId: DEFAULT_MODEL.id };
-  await expect(kernel.call(ModelHostMethods.set, { provider: "anthropic", modelId: "nope" })).rejects.toThrow(
+  await expect(kernel.call(Models.set.name, { provider: "anthropic", modelId: "nope" })).rejects.toThrow(
     "unknown model",
   );
-  await expect(kernel.call(ModelHostMethods.set, choice)).rejects.toThrow("anthropic");
-  const listed = (await kernel.call(ModelHostMethods.list, null)) as { models: { provider: string }[] };
+  await expect(kernel.call(Models.set.name, choice)).rejects.toThrow("anthropic");
+  const listed = (await kernel.call(Models.list.name, null)) as { models: { provider: string }[] };
   expect(listed.models.some(({ provider }) => provider === "anthropic")).toBe(false);
 
   // A login made after the session started (here: a stored key, no network) is seen without a restart.
@@ -94,10 +93,10 @@ test("a model needs a credential; a credential written while the session runs ma
     join(sandbox.init(SCRIPT).agentDir, "auth.json"),
     JSON.stringify({ anthropic: { type: "api_key", key: "sk-test" } }),
   );
-  const state = (await kernel.call(ModelHostMethods.set, choice)) as ModelChoiceState;
+  const state = (await kernel.call(Models.set.name, choice)) as ModelChoiceState;
   expect(state.model).toEqual({ id: "claude-opus-5-6", name: "Claude Opus 5.6", provider: "anthropic" });
   expect(session.model?.id).toBe("claude-opus-5-6");
-  const after = (await kernel.call(ModelHostMethods.list, null)) as { models: { id: string }[] };
+  const after = (await kernel.call(Models.list.name, null)) as { models: { id: string }[] };
   expect(after.models.map(({ id }) => id)).toContain("claude-opus-5-6");
   session.dispose();
 });
@@ -120,11 +119,11 @@ test.each([
     );
     const choice = { provider, modelId: "gpt-6.3-astra" };
     const model = { provider: choice.provider, id: choice.modelId, name: "GPT-6.3 Astra" };
-    const listed = (await kernel.call(ModelHostMethods.list, null)) as AvailableModels;
+    const listed = (await kernel.call(Models.list.name, null)) as AvailableModels;
     expect(listed.models).toContainEqual(expect.objectContaining(model));
-    expect(await kernel.call(ModelHostMethods.setThinking, { level: "off" })).toMatchObject({ thinkingLevel: "off" });
-    const applied = (await kernel.call(ModelHostMethods.set, choice)) as ModelChoiceState;
-    const { levels } = (await kernel.call(ModelHostMethods.levels, null)) as { levels: string[] };
+    expect(await kernel.call(Models.setThinking.name, { level: "off" })).toMatchObject({ thinkingLevel: "off" });
+    const applied = (await kernel.call(Models.set.name, choice)) as ModelChoiceState;
+    const { levels } = (await kernel.call(Models.levels.name, null)) as { levels: string[] };
     expect(applied.model).toEqual(model);
     expect(levels).toContain("low");
     expect(levels).not.toContain("off");
@@ -149,7 +148,7 @@ test("model discovery forwards Pi's optional metadata without changing identifie
       ],
     });
     session.modelRuntime.registerNativeProvider(provider);
-    const listed = (await kernel.call(ModelHostMethods.list, null)) as AvailableModels;
+    const listed = (await kernel.call(Models.list.name, null)) as AvailableModels;
     expect(listed.models.filter((model) => model.provider === "local")).toEqual([
       { provider: "local", id: "org/preset", name: "Preset model", label: "preset", rank: 0 },
       { provider: "local", id: "cached", name: "Cached model", rank: 1 },
@@ -220,7 +219,7 @@ test("a saved built-in choice can be restored when its catalog entry returns", a
   const stored = { provider: "radius", modelId: "balanced", thinkingLevel: "high" } as const;
   const blocked = await started(stored);
   try {
-    expect(await blocked.kernel.call(ModelHostMethods.current, null)).toMatchObject({ model: null });
+    expect(await blocked.kernel.call(Models.current.name, null)).toMatchObject({ model: null });
   } finally {
     blocked.session.dispose();
   }
@@ -233,7 +232,7 @@ test("a saved built-in choice can be restored when its catalog entry returns", a
   try {
     const restored = await started(stored);
     try {
-      expect(await restored.kernel.call(ModelHostMethods.current, null)).toMatchObject({
+      expect(await restored.kernel.call(Models.current.name, null)).toMatchObject({
         model: { provider: stored.provider, id: stored.modelId },
         thinkingLevel: stored.thinkingLevel,
       });
@@ -258,8 +257,8 @@ test("a retired model with an unauthenticated provider stays blocked without che
   try {
     expect(providers).toEqual([stored.provider]);
     expect(asked).toEqual([{ method: STORED_CHOICE_METHOD, params: { threadId: "thread-1" } }]);
-    expect(await kernel.call(ModelHostMethods.current, null)).toMatchObject({ model: null });
-    expect(await kernel.call(ModelHostMethods.levels, null)).toEqual({ levels: [] });
+    expect(await kernel.call(Models.current.name, null)).toMatchObject({ model: null });
+    expect(await kernel.call(Models.levels.name, null)).toEqual({ levels: [] });
   } finally {
     session.dispose();
   }
@@ -282,7 +281,7 @@ test("a model that reappears during credential lookup is not permanently replace
   });
   try {
     expect(asked).toEqual([{ method: STORED_CHOICE_METHOD, params: { threadId: "thread-1" } }]);
-    expect(await kernel.call(ModelHostMethods.current, null)).toMatchObject({ model: null });
+    expect(await kernel.call(Models.current.name, null)).toMatchObject({ model: null });
   } finally {
     session.dispose();
   }

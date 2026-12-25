@@ -34,23 +34,23 @@
  */
 
 import { dirname, join } from "node:path";
-import { isObject, type JsonObject, type ThreadEvent, type ThreadState } from "@omfp/core";
-import type { ChildAgent } from "../contracts.ts";
-import type { CallContext, KernelContext } from "../kernel/context.ts";
-import { Params } from "../kernel/errors.ts";
-import { LONG_CALL_DEADLINE_MS, type ThreadRuntime } from "../kernel/threads.ts";
-import { SessionOps } from "../pi/features/session-ops/api.ts";
+import { activity, decode, isObject, type JsonObject, type ThreadEvent, type ThreadState, wireEvent } from "@omfp/core";
 import {
+  type ChildAgent,
   type Delivery,
   type RunningChildren,
   type StartAnswer,
-  type StartItem,
-  SubagentHostMethods,
+  StartParams,
   SubagentKernelMethods,
   type UserAgentsDir,
   type WaitAnswer,
-} from "../pi/features/subagents/contract.ts";
+  WaitParams,
+} from "../agent/subagents.ts";
+import type { CallContext, KernelContext } from "../kernel/context.ts";
+import { Params } from "../kernel/errors.ts";
+import type { ThreadRuntime } from "../kernel/threads.ts";
 import { RpcFailure } from "../rpc.ts";
+import { type ChildResult, readChild, saveReport } from "./agents/child.ts";
 import { lastAssistantText, SettledTimes, WaitCancels } from "./agents/wait.ts";
 import { approvalMode, rememberApprovalMode } from "./approvals.ts";
 import {
@@ -93,7 +93,7 @@ const DEFAULT_BUDGET_STOP_PERCENT = 150;
 /** Characters of a tool call's argument its activity line shows. */
 const INTENT_CHARS = 80;
 
-type EndStatus = "completed" | "failed" | "aborted";
+type EndStatus = ChildResult["status"];
 
 /** One child a `task` call started. */
 interface Child {
@@ -110,7 +110,7 @@ interface Child {
   /** `null` while it runs. */
   status: EndStatus | null;
   /** Its result record, once it ended. */
-  result: JsonObject | null;
+  result: ChildResult | null;
   /** Its result reached its parent (a `task_wait` or a message). */
   delivered: boolean;
   /** A window sent it something: the user owns it (AGT-425). */
@@ -135,25 +135,6 @@ interface Child {
   noticed: boolean;
 }
 
-/** A child as stored. */
-interface StoredChild {
-  threadId: string;
-  parentId: string;
-  toolCallId: string;
-  key: string;
-  agent: string;
-  task: string;
-  startedAt: number;
-  status: EndStatus | null;
-  result: string | null;
-  delivered: number;
-  userMessaged: number;
-  budget: number | null;
-  effort: string | null;
-  /** `null` in rows stored before the column. */
-  rootId: string | null;
-}
-
 /** A `subagents.wait` call waiting for the next result of some children. */
 interface Waiter {
   readonly matches: (child: Child) => boolean;
@@ -174,10 +155,10 @@ export function runningChildren(k: KernelContext, threadId: string): ThreadRunti
   return k.threads.list().filter((thread) => {
     if (thread.row.parentThreadId !== threadId) return false;
     if (registry?.children.get(thread.id)?.status === null) return true;
-    if (jobs !== undefined && jobs.running(thread.id).length > 0) return true;
+    if (jobs?.pending(thread.id)) return true;
     return (
       thread.state.process.state === "running" &&
-      (hasPendingWork(k, thread) || thread.needsAttention || registry?.inFlight(thread) === true)
+      (!thread.state.settled || thread.needsAttention || registry?.inFlight(thread) === true)
     );
   });
 }
@@ -206,6 +187,16 @@ export function sharesLocal(k: KernelContext, rootId: string): boolean {
     if (child.rootId === rootId && k.threads.get(child.threadId) !== undefined) return true;
   }
   return false;
+}
+
+/** A child keeps its role and the local folder of its original root across host restarts (AGT-422). */
+export function childRole(k: KernelContext, thread: ThreadRuntime) {
+  const child = registries.get(k)?.children.get(thread.id);
+  if (!child) return undefined;
+  return Object.freeze({
+    agent: child.agent,
+    localDir: join(dirname(dirname(thread.sessionDir)), child.rootId, "sessions", "local"),
+  });
 }
 
 /** What the kernel knows of the run of a child a `task` started: when it began, when it ended, its model requests. */
@@ -293,14 +284,6 @@ class Subagents {
     const unfinished = [...this.children.values()].filter((child) => child.status === null);
     // The `threads` feature, installed before this one, resumes interrupted turns first.
     if (unfinished.length > 0) void resumedAtStart(k).then(() => this.#recover(unfinished));
-    k.threads.extendInit((thread) => {
-      const child = this.children.get(thread.id);
-      if (child === undefined) return {};
-      return {
-        agent: child.agent,
-        localDir: join(dirname(dirname(thread.sessionDir)), child.rootId, "sessions", "local"),
-      };
-    });
     k.threads.onEvent((thread, event) => this.#heard(thread, event));
     // A deleted child stays known until the next start: its result may still be on its way to its parent.
     k.threads.onStopped((thread, how) => {
@@ -331,20 +314,31 @@ class Subagents {
 
   /** Creates one child per task of the `task` call and sends each its task (AGT-380, AGT-422). */
   async start(caller: string, raw: unknown): Promise<StartAnswer> {
-    const params = new Params(SubagentKernelMethods.start, raw);
-    const toolCallId = params.string("toolCallId");
-    const tasks = params.raw("tasks");
-    if (!Array.isArray(tasks) || tasks.length === 0) throw params.invalid("`tasks` must be a non-empty array");
+    const input = decode.decodeOrUndefined(StartParams, raw);
+    if (!input)
+      throw new RpcFailure(
+        "bad_request",
+        "No children started. Supply one to 64 distinct task names, nonempty tasks, resolved roles and valid model, effort and budget choices.",
+      );
+    const { toolCallId, tasks } = input;
+    const source = this.k.threads.require(caller);
+    if (source.row.harness || source.row.swarmId)
+      throw new RpcFailure(
+        "unauthorized",
+        "Only an independent Pi thread can start this kind of child. No agent started. Use managed delegation for a swarm.",
+      );
     // The default model of children whose parent has no choice stored (DMN-1362); read before the parent is checked,
     // so nothing happens to it between the check and its children.
-    const agents = await creationAgents(this.k, this.k.threads.require(caller).row.workspaceId, {
+    const agents = await creationAgents(this.k, source.row.workspaceId, {
       kind: "agent",
       threadId: caller,
     });
     const parent = this.k.threads.require(caller);
+    if (parent !== source)
+      throw new RpcFailure("conflict", "The parent changed. No children started. Retry from the current thread.");
     checkChildDepth(parent);
     const mode = approvalMode(this.k, parent.id);
-    const started = (tasks as StartItem[]).map((item) => {
+    const started = tasks.map((item) => {
       const thread = this.k.threads.create({
         workspaceId: parent.row.workspaceId,
         ...(item.title === undefined ? {} : { title: item.title }),
@@ -407,7 +401,7 @@ class Subagents {
     await Promise.all(
       started.map(async ({ thread, child }) => {
         try {
-          child.promptId = (await promptThread(this.k, thread, { text: child.task })).promptId;
+          child.promptId = (await promptThread(this.k, thread, { text: child.task, when: "alone" })).promptId;
           child.begun = true;
           this.#check(child, thread);
         } catch (error) {
@@ -423,13 +417,13 @@ class Subagents {
 
   /** `task_wait` (AGT-383). */
   async wait(caller: string, raw: unknown): Promise<WaitAnswer> {
-    const params = new Params(SubagentKernelMethods.wait, raw);
-    const rawIds = params.raw("ids");
-    if (rawIds !== undefined && (!Array.isArray(rawIds) || !rawIds.every((id) => typeof id === "string"))) {
-      throw params.invalid("`ids` must be an array of strings");
-    }
-    const ids = rawIds as string[] | undefined;
-    const waitId = params.optionalString("waitId");
+    const input = decode.decodeOrUndefined(WaitParams, raw);
+    if (!input)
+      throw new RpcFailure(
+        "bad_request",
+        "No results were consumed. Check the wait ID and child names or omit the list to wait for all children.",
+      );
+    const { ids, waitId } = input;
     const matches = (child: Child) => ids === undefined || ids.includes(child.threadId) || ids.includes(child.key);
     const mine = [...this.children.values()].filter((child) => child.parentId === caller && matches(child));
     const pending = mine.filter((child) => child.status !== null && !child.delivered);
@@ -469,32 +463,28 @@ class Subagents {
 
   #load(): void {
     const rows = this.k.store.db
-      .query<StoredChild, []>(
+      .query<unknown, []>(
         `SELECT thread_id AS threadId, parent_id AS parentId, tool_call_id AS toolCallId, key, agent, task,
            started_at AS startedAt, status, result, delivered, user_messaged AS userMessaged, budget, effort,
            root_id AS rootId
          FROM subagents ORDER BY started_at, rowid`,
       )
       .all();
-    for (const row of rows) {
+    for (const raw of rows) {
+      const row = readChild(raw);
       const thread = this.k.threads.get(row.threadId);
       if (thread === undefined) {
         this.#forget(row.threadId);
         continue;
       }
+      if (thread.row.parentThreadId !== row.parentId || thread.row.harness || thread.row.swarmId)
+        throw new RpcFailure(
+          "internal",
+          "A saved child does not match its parent or controller. Recovery stopped. Restore a compatible database.",
+        );
       this.children.set(row.threadId, {
-        threadId: row.threadId,
-        parentId: row.parentId,
+        ...row,
         rootId: row.rootId ?? rootOf(this.k, thread).id,
-        toolCallId: row.toolCallId,
-        key: row.key,
-        agent: JSON.parse(row.agent) as ChildAgent,
-        task: row.task,
-        startedAt: row.startedAt,
-        status: row.status,
-        result: row.result === null ? null : (JSON.parse(row.result) as JsonObject),
-        delivered: row.delivered !== 0,
-        userMessaged: row.userMessaged !== 0,
         begun: row.status !== null,
         promptId: undefined,
         toolCount: 0,
@@ -532,7 +522,8 @@ class Subagents {
   /** An event of any thread: as a parent its deliveries may go on, as a child it may have progressed or ended. */
   #heard(thread: ThreadRuntime, event: ThreadEvent): void {
     if (this.#closing) return;
-    const settledNow = event.kind === "pi" && event.event.type === "agent_settled";
+    const step = activity(event);
+    const settledNow = step?.type === "agent_settled";
     const gone = event.kind === "process" && (event.state.state === "stopped" || event.state.state === "failed");
     if (settledNow || gone) this.#sending.delete(thread.id);
     // A host that went away takes its waiting `task_wait` calls with it.
@@ -540,17 +531,16 @@ class Subagents {
     if (settledNow || (event.kind === "process" && event.state.state === "running")) this.#flush(thread);
     const child = this.children.get(thread.id);
     if (child === undefined || child.status !== null) return;
-    const pi = event.kind === "pi" ? event.event : undefined;
-    if (pi?.type === "tool_execution_start" && pi.parentToolCallId === undefined) {
+    if (step?.type === "tool_execution_start" && step.parentToolCallId === undefined) {
       child.toolCount++;
-      child.currentToolIntent = toolIntent(pi.toolName, pi.args);
+      child.currentToolIntent = toolIntent(step.toolName, step.args);
       this.#updateCard(child.parentId, child.toolCallId);
-    } else if (pi?.type === "tool_execution_end" && pi.parentToolCallId === undefined) {
+    } else if (step?.type === "tool_execution_end" && step.parentToolCallId === undefined) {
       child.lastIntent = child.currentToolIntent ?? child.lastIntent;
       child.currentToolIntent = undefined;
       this.#updateCard(child.parentId, child.toolCallId);
-    } else if (pi?.type === "message_end" && pi.message.role === "assistant") {
-      this.#spent(child, thread, pi.message.stopReason === "toolUse");
+    } else if (step?.type === "message_end" && step.message.role === "assistant") {
+      this.#spent(child, thread, step.message.stopReason === "toolUse");
       if (child.status !== null) return;
     }
     this.#check(child, thread);
@@ -574,7 +564,7 @@ class Subagents {
     if (child.requests >= stopAt) {
       const why = `stopped after ${child.requests} model requests: its budget was ${budget}`;
       this.#end(child, thread, "aborted", why);
-      thread.call(SessionOps.abort, null, LONG_CALL_DEADLINE_MS).catch((error: unknown) => {
+      thread.conversation.stop(null).catch((error: unknown) => {
         this.k.log(`thread ${thread.id}: cannot abort the run past its budget: ${String(error)}`);
       });
     } else if (!child.noticed && child.requests >= noticeAt) {
@@ -582,7 +572,7 @@ class Subagents {
       const text =
         `You have made ${child.requests} model requests; your budget is ${budget}. Wrap up now: finish in as few ` +
         "steps as you can and give your final answer.";
-      thread.prompt({ text, behavior: "steer" }).catch((error: unknown) => {
+      thread.conversation.say({ text, when: "soon" }).catch((error: unknown) => {
         this.k.log(`thread ${thread.id}: cannot tell it to wrap up: ${String(error)}`);
       });
     }
@@ -598,11 +588,10 @@ class Subagents {
     }
     if (state.process.state !== "running") return;
     if (child.promptId !== undefined && this.#settled.prompt(thread, child.promptId) === "running") return;
-    if (!state.settled || this.#settled.inFlight(thread) || thread.needsAttention) return;
+    if (this.#settled.inFlight(thread) || thread.needsAttention) return;
     if (this.#sending.has(thread.id) || runningChildren(this.k, thread.id).length > 0) return;
     if (this.#pending(thread.id).length > 0) return;
-    const jobs = agentJobsOf(this.k);
-    if (jobs !== undefined && (jobs.running(thread.id).length > 0 || jobs.unread(thread.id) > 0)) return;
+    if (hasPendingWork(this.k, thread)) return;
     const [status, error] = outcome(state);
     this.#end(child, thread, status, error);
   }
@@ -610,12 +599,13 @@ class Subagents {
   /** `child` ended: its result is recorded now, then its card, its parent and its archive hear it. */
   #end(child: Child, thread: ThreadRuntime, status: EndStatus, error: string | undefined): void {
     const endedAt = Date.now();
-    child.status = status;
-    child.currentToolIntent = undefined;
-    child.result = resultRecord(child, thread.state, endedAt, error);
+    const { record, serialized } = resultRecord(child, thread.state, endedAt, status, error);
     this.k.store.db
       .query("UPDATE subagents SET status = ?, ended_at = ?, result = ? WHERE thread_id = ?")
-      .run(status, endedAt, JSON.stringify(child.result), child.threadId);
+      .run(status, endedAt, serialized, child.threadId);
+    child.status = status;
+    child.currentToolIntent = undefined;
+    child.result = record;
     // After the event that ended it, not inside it: archiving stops its host.
     queueMicrotask(() => {
       this.#updateCard(child.parentId, child.toolCallId);
@@ -659,7 +649,7 @@ class Subagents {
       text: pending.map(resultText).join("\n\n"),
       details: records.length === 1 && records[0] !== undefined ? records[0] : { results: records },
     };
-    parent.call(SubagentHostMethods.deliver, delivery).catch((error: unknown) => {
+    parent.agent.deliver(delivery).catch((error: unknown) => {
       this.k.log(`thread ${parent.id}: cannot deliver its subagents' results: ${String(error)}`);
       this.#sending.delete(parent.id);
       this.#delivered(pending, false);
@@ -702,9 +692,8 @@ class Subagents {
     const parent = this.k.threads.get(parentId);
     if (parent === undefined || !parent.state.tools.some((run) => run.tool_call_id === toolCallId)) return;
     const members = this.#members(parentId, toolCallId);
-    parent.push({
-      kind: "pi",
-      event: {
+    parent.push(
+      wireEvent({
         type: "tool_execution_update",
         toolCallId,
         toolName: "task",
@@ -719,8 +708,8 @@ class Subagents {
           ],
           details: cardDetails(members),
         },
-      },
-    });
+      }),
+    );
   }
 }
 
@@ -759,10 +748,9 @@ export function usage(state: ThreadState): { totalTokens: number; cost: number }
 }
 
 /** The result record of an ended child, as its card, `task_wait` and the delivered message carry it (AGT-389). */
-function resultRecord(child: Child, state: ThreadState, endedAt: number, error: string | undefined): JsonObject {
-  const status = child.status ?? "failed";
+function resultRecord(child: Child, state: ThreadState, endedAt: number, status: EndStatus, error: string | undefined) {
   const used = usage(state);
-  return {
+  return saveReport({
     id: child.key,
     threadId: child.threadId,
     // Where its card shows it, also for a card rebuilt from the transcript after a restart (AGT-389).
@@ -777,24 +765,24 @@ function resultRecord(child: Child, state: ThreadState, endedAt: number, error: 
     usage: { totalTokens: used.totalTokens, cost: { total: used.cost } },
     ...(error === undefined ? {} : { error }),
     ...(child.lastIntent === undefined ? {} : { lastIntent: child.lastIntent }),
-  };
+  });
 }
 
 /** What the parent reads of an ended child. */
 function resultText(child: Child): string {
-  const record = child.result ?? {};
+  const record = child.result;
   const head = `Subagent \`${child.key}\` (thread ${child.threadId}, ${child.agent.name})`;
-  const seconds = ((typeof record.durationMs === "number" ? record.durationMs : 0) / 1000).toFixed(1);
-  const output = typeof record.output === "string" && record.output !== "" ? record.output : "(no output)";
+  const seconds = ((record?.durationMs ?? 0) / 1000).toFixed(1);
+  const output = record?.output || "(no output)";
   switch (child.status) {
     case "completed":
       return `${head} completed in ${seconds}s:\n\n${output}`;
     case "aborted": {
-      const why = typeof record.error === "string" ? ` (${record.error})` : "";
+      const why = record?.error !== undefined ? ` (${record.error})` : "";
       return `${head} was stopped after ${seconds}s${why}. Its output so far:\n\n${output}`;
     }
     default:
-      return `${head} failed after ${seconds}s: ${String(record.error ?? "unknown error")}\n\nIts output so far:\n\n${output}`;
+      return `${head} failed after ${seconds}s: ${record?.error ?? "unknown error"}\n\nIts output so far:\n\n${output}`;
   }
 }
 
@@ -825,10 +813,7 @@ function cardDetails(members: readonly Child[]): JsonObject {
       : members.every((child) => child.status === "aborted")
         ? "cancelled"
         : "completed";
-  const cost = results.reduce((sum, record) => {
-    const spent = isObject(record.usage) && isObject(record.usage.cost) ? record.usage.cost.total : 0;
-    return sum + (typeof spent === "number" ? spent : 0);
-  }, 0);
+  const cost = results.reduce((sum, record) => sum + record.usage.cost.total, 0);
   return {
     progress: members.map((child) => ({
       id: child.key,

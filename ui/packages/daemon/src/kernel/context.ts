@@ -56,7 +56,7 @@ import type {
   WindowRequest,
   Workspace,
 } from "@omfp/protocol";
-import type { MethodCaller, Registry, ThreadInit, WorkspaceReady } from "../contracts.ts";
+import type { MethodCaller, Registry, WorkspaceReady } from "../contracts.ts";
 import type { TelemetryHub } from "../telemetry/hosts.ts";
 import type { DaemonOptions } from "./daemon.ts";
 import type { EventLog, TopicSource } from "./event-log.ts";
@@ -191,6 +191,9 @@ export interface IndexTopic {
 
 /** A thread to create. */
 export interface NewThread {
+  /** Reserved by the local scheduler before any send. Never populated from a public thread request. */
+  readonly reservation?: { readonly runId: string; readonly threadId: string };
+  readonly harness?: NonNullable<ThreadRow["harness"]>;
   workspaceId: string;
   /** A set title; without one the thread is untitled until its first message names it. */
   title?: string;
@@ -206,7 +209,7 @@ export interface NewThread {
    * Its tool list (AGT-500), checked by the caller; absent for every tool. A child gets the tools of this list its
    * parent has, or its parent's list without one (AGT-504).
    */
-  tools?: string[];
+  tools?: readonly string[];
   /** A disposable thread (DMN-1400), deleted once its run settled and nothing waits for it. */
   ephemeral?: boolean;
 }
@@ -244,8 +247,6 @@ export interface ThreadRegistry {
   onStopped(listener: (thread: ThreadRuntime, how: ThreadStop) => void): () => void;
   /** Adds `part` to every thread's summary (a feature's own fields, e.g. its approval mode). */
   extend(part: (thread: ThreadRuntime) => Partial<ThreadSummary>): void;
-  /** Adds `part` to the init data of every thread's host, read at each start (a child's agent kind, AGT-422). */
-  extendInit(part: (thread: ThreadRuntime) => Partial<ThreadInit>): void;
   /** Publishes the thread's summary again (`thread_upserted`), after a change of an `extend` part. */
   publish(id: string): void;
   /**

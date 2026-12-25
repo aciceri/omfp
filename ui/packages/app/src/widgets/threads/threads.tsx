@@ -15,9 +15,11 @@
  * focused row or section, else on the selected thread and its workspace; `workspace.new` (`Space w`).
  */
 
+import { decode } from "@omfp/core";
 import {
   ActionRow,
   Brand,
+  Button,
   HintRow,
   Icon,
   IconButton,
@@ -31,7 +33,7 @@ import {
   ToggleRow,
   WorkspaceSection,
 } from "@omfp/kit";
-import { INDEX_TOPIC, type ThreadSummary, type Workspace } from "@omfp/protocol";
+import { HandoffInbox, INDEX_TOPIC, type ThreadSummary, type Workspace } from "@omfp/protocol";
 import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { modeAt } from "../../keymap/handler.ts";
 import {
@@ -39,12 +41,15 @@ import {
   DELETE_WORKSPACE,
   DRAFT_THREAD,
   FOCUS_COMPOSER,
+  HANDOFF,
   SELECTED_THREAD,
   useCall,
   useCommand,
+  useConnection,
   useCurrentWorkspaceId,
   useHost,
   useSnapshot,
+  useSupports,
   useThreadActions,
   useThreads,
   useWindowState,
@@ -177,6 +182,7 @@ export function ThreadsWidget({ reveal }: WidgetProps & { readonly reveal?: () =
     >
       <Brand host={location.hostname} />
       <ThreadFilterField />
+      <InboxButton />
       {spawnedRoot !== undefined && (
         <SpawnedByBar thread={byId.get(spawnedRoot)} clear={() => setSpawnedBy(undefined)} />
       )}
@@ -199,6 +205,18 @@ export function ThreadsWidget({ reveal }: WidgetProps & { readonly reveal?: () =
         <AddWorkspace open={addingWorkspace} onOpenChange={setAddingWorkspace} inputRef={newWorkspace} />
       </div>
     </nav>
+  );
+}
+
+function InboxButton() {
+  const [page, show] = useWindowState(HANDOFF);
+  const online = useConnection().kind === "connected";
+  const result = useCall("handoffs.inbox", useSupports("handoffs.inbox") && online && !page ? {} : null);
+  if (!decode.decodeOrUndefined(HandoffInbox, result.data)?.paired) return null;
+  return (
+    <Button variant="quiet" size="sm" data-testid="handoff-inbox-open" onPress={() => show("inbox")}>
+      {strings.shell.handoff.inbox}
+    </Button>
   );
 }
 

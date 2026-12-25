@@ -30,14 +30,14 @@ function slowPngFile(): { file: File; release: () => void; read: Promise<ArrayBu
   return { file, release: () => gate.resolve(), read };
 }
 
-function setup() {
+function setup(methods?: readonly string[]) {
   const test = renderWithHost(
     <>
       <HeaderWidget />
       <ChatWidget />
     </>,
   );
-  test.client.connected();
+  test.client.connected(methods);
   test.client.index({
     workspaces: [{ ...workspace("w1", [folder("w1", "fe")]), name: "checkout" }],
     threads: [thread("t1", "older", "w1")],
@@ -48,6 +48,255 @@ function setup() {
 }
 
 describe("draft thread", () => {
+  // spec: UI-1763, UI-1731, UI-1745
+  test("the account menu distinguishes Pi providers from each profile's CLI sign-in before selecting", async () => {
+    const { client, user, host } = setup();
+    const local = { node: "desk", account: "work", access: "supervised", tools: "native", checksLogin: false } as const;
+    const profiles = [
+      { offer: "a".repeat(64), identity: { ...local, id: "One", kind: "claude", checksLogin: true } },
+      { offer: "b".repeat(64), identity: { ...local, id: "Two", kind: "codex" } },
+      { offer: "c".repeat(64), identity: { ...local, id: "Three", kind: "antigravity" } },
+    ] as const;
+    await act(async () => client.callsTo("harnesses.list")[0]?.resolve({ profiles }));
+    const picker = within(screen.getByTestId("harness-select")).getByRole("button");
+    await user.click(picker);
+    const option = (name: RegExp) => screen.getByRole("option", { name });
+    expect(option(/^Pi/).textContent).toMatch(/:login.*provider/);
+    expect(option(/One.*Claude Code/).textContent).toMatch(/Claude Agent SDK.*Claude Code CLI sign-in/);
+    expect(option(/Two.*Codex/).textContent).toMatch(/Codex app-server.*Codex CLI sign-in/);
+    const agy = option(/Three.*Antigravity/);
+    expect(agy.textContent).toMatch(/agy acp.*Antigravity CLI sign-in.*Login unchecked/);
+    await user.click(agy);
+    expect(screen.getByTestId("draft-account").textContent).toContain("agy acp");
+    expect(screen.queryByTestId("model-select")).toBeNull();
+    await user.click(picker);
+    await user.click(option(/^Pi/));
+    expect(screen.queryByTestId("draft-account")).toBeNull();
+    expect(host.window.get(DRAFT_THREAD)).toEqual({ workspaceId: "w1" });
+    expect(client.callsTo("auth.login")).toHaveLength(0);
+    expect(client.callsTo("harnesses.create")).toHaveLength(0);
+  });
+
+  // spec: UI-1763, UI-1737
+  test("an empty catalog explains native profile setup without offering unavailable accounts or requiring Pi", async () => {
+    for (const pi of [false, true]) {
+      const { client, user } = setup([
+        "harnesses.create",
+        "harnesses.list",
+        ...(pi ? ["threads.create", "auth.login", "auth.models"] : []),
+      ]);
+      await act(async () => client.callsTo("harnesses.list")[0]?.resolve({ profiles: [] }));
+      await user.click(within(screen.getByTestId("harness-select")).getByRole("button"));
+      const help = screen.getByRole("option", { name: /No native profiles/ });
+      expect(help.getAttribute("aria-disabled")).toBe("true");
+      expect(help.textContent).toMatch(
+        /separate profile.*this machine.*Claude Code.*Codex.*Antigravity.*profile.s CLI.*harnesses\.json/,
+      );
+      expect(screen.queryAllByRole("option", { name: /^Pi/ })).toHaveLength(pi ? 1 : 0);
+      if (!pi) expect(screen.getByRole("listbox").textContent).not.toContain(":login");
+      expect(client.callsTo("auth.login")).toHaveLength(0);
+      expect(client.callsTo("harnesses.create")).toHaveLength(0);
+      cleanup();
+    }
+  });
+
+  // spec: UI-1737
+  test("without Pi a draft waits for an explicit account and sends no implicit fallback", async () => {
+    const { client, user, host } = setup(["harnesses.create", "harnesses.list", "swarms.start"]);
+    const identity = {
+      id: "Work",
+      kind: "claude",
+      node: "desk",
+      account: "office",
+      access: "full",
+      tools: "native",
+      checksLogin: true,
+    } as const;
+    const offer = "b".repeat(64);
+    const loading = within(screen.getByTestId("harness-select")).getByRole("button");
+    expect(loading.hasAttribute("disabled")).toBe(true);
+    await act(async () => client.callsTo("harnesses.list")[0]?.resolve({ profiles: [{ identity, offer }] }));
+    const input = screen.getByTestId("composer-input");
+    await user.type(input, "draft{Enter}");
+    expect(screen.queryByTestId("model-select") === null).toBe(true);
+    expect(client.callsTo("auth.models")).toHaveLength(0);
+    expect(client.callsTo("threads.create")).toHaveLength(0);
+    expect(client.callsTo("harnesses.create")).toHaveLength(0);
+    expect(await threadActions(host).sendDraft()).toBe(false);
+    expect((screen.getByTestId("send") as HTMLButtonElement).disabled).toBe(true);
+    const picker = within(await screen.findByTestId("harness-select")).getByRole("button");
+    expect(picker.hasAttribute("disabled")).toBe(false);
+    expect(picker.textContent).toContain("Select account");
+    expect(screen.queryByTestId("draft-account")).toBeNull();
+    await user.click(picker);
+    await screen.findByRole("option", { name: /Work.*office/ });
+    expect(screen.queryByRole("option", { name: "Pi" })).toBeNull();
+    await user.click(screen.getByRole("option", { name: /Work.*office/ }));
+    const destination = screen.getByTestId("draft-account");
+    expect(destination.textContent).toContain("Work · Claude Code · office · desk · Full YOLO");
+    expect(destination.textContent).toContain("Native tools only · Login check required");
+    await user.click(screen.getByTestId("send"));
+    expect(client.callsTo("harnesses.create")[0]?.params).toEqual({
+      workspaceId: "w1",
+      offer,
+      access: "full",
+      prompt: "draft",
+    });
+    expect(client.callsTo("threads.create")).toHaveLength(0);
+  });
+  // spec: UI-1731, PRT-639
+  test("a native draft selects one account and sends no Pi model or fallback on a stale offer", async () => {
+    const { client, host, user } = setup();
+    const identity = {
+      id: "Work",
+      kind: "claude",
+      node: "laptop",
+      account: "office",
+      access: "full",
+      tools: "native",
+      checksLogin: true,
+    } as const;
+    const offer = "a".repeat(64);
+    act(() => client.callsTo("harnesses.list")[0]?.resolve({ profiles: [{ identity, offer }] }));
+    const label = await screen.findByTestId("harness-select");
+    await user.click(within(label).getByRole("button"));
+    await user.click(await screen.findByRole("option", { name: /Work.*office.*laptop.*Full YOLO/i }));
+    expect(screen.queryByTestId("model-select")).toBeNull();
+    expect(host.window.get(DRAFT_THREAD)?.harness?.identity).toEqual(identity);
+    await user.type(screen.getByTestId("composer-input"), "work prompt{Enter}");
+    expect(client.callsTo("harnesses.create").map((c) => c.params)).toEqual([
+      { workspaceId: "w1", offer, access: "full", prompt: "work prompt" },
+    ]);
+    act(() => client.callsTo("harnesses.create")[0]?.reject(new Error("This offer expired.")));
+    await waitFor(() => expect(host.window.get(ERRORS).length).toBeGreaterThan(0));
+    expect(host.window.get(DRAFT_MESSAGE).text).toBe("work prompt");
+    expect(host.window.get(DRAFT_THREAD)?.harness?.offer).toBe(offer);
+    expect(client.callsTo("threads.create")).toHaveLength(0);
+  });
+
+  function workDraft() {
+    const test = setup();
+    const { host } = test;
+    const harness = {
+      offer: "e".repeat(64),
+      identity: {
+        id: "Work",
+        account: "office",
+        kind: "claude",
+        node: "desk",
+        access: "full",
+        tools: "native",
+        checksLogin: true,
+      },
+    } as const;
+    const draft = { workspaceId: "w1", harness };
+    act(() => {
+      host.window.set(DRAFT_THREAD, draft);
+      host.window.set(DRAFT_MESSAGE, { text: "work", images: [], pastes: [] });
+    });
+    return { ...test, draft, harness };
+  }
+
+  // spec: UI-1749
+  test("a native draft only transfers to a new thread on the selected account", async () => {
+    const { client, host, draft, harness } = workDraft();
+    const good = thread("created", "", "w1", { harness: harness.identity });
+    for (const reply of [
+      { ...good, id: "t1" },
+      { ...good, workspaceId: "w2" },
+      { ...good, harness: { ...harness.identity, account: "personal" } },
+      { ...good, swarmId: "batch" },
+      { ...good, readOnly: true },
+      { ...good, provenance: { createdBy: { kind: "user", handoffFrom: "t1" } } },
+    ]) {
+      await act(async () => {
+        const sent = threadActions(host).sendDraft();
+        client.callsTo("harnesses.create").at(-1)?.resolve(reply);
+        expect(await sent).toBe(false);
+      });
+      expect(host.window.get(ERRORS).at(-1)?.text).toContain("may have started");
+      expect(host.window.get(DRAFT_THREAD)).toEqual(draft);
+      expect(host.window.get(DRAFT_MESSAGE).text).toBe("work");
+      expect(host.window.get(SELECTED_THREAD)).toBeUndefined();
+    }
+    await act(async () => {
+      const sent = threadActions(host).sendDraft();
+      const before = client.callsTo("harnesses.create").length;
+      const duplicate = threadActions(host).createDraft();
+      expect(client.callsTo("harnesses.create")).toHaveLength(before);
+      client.callsTo("harnesses.create").at(-1)?.resolve(good);
+      expect(await sent).toBe(true);
+      expect(await duplicate).toBeUndefined();
+    });
+    expect(host.window.get(SELECTED_THREAD)).toBe(good.id);
+    expect(host.window.get(DRAFT_THREAD)).toBeUndefined();
+    expect(host.window.get(DRAFT_MESSAGE).text).toBe("");
+  });
+
+  // spec: UI-1749
+  test("a failed native first prompt can move only to a matching survivor in the index", async () => {
+    const { client, host, harness, flush } = workDraft();
+    for (const account of ["personal", "office"]) {
+      await act(async () => {
+        const sent = threadActions(host).sendDraft();
+        client.indexEvents({
+          kind: "thread_upserted",
+          thread: thread(account, "", "w1", { harness: { ...harness.identity, account } }),
+        });
+        flush();
+        expect(client.model.index.threads.get(account)?.harness?.account).toBe(account);
+        client
+          .callsTo("harnesses.create")
+          .at(-1)
+          ?.reject(
+            new CallError({
+              kind: "daemon",
+              error: { code: "omp_error", message: "prompt rejected", details: { threadId: account } },
+            }),
+          );
+        expect(await sent).toBe(false);
+      });
+      if (account === "personal") {
+        expect(host.window.get(DRAFT_MESSAGE).text).toBe("work");
+        expect(host.window.get(draftKey(account)).text).toBe("");
+        expect(host.window.get(SELECTED_THREAD)).toBeUndefined();
+      }
+    }
+    expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual([
+      expect.stringContaining("may have started"),
+      expect.not.stringContaining("may have started"),
+    ]);
+    expect(host.window.get(draftKey("office")).text).toBe("work");
+    expect(host.window.get(SELECTED_THREAD)).toBe("office");
+    expect(host.window.get(DRAFT_THREAD)).toBeUndefined();
+  });
+
+  // spec: UI-1731
+  test("a saved thread shows the node, account, agent and access without Pi controls", async () => {
+    const { client, host, flush } = setup();
+    const identity = {
+      id: "Desk",
+      kind: "codex" as const,
+      node: "mac",
+      account: "home",
+      access: "supervised" as const,
+      tools: "omfp" as const,
+      checksLogin: false,
+    };
+    act(() => {
+      client.index({
+        workspaces: [workspace("w1", [])],
+        threads: [{ ...thread("t1", "title", "w1"), harness: identity, agentMethods: [] }],
+      });
+      flush();
+      host.window.set(SELECTED_THREAD, "t1");
+    });
+    const chip = await screen.findByTestId("harness-account");
+    expect(chip.textContent).toMatch(/Desk.*Codex.*home.*mac.*Supervised/);
+    expect(chip.title).toContain("unchecked");
+    expect(screen.queryByTestId("model-select")).toBeNull();
+    expect(client.callsTo("thread.models")).toHaveLength(0);
+  });
   // spec: UI-023, UI-030
   test("it shows an empty conversation, a placeholder title with the model beside it, and a focused composer", async () => {
     setup();

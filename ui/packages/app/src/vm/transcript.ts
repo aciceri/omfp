@@ -8,6 +8,7 @@
  * lookups of tool calls and results per transcript, each message's view while its tool runs and results stay the
  * same, each content block's display block. A delta then yields the same item list and the same row content for
  * every finished message, so their (memoized) rows do not render again; only the streaming reply's row does.
+ * The row index and cards share a test for OMFP calls and status-only native activity (UI-1796, UI-1797).
  */
 
 import type {
@@ -34,8 +35,8 @@ import { imageSource } from "./tool-view.ts";
  * What an item renders: `state.transcript[index]`, `state.notices[index]` or `state.streaming`. A turn runs from a
  * user's message to the next (a steer or follow-up starts one too): an assistant message after the turn's first
  * `continues` it, shown under the first one's name line without its own (UI-470). A message sent on another day than
- * the message shown before it carries a `day` mark, shown as a day separator above it (UI-750). A message whose reads
- * run on into the next messages of its turn shows their reads too (UI-765): `joined` are those messages' indexes,
+ * the message shown before it carries a `day` mark, shown as a day separator above it (UI-750). Reads and completed
+ * OMFP calls can span messages in a turn (UI-765, UI-1796). `joined` are those messages' indexes,
  * and `live` says the reply being streamed joins it as well (it then has no item of its own).
  */
 export type ItemKind =
@@ -193,6 +194,67 @@ function endsWithRead(message: AssistantMessage): boolean {
   return message.errorMessage === undefined && last !== undefined && readsFile(last);
 }
 
+/** UI-1796. These names identify the recorded channel, not the action behind a native call. */
+type Channel = "codex" | "claude" | "antigravity" | "pi";
+type Receipt = Channel | "activity";
+
+/** Native journals record a completion marker, not the command's output. Live frames can carry more (UI-1797). */
+function statusOnly(result: ToolResultMessage): boolean {
+  const parts = result.content ?? [];
+  if (result.details !== undefined || parts.length > 1) return false;
+  const [part] = parts;
+  if (part && part.type !== "text") return false;
+  return part?.text === "completed" || (result.isError === false && !part?.text);
+}
+
+function receipt(name: string | undefined, result: ToolResultMessage | undefined, bare: boolean): Receipt | undefined {
+  if (!result || result.isError || result.toolName !== name || result.content?.some((part) => part.type === "image"))
+    return;
+  if (bare && name && /^(?:antigravity|codex|claude)\./.test(name) && statusOnly(result)) return "activity";
+  switch (name) {
+    case "codex.omfp_catalog":
+    case "codex.omfp_call":
+      return "codex";
+    case "claude.mcp__omfp__omfp_catalog":
+    case "claude.mcp__omfp__omfp_call":
+      return "claude";
+    case "antigravity.omfp_catalog":
+    case "antigravity.omfp_call":
+      return "antigravity";
+    case "palette_list":
+    case "palette_edit":
+    case "overlay_inspect":
+    case "overlay_preview":
+    case "overlay_edit":
+      return "pi";
+    default:
+      return undefined;
+  }
+}
+
+function canFoldReceipts(message: AssistantMessage): boolean {
+  return message.errorMessage === undefined && message.stopReason !== "aborted" && message.stopReason !== "error";
+}
+
+/** Join only messages made entirely of completed calls. Visible text, including an approval, keeps its row.
+ * The detailed card also checks the run when available. Computing the row index needs no live tool state. */
+function receipts(message: AssistantMessage, results: TranscriptIndex["results"]): Receipt | undefined {
+  if (!canFoldReceipts(message)) return;
+  let source: Receipt | undefined;
+  for (const block of message.content ?? []) {
+    if (blankContent(block)) continue;
+    if (block.type !== "toolCall" || !block.id) return;
+    const next = receipt(
+      block.name,
+      results.get(block.id),
+      block.arguments === undefined && block.partialArgs === undefined && block.intent === undefined,
+    );
+    if (!next || (source && source !== next)) return;
+    source = next;
+  }
+  return source;
+}
+
 /**
  * Which notice each notice's row shows (UI-1244, UI-1075): an automatic operation's row, at its first notice, shows
  * how it goes on. A compaction's start shows its end once it came; a retry shows its latest attempt, then its outcome.
@@ -229,8 +291,8 @@ function shownNotices(notices: readonly Notice[]): (number | null)[] {
  * The transcript's rows in order: each notice goes after the messages that preceded it (an operation's later notices
  * in its first one's row, `shownNotices`), tool results shown inside their call's card are left out, and the streaming
  * reply comes last; each message and the streaming reply say whether they continue their turn (UI-470).
- * An assistant message showing only reads joins the row before it when that row ends with reads and nothing came
- * between them (a notice, a record, a day separator), and so does the streaming reply (UI-765).
+ * A message of reads continues a row ending in reads, even when streaming (UI-765). Rows of completed OMFP calls
+ * from one harness also join (UI-1796). Notices, records and day separators break both groups.
  * The same array while the transcript, notices and streaming flags stay the same.
  */
 export function items(state: ThreadState): readonly Item[] {
@@ -245,7 +307,7 @@ export function items(state: ThreadState): readonly Item[] {
   ) {
     return known.items;
   }
-  const { called } = transcriptIndex(state.transcript);
+  const { called, results } = transcriptIndex(state.transcript);
   const result: Item[] = [];
   let notice = 0;
   const shown = shownNotices(state.notices);
@@ -261,8 +323,8 @@ export function items(state: ThreadState): readonly Item[] {
   let answered = false;
   // The local day of the last shown message with a send time.
   let lastDay: number | undefined;
-  // The `joined` of the last row while it ends with reads, which a message showing only reads continues (UI-765).
-  let open: number[] | undefined;
+  // Only like groups continue across messages. Streaming can extend reads but never a group of receipts.
+  let open: { readonly kind: "read" | Receipt; readonly joined: number[] } | undefined;
   // How many rows there were once the open row was added: one added after it closes it.
   let openAt = 0;
   for (const [index, { message }] of state.transcript.entries()) {
@@ -275,11 +337,19 @@ export function items(state: ThreadState): readonly Item[] {
     const mark = at === undefined || day === lastDay ? undefined : { at, first: lastDay === undefined };
     lastDay = day ?? lastDay;
     const assistant = message.role === "assistant";
-    if (assistant && open !== undefined && openAt === result.length && mark === undefined && onlyReads(message)) {
-      open.push(index);
+    const source = assistant ? receipts(message, results) : undefined;
+    if (
+      assistant &&
+      open !== undefined &&
+      openAt === result.length &&
+      mark === undefined &&
+      (open.kind === "read" ? onlyReads(message) : source === open.kind)
+    ) {
+      open.joined.push(index);
       continue;
     }
-    const joined = assistant && endsWithRead(message) ? [] : undefined;
+    const kind = source ?? (assistant && endsWithRead(message) ? "read" : undefined);
+    open = kind ? { kind, joined: [] } : undefined;
     result.push({
       key: `m${index}`,
       kind: {
@@ -287,17 +357,16 @@ export function items(state: ThreadState): readonly Item[] {
         index,
         continues: assistant && answered,
         day: mark,
-        joined: joined ?? NOT_JOINED,
+        joined: open?.joined ?? NOT_JOINED,
         live: false,
       },
     });
-    open = joined;
     openAt = result.length;
     answered = assistant || (answered && message.role !== "user");
   }
   noticesUpTo(Number.POSITIVE_INFINITY);
   const last = result.at(-1);
-  if (liveReads && open !== undefined && openAt === result.length && last?.kind.type === "message") {
+  if (liveReads && open?.kind === "read" && openAt === result.length && last?.kind.type === "message") {
     result[result.length - 1] = { ...last, kind: { ...last.kind, live: true } };
   } else if (streaming) {
     result.push({
@@ -388,10 +457,13 @@ export type Block =
   | { readonly type: "image"; readonly mime: string; readonly data: string; readonly src: string }
   | { readonly type: "tool"; readonly card: ToolCard }
   /**
-   * A run of two or more consecutive `read` calls of one message, shown as one card (UI-765): their cards in call order
+   * A run of two or more consecutive `read` calls, shown as one card (UI-765): their cards in call order
    * and the run's state, `running` while any of them is live, else `failed` when any failed.
    */
   | { readonly type: "readGroup"; readonly cards: readonly ToolCard[]; readonly status: CardStatus }
+  | { readonly type: "omfpGroup"; readonly source: Channel; readonly cards: readonly ToolCard[] }
+  /** One compact strip in call order. Each card remains available for inspection and export (UI-1797). */
+  | { readonly type: "activity"; readonly cards: readonly ToolCard[] }
   /** A message kind without its own renderer: a one-line summary and its JSON. */
   | { readonly type: "record"; readonly summary: string; readonly json: string };
 
@@ -582,13 +654,13 @@ function assistantView(state: ThreadState, message: AssistantMessage, messageId:
   return {
     role: "assistant",
     label: strings.chat.roleAssistant,
-    blocks: groupReads(assistantBlocks(state, message, messageId)),
+    blocks: groupTools(state, assistantBlocks(state, message, messageId), canFoldReceipts(message)),
     ...outcome([message]),
     steering: false,
   };
 }
 
-/** The display blocks of an assistant message's content, before its reads are grouped. */
+/** The display blocks of an assistant message's content, before its tools are grouped. */
 function assistantBlocks(state: ThreadState, message: AssistantMessage, messageId: string | null): Block[] {
   const completedAt = typeof message.completedAt === "number" ? message.completedAt : undefined;
   const calledAt = completedAt ?? message.timestamp;
@@ -632,8 +704,8 @@ function assistantBlocks(state: ThreadState, message: AssistantMessage, messageI
 }
 
 /**
- * The view of a row whose reads continue in the next messages of its turn (UI-765): the message at `index`, then the
- * reads of the transcript's messages `joined` and, when `live`, of the reply being streamed. The same object while
+ * The view of a row whose tools span messages (UI-765, UI-1796). The message at `index` precedes the tools of the
+ * messages `joined` and, when `live`, reads from the streaming reply. The same object while
  * those messages, their tool runs and results stay.
  */
 function joinedView(state: ThreadState, index: number, joined: readonly number[], live: boolean): MessageView {
@@ -655,7 +727,11 @@ function joinedView(state: ThreadState, index: number, joined: readonly number[]
   return derive(JOINED, first.message, inputs, () => ({
     role: "assistant",
     label: strings.chat.roleAssistant,
-    blocks: groupReads(parts.flatMap(({ message, messageId }) => assistantBlocks(state, message, messageId))),
+    blocks: groupTools(
+      state,
+      parts.flatMap(({ message, messageId }) => assistantBlocks(state, message, messageId)),
+      parts.every(({ message }) => canFoldReceipts(message)),
+    ),
     ...outcome(parts.map(({ message }) => message)),
     steering: false,
   }));
@@ -673,39 +749,60 @@ function outcome(messages: readonly AssistantMessage[]): Pick<MessageView, "erro
 
 type ToolBlock = Extract<Block, { type: "tool" }>;
 
-/** A call the read group takes: a `read` of a file or a folder (a URL's read is a fetch, shown on its own). */
-function groupsRead(block: Block): block is ToolBlock {
-  return block.type === "tool" && block.card.name === "read" && block.card.view.kind === "read";
+/** Read groups keep their own status. Only successful calls can join a receipt group or activity strip. */
+function groupKind(card: ToolCard, results: TranscriptIndex["results"] | undefined): "read" | Receipt | undefined {
+  if (card.name === "read" && card.view.kind === "read") return "read";
+  if (
+    !results ||
+    card.status !== "succeeded" ||
+    !card.toolCallId ||
+    card.view.kind !== "generic" ||
+    card.images.length ||
+    card.nested.length
+  )
+    return;
+  return receipt(
+    card.name,
+    results.get(card.toolCallId),
+    card.argumentsUnavailable === true && !card.summary && (!card.result || card.result === "completed"),
+  );
 }
 
-/**
- * `blocks` with each run of two or more consecutive `read` calls in one group (UI-765); any other visible block (text,
- * thinking, an image, another tool) ends the run, blank text or thinking inside a run is left out, and a lone read
- * keeps its own card.
- */
-function groupReads(blocks: readonly Block[]): Block[] {
+/** UI-765, UI-1796, UI-1797. Group runs of like cards, retaining any blanks outside the run. */
+function groupTools(state: ThreadState, blocks: readonly Block[], foldReceipts: boolean): Block[] {
+  const results = foldReceipts ? transcriptIndex(state.transcript).results : undefined;
   const grouped: Block[] = [];
   let run: ToolBlock[] = [];
-  // Blank blocks after the run's last read: dropped if another read follows, else shown where they are.
+  let kind: ReturnType<typeof groupKind>;
   let blanks: Block[] = [];
   const close = () => {
     const [first] = run;
-    if (first !== undefined && run.length > 1) {
-      const reads = run;
-      grouped.push(derive(GROUPS, first, reads, () => readGroup(reads)));
+    const source = kind;
+    if (first && source && (run.length > 1 || source === "activity")) {
+      const calls = run;
+      grouped.push(
+        derive(GROUPS, first, calls, () => {
+          if (source === "read") return readGroup(calls);
+          const cards = Object.freeze(calls.map((b) => b.card));
+          return source === "activity" ? { type: "activity", cards } : { type: "omfpGroup", source, cards };
+        }),
+      );
     } else {
       grouped.push(...run);
     }
     grouped.push(...blanks);
     run = [];
+    kind = undefined;
     blanks = [];
   };
   for (const block of blocks) {
-    if (groupsRead(block)) {
+    const next = block.type === "tool" && groupKind(block.card, results);
+    if (block.type === "tool" && next) {
+      if (kind && kind !== next) close();
+      kind = next;
       run.push(block);
       blanks = [];
     } else if (run.length > 0 && (block.type === "text" || block.type === "thinking") && block.text.trim() === "") {
-      // Blank text or thinking shows nothing, so it does not end the run.
       blanks.push(block);
     } else {
       close();

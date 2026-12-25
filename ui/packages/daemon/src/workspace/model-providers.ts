@@ -4,7 +4,6 @@
  */
 
 import { types } from "node:util";
-import { builtinProviders, getBuiltinProviders } from "@earendil-works/pi-ai/providers/all";
 import type {
   DeclaredChatModel,
   DeclaredJson,
@@ -12,6 +11,7 @@ import type {
   DeclaredThinkingFormat,
   DeclaredThinkingLevel,
 } from "../contracts.ts";
+import { THINKING_LEVELS } from "../contracts.ts";
 
 export interface ModelProviderDefinition {
   /** Base URL of an OpenAI Chat Completions endpoint. HTTP is allowed only on loopback. */
@@ -25,8 +25,14 @@ let builtinIds: ReadonlySet<string> | undefined;
 
 /** Can this provider come from the bundled catalog without an operator declaration? */
 export function isBuiltinModelProvider(id: string): boolean {
+  if (builtinIds) return builtinIds.has(id);
+  // Only a Pi model declaration needs this synchronous catalog. A native-only installation
+  // can run a workspace without it. Failure to load it leaves the declaration unregistered.
+  const { builtinProviders, getBuiltinProviders }: typeof import("@earendil-works/pi-ai/providers/all") = require(
+    Bun.fileURLToPath(import.meta.resolve("@earendil-works/pi-ai/providers/all")),
+  );
   // The static catalog omits dynamic providers; google-ai-ultra needs an app-supplied client.
-  builtinIds ??= new Set([
+  builtinIds = new Set([
     ...getBuiltinProviders(),
     ...builtinProviders().map((provider) => provider.id),
     "google-ai-ultra",
@@ -105,8 +111,6 @@ function tokenLimit(value: unknown, field: string, label: string): number | unde
   }
   return value;
 }
-
-const THINKING_LEVELS: readonly DeclaredThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 /** pi's `openai-completions` thinking formats that need no further configuration. */
 const THINKING_FORMATS: readonly DeclaredThinkingFormat[] = [

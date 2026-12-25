@@ -1,5 +1,7 @@
 # The omfp window
 
+*AI-assisted updates to sign-in and the command palette by OpenAI Codex (GPT-6). Reasoning effort unavailable.*
+
 What the user sees around the widgets, so you can point at it ("press `Space v`", "pick Review in the mode line"),
 with the default flavor loaded (omfp://docs/flavor): its slots hold the left column (`omfp:threads`), the mode line's
 view tabs (`omfp:views`) and the phone's bar (`omfp:areas`), and most keys below are its. Without it the window is the
@@ -27,6 +29,23 @@ while they run (command, elapsed time) and 10 s after they end (a failed one unt
 opens the thread and the job in `omfp:background`.
 
 `Space /` (`:threads`) is a fuzzy thread picker with live preview; `/` (`:search`) searches the current conversation.
+
+## Command palette
+
+Open **Commands**, press `Cmd-K` on Mac or `Ctrl-K` outside a text field, or enter `:palette`.
+Use `Ctrl-Shift-P` while drafting to leave `Ctrl-K` available for line editing. On a phone, tap
+**Commands** or swipe sideways across the middle of a message. Tap the search box when you want the
+keyboard. Pull down on the handle to close.
+
+On the **All** tab, look below pins and recent commands for **Quick actions**. Choose **Review access**
+on a native chat to compare Full YOLO and Supervised profiles, or open swarms to see recent runs.
+An exact pin takes the place of its quick action. Search still finds the original command.
+
+Try `>full yolo` to review access on a native chat, `>swarm` for workers and recent runs,
+`@release` for conversations or `#review` for views. Quotes keep words together. **Archive** includes
+archived threads. Arrow keys move the selection, Enter opens it and Escape goes back.
+Choose **Customize** or enter `:shortcuts` to inspect the workspace's actions, see inactive bindings or
+undo the last edit. To change it for the user, see omfp://docs/keys.
 
 ## Mode line
 
@@ -103,11 +122,19 @@ Threads/View mode restores the last draft `Ctrl-c` cleared. Readline keys (`Ctrl
 
 ## Logging in
 
-pi needs a model it can use. omfp keeps its own credentials on the daemon's host (`<data-dir>/pi-agent/auth.json`),
-shared by every omfp window and thread, never with standalone pi. `:login` and the **Log in** buttons in the welcome
+Choose the harness first. **Pi** uses `:login` in omfp. For a native thread, choose **+ thread** in the
+workspace and open **Harness and account**. Claude Code (Claude Agent SDK), Codex (app-server) and
+Antigravity (`agy acp`) each use the selected CLI profile on that machine. Sign in separately in that
+profile. Starting a new login in your ordinary CLI can interrupt other sessions using it.
+
+omfp keeps its own Pi credentials on the daemon's host (`<data-dir>/pi-agent/auth.json`).
+These are shared by the daemon's Pi threads and windows, never with standalone pi. `:login` and the **Log in** buttons in the welcome
 screen and model picker open the provider picker. `:login anthropic` skips the picker. The provider's page opens in
 a new tab; if a dialog asks for a code or callback URL, paste it there. A running thread can use a saved login on
-its next prompt or model change without a restart. `:logout <provider>` removes omfp's stored credentials.
+its next prompt or model change without a restart. `:logout <provider>` removes omfp's stored Pi credentials for that provider.
+
+A provider without a browser login asks for its API key: `:login google` takes a Gemini API key. The picker lists these
+after the browser logins, with the key's name.
 
 Instead of a login, an API key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, …) works in the daemon's
 environment (restart the daemon) or in that file; the first-run welcome says where.

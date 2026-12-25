@@ -1,9 +1,12 @@
 /**
- * The description of every protocol method (AGT-347), one line each, for the method catalogue: carried over
- * from the Rust daemon's method table (its doc comments), now maintained here next to `@omfp/protocol`'s `METHODS`.
+ * The table of the protocol's methods: every method's name with its description in one line (AGT-347), in the
+ * order the catalogue lists them. A method of `Methods` without an entry here, or an entry for no method, does not
+ * compile, so the names are written once.
  */
 
-export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
+import type { MethodName } from "./generated.ts";
+
+export const METHOD_DESCRIPTIONS: Readonly<Record<MethodName, string>> = {
   "system.hello": "Authenticates the connection and negotiates the protocol version.",
   subscribe: "Starts delivery of a topic.",
   unsubscribe: "Stops delivery of a topic.",
@@ -22,6 +25,23 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
     "Files across the workspace folder and its provider-managed trees: strict name/path lookup or fuzzy path search (DMN-1472).",
   "workspaces.write_file": "Writes a file of a workspace unless it changed since it was read (DMN-090).",
   "workspaces.reorder": "Puts a workspace just before another in the left column, or last (PRT-170, DMN-281).",
+  "harnesses.list": "Lists local native harnesses eligible for this workspace. The current offer identifies one grant.",
+  "harnesses.create": "Creates a thread pinned to an offered profile, workspace and explicit access mode.",
+  "harnesses.handoff":
+    "Starts a fresh thread in the same workspace with only the supplied text and an explicit destination.",
+  "handoffs.list": "Lists paired projects and recent links for a local chat.",
+  "handoffs.send": "Offers the reviewed text as a draft on the selected machine. No agent runs.",
+  "handoffs.inbox": "Lists pending drafts available to this window without their contents.",
+  "handoffs.open": "Opens a draft or locates its local thread without starting anything.",
+  "handoffs.dismiss": "Discards an unopened draft. The original conversation stays on its machine.",
+  "handoffs.start": "Starts the reviewed draft once with a local account selected by a window.",
+  "swarms.start": "Admits an explicit task tree and profile pool or returns the prior receipt for this request.",
+  "swarms.list": "Lists up to fifty recent runs in a workspace, newest first.",
+  "swarms.get": "Reads a run and its outstanding and completed work.",
+  "swarms.control": "Pauses dispatch, steers a task, resumes work, or stops a child branch or a whole swarm.",
+  "swarms.offers": "Check imported remote accounts for this workspace. They can only join a full swarm.",
+  "swarms.targets":
+    "List configured branches and their current commits. Only a window can choose an integration target.",
   "threads.create":
     "Creates a thread in an existing or a new workspace; an agent's `parentThreadId` (its own thread) makes it a child, nested under the parent (`readOnly` by default for windows, AGT-420, AGT-421). `tools` limits its agent to the tools named (exact names the model sees), `[]` to none at all (AGT-500, AGT-501). `ephemeral: true` makes a disposable thread, deleted with its session once its run settled and nothing waits for it, listed in the left column only while it needs the user (DMN-1400).",
   "threads.update": "Renames a thread or changes its approval mode.",
@@ -73,6 +93,16 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
     "The effective daemon-wide settings: what the user's init.ts declares (`ctx.settings`, `ctx.keys.bind`) with the runtime changes over it (DMN-1206, UI-097).",
   "settings.set":
     "Applies settings at once until the daemon restarts or the next `workspaces.reload_init`; nothing is written: to keep a value, declare it with `ctx.settings` in the user's init.ts (DMN-1206).",
+  "palette.list":
+    "Read saved workspace command presets, their revision and the most recently focused window's commands and shortcuts. Filter by query or page with offset.",
+  "palette.edit":
+    "Put or remove one preset, reset or undo workspace palette changes. Pass the latest revision as expected. Edits take effect live and never execute a command.",
+  "overlay.inspect":
+    "Inspect this workspace's declarations, Git copy and recent changes. Select a revision for its diff or page with before.",
+  "overlay.preview":
+    "Preview an additive version 1 layer or step back one revision, using the current head as expected. Nothing is applied.",
+  "overlay.edit":
+    "Commit a previewed layer or step back a revision against the current head. Only specified items change. Never store secrets.",
   "views.set":
     "Replaces the workspace's live views manifest, shown instead of the declared views until `workspaces.reload_init`, `views.reset` or a change of the declared views; never writes a file (DMN-977).",
   "views.reset":
@@ -125,10 +155,6 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "workspaces.list": "Every workspace as on the `index` topic.",
   "workspaces.mcp_servers":
     "The MCP servers configured for a workspace, where each comes from, not started (`configured`; `mcp.test` tries them, PRT-430).",
-  "thread.mcp_servers":
-    "The MCP servers of a thread's workspace as its running session connected them (`connecting`, `connected` with the tool count, `failed` with the error and a stdio server's stderr; a dropped server is reconnected on its own, waits doubling from 1 s to 30 s); a stopped thread's `configured`, never started (PRT-431).",
-  "thread.mcp_reconnect":
-    "Reconnects one MCP server (`name`) or each in the thread's session, started first when stopped, and answers their states (PRT-432).",
   "workspace.call":
     "Calls a method the workspace's init files or evals define (`ctx.methods.define`) with `params` (PRT-331).",
   "user.call":
@@ -137,6 +163,10 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
     "Evaluates the init files of the workspace (every workspace without `workspaceId`) again, and the user's init file in the user host (dropping the runtime changes of `settings.set`), and answers what loaded and what failed (PRT-330, DMN-1206).",
   "workspaces.check":
     "Checks the workspace's init files and widgets without touching what runs: one type-check of the init files and of the widgets, window modules and live widgets (with the files they import, against omfp/sdk, omfp/kit and React's types), a dry run in a throwaway host, every declared widget and every live mounted widget (named by its mount id) rendered out of sight in a window showing the workspace with its errors, or a single skip if no such window is open; answers a Markdown report (AGT-342, AGT-485, AGT-522, AGT-523, DMN-1431).",
+  "thread.mcp_servers":
+    "The MCP servers of a thread's workspace as its running session connected them (`connecting`, `connected` with the tool count, `failed` with the error and a stdio server's stderr; a dropped server is reconnected on its own, waits doubling from 1 s to 30 s); a stopped thread's `configured`, never started (PRT-431).",
+  "thread.mcp_reconnect":
+    "Reconnects one MCP server (`name`) or each in the thread's session, started first when stopped, and answers their states (PRT-432).",
   "mcp.test":
     "Starts the workspace's enabled MCP servers (or `name`) afresh from the daemon, stdio and HTTP, waits for `initialize` and `tools/list` (`timeoutSeconds`, default the entry's `timeout`, else 60), stops them and answers each `connected` with its tool names or `failed` with the error and stderr tail (PRT-500).",
   "mcp.tools": "The tools of a workspace's remote MCP server, listed by the daemon itself, no thread needed (PRT-434).",
@@ -147,9 +177,15 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "auth.models":
     'The models pi can use with the credentials omfp stores, without any thread (PRT-140). Each entry supplies `provider` and `id`: use `threads.create { model: "<provider>/<id>", workspace: ... }`, or `thread.set_model { threadId: ..., provider: "<provider>", modelId: "<id>" }`.',
   "auth.providers":
-    "The providers pi can log in to with OAuth and whether a credential authenticates each (omfp's stored login or key, or an environment variable) (PRT-129).",
+    "The providers omfp can log in to, with OAuth or, with a `keyName`, an API key, and whether a credential authenticates each (omfp's stored login or key, or an environment variable) (PRT-633).",
   "auth.login":
-    "Logs in to a provider with pi's OAuth flow, run by the daemon; the flow (the URL to open, progress, a code to paste) goes to the calling window as `login_*` window requests (PRT-130, PRT-131).",
+    "Logs in to a provider with pi's OAuth flow, run by the daemon, or the API key the user types; the flow (the URL to open, progress, a code to paste, the key) goes to the calling window as `login_*` window requests (PRT-130, PRT-131, PRT-634).",
   "auth.login_cancel": "Cancels the running login, if any; its `auth.login` fails (PRT-132).",
   "auth.logout": "Removes every credential omfp stored for a provider (PRT-133).",
 };
+
+/**
+ * Every method name, in table order: the keys above, which `Object.keys` cannot type. Marked pure, so that a bundle
+ * using neither (the web app) carries no description.
+ */
+export const METHODS = /* @__PURE__ */ Object.keys(METHOD_DESCRIPTIONS) as readonly MethodName[];

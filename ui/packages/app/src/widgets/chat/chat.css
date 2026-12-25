@@ -1263,6 +1263,13 @@
     margin-block-end: var(--omfp-s2);
   }
 
+  /* Double-tap to edit a queued chip on a phone (UI-1988): no accidental text selection or tap zoom. */
+  .omfp-composer-area > .omfp-queue .omfp-queue-chip[data-editable="true"] {
+    touch-action: manipulation;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
   /* Keep the saved recipient and access together at the point of sending (UI-1762). */
   .omfp-composer__destination {
     display: grid;

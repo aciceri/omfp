@@ -477,16 +477,24 @@ test("queued messages keep their images when the queue is edited", async () => {
   ]);
 });
 
-// spec: DMN-1251
-test("an abort gives the queued messages back with their images", async () => {
+// spec: DMN-1251, DMN-2042
+test("an abort gives the queued messages back with their images, and queue removal returns removed images", async () => {
   const { user, workspaceId } = await setup();
   const thread = await user.call("threads.create", { workspace: { id: workspaceId }, prompt: "hang" });
   user.subscribe(threadTopic(thread.id));
   await until(user, "the run", (model) => model.thread(thread.id)?.state.settled === false);
+  await user.call("thread.steer", { threadId: thread.id, text: "edit with pic", images: [PNG] });
   await user.call("thread.follow_up", { threadId: thread.id, text: "look", images: [PNG] });
   await user.call("thread.steer", { threadId: thread.id, text: "now" });
   const queue = () => user.model.thread(thread.id)?.state.queue;
-  await until(user, "the queue", () => queue()?.follow_up.length === 1 && queue()?.steering.length === 1);
+  await until(user, "the queue", () => queue()?.follow_up.length === 1 && queue()?.steering.length === 2);
+  expect(
+    await user.call("thread.queue.remove", { threadId: thread.id, queue: "steering", message: "edit with pic" }),
+  ).toEqual({
+    removed: true,
+    images: [PNG],
+  });
+  await until(user, "the removal", () => queue()?.steering.length === 1);
   expect(await user.call("thread.abort", { threadId: thread.id })).toEqual({
     steering: [{ text: "now" }],
     followUp: [{ text: "look", images: [PNG] }],

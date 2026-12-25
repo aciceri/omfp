@@ -337,6 +337,7 @@ export const chat = {
     kind: { steering: "steer", "follow-up": "follow-up" },
     remove: "Remove",
     promote: "Steer now",
+    editing: (message: string) => `Editing \u201c${message}\u201d`,
     gone: (message: string) => `\u201c${message}\u201d is no longer queued`,
   },
   nav: {

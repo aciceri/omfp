@@ -1,12 +1,14 @@
 /**
- * Queue chips (UI-062): rendered only from the last `queue_update` (`ThreadState.queue`). Remove and promote mark a
- * chip as pending; the chip itself changes only when the next `queue_update` arrives.
+ * Queue chips (UI-062, UI-1988): rendered only from the last `queue_update` (`ThreadState.queue`). Remove, promote and
+ * double-tap edit mark a chip as pending; the chip itself changes only when the next `queue_update` arrives.
  */
 
-import type { QueueState } from "@omfp/core";
+import type { ImageContent, QueueState } from "@omfp/core";
 import { isObject } from "../sdk/json.ts";
+import type { Draft } from "../sdk/keys.ts";
+import { restoreFailedPrompt } from "./composer.ts";
 
-export type QueueOp = "remove" | "promote";
+export type QueueOp = "remove" | "promote" | "edit";
 
 export type QueueKind = "steering" | "follow-up";
 
@@ -15,6 +17,7 @@ export interface PendingQueueOp {
   readonly threadId: string;
   readonly op: QueueOp;
   readonly message: string;
+  readonly queue?: QueueKind;
 }
 
 export interface QueueChip {
@@ -26,12 +29,29 @@ export interface QueueChip {
   readonly canPromote: boolean;
 }
 
+/** Maximum interval (ms) between two touch taps on a queue chip to edit it (UI-1988). */
+export const DOUBLE_TAP_MS = 350;
+/** Maximum distance (px) between two touch taps on a queue chip to count as a double tap (UI-1988). */
+export const DOUBLE_TAP_SLOP_PX = 32;
+/** Maximum finger travel (px) between pointer down and up for a tap (not a scroll/drag). */
+export const TAP_MOVE_SLOP_PX = 12;
+
+/** A recorded tap on a queue chip, scoped to the chip's message text so a shifted chip never pairs with an old tap. */
+export interface TapPoint {
+  readonly at: number;
+  readonly x: number;
+  readonly y: number;
+  readonly text: string;
+}
+
 /** Steering chips, then follow-ups, each in queue order. */
 export function queueChips(queue: QueueState, threadId: string, pending: readonly PendingQueueOp[]): QueueChip[] {
   const chip = (kind: QueueKind, text: string): QueueChip => ({
     queue: kind,
     text,
-    pending: pending.find((op) => op.threadId === threadId && op.message === text)?.op,
+    pending: pending.find(
+      (op) => op.threadId === threadId && op.message === text && (op.queue === undefined || op.queue === kind),
+    )?.op,
     canPromote: kind === "follow-up",
   });
   return [
@@ -42,10 +62,49 @@ export function queueChips(queue: QueueState, threadId: string, pending: readonl
 
 /** The pending list once the daemon answered `op` (whatever it answered). */
 export function settleQueueOp(pending: readonly PendingQueueOp[], done: PendingQueueOp): PendingQueueOp[] {
-  return pending.filter((op) => !(op.threadId === done.threadId && op.op === done.op && op.message === done.message));
+  return pending.filter(
+    (op) =>
+      !(op.threadId === done.threadId && op.op === done.op && op.message === done.message && op.queue === done.queue),
+  );
 }
 
-/** Whether the daemon applied a queue action: its `{ removed }` / `{ promoted }` answer (PRT, UI-062). */
+/** Whether the daemon applied a queue action: its `{ removed }` / `{ promoted }` answer (PRT, UI-062, UI-1988). */
 export function queueOpApplied(op: QueueOp, result: unknown): boolean {
-  return isObject(result) && result[op === "remove" ? "removed" : "promoted"] === true;
+  return isObject(result) && result[op === "promote" ? "promoted" : "removed"] === true;
+}
+
+/** Images returned with a removed queued message (`{ removed: true, images? }`, DMN-2042, UI-1988). */
+export function removedQueueImages(result: unknown): ImageContent[] {
+  if (!isObject(result) || !Array.isArray(result.images)) {
+    return [];
+  }
+  return result.images.filter(
+    (image): image is ImageContent =>
+      isObject(image) && image.type === "image" && typeof image.data === "string" && typeof image.mimeType === "string",
+  );
+}
+
+/** Restores a removed queued message into the thread's draft ahead of any draft already typed (UI-1988). */
+export function restoreEditedQueueDraft(draft: Draft, text: string, images: readonly ImageContent[]): Draft {
+  return restoreFailedPrompt(draft, { text, images: [...images], pastes: [] });
+}
+
+/** Whether pointer down and up stayed within tap slop (not a drag or scroll). */
+export function isTapGesture(
+  down: { readonly x: number; readonly y: number },
+  up: { readonly x: number; readonly y: number },
+): boolean {
+  return Math.hypot(up.x - down.x, up.y - down.y) <= TAP_MOVE_SLOP_PX;
+}
+
+/** Whether two taps on the same chip text fall within the double-tap time and distance window (UI-1988). */
+export function isDoubleTap(previous: TapPoint | undefined, next: TapPoint): boolean {
+  if (previous === undefined || previous.text !== next.text) {
+    return false;
+  }
+  const dt = next.at - previous.at;
+  if (dt < 0 || dt > DOUBLE_TAP_MS) {
+    return false;
+  }
+  return Math.hypot(next.x - previous.x, next.y - previous.y) <= DOUBLE_TAP_SLOP_PX;
 }

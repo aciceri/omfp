@@ -243,12 +243,20 @@ export {
 } from "../vm/paste.ts";
 export { type PendingPrompt, pendingPrompt, settlePending, unlanded } from "../vm/pending.ts";
 export {
+  DOUBLE_TAP_MS,
+  DOUBLE_TAP_SLOP_PX,
+  isDoubleTap,
+  isTapGesture,
   type PendingQueueOp,
   type QueueChip,
   type QueueOp,
   queueChips,
   queueOpApplied,
+  removedQueueImages,
+  restoreEditedQueueDraft,
   settleQueueOp,
+  TAP_MOVE_SLOP_PX,
+  type TapPoint,
 } from "../vm/queue.ts";
 export { ScrollIntent } from "../vm/scroll-intent.ts";
 export {

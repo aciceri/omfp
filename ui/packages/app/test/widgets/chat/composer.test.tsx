@@ -1217,6 +1217,146 @@ describe("queue chips", () => {
     expect(host.announcer.getSnapshot().message).toBe("\u201clater please\u201d is no longer queued");
     expect(screen.getByTestId("queue-chip").getAttribute("aria-busy")).toBe("false");
   });
+
+  // spec: UI-1988
+  test("double-tapping a lingering steer chip on a phone removes it into the composer with its images and focuses it", async () => {
+    const pointer = new PointerMedia(true);
+    try {
+      const clock = new ManualClock(1000);
+      const events: ThreadEvent[] = [
+        ...busyEvents(),
+        { kind: "pi", event: { type: "queue_update", steering: ["Also bro, check this"], followUp: ["after"] } },
+      ];
+      const { client, host } = renderThread(<ComposerWidget />, events, clock);
+      host.window.set(FRAME_LAYOUT, "mobile");
+      host.window.set(draftKey(THREAD), { text: "existing draft", images: [], pastes: [] });
+      const [steerChip] = screen.getAllByTestId("queue-chip");
+      if (steerChip === undefined) throw new Error("Expected steer chip");
+      expect(steerChip.dataset.editable).toBe("true");
+      const textSpan = within(steerChip).getByText("Also bro, check this");
+      const touchTap = (at: number, x = 40, y = 20) => {
+        clock.advance(at - clock.now());
+        fireEvent.pointerDown(textSpan, {
+          pointerId: 1,
+          pointerType: "touch",
+          isPrimary: true,
+          clientX: x,
+          clientY: y,
+        });
+        fireEvent.pointerUp(textSpan, { pointerId: 1, pointerType: "touch", isPrimary: true, clientX: x, clientY: y });
+      };
+      touchTap(1000);
+      expect(client.callsTo("thread.queue.remove")).toHaveLength(0);
+      touchTap(1150, 46, 22);
+      // A browser-synthesized dblclick right after the touch double-tap does not send a second remove.
+      fireEvent.doubleClick(textSpan);
+      const calls = client.callsTo("thread.queue.remove");
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.params).toEqual({ threadId: THREAD, message: "Also bro, check this", queue: "steering" });
+      expect(steerChip.getAttribute("aria-busy")).toBe("true");
+      expect(steerChip.dataset.pending).toBe("edit");
+      const png = { type: "image" as const, data: "iVBORw0KGgo=", mimeType: "image/png" };
+      await act(async () => calls[0]?.resolve({ removed: true, images: [png] }));
+      expect(input().value).toBe("Also bro, check this\n\nexisting draft");
+      expect(host.window.get(draftKey(THREAD)).images).toEqual([png]);
+      expect(document.activeElement === input()).toBe(true);
+      expect(input().selectionStart).toBe(input().value.length);
+      expect(input().selectionEnd).toBe(input().value.length);
+      expect(host.announcer.getSnapshot().message).toBe("Editing \u201cAlso bro, check this\u201d");
+    } finally {
+      pointer.restore();
+    }
+  });
+
+  // spec: UI-1988
+  test("double-clicking a follow-up chip in mobile layout edits it; failed removal keeps the draft", async () => {
+    const pointer = new PointerMedia(false);
+    try {
+      const { client, host } = renderThread(<ComposerWidget />, queuedEvents());
+      act(() => host.window.set(FRAME_LAYOUT, "mobile"));
+      const chip = screen.getByTestId("queue-chip");
+      expect(chip.dataset.editable).toBe("true");
+      // Double-clicking the chip's action buttons never triggers edit.
+      fireEvent.doubleClick(within(chip).getByTestId("queue-remove"));
+      fireEvent.doubleClick(within(chip).getByTestId("queue-promote"));
+      expect(client.callsTo("thread.queue.remove")).toHaveLength(0);
+      // Double-clicking the chip body requests removal and restores only on applied: true.
+      fireEvent.doubleClick(within(chip).getByText("later please"));
+      const first = client.callsTo("thread.queue.remove")[0];
+      expect(first?.params).toEqual({ threadId: THREAD, message: "later please", queue: "followUp" });
+      await act(async () => first?.resolve({ removed: false }));
+      expect(input().value).toBe("");
+      expect(document.activeElement === input()).toBe(false);
+      expect(host.announcer.getSnapshot().message).toBe("\u201clater please\u201d is no longer queued");
+      // When the daemon removes it, the message lands in the composer and focuses it.
+      fireEvent.doubleClick(within(chip).getByText("later please"));
+      const second = client.callsTo("thread.queue.remove")[1];
+      await act(async () => second?.resolve({ removed: true }));
+      expect(input().value).toBe("later please");
+      expect(document.activeElement === input()).toBe(true);
+    } finally {
+      pointer.restore();
+    }
+  });
+
+  // spec: UI-1988
+  test("mouse double-click on desktop, slow/dragged touch taps, and read-only threads do not edit queue chips", () => {
+    const pointer = new PointerMedia(false);
+    try {
+      const clock = new ManualClock(2000);
+      const { client } = renderThread(<ComposerWidget />, queuedEvents(), clock);
+      const chip = screen.getByTestId("queue-chip");
+      expect(chip.dataset.editable).toBeUndefined();
+      // Desktop mouse double-click does nothing.
+      fireEvent.doubleClick(within(chip).getByText("later please"));
+      expect(client.callsTo("thread.queue.remove")).toHaveLength(0);
+      // A drag gesture or two slow touch taps do not trigger edit.
+      const textSpan = within(chip).getByText("later please");
+      fireEvent.pointerDown(textSpan, {
+        pointerId: 2,
+        pointerType: "touch",
+        isPrimary: true,
+        clientX: 10,
+        clientY: 10,
+      });
+      fireEvent.pointerUp(textSpan, { pointerId: 2, pointerType: "touch", isPrimary: true, clientX: 40, clientY: 10 });
+      fireEvent.pointerDown(textSpan, {
+        pointerId: 3,
+        pointerType: "touch",
+        isPrimary: true,
+        clientX: 10,
+        clientY: 10,
+      });
+      fireEvent.pointerUp(textSpan, { pointerId: 3, pointerType: "touch", isPrimary: true, clientX: 10, clientY: 10 });
+      clock.advance(500);
+      fireEvent.pointerDown(textSpan, {
+        pointerId: 4,
+        pointerType: "touch",
+        isPrimary: true,
+        clientX: 10,
+        clientY: 10,
+      });
+      fireEvent.pointerUp(textSpan, { pointerId: 4, pointerType: "touch", isPrimary: true, clientX: 10, clientY: 10 });
+      expect(client.callsTo("thread.queue.remove")).toHaveLength(0);
+    } finally {
+      pointer.restore();
+    }
+
+    cleanup();
+    const touchPointer = new PointerMedia(true);
+    try {
+      const { client, host, flush } = renderThread(<ComposerWidget />, queuedEvents(), new ManualClock(3000));
+      client.index({ threads: [{ ...summary(THREAD), readOnly: true, parentThreadId: "01PARENT" }] });
+      flush();
+      act(() => host.window.set(FRAME_LAYOUT, "mobile"));
+      const chip = screen.getByTestId("queue-chip");
+      expect(chip.dataset.editable).toBeUndefined();
+      fireEvent.doubleClick(within(chip).getByText("later please"));
+      expect(client.callsTo("thread.queue.remove")).toHaveLength(0);
+    } finally {
+      touchPointer.restore();
+    }
+  });
 });
 
 describe("the composer's bar by pointer and width", () => {

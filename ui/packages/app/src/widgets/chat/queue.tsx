@@ -1,21 +1,48 @@
-/** The queue chips above the composer (UI-062): the kit's queue list and chips (UI-445). */
+/** The queue chips above the composer (UI-062, UI-1988): the kit's queue list and chips (UI-445). */
 import type { ThreadState } from "@omfp/core";
 import { QueueChip, QueueList } from "omfp/kit";
 import {
+  DOUBLE_TAP_MS,
+  draftKey,
+  FOCUS_COMPOSER,
+  FRAME_LAYOUT,
+  isDoubleTap,
+  isTapGesture,
+  type PendingQueueOp,
   type QueueChip as QueuedMessageView,
   type QueueOp,
   queueChips,
   queueOpApplied,
+  removedQueueImages,
+  restoreEditedQueueDraft,
   settleQueueOp,
   strings,
+  type TapPoint,
   useAnnounce,
   useCall,
+  useHost,
   useWindowState,
 } from "omfp/sdk";
-import { PENDING_QUEUE } from "./state.ts";
+import { type MouseEvent, type PointerEvent, useRef } from "react";
+import { PENDING_QUEUE, useClock } from "./state.ts";
+import { useCoarsePointer } from "./touch.ts";
+
+/** Whether `target` sits inside one of the chip's action controls (promote / remove), not its message body. */
+function isInteractiveTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest("button, a, input, textarea, [role='button']") !== null;
+}
 
 /** The queue from the last `queue_update`; actions mark a chip busy until the daemon answers (UI-062). */
-export function QueueChips({ threadId, state }: { threadId: string; state: ThreadState }) {
+export function QueueChips({
+  threadId,
+  state,
+  editable = true,
+}: {
+  threadId: string;
+  state: ThreadState;
+  /** Whether the thread's composer can receive a double-tapped queued message for editing (UI-1988). */
+  editable?: boolean;
+}) {
   const [pending] = useWindowState(PENDING_QUEUE);
   const chips = queueChips(state.queue, threadId, pending);
   if (chips.length === 0) {
@@ -26,33 +53,113 @@ export function QueueChips({ threadId, state }: { threadId: string; state: Threa
       {chips.map((chip, index) => (
         // Queue texts may repeat; the position tells them apart.
         // biome-ignore lint/suspicious/noArrayIndexKey: see above
-        <QueuedMessage key={`${chip.queue}-${index}`} threadId={threadId} chip={chip} />
+        <QueuedMessage key={`${chip.queue}-${index}`} threadId={threadId} chip={chip} editable={editable} />
       ))}
     </QueueList>
   );
 }
 
-function QueuedMessage({ threadId, chip }: { threadId: string; chip: QueuedMessageView }) {
+function QueuedMessage({ threadId, chip, editable }: { threadId: string; chip: QueuedMessageView; editable: boolean }) {
+  const host = useHost();
   const call = useCall();
   const announce = useAnnounce();
+  const clock = useClock();
+  const touch = useCoarsePointer();
+  const [layout] = useWindowState(FRAME_LAYOUT);
   const [, setPending] = useWindowState(PENDING_QUEUE);
+  const [, setDraft] = useWindowState(draftKey(threadId));
+  const downRef = useRef<{ readonly pointerId: number; readonly x: number; readonly y: number } | undefined>(undefined);
+  const lastTapRef = useRef<TapPoint | undefined>(undefined);
+  const handledTouchAtRef = useRef<number | undefined>(undefined);
+  const phone = touch || layout === "mobile";
+  const canEdit = editable && phone;
+
   const run = (op: QueueOp) => {
-    const sent = { threadId, op, message: chip.text };
+    const sent: PendingQueueOp = { threadId, op, message: chip.text, queue: chip.queue };
     setPending((previous) => [...previous, sent]);
-    const method = op === "remove" ? "thread.queue.remove" : "thread.queue.promote";
+    const method = op === "promote" ? "thread.queue.promote" : "thread.queue.remove";
     const queue = chip.queue === "steering" ? "steering" : "followUp";
-    const settle = (applied: boolean) => {
+    const settle = (result: unknown, ok: boolean) => {
       setPending((previous) => settleQueueOp(previous, sent));
-      if (!applied) {
+      if (!ok || !queueOpApplied(op, result)) {
         announce(strings.chat.queue.gone(chip.text));
+        return;
+      }
+      if (op === "edit") {
+        const images = removedQueueImages(result);
+        setDraft((previous) => restoreEditedQueueDraft(previous, chip.text, images));
+        host.window.set(FOCUS_COMPOSER, threadId);
+        announce(strings.chat.queue.editing(chip.text));
       }
     };
     call(method, { threadId, message: chip.text, queue }).then(
-      (result) => settle(queueOpApplied(op, result)),
-      () => settle(false),
+      (result) => settle(result, true),
+      () => settle(undefined, false),
     );
   };
+
   const busy = chip.pending !== undefined;
+
+  const onPointerDown = (event: PointerEvent<HTMLLIElement>) => {
+    if (!editable || busy || event.pointerType !== "touch" || !event.isPrimary || isInteractiveTarget(event.target)) {
+      downRef.current = undefined;
+      return;
+    }
+    downRef.current = { pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+  };
+
+  const onPointerUp = (event: PointerEvent<HTMLLIElement>) => {
+    const down = downRef.current;
+    downRef.current = undefined;
+    if (
+      down === undefined ||
+      down.pointerId !== event.pointerId ||
+      !editable ||
+      busy ||
+      event.pointerType !== "touch" ||
+      isInteractiveTarget(event.target)
+    ) {
+      return;
+    }
+    const up = { x: event.clientX, y: event.clientY };
+    if (!isTapGesture(down, up)) {
+      lastTapRef.current = undefined;
+      return;
+    }
+    const tap: TapPoint = { at: clock.now(), x: up.x, y: up.y, text: chip.text };
+    if (isDoubleTap(lastTapRef.current, tap)) {
+      lastTapRef.current = undefined;
+      handledTouchAtRef.current = tap.at;
+      run("edit");
+    } else {
+      lastTapRef.current = tap;
+    }
+  };
+
+  const onPointerCancel = () => {
+    downRef.current = undefined;
+  };
+
+  const onMouseDown = (event: MouseEvent<HTMLLIElement>) => {
+    // Keep compatibility mouse events synthesized right after a touch double-tap from blurring the focused composer.
+    const handledAt = handledTouchAtRef.current;
+    if (handledAt !== undefined && clock.now() - handledAt <= DOUBLE_TAP_MS) {
+      event.preventDefault();
+    }
+  };
+
+  const onDoubleClick = (event: MouseEvent<HTMLLIElement>) => {
+    if (!canEdit || busy || isInteractiveTarget(event.target)) {
+      return;
+    }
+    const handledAt = handledTouchAtRef.current;
+    if (handledAt !== undefined && clock.now() - handledAt <= DOUBLE_TAP_MS) {
+      return;
+    }
+    event.preventDefault();
+    run("edit");
+  };
+
   return (
     <QueueChip
       kind={chip.queue === "steering" ? "steer" : "follow-up"}
@@ -61,8 +168,14 @@ function QueuedMessage({ threadId, chip }: { threadId: string; chip: QueuedMessa
       data-testid="queue-chip"
       data-queue={chip.queue}
       data-pending={chip.pending}
+      data-editable={canEdit ? "true" : undefined}
       promoteLabel={strings.chat.queue.promote}
       removeLabel={strings.chat.queue.remove}
+      onPointerDown={onPointerDown}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerCancel}
+      onMouseDown={onMouseDown}
+      onDoubleClick={onDoubleClick}
       {...(chip.canPromote ? { onPromote: () => run("promote") } : {})}
       onRemove={() => run("remove")}
     >

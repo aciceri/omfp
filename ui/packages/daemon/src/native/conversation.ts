@@ -114,9 +114,9 @@ export class NativeConversation implements Does<typeof Conversation> {
   /** Edit the first matching draft in place, keeping images with their message (DMN-1772). */
   readonly queue: Does<typeof Queue, true> = {
     queueRemove: (edit) => {
-      this.#take(edit);
+      const { images } = this.#take(edit);
       this.#queue();
-      return { removed: true };
+      return images?.length ? { removed: true, images: [...images] } : { removed: true };
     },
     queuePromote: (edit) => {
       this.#waiting.soon.push(this.#take(edit));

@@ -198,7 +198,11 @@ export function ComposerWidget(_props: WidgetProps) {
         part.Panel === undefined ? null : <part.Panel key={part.id} threadId={threadId} state={state} />,
       )}
       {summary && <ChatSwarm key={`swarm/${threadId}`} workspaceId={summary.workspaceId} />}
-      <QueueChips threadId={threadId} state={state} />
+      <QueueChips
+        threadId={threadId}
+        state={state}
+        editable={!summary?.swarmId && summary?.readOnly !== true && !held}
+      />
       {summary?.swarmId ? (
         <RunButton key={threadId} workspaceId={summary.workspaceId} threadId={threadId} runId={summary.swarmId} />
       ) : summary?.readOnly === true ? (
@@ -1249,10 +1253,15 @@ export const Composer = memo(function Composer({
         ? undefined
         : { key: shell.key, kind: "tool" as const, label: text.activity.tool(shell.command) };
   const [focusRequest, setFocusRequest] = useWindowState(FOCUS_COMPOSER);
-  // Asked to take the focus once shown, e.g. after `:notice` (UI-286).
+  // Asked to take the focus once shown, e.g. after `:notice` (UI-286) or editing a queued chip (UI-1988).
   useEffect(() => {
     if (focusRequest === threadId) {
-      inputRef.current?.focus();
+      const input = inputRef.current;
+      if (input !== null) {
+        input.focus();
+        const end = input.value.length;
+        input.setSelectionRange(end, end);
+      }
       setFocusRequest(undefined);
     }
   }, [focusRequest, threadId, setFocusRequest]);

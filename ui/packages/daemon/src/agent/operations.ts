@@ -8,7 +8,7 @@ import { nothing, request } from "../capability.ts";
 import type { CardAnswerToHost } from "../features/agents/contract.ts";
 import type { BackgroundNotice } from "../features/jobs/contract.ts";
 import type { ThreadMcpState, ThreadServerState } from "../features/mcp/servers.ts";
-import { LONG_CALL_DEADLINE_MS as long } from "./conversation.ts";
+import { Image, LONG_CALL_DEADLINE_MS as long } from "./conversation.ts";
 
 const { arrayOf, bool, int, maybe, num, oneOf, optional, record, str, struct, tagged } = decode;
 const nullable =
@@ -105,7 +105,7 @@ const bashResult = struct({
 export const TITLE_TIMEOUT_MS = 120_000;
 
 export const Queue = {
-  queueRemove: request("session.queue_remove", queueEdit, struct({ removed: yes })),
+  queueRemove: request("session.queue_remove", queueEdit, struct({ removed: yes, images: optional(arrayOf(Image)) })),
   queuePromote: request(
     "session.queue_promote",
     struct({ message: str, queue: oneOf(["followUp"]) }),

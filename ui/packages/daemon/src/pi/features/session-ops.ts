@@ -58,8 +58,8 @@ export const sessionOps: ThreadFeature = {
     });
     serve(endpoint, Sessions, {
       queueRemove: async ({ message, queue }) => {
-        await editQueue(host.session(), queue, message, () => {});
-        return { removed: true };
+        const taken = await editQueue(host.session(), queue, message, () => {});
+        return taken.images?.length ? { removed: true, images: taken.images } : { removed: true };
       },
       queuePromote: async ({ message }) => {
         await editQueue(host.session(), "followUp", message, (queued, taken) => queued.steering.push(taken));
@@ -192,7 +192,7 @@ async function editQueue(
   queue: QueueEdit["queue"],
   message: string,
   change: (queued: Record<QueueEdit["queue"], Queued[]>, taken: Queued) => void,
-): Promise<void> {
+): Promise<Queued> {
   const queued = takeQueue(session);
   const at = queued[queue].findIndex(({ text }) => text === message);
   const [taken] = at >= 0 ? queued[queue].splice(at, 1) : [];
@@ -209,6 +209,7 @@ async function editQueue(
     noteQueued(session, "followUp", images);
   }
   if (taken === undefined) throw new RpcFailure("not_found", `\`${message}\` is not queued`);
+  return taken;
 }
 
 /** `not_found` unless the session has entry `entryId`. */

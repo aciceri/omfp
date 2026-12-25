@@ -135,3 +135,19 @@ test("a lost acknowledgement blocks automatic retries, preserves waiting drafts 
   expect(() => agent.queue.queueRemove({ queue: "followUp", message: "two" })).toThrow(/lost contact/);
   expect(calls).toBe(1);
 });
+
+// spec: DMN-1772, DMN-2042
+test("removing a native queued draft returns its images when present and omits images when absent", async () => {
+  const { agent, turns } = open();
+  await agent.say({ text: "open", when: "alone" });
+  const first = await turns.next();
+  const image = { type: "image" as const, data: "aGVsbG8=", mimeType: "image/png" };
+  await agent.say({ text: "with-image", images: [image], when: "soon" });
+  await agent.say({ text: "plain", when: "after" });
+  expect(agent.queue.queueRemove({ queue: "steering", message: "with-image" })).toEqual({
+    removed: true,
+    images: [image],
+  });
+  expect(agent.queue.queueRemove({ queue: "followUp", message: "plain" })).toEqual({ removed: true });
+  first.end();
+});

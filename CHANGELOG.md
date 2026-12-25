@@ -81,6 +81,7 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Fixed
 
+- On phones, short messages no longer cover the send button and the tab bar.
 - A window the daemon refuses for its protocol version now says that reloading it loads the app that fits the daemon.
 - The desktop shell no longer writes the access token to its log when the system cannot open the daemon's page in a
   browser.

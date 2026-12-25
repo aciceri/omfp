@@ -183,6 +183,13 @@ describe("kit styles", () => {
     expect([fade("start"), fade("end")]).toEqual(["var(--omfp-s5)", "var(--omfp-s5)"]);
   });
 
+  // spec: UI-1875
+  test("on a phone toasts hang below the mode line, clear of the composer and the tab bar", () => {
+    const appRules = parseCss(readFileSync(join(APP_SRC, "styles.css"), "utf8"));
+    const toasts = findRule(appRules, ["@layer omfp-widgets"], '.omfp-app[data-layout="mobile"] .omfp-toasts');
+    expect(toasts?.declarations.get("inset")).toMatch(/^calc\(.*--omfp-bar-h.*\) var\(--omfp-gutter\) auto$/);
+  });
+
   // spec: UI-486
   test("room where there is room: the `:` menu up to 48rem, which-key descriptions on up to three lines, a wider left column", () => {
     expect(findRule(kitRules, [LAYER], ".omfp-cmdmenu").declarations.get("inline-size")).toBe("min(48rem, 70%)");

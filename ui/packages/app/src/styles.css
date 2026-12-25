@@ -546,6 +546,12 @@
     --omfp-gutter: var(--omfp-s3);
   }
 
+  /* Below the mode line, across the phone (UI-1875): the bottom has the composer, the keyboard and the tab bar. */
+  .omfp-app[data-layout="mobile"] .omfp-toasts {
+    inset: calc(env(safe-area-inset-top, 0px) + var(--omfp-bar-h) + var(--omfp-s2)) var(--omfp-gutter) auto;
+    inline-size: auto;
+  }
+
   /* Banners (UI-003, AGT-011): a tinted row above the shell in the tone's color. */
   .omfp-banner {
     padding: var(--omfp-s1) var(--omfp-s3);

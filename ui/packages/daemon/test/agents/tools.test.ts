@@ -478,3 +478,36 @@ test("an ask form made only of a booldeck's named cards is answered card by card
   expect(text).toContain('"isError":false');
   expect(text).toContain('\\"fix\\": true');
 });
+
+// spec: AGT-552
+test("Pi previews, saves, inspects and steps back a layer by name without supplying workspace scope", async () => {
+  const a = await started();
+  const id = await newThread(a);
+  const inspect = () => a.client.call("overlay.inspect", { workspaceId: a.workspaceId });
+  const first = await inspect();
+  const proposal = {
+    expected: first.head,
+    change: {
+      kind: "apply",
+      layer: { version: 1, panels: [{ id: "checks", title: "Checks", rows: [{ label: "Dune", value: "Ready" }] }] },
+    },
+  };
+  const preview = await callTool(a, id, "overlay_preview", proposal);
+  expect(preview.isError).toBe(false);
+  expect(JSON.parse(preview.text)).toMatchObject({ head: first.head, changes: [{ kind: "panel", id: "checks" }] });
+  expect(await inspect()).toEqual(first);
+  const edit = await callTool(a, id, "overlay_edit", proposal);
+  expect(edit.isError).toBe(false);
+  const saved = await inspect();
+  expect(saved.selected.actor).toEqual({ kind: "agent", threadId: id });
+  expect(saved.document.panels).toEqual(proposal.change.layer.panels);
+  const result = await callTool(a, id, "overlay_inspect", {});
+  expect(JSON.parse(result.text)).toEqual(saved);
+  const viaRpc = await callTool(a, id, "omfp_call", { method: "overlay.inspect" });
+  expect(JSON.parse(viaRpc.text)).toEqual(saved);
+  expect((await callTool(a, id, "overlay_edit", proposal)).isError).toBe(true);
+  const inverse = { expected: saved.head, change: { kind: "revert", revision: saved.head } };
+  const back = await callTool(a, id, "overlay_edit", inverse);
+  expect(back.isError).toBe(false);
+  expect((await inspect()).document).toEqual(first.document);
+}, 30000);

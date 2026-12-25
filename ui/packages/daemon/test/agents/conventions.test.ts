@@ -44,6 +44,8 @@ test("the system prompt carries the omfp conventions, the init file's prompt and
   expect(system).toContain('"name":"omfp_call"');
   expect(system).toContain('"name":"palette_list"');
   expect(system).toContain('"name":"palette_edit"');
+  for (const name of ["overlay_inspect", "overlay_preview", "overlay_edit"])
+    expect(system).toContain(`"name":"${name}"`);
   expect(system).toContain("palette_list then palette_edit");
   expect(system).toContain("agents.notify { title, body }");
   expect(system).toContain("Use this tool for protocol calls from a thread.");

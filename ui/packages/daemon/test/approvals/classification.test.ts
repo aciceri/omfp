@@ -80,3 +80,15 @@ test("the question names what is asked for: a protocol call with its params, cut
   expect(long.length).toBeLessThan(2_100);
   expect(long).toEndWith("… (5011 characters of params)");
 });
+
+// spec: AGT-553
+test("inspection and preview are reads but a saved overlay change needs approval outside yolo", () => {
+  const change = { kind: "revert", revision: "01H0000000000000000000000A" };
+  for (const mode of ["always-ask", "always-ask-cached", "write"] as const) {
+    for (const op of ["inspect", "preview", "edit"]) {
+      expect(modeAsks(mode, `overlay_${op}`, { change })).toBe(op === "edit");
+      expect(modeAsks(mode, "omfp_call", { method: `overlay.${op}` })).toBe(op === "edit");
+    }
+  }
+  expect(asked("overlay_edit", { change })).toContain(JSON.stringify(change));
+});

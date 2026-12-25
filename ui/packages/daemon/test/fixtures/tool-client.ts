@@ -24,6 +24,34 @@ export async function connectTools(config: unknown) {
     close: rpc.close,
     async invoke(text: string) {
       const activation = await current();
+      if (text === "overlay") {
+        const catalog = decode.struct({ tools: decode.arrayOf(decode.struct({ name: decode.str })) })(
+          JSON.parse(await call("omfp_catalog", {})),
+        );
+        for (const name of ["overlay_inspect", "overlay_preview", "overlay_edit"])
+          if (catalog.tools.filter((tool) => tool.name === name).length !== 1) return `missing ${name}`;
+        const send = (name: string, args: unknown, active = activation) =>
+          call("omfp_call", { activation: active, name, args });
+        const query = await send("overlay_inspect", {});
+        if (query === "declined") return query;
+        const { head } = decode.struct({ head: decode.str })(JSON.parse(query));
+        const entry = {
+          expected: head,
+          summary: "Track the queue",
+          change: {
+            kind: "apply",
+            layer: { version: 1, panels: [{ id: "queue", title: "Queue", rows: [{ label: "Ready", value: "3" }] }] },
+          },
+        };
+        if ((await send("overlay_preview", entry)) === "declined") return "no preview";
+        if ((await send("overlay_edit", entry, "00000000-0000-0000-0000-000000000000")) !== "declined")
+          return "accepted old activation";
+        if ((await send("overlay_edit", { ...entry, workspaceId: "different" })) !== "declined")
+          return "accepted scope";
+        if ((await send("overlay_edit", entry)) === "declined") return "not saved";
+        if ((await send("overlay_edit", entry)) !== "declined") return "accepted stale revision";
+        return "panel saved";
+      }
       if (text === "palette") {
         const catalog = decode.struct({
           tools: decode.arrayOf(
@@ -31,7 +59,7 @@ export async function connectTools(config: unknown) {
           ),
         })(JSON.parse(await call("omfp_catalog", {})));
         for (const name of ["palette_list", "palette_edit"]) {
-          if (catalog.tools.filter((t) => t.name === name).length !== 1) return "missing " + name;
+          if (catalog.tools.filter((t) => t.name === name).length !== 1) return `missing ${name}`;
         }
         const send = (name: string, args: unknown, active = activation) =>
           call("omfp_call", { activation: active, name, args });

@@ -30,6 +30,8 @@ import { readOnlyTool } from "./declared-tools.ts";
  */
 const READ_ONLY_TOOLS: Record<string, true> = {
   palette_list: true,
+  overlay_inspect: true,
+  overlay_preview: true,
   read: true,
   grep: true,
   find: true,
@@ -57,6 +59,8 @@ const ASKED_PARAMS = 2_000;
  * `omfp_eval`, a card's), after the tool's name; a protocol call's method with its params.
  */
 export function asked(tool: string, input: Record<string, unknown>): string {
+  if (tool === "overlay_edit")
+    return `Save a revision of this workspace’s commands and panels? ${JSON.stringify(input.change ?? {})}`;
   if (tool === "palette_edit")
     return `Change this workspace’s command palette and shortcuts? ${JSON.stringify(input.change ?? {})}`;
   const detail =

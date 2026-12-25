@@ -27,7 +27,7 @@ export const tools = [
   {
     name: "omfp_catalog",
     description:
-      "Read the current activation and workspace tools, including palette_list and palette_edit for commands and shortcuts. Read again after any plugin edit or stale activation.",
+      "Read the current activation and workspace tools. Use palette_list and palette_edit for commands and shortcuts. For persistent panels, grouped edits and history, call overlay_inspect, overlay_preview and overlay_edit through omfp_call. Read again after any plugin edit or stale activation.",
     inputSchema: catalog,
   },
   {

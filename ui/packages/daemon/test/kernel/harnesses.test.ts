@@ -716,3 +716,41 @@ test("Full YOLO keeps a denied or protected OMFP call from waiting for a window"
     removeDir(t);
   }
 }, 20000);
+
+// spec: AGT-552, DMN-1738
+test.each(["codex", "claude", "antigravity"] as const)(
+  "%s uses the active MCP tool catalog to change only its own workspace overlay",
+  async (kind) => {
+    const f = configured();
+    f.write([{ ...f[kind], tools: "omfp" }]);
+    const t = await f.launch();
+    const c = client(t.daemon);
+    try {
+      const workspaceId = (await c.call("workspaces.list", {})).workspaces[0]?.id ?? "";
+      const [profile] = (await c.call("harnesses.list", { workspaceId })).profiles;
+      if (!profile) throw new Error("Missing OMFP profile for the palette test");
+      const { id } = await c.call("harnesses.create", {
+        workspaceId,
+        offer: profile.offer,
+        access: "full",
+        prompt: "tool:overlay",
+      });
+      c.subscribe(threadTopic(id));
+      await until(
+        c,
+        "a settled overlay edit",
+        (m) => m.thread(id)?.state.transcript.length === 2 && m.thread(id)?.state.settled === true,
+      );
+      expect(JSON.stringify(c.model.thread(id)?.state.transcript.at(-1))).toContain("panel saved");
+      const info = await c.call("overlay.inspect", { workspaceId });
+      expect(info.history).toHaveLength(2);
+      expect(info.selected).toMatchObject({ actor: { kind: "agent", threadId: id }, summary: "Track the queue" });
+      expect(info.document.panels).toEqual([{ id: "queue", title: "Queue", rows: [{ label: "Ready", value: "3" }] }]);
+    } finally {
+      c.close();
+      await t.stop();
+      removeDir(t);
+    }
+  },
+  20000,
+);

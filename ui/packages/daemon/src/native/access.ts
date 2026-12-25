@@ -6,7 +6,12 @@ import { activity, decode, type ThreadEvent } from "@omfp/core";
 import { ToolDecision } from "../agent/approval.ts";
 import type { Binding } from "../agent/binding.ts";
 import { type InteractionAnswer, LONG_CALL_DEADLINE_MS } from "../agent/conversation.ts";
-import { type InvokePalette, isPaletteTool, paletteRequest, paletteTools } from "../agent/palette.ts";
+import {
+  customizationRequest,
+  customizationTools,
+  type InvokeCustomization,
+  isCustomizationTool,
+} from "../agent/customizations.ts";
 import { callTask, taskTools } from "../agent/tasks.ts";
 import { serve } from "../capability.ts";
 import { type ToolCall, type ToolRun, WorkspaceMethods } from "../contracts.ts";
@@ -48,7 +53,7 @@ export class ToolAccess {
   constructor(
     private readonly binding: Binding,
     private readonly configDir: string | undefined,
-    private readonly invokePalette: InvokePalette,
+    private readonly invokeCustomization: InvokeCustomization,
     private readonly prior?: Binding,
   ) {}
   observe(event: ThreadEvent) {
@@ -110,7 +115,7 @@ export class ToolAccess {
       const value = await ws.callHost(WorkspaceMethods.toolCatalog, null, undefined, guard);
       guard();
       const menu = catalog(value);
-      const builtins = permit ? [...paletteTools, ...taskTools] : paletteTools;
+      const builtins = permit ? [...customizationTools, ...taskTools] : customizationTools;
       return JSON.stringify({
         activation: menu.activation,
         ...(permit && { pool: permit.pool }),
@@ -156,12 +161,12 @@ export class ToolAccess {
       }
     }
     const { name, args } = tool.input;
-    if (isPaletteTool(name) || (thread.row.swarmId && taskTools.some((t) => t.name === name))) {
+    if (isCustomizationTool(name) || (thread.row.swarmId && taskTools.some((t) => t.name === name))) {
       const menu = catalog(await ws.callHost(WorkspaceMethods.toolCatalog, null, undefined, guard));
       guard();
       if (menu.activation !== activation) throw denied();
-      if (isPaletteTool(name)) {
-        const result = await this.invokePalette(paletteRequest(name, args, ws.id));
+      if (isCustomizationTool(name)) {
+        const result = await this.invokeCustomization(customizationRequest(name, args, ws.id));
         guard();
         return JSON.stringify(result);
       }

@@ -1,10 +1,10 @@
 /** A native thread owns a single profile for its lifetime (DMN-1735). No shared standby or model lookup. */
 
 import type { Binding } from "../agent/binding.ts";
+import type { InvokeCustomization } from "../agent/customizations.ts";
 import type { Harness } from "../agent/harness.ts";
 import { offer } from "../agent/offer.ts";
 import { Queue } from "../agent/operations.ts";
-import type { InvokePalette } from "../agent/palette.ts";
 import type { AgentScope } from "../contracts.ts";
 import type { WorkerLease } from "../peer/enrollment.ts";
 import { ToolAccess } from "./access.ts";
@@ -25,7 +25,7 @@ export function nativeHarness(
   saved: Binding,
   configDir: string | undefined,
   localChatProject: string | undefined,
-  invokePalette: InvokePalette,
+  invokeCustomization: InvokeCustomization,
 ): Harness<NativeInit> {
   const connected = localChatProject === undefined ? undefined : connectedChat(configDir, localChatProject, saved);
   const binding = connected ?? saved;
@@ -39,7 +39,7 @@ export function nativeHarness(
       installations[binding.identity.kind].steer,
     ),
     ...(binding.identity.tools === "omfp" && {
-      tools: new ToolAccess(binding, configDir, invokePalette, prior),
+      tools: new ToolAccess(binding, configDir, invokeCustomization, prior),
     }),
     create: (dir) => createJournal(owner(dir)),
     async history(dir) {

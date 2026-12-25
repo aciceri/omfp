@@ -1,4 +1,4 @@
-/** Thread and draft composers on desktop and phones (UI-1270, UI-1271, UI-1272, UI-1762, UI-1767, UI-1768, UI-1772). */
+/** Thread and draft composers on desktop and phones (UI-1270, UI-1271, UI-1272, UI-1762, UI-1767, UI-1768, UI-1772, UI-1773). */
 
 import { afterEach, expect, test } from "bun:test";
 import { copyFileSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -142,7 +142,7 @@ async function holdRequest(journey: Journey, method: string): Promise<() => Prom
   };
 }
 
-// spec: UI-023, UI-030, UI-060, UI-1767, UI-1768, UI-1772
+// spec: UI-023, UI-030, UI-060, UI-1767, UI-1768, UI-1772, UI-1773
 test(
   "the send button lights up and Enter shows progress before each reply",
   async () => {
@@ -196,17 +196,23 @@ export default (ctx) => {
     await j.element(`${SEND}:disabled`);
     await j.screenshot("starting");
     await releaseFirst();
+    await j.element(`${STATUS}, [data-testid=thread-loading][role=status]`, "Sent");
     await j.element("[data-testid=message]", "First reply.");
     await j.element(`${COMPOSER}[data-busy=false]`);
     await j.element(`${SEND}:disabled`);
-
-    await j.type(FIELD, "Second message");
+    await j.screenshot("first-accepted");
+    expect(
+      await j.session.execute("return document.activeElement === document.querySelector(arguments[0])", [FIELD]),
+    ).toBe(true);
+    await j.keys("Second message");
+    await j.element(`${SEND}:enabled`);
     const switchModel = await holdRequest(j, "thread.set_model");
     await j.click("[data-testid=model-select] button:enabled");
     await j.click("[role=option]", "Second model");
     await j.element("html[data-held-composer-request='thread.set_model']");
     await j.element(STATUS, "Switching model…");
     await j.element(`${SEND}:disabled`);
+    await j.gone("[role=listbox]");
     await j.screenshot("switching");
     expect(
       await j.session.execute("return document.activeElement === document.querySelector(arguments[0])", [FIELD]),

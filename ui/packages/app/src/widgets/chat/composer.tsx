@@ -7,7 +7,7 @@
  * draft (restored by `u`) then aborting without restoring the queue (UI-063), `thread.abort` restoring it (the Abort
  * button, `Ctrl-C` in normal mode, UI-368), and drafts per thread. With no thread selected, the composer of the draft
  * thread (UI-023): its first message creates the thread. Send readiness and receipts stay visible while the daemon
- * answers and attachments load (UI-1767, UI-1768, UI-1770).
+ * answers and attachments load. The first receipt can carry typing focus into the new chat (UI-1767, UI-1768, UI-1770, UI-1773).
  */
 
 import type { AvailableSlashCommand } from "@omfp/core";
@@ -117,7 +117,7 @@ import { PasteChips, usePastes } from "./pastes.tsx";
 import { testId, type WidgetProps } from "./props.ts";
 import { QueueChips } from "./queue.tsx";
 import { RunButton } from "./run.tsx";
-import { SendStatus, useDelivery } from "./sending.tsx";
+import { SendStatus, useDelivery, useFirstReceipt } from "./sending.tsx";
 import { clearedDraftKey, useClock, useObservedElapsed, useSelectedThread } from "./state.ts";
 import { SwarmLaunch } from "./swarm.tsx";
 import { useCoarsePointer } from "./touch.ts";
@@ -315,6 +315,7 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
   const [layout] = useWindowState(FRAME_LAYOUT);
   const keyless = touch || layout === "mobile";
   const labels = strings.shell.draft;
+  const accepted = useFirstReceipt(inputRef, !keyless);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `draft` is a new object each time the draft is opened
   useEffect(() => {
     inputRef.current?.focus();
@@ -324,7 +325,7 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
       return;
     }
     word.dismiss();
-    void actions.sendDraft();
+    void actions.sendDraft(accepted);
   };
   // Esc: Insert → View (UI-095), where the view was focused last.
   const leave = () => {
@@ -1064,7 +1065,7 @@ export const Composer = memo(function Composer({
   const canSend = useCanSendPrompt();
   const blank = isBlank(draft);
   const disabled = !canSend || switching || imageReads > 0 || blank;
-  const delivery = useDelivery(threadId, blank);
+  const delivery = useDelivery(threadId, blank, inputRef);
   const attach = useCallback(
     (files: readonly File[]) => {
       if (files.length === 0) return;

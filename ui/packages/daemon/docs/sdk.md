@@ -86,7 +86,7 @@ AI-assisted section by OpenAI Codex (GPT-6). Reasoning effort unavailable.
 
 | Export | What it does |
 | --- | --- |
-| `useThreadActions()` | `select`, `rename`, `archive`, `stop`, `restart`, `sendDraft()`, `createDraft(created?)` (the draft's thread, its message, if any, the first one), `compact(threadId, instructions?)`, … |
+| `useThreadActions()` | `select`, `rename`, `archive`, `stop`, `restart`, `sendDraft(accepted?)`, `createDraft(created?)` (allows an empty draft), `compact(threadId, instructions?)`, … |
 | `useOpenFile()` | `openFile(path, { line?, diff? })`: opens a file in a tab of the `main` slot (else a panel); a bare or partial name finds the file. |
 | `useMissingFile(path, missing, { line?, diff? })` | While `missing`, finds the file `path` names and opens it or lets the user pick. |
 | `useFileTabs(workspaceId)` | `{ tabs, widgets, active, select(id), close(path), closeTab(id) }`: this window's tabs of the `main` slot. |
@@ -101,6 +101,11 @@ AI-assisted section by OpenAI Codex (GPT-6). Reasoning effort unavailable.
 | `onThreadSignal(host, threadId, name, listener)` | Hears a plugin's `ctx.threads.signal(threadId, name, data)`: `listener(data)` while this window follows the thread; returns its removal. |
 | `usePathSources()` | `{ complete(path) }` for the kit's `PathField`: directories on the daemon's machine. |
 | `ThreadLink` | `<Markdown text={…} threadLink={ThreadLink} />`: renders `omfp://thread/<id>` links as the chat does. |
+
+Both draft actions take an optional synchronous function of the new thread ID. It runs after creation succeeds,
+before the window selects the thread. If the function throws, the window reports the problem and still retires
+the submitted draft. `sendDraft` resolves to `true` for the accepted message. `createDraft` returns the new ID
+on success or `undefined` if setup failed, so a dependent operation such as starting voice can stop.
 
 ## Window keys
 

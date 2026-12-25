@@ -1,7 +1,8 @@
 /**
  * `omfp:transcript`: the selected thread's transcript, virtualized with `@tanstack/react-virtual` (UI-042): only the
  * items around the viewport are in the DOM, heights are measured as they render, and the view follows the bottom
- * while pinned. The transcript handles PageUp/PageDown/Home/End itself (WebKitGTK does not scroll a focused
+ * while pinned. Receipts stay visible while loading (UI-1773).
+ * The transcript handles PageUp/PageDown/Home/End itself (WebKitGTK does not scroll a focused
  * container, S-11) and the transcript-scope `nav.*` commands (UI-095): `j`/`k` page through an item taller than the
  * viewport before moving on (UI-370), `Ctrl-d`/`Ctrl-u` and PageDown/PageUp scroll and keep the focus while the
  * focused item shows (UI-371). Every scroll is instant, so no motion setting changes them. A user message offers
@@ -88,6 +89,7 @@ import { InterruptedTurn } from "./interrupted.tsx";
 import { blockCardKey, MessageRow, NoticeRowView, SystemRowView } from "./message.tsx";
 import type { WidgetProps } from "./props.ts";
 import { collapsedThinkingHints, NO_MARKS, revealInline, textRanges, useSearchHighlights } from "./search.ts";
+import { useDelivery } from "./sending.tsx";
 import { measurementsKey, pinKey, useClock, useExpandCards, useSelectedThread } from "./state.ts";
 
 /** Height assumed for an item before it is measured. */
@@ -133,7 +135,17 @@ export function ThreadPlaceholder({ threadId }: { threadId: string | undefined }
       {strings.chat.noThread}
     </div>
   ) : (
-    <div className="omfp-chat__empty" data-testid="thread-loading" data-thread-id={threadId}>
+    <LoadingThread threadId={threadId} />
+  );
+}
+
+/** The creation receipt can precede the first transcript snapshot (UI-1773). */
+function LoadingThread({ threadId }: { threadId: string }) {
+  const delivery = useDelivery(threadId, true);
+  const status = delivery.pending ?? delivery.sent;
+  return (
+    <div className="omfp-chat__empty" role="status" data-testid="thread-loading" data-thread-id={threadId}>
+      {status && <span>{status} · </span>}
       {strings.chat.loading}
     </div>
   );

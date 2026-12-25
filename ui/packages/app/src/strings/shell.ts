@@ -1,4 +1,4 @@
-/** Texts of the frame and the shell widgets (threads, header, workspace, dialogs, command line). */
+/** Texts of the frame and shell widgets, including first-message receipts (UI-1769, UI-1773). */
 
 import type { HarnessIdentity } from "@omfp/protocol";
 
@@ -124,6 +124,8 @@ export const shell = {
     preparing: "Preparing message…",
     wait: "Wait for the first message to finish before starting a thread in another workspace.",
     review: "Message not sent. Review the remaining attachments and send again.",
+    receiptFailed: (why: string) =>
+      `The thread was created, but a widget could not update. Check the thread before sending again. ${why}`,
     needAccount: "Choose an account to send",
     maybeSent: (why: string) =>
       `Your first message may have been sent. Check your threads before sending again. ${why}.`,

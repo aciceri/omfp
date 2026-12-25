@@ -643,6 +643,36 @@ describe("composer", () => {
     });
   });
 
+  // spec: UI-060, UI-064, UI-1270, UI-1770
+  test("a thread switch cannot bypass a running image read and send only the text", async () => {
+    const { client, flush, host } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+    const bytes = Promise.withResolvers<ArrayBuffer>();
+    const slow = new File([], "photo.png", { type: "image/png" });
+    Object.defineProperty(slow, "arrayBuffer", { value: () => bytes.promise });
+    await userEvent.type(input(), "look");
+    fireEvent.paste(input(), { clipboardData: { files: [slow], getData: () => "" } });
+    act(() => host.window.set(SELECTED_THREAD, "02T"));
+    client.thread("02T", fixtureEvents("text_reply"));
+    flush();
+    expect(screen.getByTestId("send-status").textContent).toBe("");
+    act(() => host.window.set(SELECTED_THREAD, THREAD));
+    client.thread(THREAD, fixtureEvents("text_reply"));
+    flush();
+    fireEvent.submit(screen.getByTestId("composer"));
+    expect(client.callsTo("thread.prompt")).toHaveLength(0);
+    expect(screen.getByTestId<HTMLButtonElement>("send").disabled).toBe(true);
+    expect(screen.getByTestId("send-status").textContent).toBe("Reading images…");
+    await act(async () => bytes.resolve(new Uint8Array([0x89, 0x50, 0x4e, 0x47]).buffer));
+    await screen.findByTestId("attachment");
+    expect(screen.getByTestId("send-status").textContent).toBe("");
+    await userEvent.click(screen.getByTestId("send"));
+    expect(client.callsTo("thread.prompt")[0]?.params).toEqual({
+      threadId: THREAD,
+      text: "look",
+      images: [{ type: "image", data: "iVBORw==", mimeType: "image/png" }],
+    });
+  });
+
   // spec: UI-1270
   test("a slow file read does not send a partial prompt, and a failed read does not discard the other images", async () => {
     const { client, host } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));

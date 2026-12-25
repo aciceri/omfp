@@ -3,6 +3,8 @@
 Hooks over the daemon for widgets and window modules. Types come with the module; the protocol methods are at
 omfp://protocol/methods.
 
+AI-assisted updates to draft state by OpenAI Codex (GPT-6). Reasoning effort unavailable.
+
 ## The widget and its state
 
 | Export | What it gives |
@@ -107,7 +109,10 @@ Read with `useWindowState(KEY)`; the `set` writes a request.
 | Export | What it holds |
 | --- | --- |
 | `SELECTED_THREAD` | The thread id this window shows. |
-| `DRAFT_THREAD` | `{ workspaceId }` of the draft thread being written, else `undefined`. |
+| `DRAFT_THREAD` | The draft workspace with its selected Pi model or native account, if any. The value is `undefined` when there is no draft. |
+| `DRAFT_MESSAGE` | The text, pasted text chips and images of the first message in this window. |
+| `DRAFT_READS` | The composer's outstanding image reads for the first message. Each resolves to whether all its files attached. Use `sendDraft()` to wait for them and send once. |
+| `DRAFT_CREATING` | True while the first message is being prepared or the thread is starting. Keep the message and destination read-only until it clears. A reply respects any later chat selection. |
 | `FRAME_LAYOUT` | `"wide"`, `"narrow"` or `"mobile"`: read it to give way on a phone; never set it. |
 | `REVEAL_WIDGET` | `{ reference, nonce, instance? }` (a new `nonce` per request): shows that widget; with `instance`, only the node whose `instance` prop is it (omfp://docs/views, Reveals). |
 | `OPEN_JOB` | `{ workspaceId, job, nonce }`: opens a declared job's runs in `omfp:jobs` (reveal `omfp:jobs` too). |

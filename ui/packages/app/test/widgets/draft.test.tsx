@@ -517,6 +517,140 @@ describe("draft thread", () => {
     });
   });
 
+  // spec: UI-023, UI-060, UI-1767, UI-1770
+  test("an image alone lights up Start thread while it is being read and Enter reserves the destination", async () => {
+    const { client, user } = setup();
+    await act(async () =>
+      client.callsTo("auth.models")[0]?.resolve({
+        models: [{ id: "chosen", name: "Chosen model", provider: "fake" }],
+      }),
+    );
+    const slow = slowPngFile();
+    const input = screen.getByTestId<HTMLTextAreaElement>("composer-input");
+    const button = screen.getByTestId<HTMLButtonElement>("send");
+    const status = () => screen.getByTestId("send-status").textContent;
+    fireEvent.paste(input, { clipboardData: { files: [slow.file], getData: () => "" } });
+    expect(button.disabled).toBe(false);
+    expect(status()).toBe("Reading images…");
+    await user.keyboard("{Enter}{Enter}");
+    expect(status()).toBe("Preparing message…");
+    expect(button.disabled).toBe(true);
+    expect(input.readOnly).toBe(true);
+    expect(within(screen.getByTestId("model-select")).getByRole<HTMLButtonElement>("button").disabled).toBe(true);
+    expect(client.callsTo("threads.create")).toHaveLength(0);
+    await act(async () => {
+      slow.release();
+      await slow.read;
+    });
+    expect(status()).toBe("Starting thread…");
+    expect(client.callsTo("threads.create").map(({ params }) => params)).toEqual([
+      { workspace: { id: "w1" }, images: [PNG] },
+    ]);
+  });
+
+  // spec: UI-023, UI-064, UI-1770
+  test("reopening a submitted draft still waits for the image and keeps the message read-only", async () => {
+    const { host, user, client } = setup();
+    const slow = slowPngFile();
+    const field = () => screen.getByTestId<HTMLTextAreaElement>("composer-input");
+    await user.type(field(), "look");
+    fireEvent.paste(field(), { clipboardData: { files: [slow.file], getData: () => "" } });
+    await user.keyboard("{Enter}");
+    act(() => threadActions(host).select("t1"));
+    act(() => threadActions(host).openDraft("w1"));
+    expect(field().readOnly).toBe(true);
+    expect(screen.getByTestId("send-status").textContent).toBe("Preparing message…");
+    await user.type(field(), "not yet{Enter}");
+    await act(async () => {
+      slow.release();
+      await slow.read;
+    });
+    expect(client.callsTo("threads.create").map(({ params }) => params)).toEqual([
+      { workspace: { id: "w1" }, prompt: "look", images: [PNG] },
+    ]);
+  });
+
+  // spec: UI-023, UI-1770
+  test("an image read cannot redirect a submitted first message to another workspace", async () => {
+    const { host, user, client } = setup();
+    const slow = slowPngFile();
+    const field = screen.getByTestId("composer-input");
+    await user.type(field, "workspace one only");
+    fireEvent.paste(field, { clipboardData: { files: [slow.file], getData: () => "" } });
+    await user.keyboard("{Enter}");
+    act(() => threadActions(host).openDraft("w2"));
+    await act(async () => {
+      slow.release();
+      await slow.read;
+    });
+    expect(client.callsTo("threads.create").map(({ params }) => params)).toEqual([
+      { workspace: { id: "w1" }, prompt: "workspace one only", images: [PNG] },
+    ]);
+    expect(host.window.get(DRAFT_THREAD)?.workspaceId).toBe("w1");
+    expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual([expect.stringMatching(/wait.*thread/i)]);
+  });
+
+  // spec: UI-023, UI-1270, UI-1770
+  test("a failed attachment after Enter keeps the other images and text for review without sending a partial message", async () => {
+    const { user, client, host } = setup();
+    const bad = pngFile();
+    const bytes = Promise.withResolvers<ArrayBuffer>();
+    Object.defineProperty(bad, "arrayBuffer", { value: () => bytes.promise });
+    const field = screen.getByTestId("composer-input");
+    await user.type(field, "two photos");
+    fireEvent.paste(field, { clipboardData: { files: [pngFile(), bad], getData: () => "" } });
+    await user.keyboard("{Enter}");
+    await act(async () => bytes.reject(new Error("unreadable")));
+    expect(client.callsTo("threads.create")).toHaveLength(0);
+    expect(host.window.get(DRAFT_MESSAGE)).toEqual({ text: "two photos", images: [PNG], pastes: [] });
+    expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual([
+      "Could not read “a.png”.",
+      expect.stringContaining("Review"),
+    ]);
+    await user.click(screen.getByTestId("send"));
+    expect(client.callsTo("threads.create")[0]?.params).toEqual({
+      workspace: { id: "w1" },
+      prompt: "two photos",
+      images: [PNG],
+    });
+  });
+
+  // spec: UI-023, UI-064, UI-1771, UI-1749
+  test("a failed first prompt cannot overwrite a draft typed in the new thread before the reply", async () => {
+    const { host, user, client, flush } = setup();
+    await user.type(screen.getByTestId("composer-input"), "original{Enter}");
+    const survivor = thread("t9", "just listed", "w1");
+    client.indexEvents({ kind: "thread_upserted", thread: survivor });
+    flush();
+    act(() => {
+      threadActions(host).select("t9");
+      host.window.set(draftKey("t9"), { text: "next", images: [], pastes: [] });
+      threadActions(host).select("t1");
+    });
+    await act(async () =>
+      client.callsTo("threads.create")[0]?.reject(
+        new CallError({
+          kind: "daemon",
+          error: { code: "omp_error", message: "refused", details: { threadId: "t9" } },
+        }),
+      ),
+    );
+    expect(host.window.get(draftKey("t9")).text).toBe("original\n\nnext");
+    expect(host.window.get(SELECTED_THREAD)).toBe("t1");
+    expect(host.window.get(DRAFT_THREAD)).toBeUndefined();
+  });
+
+  // spec: UI-023, UI-064, UI-1771
+  test("a late first receipt leaves the chat the user has switched to selected", async () => {
+    const { host, user, client } = setup();
+    await user.type(screen.getByTestId("composer-input"), "start in the background{Enter}");
+    act(() => threadActions(host).select("t1"));
+    await act(async () => client.callsTo("threads.create")[0]?.resolve(thread("t9", "", "w1")));
+    expect(host.window.get(SELECTED_THREAD)).toBe("t1");
+    expect(host.window.get(DRAFT_THREAD)).toBeUndefined();
+    expect(host.window.get(DRAFT_MESSAGE).text).toBe("");
+  });
+
   // spec: UI-023, UI-060
   test("a send right after a paste waits for the image being read and sends it", async () => {
     const { client, user } = setup();
@@ -598,11 +732,11 @@ describe("draft thread", () => {
       images: [PNG],
     });
   });
-  // spec: UI-023, UI-030, UI-064
+  // spec: UI-023, UI-030, UI-064, UI-1771
   test("a failed first prompt selects the surviving thread and retries its full draft without creating another", async () => {
     const { client, host, user, flush } = setup();
     const message = {
-      text: "review [Paste #1, 12 chars]",
+      text: "review [Paste #1, 12 chars]\n  ",
       pastes: [{ id: 1, text: "first\nsecond" }],
       images: [{ type: "image" as const, mimeType: "image/png", data: "aW1hZ2U=" }],
     };

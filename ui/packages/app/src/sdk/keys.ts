@@ -124,8 +124,12 @@ export const DRAFT_THREAD = windowKey<DraftThread | undefined>("draftThread", un
 /** The composer text of the {@link DRAFT_THREAD}; dropped with it. */
 export const DRAFT_MESSAGE = windowKey<Draft>("draft/draftThread", EMPTY_DRAFT);
 
-/** The {@link DRAFT_THREAD}'s `threads.create` is on its way (its composer's send or mic, UI-023): its message stays
- * read-only and unsent until the call settles, whatever became of the live session the mic started. */
+/** Outstanding image reads of the window's draft (UI-1770), each resolving to whether every file attached.
+ * Only the handles live here. The resulting images belong to DRAFT_MESSAGE. */
+export const DRAFT_READS = windowKey<readonly Promise<boolean>[]>("draft/imageReads", Object.freeze([]));
+
+/** The first submit (or mic) has taken this draft. Hold the destination and message read-only through outstanding
+ * image reads and the create call, even if the widget unmounts or the live session ends (UI-023, UI-1770). */
 export const DRAFT_CREATING = windowKey<boolean>("draftCreating", false);
 
 /** Handoff review is transient. Neither message text nor a grant belongs in persisted window state. */

@@ -121,6 +121,9 @@ export const shell = {
     placeholder: "First message…",
     send: "Start thread",
     starting: "Starting thread…",
+    preparing: "Preparing message…",
+    wait: "Wait for the first message to finish before starting a thread in another workspace.",
+    review: "Message not sent. Review the remaining attachments and send again.",
     needAccount: "Choose an account to send",
     maybeSent: (why: string) =>
       `Your first message may have been sent. Check your threads before sending again. ${why}.`,

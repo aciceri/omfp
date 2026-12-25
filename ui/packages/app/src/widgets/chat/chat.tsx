@@ -4,7 +4,7 @@
  * composer; with no thread selected, the draft thread (UI-023, UI-1768).
  */
 
-import { DRAFT_CREATING, DRAFT_MESSAGE, DRAFT_THREAD, isBlank, strings, useWindowState } from "omfp/sdk";
+import { DRAFT_CREATING, DRAFT_MESSAGE, DRAFT_READS, DRAFT_THREAD, isBlank, strings, useWindowState } from "omfp/sdk";
 import { ComposerWidget } from "./composer.tsx";
 import { Interactions } from "./interactions.tsx";
 import { InterruptedTurn } from "./interrupted.tsx";
@@ -16,7 +16,8 @@ import { ThreadPlaceholder, Transcript } from "./transcript.tsx";
 function DraftHint() {
   const [message] = useWindowState(DRAFT_MESSAGE);
   const [creating] = useWindowState(DRAFT_CREATING);
-  return !creating && isBlank(message) ? strings.shell.draft.empty : null;
+  const [reads] = useWindowState(DRAFT_READS);
+  return !creating && reads.length === 0 && isBlank(message) ? strings.shell.draft.empty : null;
 }
 
 export function ChatWidget(_props: WidgetProps) {

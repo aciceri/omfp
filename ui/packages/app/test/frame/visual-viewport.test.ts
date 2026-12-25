@@ -176,4 +176,11 @@ describe("the keyboard's state", () => {
     expect(keyboardState({ ...reading, height: 483, full: 812 })).toEqual(["open", "covered"]);
     expect(keyboardState({ ...reading, height: 483, full: 812, ios: undefined })).toEqual(["open"]);
   });
+
+  // spec: UI-1868
+  test("held sideways, the keyboard leaves room for the composer alone", () => {
+    const ios = { screen: 402, held: "landscape" } as const;
+    expect(keyboardState({ ...reading, height: 126, full: 382, ios })).toEqual(["open", "tight"]);
+    expect(keyboardState({ ...reading, height: 195, full: 382, ios })).toEqual(["open", "tight", "covered"]);
+  });
 });

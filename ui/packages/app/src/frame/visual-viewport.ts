@@ -3,11 +3,13 @@
  * (UI-424), iOS's lies over a page that keeps its height, and iOS then pans the page to show the focused field. So the
  * app takes the visual viewport's height, the page is put back at its top (UI-1863), and a drag that no scroll area
  * takes does not pan it (UI-1864). What the keyboard leaves room for is said on `<html>` as `data-keyboard`, for the
- * styles (UI-1867).
+ * styles (UI-1867, UI-1868).
  */
 
 /** An on-screen keyboard is at least this tall (px): browser bars and a hardware keyboard's shortcut bar are not. */
 const KEYBOARD_MIN = 150;
+/** Under this height (px) the app has room for the composer, but not for the bars around the conversation. */
+const TIGHT_BELOW = 200;
 /** Zoomed in further than this, the user pans the page on purpose. */
 const ZOOMED = 1.01;
 /**
@@ -33,14 +35,18 @@ export interface ViewportReading {
 }
 
 /**
- * What the styles need to know of the keyboard (`data-keyboard`), empty without one: `open`, and
- * `covered` when iOS's bar of field arrows hides the bottom of the app.
+ * What the styles need to know of the keyboard (`data-keyboard`), empty without one: `open`; `tight` when only the
+ * composer fits above it; `covered` when iOS's bar of field arrows hides the bottom of the app.
  */
 export function keyboardState({ height, full, editing, ios }: ViewportReading): readonly string[] {
   if (!editing || full - height < KEYBOARD_MIN) {
     return [];
   }
-  return ["open", ...(ios !== undefined && ios.screen - height < COUNTED_OVER[ios.held] ? ["covered"] : [])];
+  return [
+    "open",
+    ...(height < TIGHT_BELOW ? ["tight"] : []),
+    ...(ios !== undefined && ios.screen - height < COUNTED_OVER[ios.held] ? ["covered"] : []),
+  ];
 }
 
 /** Whether a scroll area between `target` and the page can still move for a finger that moved by `dy`. */

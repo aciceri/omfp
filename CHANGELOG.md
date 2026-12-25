@@ -90,6 +90,7 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
   the composer, and dragging the page no longer moves or bounces the whole app.
 - The message field of a new thread is no longer pushed out of sight when a phone's keyboard opens.
 - A conversation at its end stays at its end when a phone's keyboard opens or closes.
+- Typing on a phone held sideways: the composer stays in view above the keyboard instead of leaving the screen.
 - While you type on a phone, the bottom bar (Threads, Chat, Side, Commands) leaves its row to the conversation.
 - A window the daemon refuses for its protocol version now says that reloading it loads the app that fits the daemon.
 - The desktop shell no longer writes the access token to its log when the system cannot open the daemon's page in a

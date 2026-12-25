@@ -538,9 +538,17 @@
   }
 
   /* While the on-screen keyboard is open (`data-keyboard`, visual-viewport.ts), the conversation has the row of the
-   * phone's bottom bar (UI-1867). Where iOS's bar of field arrows would hide the app's end, the app ends above it. */
-  :root[data-keyboard] .omfp-app .omfp-frame__slot[data-slot="phoneBar"] {
+   * phone's bottom bar (UI-1867), and above a keyboard that leaves room for little more than the composer, those of the
+   * mode line and the thread's header too (UI-1868): the composer then stays whole, even under the browser's own bars.
+   * A bar one types in stays. Where iOS's bar of field arrows would hide the app's end, the app ends above it. */
+  :root[data-keyboard] .omfp-app .omfp-frame__slot[data-slot="phoneBar"],
+  :root[data-keyboard~="tight"] .omfp-app[data-layout="mobile"] .omfp-frame__mode:not(:focus-within),
+  :root[data-keyboard~="tight"] .omfp-app[data-layout="mobile"] .omfp-thread-header:not(:focus-within) {
     display: none;
+  }
+
+  :root[data-keyboard~="tight"] .omfp-app {
+    min-block-size: 3.5rem;
   }
 
   :root[data-keyboard~="covered"] .omfp-app {

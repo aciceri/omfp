@@ -1382,13 +1382,14 @@
 
   /* A touch screen (UI-1273): the actions on one row, whatever the width; the text area grows up to a quarter of the
    * visual viewport (`--vvh` on a phone, else the dynamic viewport, which the on-screen keyboard shrinks with
-   * `interactive-widget=resizes-content`, UI-424) and then scrolls, so the transcript keeps the rest. */
+   * `interactive-widget=resizes-content`, UI-424) and then scrolls, so the transcript keeps the rest; one line always
+   * fits (UI-1868). */
   .omfp-composer[data-touch] .omfp-compose__actions {
     flex-wrap: nowrap;
   }
 
   .omfp-composer[data-touch] .omfp-compose__field .omfp-textarea {
-    max-block-size: calc(var(--vvh, 100dvh) / 4);
+    max-block-size: max(3.5rem, var(--vvh, 100dvh) / 4);
   }
 
   /* On phones, display the activity preview whole or not at all (UI-1272). The zero-width first item keeps a

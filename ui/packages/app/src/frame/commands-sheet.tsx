@@ -36,6 +36,7 @@ import { SEARCH_DELAY_MS } from "../vm/threads.ts";
 import { grouped } from "./commands-sheet.ts";
 import { buildChoices, type Choice, filterChoices, parsePaletteQuery, type Shelf } from "./palette-model.ts";
 import { PaletteSettings } from "./palette-settings.tsx";
+import { WorkspaceChanges } from "./workspace-changes.tsx";
 
 const text = strings.shell.palette;
 const mobile = strings.shell.commandsSheet;
@@ -105,7 +106,7 @@ interface Origin {
   readonly view: string | undefined;
   readonly scopes: readonly string[];
   readonly touch: boolean;
-  readonly manage: boolean;
+  readonly manage: false | "customize" | "changes";
 }
 export function PaletteWindow(props: PaletteProps) {
   const [thread] = useWindowState(SELECTED_THREAD);
@@ -115,7 +116,8 @@ export function PaletteWindow(props: PaletteProps) {
     if (session && (thread !== session.thread || view !== session.view)) setSession(undefined);
   }, [session, thread, view]);
   const [recent, setRecent] = useState<readonly string[]>([]);
-  const open = (manage: boolean, touch: boolean) => {
+  const canInspect = useSupports("overlay.inspect");
+  const open = (manage: Origin["manage"], touch: boolean) => {
     if (session) return;
     const element = document.activeElement;
     setSession({ element, scopes: scopesAt(element), touch, manage, thread, view });
@@ -132,7 +134,14 @@ export function PaletteWindow(props: PaletteProps) {
     aliases: ["shortcuts"],
     title: text.customize,
     enabled: (args) => !args?.length,
-    run: () => open(true, false),
+    run: () => open("customize", false),
+  });
+  useCommand({
+    id: "overlay.history",
+    aliases: ["changes"],
+    title: strings.shell.overlayHistory.title,
+    enabled: (args) => canInspect && props.workspaceId !== undefined && !args?.length,
+    run: () => open("changes", false),
   });
   if (!session) return null;
   return (
@@ -251,8 +260,8 @@ function CommandsSheet({
   const workspace = workspaceId === undefined ? undefined : workspaces.get(workspaceId);
   const choose = (row: Choice) => {
     if (chosen.current) return;
-    if (row.kind === "command" && row.id === "palette.customize") {
-      setManage(true);
+    if (row.kind === "command" && (row.id === "palette.customize" || row.id === "overlay.history")) {
+      setManage(row.id === "overlay.history" ? "changes" : "customize");
       return;
     }
     chosen.current = () => {
@@ -398,8 +407,16 @@ function CommandsSheet({
             onPress={onClose}
           />
         </div>
-        {manage ? (
-          <PaletteSettings state={state} workspaceId={workspaceId} onClose={onClose} standalone={standalone} />
+        {manage === "changes" && workspaceId ? (
+          <WorkspaceChanges key={workspaceId} workspaceId={workspaceId} workspace={workspace?.name} />
+        ) : manage ? (
+          <PaletteSettings
+            state={state}
+            workspaceId={workspaceId}
+            onClose={onClose}
+            standalone={standalone}
+            onChanges={() => setManage("changes")}
+          />
         ) : (
           <>
             <div className="omfp-palette__filters">
@@ -487,7 +504,12 @@ function CommandsSheet({
               )}
             </div>
             <div className="omfp-palette__foot">
-              <Button size="sm" variant="quiet" icon={<Icon name="settings-2" />} onPress={() => setManage(true)}>
+              <Button
+                size="sm"
+                variant="quiet"
+                icon={<Icon name="settings-2" />}
+                onPress={() => setManage("customize")}
+              >
                 {text.shortcuts}
               </Button>
               <span aria-live="polite">

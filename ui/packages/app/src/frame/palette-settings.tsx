@@ -23,11 +23,16 @@ export function PaletteSettings({
   state,
   workspaceId,
   onClose,
+  onChanges,
   standalone,
-}: Pick<PaletteProps, "state" | "workspaceId" | "standalone"> & { readonly onClose: () => void }) {
+}: Pick<PaletteProps, "state" | "workspaceId" | "standalone"> & {
+  readonly onClose: () => void;
+  readonly onChanges: () => void;
+}) {
   const { commands } = useHost();
   const { palette, blocked, invalid } = state;
   const supported = useSupports("palette.edit");
+  const changes = useSupports("overlay.inspect");
   const call = useCall();
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState(false);
@@ -52,6 +57,11 @@ export function PaletteSettings({
   return (
     <div className="omfp-palette__settings">
       <h3>{text.customize}</h3>
+      {workspaceId && changes && (
+        <Button variant="quiet" size="sm" onPress={onChanges}>
+          {strings.shell.overlayHistory.title}
+        </Button>
+      )}
       {invalid ? (
         <p role="alert">{text.damaged}</p>
       ) : !workspaceId || !supported ? (

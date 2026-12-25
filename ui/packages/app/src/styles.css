@@ -222,6 +222,123 @@
     font-size: var(--omfp-fs-lg);
   }
 
+  /* UI-1790. One quiet, paged list. Long values expand inside the palette, never across it. */
+  .omfp-history header,
+  .omfp-history__controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--omfp-s2);
+  }
+  .omfp-history header {
+    margin-block-end: var(--omfp-s1);
+  }
+  .omfp-history header h3 {
+    margin: 0;
+    outline: none;
+  }
+  .omfp-history header > span {
+    max-width: 40%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .omfp-history header > span,
+  .omfp-history small {
+    color: var(--omfp-on-surface-variant);
+    font-size: var(--omfp-fs-xs);
+  }
+  .omfp-history header > :where(button),
+  .omfp-history__controls > :last-child {
+    margin-inline-start: auto;
+  }
+  .omfp-history__list,
+  .omfp-history__diff {
+    list-style: none;
+    padding: 0;
+    margin: var(--omfp-s2) 0;
+  }
+  .omfp-history__diff li {
+    border-inline-start: var(--omfp-bw) solid var(--omfp-rule);
+    padding-inline-start: var(--omfp-s3);
+    margin-block: var(--omfp-s4);
+  }
+  .omfp-history__diff [data-change="added"] {
+    border-color: var(--omfp-success);
+  }
+  .omfp-history__diff [data-change="removed"] {
+    border-color: var(--omfp-warning);
+  }
+  .omfp-history__command small,
+  .omfp-history__diff li > small {
+    display: block;
+  }
+  .omfp-history__list li + li {
+    border-block-start: var(--omfp-bw) solid var(--omfp-rule);
+  }
+  .omfp-history__list button {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    min-height: var(--omfp-touch);
+    gap: var(--omfp-s1) var(--omfp-s3);
+    padding: var(--omfp-s2);
+    font: inherit;
+    color: inherit;
+    background: transparent;
+    border: none;
+    cursor: pointer;
+    border-radius: var(--omfp-r-row);
+    text-align: start;
+  }
+  .omfp-history__list button span {
+    flex: 1 1 13rem;
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+    line-height: var(--omfp-lh-ui);
+  }
+  .omfp-history__list button:hover,
+  .omfp-history__list button:focus-visible {
+    background: var(--omfp-hover);
+  }
+  .omfp-history details {
+    margin-block: var(--omfp-s2);
+  }
+  .omfp-history summary {
+    color: var(--omfp-primary);
+    font-size: var(--omfp-fs-sm);
+    cursor: pointer;
+  }
+  .omfp-history :is(pre, code) {
+    display: block;
+    max-inline-size: 100%;
+    margin-block: var(--omfp-s1);
+    font: var(--omfp-fs-xs) / var(--omfp-lh-prose) var(--omfp-font-code);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
+  .omfp-history :where(pre) {
+    max-block-size: 15rem;
+    overflow: auto;
+    background: var(--omfp-surface);
+    padding: var(--omfp-s2);
+  }
+  .omfp-history__command :where(kbd) {
+    font: var(--omfp-fs-sm) / var(--omfp-lh-prose) var(--omfp-font-code);
+  }
+  .omfp-history__editor {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+    gap: var(--omfp-s2);
+  }
+  .omfp-history__editor textarea {
+    font-family: var(--omfp-font-code);
+  }
+
   .omfp-palette__action,
   .omfp-palette__settings section {
     display: grid;
@@ -1165,6 +1282,72 @@
    * tabs keep their width and the list scrolls sideways without a visible scrollbar, its edges with more tabs past
    * them fading out (`data-more-start`/`data-more-end`, set by the view's tab bar), its selected tab scrolled into
    * view. */
+  .omfp-view__tabbar[hidden] {
+    display: none;
+  }
+  .omfp-saved-panel {
+    flex: 1;
+    min-block-size: 0;
+    min-inline-size: 0;
+    overflow: auto;
+    padding: var(--omfp-s5);
+    overflow-wrap: anywhere;
+    line-height: var(--omfp-lh-prose);
+    user-select: text;
+  }
+  .omfp-saved-panel h3 {
+    margin: 0;
+    font-size: var(--omfp-fs-lg);
+  }
+  .omfp-saved-panel p {
+    margin-block: var(--omfp-s2);
+    color: var(--omfp-on-surface-variant);
+  }
+  .omfp-saved-panel dl > div {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: var(--omfp-s2);
+    border-block-start: var(--omfp-bw) solid var(--omfp-rule);
+    padding-block: var(--omfp-s3);
+  }
+  .omfp-saved-panel dt {
+    color: var(--omfp-on-surface-variant);
+  }
+  .omfp-saved-panel dd {
+    margin: 0;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .omfp-saved-panel [data-tone="good"] dd {
+    color: var(--omfp-success);
+  }
+  .omfp-saved-panel [data-tone="warn"] dd {
+    color: var(--omfp-warning);
+  }
+  .omfp-saved-panel [data-tone="bad"] dd {
+    color: var(--omfp-error);
+  }
+  .omfp-history__diff .omfp-saved-panel,
+  .omfp-history__command {
+    margin-block: var(--omfp-s1) var(--omfp-s3);
+    padding: 0;
+    max-block-size: 15rem;
+    overflow: auto;
+  }
+  .omfp-history__diff .omfp-saved-panel h3 {
+    font-size: inherit;
+  }
+  .omfp-history__diff .omfp-saved-panel dl {
+    margin-block: var(--omfp-s1);
+  }
+  .omfp-history__diff .omfp-saved-panel dl > div {
+    padding-block: var(--omfp-s1);
+  }
+  .omfp-history__diff .omfp-saved-panel p {
+    margin-block: 0 var(--omfp-s1);
+    font-size: var(--omfp-fs-sm);
+  }
   .omfp-view__tabbar {
     flex: none;
     display: flex;

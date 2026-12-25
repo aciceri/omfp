@@ -42,6 +42,10 @@ const topics = new Map([
   ["swarm.open", "full yolo launch orchestrate parallel agents workers swarm remote machines recent runs"],
   ["thread.approvals", "permissions pi yolo supervised approve"],
   ["palette.customize", "edit rebind commands command palette pinned shortcuts keys agent tools customize"],
+  [
+    "overlay.history",
+    "workspace changes history undo step back revert git overlay panels dashboard versions shortcuts json",
+  ],
   ["window.theme", "appearance colors color scheme light dark"],
 ]);
 const suggestions = ["swarm.open", "thread.access", "thread.new", "window.theme", "palette.customize"];

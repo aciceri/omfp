@@ -21,6 +21,7 @@ import {
 } from "react";
 import { focusPane, shownPanes, TAB_STEP_EVENT } from "../keymap/panes.ts";
 import { closeOpened, useWorkspaceFolder } from "../sdk/files.ts";
+import { useSnapshot } from "../sdk/hooks.ts";
 import { type FileTabsState, REVEAL_WIDGET, useFileTabs, useHost, useWindowState, widgetTabId } from "../sdk/index.ts";
 import { sameJson } from "../sdk/json.ts";
 import { HIDDEN_TABS } from "../sdk/keys.ts";
@@ -46,6 +47,7 @@ import {
   widgetsIn,
 } from "./layout.ts";
 import { type OpenedTab, openedFileTab, renderOpenedPanel, renderOpenedTab } from "./opened-tab.tsx";
+import { SavedPanel } from "./overlay-panel.tsx";
 import type { WidgetRegistry } from "./resolve.ts";
 import { isSideSlot, SIDE_COLLAPSED, sideKey, withSide } from "./side.ts";
 import { effectiveSizes, PANE_SIZES, sizesKey, withSizes } from "./sizes.ts";
@@ -495,9 +497,18 @@ function TabsNode({
     }
   }, [emptied]);
   const opened = main ? openedTabs(files) : [];
+  const side = isSideSlot(tree);
+  const panels =
+    useSnapshot((m) =>
+      side && scope.workspaceId !== undefined ? m.views.get(scope.workspaceId)?.overlay?.panels : undefined,
+    ) ?? [];
   useRevealTab(own, select, show, scope.workspaceId, scope.area !== undefined);
   useRevealSide(tree, own, scope);
-  const ids = [...shown.map(({ id }) => id), ...opened.map(({ id }) => id)];
+  const ids = [
+    ...shown.map(({ id }) => id),
+    ...opened.map(({ id }) => id),
+    ...panels.map((panel) => `overlay:${panel.id}`),
+  ];
   const selected = chosen !== undefined && ids.includes(chosen) ? chosen : ids[0];
   const bar = useTabBar(selected);
   useTabSteps(bar, ids, selected, select);
@@ -561,7 +572,9 @@ function TabsNode({
   };
   const [only] = shown;
   // A container with tabs this window closed keeps its tab bar for the button showing them again (UI-1131).
-  if (only !== undefined && ids.length === 1 && hiddenHere.length === 0) {
+  // Keep the side widget mounted when the first saved panel arrives or the last one goes.
+  const single = only !== undefined && ids.length === 1 && hiddenHere.length === 0;
+  if (!side && single) {
     return (
       <div className="omfp-view__tabs" data-layout="tabs" data-path={path} data-slot={slot}>
         <div className="omfp-view__panel">
@@ -579,7 +592,12 @@ function TabsNode({
       {...(selected === undefined ? {} : { selectedKey: selected })}
       onSelectionChange={(key) => select(String(key))}
     >
-      <div className="omfp-view__tabbar" ref={bar} {...(main || editable ? closableTabBarHandlers(close) : {})}>
+      <div
+        className="omfp-view__tabbar"
+        hidden={single}
+        ref={bar}
+        {...(main || editable ? closableTabBarHandlers(close) : {})}
+      >
         <TabList aria-label={strings.shell.responsive.tabs(tree.kind, main ? MAIN_SLOT : path)}>
           {[
             ...own.flatMap(({ child, id, hidden }, index) => {
@@ -604,6 +622,11 @@ function TabsNode({
               );
             }),
             ...opened.map((tab) => renderOpenedTab(tab, closeTab)),
+            ...panels.map((panel) => (
+              <Tab key={`overlay:${panel.id}`} id={`overlay:${panel.id}`}>
+                {panel.title}
+              </Tab>
+            )),
           ]}
         </TabList>
         {hiddenHere.length > 0 && (
@@ -626,6 +649,11 @@ function TabsNode({
         </TabPanel>
       ))}
       {opened.map((tab) => renderOpenedPanel(tab, scope, "omfp-view__panel"))}
+      {panels.map((panel) => (
+        <TabPanel key={`overlay:${panel.id}`} id={`overlay:${panel.id}`} className="omfp-view__panel">
+          <SavedPanel panel={panel} />
+        </TabPanel>
+      ))}
     </Tabs>
   );
 }

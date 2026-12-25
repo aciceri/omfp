@@ -808,6 +808,13 @@
       ]
     },
     {
+      "id": "overlay.history",
+      "title": "Workspace changes",
+      "aliases": [
+        "changes"
+      ]
+    },
+    {
       "id": "palette.customize",
       "title": "Customize palette and shortcuts",
       "aliases": [

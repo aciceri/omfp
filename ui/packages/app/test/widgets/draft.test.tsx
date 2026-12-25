@@ -173,8 +173,9 @@ describe("draft thread", () => {
       checksLogin: true,
     } as const;
     const offer = "b".repeat(64);
+    // The picker takes a click while the accounts load (UI-1976); nothing is sent until one is chosen.
     const loading = within(screen.getByTestId("harness-select")).getByRole("button");
-    expect(loading.hasAttribute("disabled")).toBe(true);
+    expect(loading.hasAttribute("disabled")).toBe(false);
     await act(async () => client.callsTo("harnesses.list")[0]?.resolve({ profiles: [{ identity, offer }] }));
     const input = screen.getByTestId("composer-input");
     await user.type(input, "draft{Enter}");

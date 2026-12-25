@@ -1,9 +1,9 @@
-/** Thread and draft composers on desktop and phones (UI-1270..1272, UI-1727, UI-1762, UI-1767..1769, UI-1772, UI-1773, UI-1775). */
+/** Thread and draft composers on desktop and phones (UI-1270..1272, UI-1727, UI-1762, UI-1767..1769, UI-1772, UI-1773, UI-1775, UI-1776). */
 
 import { afterEach, expect, test } from "bun:test";
 import { copyFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { HarnessCatalog, ThreadSummary } from "@omfp/protocol";
+import type { HarnessCatalog, ThreadList, ThreadSummary } from "@omfp/protocol";
 import { FakeLlm } from "../../daemon/test/fake-llm/server.ts";
 import { installProfiles } from "../../daemon/test/kernel/profiles.ts";
 import type { Journey } from "../src/journey.ts";
@@ -120,7 +120,10 @@ async function pickFile(journey: Journey): Promise<void> {
 
 /** Hold one outgoing RPC until the pending UI has been inspected. To lose its reply, close
  * the test socket only when the matching success arrives, before the client can see it. */
-async function holdRequest(journey: Journey, method: "threads.create" | "thread.prompt" | "thread.set_model") {
+async function holdRequest(
+  journey: Journey,
+  method: "harnesses.list" | "threads.create" | "thread.prompt" | "thread.set_model",
+) {
   await journey.session.execute(
     `
     const method = arguments[0];
@@ -161,6 +164,40 @@ async function holdRequest(journey: Journey, method: "threads.create" | "thread.
     if (mode === "lose-reply") await journey.element(`html[data-lost-composer-reply='${method}']`);
   };
 }
+
+// spec: UI-1737, UI-1767, UI-1776
+test(
+  "one click opens the native account picker before discovery returns",
+  async () => {
+    const j = await start("accounts", { folders: ["alpha"], model: { native: "alpha" } });
+    const release = await holdRequest(j, "harnesses.list");
+    await j.click("[data-testid=add-thread]");
+    await j.element("html[data-held-composer-request='harnesses.list']");
+    await j.type(FIELD, "First native message", { enter: true });
+    await j.element(STATUS, "Choose an account to send");
+    await j.element(`${SEND}:disabled`);
+    const picker = "[data-testid=harness-select] button";
+    await j.click(picker);
+    await j.screenshot("pending");
+    await j.element("[role=option][aria-disabled=true]", "Loading accounts");
+    await release();
+    await j.element("[role=option]", "Work · Claude Code");
+    expect(await j.texts("[role=option]")).toHaveLength(2);
+    await j.screenshot("ready");
+    await j.click("[role=option]", "Work · Claude Code");
+    await j.gone("[role=listbox]");
+    await j.element(`${SEND}:enabled`);
+    expect(
+      await j.session.execute("return document.activeElement === document.querySelector(arguments[0])", [FIELD]),
+    ).toBe(true);
+    expect((await j.call<ThreadList>("threads.list", {})).threads).toHaveLength(0);
+    await j.keys(Keys.enter);
+    await j.element("[data-testid=message]", "First native message");
+    await j.element("[data-testid=harness-account]", "business");
+    expect((await j.call<ThreadList>("threads.list", {})).threads).toHaveLength(1);
+  },
+  JOURNEY_MS,
+);
 
 function modelsAt(baseUrl: string) {
   const models = [

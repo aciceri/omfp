@@ -1,4 +1,4 @@
-/** L4: the draft thread (UI-023) in `omfp:chat` and `omfp:header` over a fake client. */
+/** L4: the draft thread (UI-023) in `omfp:chat` and `omfp:header` and account discovery (UI-1776) over a fake client. */
 
 import { afterEach, describe, expect, test } from "bun:test";
 import { CallError } from "@omfp/client";
@@ -100,6 +100,62 @@ describe("draft thread", () => {
       if (!pi) expect(screen.getByRole("listbox").textContent).not.toContain(":login");
       expect(client.callsTo("auth.login")).toHaveLength(0);
       expect(client.callsTo("harnesses.create")).toHaveLength(0);
+      cleanup();
+    }
+  });
+
+  // spec: UI-1737, UI-1763, UI-1776
+  test("the account picker opens during discovery and follows the original request through success, close or retry", async () => {
+    for (const outcome of ["choose", "closed", "empty", "retry"] as const) {
+      const { client, user, host } = setup(["harnesses.create", "harnesses.list"]);
+      const input = screen.getByTestId("composer-input");
+      await user.type(input, "still writing{Enter}");
+      const picker = within(screen.getByTestId("harness-select")).getByRole("button");
+      await user.click(picker);
+      const waiting = () => screen.getByRole("option", { name: /Loading accounts/ });
+      expect(waiting().getAttribute("aria-disabled")).toBe("true");
+      const requests = () => client.callsTo("harnesses.list");
+      expect(requests()).toHaveLength(1);
+      if (outcome === "closed") await user.keyboard("{Escape}");
+      if (outcome === "retry") {
+        await act(async () => requests()[0]?.reject(new Error("Catalog unavailable.")));
+        expect(screen.getByRole("option", { name: /Cannot read/ }).getAttribute("aria-disabled")).toBe("true");
+        await user.keyboard("{Escape}");
+        await user.click(picker);
+        expect(requests()).toHaveLength(2);
+        expect(waiting().getAttribute("aria-disabled")).toBe("true");
+      }
+      const identity = {
+        id: "Work",
+        kind: "claude",
+        node: "desk",
+        account: "office",
+        access: "full",
+        tools: "native",
+        checksLogin: true,
+      } as const;
+      const offer = "c".repeat(64);
+      const profiles = outcome === "empty" ? [] : [{ identity, offer }];
+      await act(async () => requests().at(-1)?.resolve({ profiles }));
+      expect(screen.queryAllByRole("option", { name: /Loading accounts/ })).toHaveLength(0);
+      expect(client.callsTo("harnesses.create")).toHaveLength(0);
+      expect(host.window.get(DRAFT_THREAD)?.harness).toBeUndefined();
+      expect(host.window.get(DRAFT_MESSAGE).text).toBe("still writing");
+      const send = screen.getByTestId("send") as HTMLButtonElement;
+      expect(send.disabled).toBe(true);
+      if (outcome === "closed") {
+        expect(screen.queryAllByRole("listbox")).toHaveLength(0);
+      } else if (outcome === "empty") {
+        expect(screen.getByRole("option", { name: /No native profiles/ }).getAttribute("aria-disabled")).toBe("true");
+      } else {
+        await user.click(screen.getByRole("option", { name: /Work.*office/ }));
+        expect(send.disabled).toBe(false);
+        expect(client.callsTo("harnesses.create")).toHaveLength(0);
+        await user.keyboard("{Enter}");
+        expect(client.callsTo("harnesses.create").map((call) => call.params)).toEqual([
+          { workspaceId: "w1", offer, access: "full", prompt: "still writing" },
+        ]);
+      }
       cleanup();
     }
   });

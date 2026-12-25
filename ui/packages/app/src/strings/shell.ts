@@ -1,4 +1,4 @@
-/** Texts of the frame and shell widgets, including first-message receipts (UI-1769, UI-1773). */
+/** Texts of the frame and shell widgets, including first-message receipts and accounts (UI-1769, UI-1773, UI-1776). */
 
 import type { HarnessIdentity } from "@omfp/protocol";
 
@@ -261,6 +261,7 @@ export const shell = {
     modelPlaceholder: "Model…",
     profile: "Harness and account",
     chooseAccount: "Select account",
+    loadingAccounts: "Loading accounts…",
     noProfiles: "No native profiles for this workspace",
     setupProfiles:
       "Choose a separate profile on this machine for Claude Code, Codex or Antigravity. Use that profile’s CLI sign-in, then add the profile to harnesses.json.",

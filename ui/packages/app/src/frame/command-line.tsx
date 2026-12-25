@@ -4,14 +4,15 @@
  * Escape closes. Commands run in the scopes around the element that had the focus before the line opened, and the
  * focus goes back there first. `cmdline.open` with arguments opens the line on them, followed by a space, so a
  * command with arguments can immediately offer its completions. A highlighted option whose command has a `preview`
- * shows it until the highlight moves or the line closes without running it (UI-1002).
+ * shows it until the highlight moves or the line closes without running it (UI-1002). A live update can move
+ * the highlighted command but cannot silently substitute the new occupant of its row (UI-1777).
  */
 
 import { CommandItem, CommandMenu, Kbd, KeyHint, ModeSegment, CommandLine as Prompt } from "@omfp/kit";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useReducer, useRef, useState } from "react";
 import { CMDLINE_ATTRIBUTE } from "../keymap/handler.ts";
 import { type Binding, keyLabel, keysFor } from "../keymap/keymap.ts";
-import { scopesAt, useCommand, useHost } from "../sdk/index.ts";
+import { reportError, scopesAt, useCommand, useHost } from "../sdk/index.ts";
 import { strings } from "../strings/index.ts";
 import { type Completion, completions, onlyScope, parseCommandLine } from "./cmdline.ts";
 
@@ -56,16 +57,25 @@ function CommandLineInput({
   close: (refocus: boolean) => void;
   scopes: () => string[];
 }): ReactNode {
-  const { commands } = useHost();
+  const host = useHost();
+  const { commands } = host;
   const [value, setValue] = useState(initial);
-  const [active, setActive] = useState<number | undefined>(undefined);
+  const [selection, select] = useState<Completion | "removed" | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
   const listId = useId();
   // Completions follow commands registered or removed while the line is open.
   const [, changed] = useReducer((count: number) => count + 1, 0);
   useEffect(() => commands.subscribe(changed), [commands]);
   const options = completions(value, commands.list(), scopes());
+  const chosen = selection === "removed" ? undefined : selection;
+  const index = chosen === undefined ? -1 : options.findIndex((option) => sameChoice(option, chosen));
+  const active = index < 0 ? undefined : index;
   const highlighted = active === undefined ? undefined : options[active];
+  if (chosen && !highlighted) select("removed");
+  const message = selection === "removed" ? text.choiceRemoved : error;
+  // A registration or its arguments may also change before the next render.
+  const stillOffered = (option: Completion) =>
+    completions(value, commands.list(), scopes()).some((current) => sameChoice(current, option));
   // The arrows move the highlight past the menu's visible rows: keep the highlighted option in view (UI-336).
   useEffect(() => {
     if (active !== undefined) {
@@ -88,7 +98,7 @@ function CommandLineInput({
       undo.current = undefined;
     };
   }, [highlightedLine, commands]);
-  const run = (line: string) => {
+  const run = (line: string, option?: Completion) => {
     const parsed = parseCommandLine(line);
     if (parsed === undefined) {
       close(true);
@@ -96,7 +106,12 @@ function CommandLineInput({
     }
     const where = scopes();
     // With the arguments: a command may answer for some only (a thread id, UI-316).
-    if (commands.resolve(parsed.name, where, parsed.args) === undefined) {
+    const target = commands.resolve(parsed.name, where, parsed.args);
+    if (option && (target?.id !== option.command || !stillOffered(option))) {
+      select("removed");
+      return;
+    }
+    if (target === undefined) {
       const scope = onlyScope(parsed.name, commands.list());
       setError(scope === undefined ? text.unknownCommand(parsed.name) : text.scopedCommand(parsed.name, scope));
       return;
@@ -104,10 +119,17 @@ function CommandLineInput({
     // Running the previewed option keeps its preview; running another undoes it first (it may change less).
     if (line !== highlightedLine) {
       undo.current?.();
+      undo.current = undefined;
+    }
+    close(true);
+    // Restoring focus runs widget code synchronously. A new registration,
+    // even with the same name, did not receive this user's confirmation.
+    if ((option && !stillOffered(option)) || commands.resolve(parsed.name, scopes(), parsed.args) !== target) {
+      reportError(host, text.choiceChangedOnFocus);
+      return;
     }
     undo.current = undefined;
-    close(true);
-    commands.run(parsed.name, parsed.args, where);
+    void target.run(parsed.args);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     const handled = handleKey(event.key, event.shiftKey);
@@ -122,20 +144,29 @@ function CommandLineInput({
         close(true);
         return true;
       case "Enter":
-        run(highlighted?.value ?? lineToRun(value, options));
+        if (selection !== "removed") run(highlighted?.value ?? lineToRun(value, options), highlighted);
         return true;
       case "Tab": {
         const choice = highlighted ?? options[0];
-        if (choice !== undefined && !shift) {
+        if (selection !== "removed" && choice !== undefined && !shift) {
+          if (!stillOffered(choice)) {
+            select("removed");
+            return true;
+          }
           setValue(`${choice.value} `);
-          setActive(undefined);
+          select(undefined);
         }
         return true;
       }
       case "ArrowDown":
-      case "ArrowUp":
-        setActive(step(active, options.length, key === "ArrowDown" ? 1 : -1));
+      case "ArrowUp": {
+        const next = step(active, options.length, key === "ArrowDown" ? 1 : -1);
+        if (next !== undefined) {
+          select(options[next]);
+          setError(undefined);
+        }
         return true;
+      }
       default:
         return false;
     }
@@ -158,7 +189,7 @@ function CommandLineInput({
             matched={option.value.toLowerCase().startsWith(typed) ? typed.length : 0}
             selected={index === active}
             keys={keysFor(bindings, option.command)}
-            onChoose={() => run(option.value)}
+            onChoose={() => run(option.value, option)}
           />
         ))}
       </CommandMenu>
@@ -182,16 +213,16 @@ function CommandLineInput({
           value={value}
           onChange={(event) => {
             setValue(event.target.value);
-            setActive(undefined);
+            select(undefined);
             setError(undefined);
           }}
           onKeyDown={onKeyDown}
           onBlur={() => close(false)}
         />
       </Prompt>
-      {error !== undefined && (
+      {message !== undefined && (
         <ModeSegment kind="error" role="alert" data-testid="command-line-error">
-          {error}
+          {message}
         </ModeSegment>
       )}
     </div>
@@ -216,6 +247,10 @@ export function MenuKeys(): ReactNode {
       </KeyHint>
     </>
   );
+}
+
+function sameChoice(a: Completion, b: Completion): boolean {
+  return a.command === b.command && a.value === b.value;
 }
 
 /** The typed line when it is a completion itself, else the first completion it starts (`arch` → `archive`). */

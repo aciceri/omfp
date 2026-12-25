@@ -1,4 +1,4 @@
-/** L4: the frame (banner, views, keymap, `:` line, theme, live region, notifications, dialogs) over a fake client. */
+/** L4: the frame (banner, views, keymap, `:` line, theme, live region, notifications, dialogs) and live choice changes (UI-1777) over a fake client. */
 
 import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from "bun:test";
 import type { CallMethod } from "@omfp/client";
@@ -600,6 +600,109 @@ describe("frame", () => {
     press(":");
     await user.type(screen.getByTestId("command-line-input"), "nope{Enter}");
     expect(screen.getByTestId("command-line-error").textContent).toBe("Unknown command: nope");
+  });
+
+  // spec: UI-095, UI-1777
+  test("a highlighted command cannot silently change owners before the next render", async () => {
+    const { host, user } = setup();
+    const ran: string[] = [];
+    const register = (id: string) =>
+      host.commands.register({
+        id,
+        title: "Test alias",
+        aliases: ["zreplacement"],
+        run: () => {
+          ran.push(id);
+        },
+      });
+    const remove = register("initial.command");
+    press(":");
+    const input = screen.getByTestId("command-line-input") as HTMLInputElement;
+    await user.type(input, "zrep{ArrowDown}");
+    act(() => {
+      remove();
+      register("next.command");
+      fireEvent.keyDown(input, { key: "Enter" });
+    });
+    expect(ran).toEqual([]);
+    expect(input.value).toBe("zrep");
+    expect(screen.getByTestId("command-line-error").textContent).toContain("Choose again");
+    await user.keyboard("{ArrowDown}{Tab}");
+    expect(input.value).toBe("zreplacement ");
+    await user.keyboard("{Enter}");
+    expect(ran).toEqual(["next.command"]);
+  });
+
+  // spec: UI-095, UI-1777
+  test("returning focus cannot dispatch to a replacement command or an argument withdrawn during focus", async () => {
+    for (const change of ["registration", "argument"] as const) {
+      const { host, user } = setup();
+      const ran: string[] = [];
+      let choices: readonly string[] = ["planned"];
+      const register = (owner: string) =>
+        host.commands.register({
+          id: "zfocus",
+          title: "Focus change",
+          args: () => choices,
+          run: () => {
+            ran.push(owner);
+          },
+        });
+      const remove = register("initial");
+      const row = screen.getAllByTestId("thread-row")[0];
+      row?.focus();
+      press(":");
+      const field = screen.getByTestId("command-line-input");
+      await user.type(field, "zfocus {ArrowDown}");
+      row?.addEventListener(
+        "focus",
+        () => {
+          if (change === "registration") {
+            remove();
+            register("replacement");
+          } else {
+            choices = ["different"];
+          }
+        },
+        { once: true },
+      );
+      await user.keyboard("{Enter}");
+      expect(ran).toEqual([]);
+      expect(document.activeElement === row).toBe(true);
+      expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual([
+        "The choice changed while returning focus. Nothing ran. Open the command line and choose again.",
+      ]);
+      cleanup();
+    }
+  });
+
+  // spec: UI-095, UI-1777
+  test("a removed argument is checked again for both Tab and Enter before a repaint", async () => {
+    const { host, user } = setup();
+    const ran: string[] = [];
+    let choices: readonly string[] = ["first"];
+    host.commands.register({
+      id: "ztest",
+      title: "Changing arguments",
+      args: () => choices,
+      run: (args) => {
+        ran.push(...args);
+      },
+    });
+    press(":");
+    const input = screen.getByTestId("command-line-input") as HTMLInputElement;
+    await user.type(input, "ztest {ArrowDown}");
+    choices = ["second"];
+    fireEvent.keyDown(input, { key: "Tab" });
+    expect(input.value).toBe("ztest ");
+    expect(screen.getByTestId("command-line-error").textContent).toContain("Choose again");
+    await user.keyboard("{ArrowDown}");
+    choices = ["third"];
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(ran).toEqual([]);
+    expect(document.activeElement === input).toBe(true);
+    await user.keyboard("third{Enter}");
+    expect(ran).toEqual(["third"]);
   });
 
   // spec: UI-095, UI-407
@@ -1410,6 +1513,43 @@ describe("views of the current workspace", () => {
     } finally {
       stop();
     }
+  });
+
+  // spec: UI-431, UI-1110, UI-1777
+  test("a highlighted view follows its name when the view list changes order", async () => {
+    const { client, flush, user } = inWorkspace({ manifest: MANIFEST });
+    press(":");
+    const input = screen.getByTestId("command-line-input");
+    await user.type(input, "view {ArrowDown}");
+    const highlighted = () => document.getElementById(input.getAttribute("aria-activedescendant") ?? "")?.dataset.value;
+    expect(highlighted()).toBe("view lean");
+    const { lean, review, work } = MANIFEST.views;
+    client.viewsEvents("w1", { kind: "views_manifest", manifest: { ...MANIFEST, views: { review, work, lean } } });
+    flush();
+    expect(highlighted()).toBe("view lean");
+    await user.keyboard("{Enter}");
+    expect(screen.getByTestId("view").dataset.view).toBe("lean");
+  });
+
+  // spec: UI-431, UI-1110, UI-1777
+  test("removing a highlighted view leaves the typed line for a fresh choice on Enter or Tab", async () => {
+    const { client, flush, user } = inWorkspace({ manifest: MANIFEST });
+    press(":");
+    const input = screen.getByTestId("command-line-input") as HTMLInputElement;
+    await user.type(input, "view {ArrowDown}");
+    const { review, work } = MANIFEST.views;
+    client.viewsEvents("w1", { kind: "views_manifest", manifest: { ...MANIFEST, views: { review, work } } });
+    flush();
+    await user.keyboard("{Enter}{Tab}");
+    expect(screen.getByTestId("view").dataset.view).toBe("work");
+    expect(input.value).toBe("view ");
+    expect(input.getAttribute("aria-activedescendant")).toBeNull();
+    expect(document.activeElement === input).toBe(true);
+    expect(screen.getByTestId("command-line-error").textContent).toContain("Choose again");
+    await user.keyboard("{ArrowDown}");
+    expect(screen.queryAllByTestId("command-line-error")).toHaveLength(0);
+    await user.keyboard("{Enter}");
+    expect(screen.getByTestId("view").dataset.view).toBe("review");
   });
 
   // spec: UI-1110, UI-301

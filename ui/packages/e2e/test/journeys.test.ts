@@ -1,5 +1,5 @@
 // The end-to-end journeys (06-testing.md): the web bundle served by an in-process daemon with the real hosts and a
-// scripted model, driven in headless Chromium through chromedriver. Each journey starts its own daemon and browser.
+// scripted model, driven in headless Chromium through chromedriver. Includes live view changes (UI-431, UI-1110, UI-1977).
 // Not part of `test:plain`: run them with `bun test packages/e2e` inside `nix develop` (chromedriver, Chromium).
 
 import { afterEach, expect, test } from "bun:test";
@@ -9,6 +9,7 @@ import type { WorkspaceList } from "@omfp/protocol";
 import { enroll, permitWorker } from "../../daemon/test/kernel/enrolled.ts";
 import { configured } from "../../daemon/test/kernel/profiles.ts";
 import { client, removeDir } from "../../daemon/test/kernel/support.ts";
+import { Keys } from "../src/webdriver.ts";
 import { initFile, JOURNEY_MS, start, stopJourneys } from "./support.ts";
 
 afterEach(stopJourneys);
@@ -197,7 +198,7 @@ const WIDGET = `export default function Hello() {
 }
 `;
 
-// spec: UI-302
+// spec: UI-105, UI-302, UI-431, UI-1110, UI-1977
 test(
   "a workspace's init.ts adds a view with a widget; after an edit and a reload, the new view appears",
   async () => {
@@ -205,20 +206,36 @@ test(
       home: { "alpha/.omfp/init.ts": INIT("garden"), "alpha/.omfp/hello.tsx": WIDGET, "alpha/README.md": "x\n" },
     });
     const id = await journey.workspaceId("alpha");
-    await journey.openThread("alpha", "hi");
-    // The built-in view can render before the workspace commands have the declared views.
-    await journey.element("[data-testid=mode-view]", "garden");
+    const thread = await journey.call<{ id: string }>("threads.create", { workspace: { id }, prompt: "hi" });
+    await journey.click(`[data-testid=thread-row][data-thread-id="${thread.id}"]`);
+    await journey.element("[data-testid=mode-view][data-view=garden]");
     await journey.command("view garden");
     await journey.element("[data-testid=view][data-view=garden]");
     await journey.element("[data-testid=hello-widget]", "hello from the widget");
     await journey.screenshot("view");
 
+    // The reload and the window use separate connections. Keep the line open
+    // through the change and wait for what this window can actually select.
+    await journey.session.execute("document.activeElement?.blur();");
+    await journey.keys(":");
+    await journey.element("[data-testid=command-line-input]");
+    await journey.keys("view ");
+    const option = (name: string) => `[data-testid=command-option][data-value="view ${name}"]`;
+    await journey.element(option("garden"));
+    await journey.keys(Keys.arrowUp);
+    await journey.element(`${option("garden")}[aria-selected=true]`);
     const init = join(journey.home, "alpha", ".omfp", "init.ts");
     mkdirSync(join(init, ".."), { recursive: true });
     writeFileSync(init, INIT("orchard"));
     await journey.call("workspaces.reload_init", { workspaceId: id });
-    await journey.element("[data-testid=mode-view]", "orchard");
-    await journey.command("view orchard");
+    await journey.element(option("orchard"));
+    await journey.gone(option("garden"));
+    await journey.keys(Keys.enter);
+    expect(await journey.session.execute("return document.activeElement?.value")).toBe("view ");
+    await journey.element("[data-testid=command-line-error]", "Choose again");
+    await journey.screenshot("choice-removed");
+    await journey.keys(`orchard${Keys.enter}`);
+    await journey.gone("[data-testid=command-line]");
     await journey.element("[data-testid=view][data-view=orchard]");
     await journey.element("[data-testid=hello-widget]", "hello from the widget");
     await journey.screenshot("reloaded");

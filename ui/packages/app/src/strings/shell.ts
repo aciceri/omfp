@@ -1,4 +1,4 @@
-/** Texts of the frame and shell widgets, including first-message receipts and accounts (UI-1769, UI-1773, UI-1776). */
+/** Texts of the frame and shell widgets, including first-message receipts and choices (UI-1769, UI-1773, UI-1776, UI-1777). */
 
 import type { HarnessIdentity } from "@omfp/protocol";
 
@@ -867,6 +867,9 @@ export const shell = {
     commandLine: "Command line",
     /** The completion menu's `╭─` title and its key row (UI-168). */
     commandMenu: "commands",
+    choiceRemoved: "That choice is no longer available. Choose again or edit the command.",
+    choiceChangedOnFocus:
+      "The choice changed while returning focus. Nothing ran. Open the command line and choose again.",
     commandKeys: { complete: "complete", run: "run", cancel: "cancel" },
     pickerKeys: { move: "move", preview: "preview", choose: "confirm" },
     noViewMatch: "No view matches",

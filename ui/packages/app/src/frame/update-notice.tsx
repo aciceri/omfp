@@ -43,16 +43,20 @@ export function UpdateNotice({ updates }: { readonly updates: Updates }): ReactN
     });
   }, [host]);
 
+  /** The page the daemon served when this one arrived from a reload; `undefined` before it is known. */
+  const cameFor = useRef<string>(undefined);
   useEffect(() => {
+    if (updates.arrived && served !== null) cameFor.current ??= served;
     if (!outdated || updates.previous) return;
+    // A page that reloaded for this version and still got an old copy: asking beats reloading forever.
+    const missed = cameFor.current === served;
     const consider = () => {
-      // A page that just reloaded and is still outdated got an old copy: asking beats reloading forever.
       const young = !updates.arrived && performance.now() - opened.current < JUST_OPENED_MS;
-      if (asked.current || ((young || updates.hidden()) && !hasDrafts(host))) reload();
+      if (asked.current || (!missed && (young || updates.hidden()) && !hasDrafts(host))) reload();
     };
     consider();
     return updates.onVisibility(consider);
-  }, [outdated, updates, host, reload]);
+  }, [outdated, served, updates, host, reload]);
 
   const thanked = useRef(false);
   useEffect(() => {

@@ -91,6 +91,16 @@ describe("an outdated window", () => {
     expect(screen.getByTestId("update-reload")).toBeDefined();
   });
 
+  // spec: UI-1870
+  test("hidden, it does not reload again for a version its reload did not bring, but does for the next", async () => {
+    const { updates, page, hide } = fakeUpdates();
+    const { says } = open(updates, served("bb"));
+    hide();
+    expect(page.reloads).toBe(0);
+    await says(served("cc"));
+    expect(page.reloads).toBe(1);
+  });
+
   // spec: UI-1872
   test("stays and says so when what was typed does not fit", async () => {
     const { updates, page } = fakeUpdates();

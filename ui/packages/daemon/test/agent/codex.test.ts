@@ -162,7 +162,7 @@ test("supervised approvals belong to one interaction and full mode never waits f
   }
 });
 
-// spec: DMN-1731
+// spec: DMN-1731, DMN-1824
 test("a native process loss settles once and cannot dispatch to a replacement or leak provider diagnostics", async () => {
   const { agent, events, settled, close } = await setup();
   try {
@@ -170,7 +170,9 @@ test("a native process loss settles once and cannot dispatch to a replacement or
     await settled.next();
     expect(settled.pending).toBe(0);
     expect(JSON.stringify(events)).toContain("may have run");
-    await expect(agent.say({ text: "retry", when: "alone" })).rejects.toMatchObject({ details: { effect: "unknown" } });
+    await expect(agent.say({ text: "retry", when: "alone" })).rejects.toMatchObject({
+      details: { previousEffect: "unknown" },
+    });
   } finally {
     await close();
   }

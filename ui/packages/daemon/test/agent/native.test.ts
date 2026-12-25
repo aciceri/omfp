@@ -102,7 +102,7 @@ test("Stop during admission waits for the receipt and terminal event, and a doub
   expect(steps).toEqual(["agent_start", "message_end", "agent_settled"]);
 });
 
-// spec: DMN-1729
+// spec: DMN-1729, DMN-1824, PRT-635, PRT-658
 test("a lost acknowledgement blocks automatic retries, preserves waiting drafts and reports an uncertain outcome", async () => {
   const waiting = Promise.withResolvers<void>();
   let calls = 0;
@@ -122,7 +122,16 @@ test("a lost acknowledgement blocks automatic retries, preserves waiting drafts 
   const stopping = agent.stop(null);
   waiting.resolve();
   await expect(stopping).rejects.toMatchObject({ code: "thread_failed", details: { effect: "unknown", waiting: 1 } });
-  await expect(agent.say({ text: "third", when: "alone" })).rejects.toMatchObject({ code: "thread_failed" });
+  for (const when of ["alone", "soon", "after", "into-turn"] as const) {
+    const blocked: unknown = await agent.say({ text: "third", when }).catch((failure: unknown) => failure);
+    expect(blocked).toBeInstanceOf(RpcFailure);
+    if (!(blocked instanceof RpcFailure)) throw new Error("A lost turn must block later messages.");
+    expect(blocked.code).toBe("thread_failed");
+    expect(blocked.details).toEqual({ previousEffect: "unknown", waiting: 1 });
+    expect(blocked.message).toMatch(/previous.*uncertain.*[Cc]heck/);
+    expect(blocked.message).not.toContain("private");
+  }
+  await expect(agent.stop(null)).rejects.toMatchObject({ details: { effect: "unknown", waiting: 1 } });
   expect(() => agent.queue.queueRemove({ queue: "followUp", message: "two" })).toThrow(/lost contact/);
   expect(calls).toBe(1);
 });

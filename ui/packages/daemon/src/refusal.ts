@@ -24,7 +24,11 @@ class RefusedStart extends RpcFailure {
 }
 
 export function startFailure(error: unknown): RpcFailure {
-  if (startupRefusal(error) && !(isObject(error.details) && error.details.effect === "unknown"))
+  // Neither a lost dispatch nor a journal still owned by an earlier turn releases the reservation.
+  if (
+    startupRefusal(error) &&
+    !(isObject(error.details) && (error.details.effect === "unknown" || error.details.previousEffect === "unknown"))
+  )
     return new RefusedStart(error);
   return new RpcFailure(
     "thread_failed",

@@ -3,6 +3,17 @@ import { isObject } from "@omfp/core";
 import { refusedBeforeSend } from "../refusal.ts";
 import { RpcFailure } from "../rpc.ts";
 
+/** The current attempt never reached the agent. The older reservation still stands (DMN-1824, PRT-658). */
+export class UnresolvedTurn extends RpcFailure {
+  constructor(source: "journal" | { readonly waiting: number }) {
+    super(
+      source === "journal" ? "conflict" : "thread_failed",
+      "The previous native turn has an uncertain outcome. No new turn was sent. Check the original session before continuing in a new thread.",
+      Object.freeze({ previousEffect: "unknown", ...(source === "journal" ? {} : { waiting: source.waiting }) }),
+    );
+  }
+}
+
 type Resource = "turn" | "session" | "Claude" | "Codex" | "Antigravity" | "bridge" | "journal";
 type Issue = Readonly<{ resource: Resource; code: string }>;
 const codes = new Set(["EIO", "EACCES", "EPERM", "ENOSPC", "EBUSY", "SQLITE_BUSY", "SQLITE_IOERR"]);

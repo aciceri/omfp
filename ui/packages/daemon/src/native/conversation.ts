@@ -8,7 +8,7 @@ import type { Conversation, InteractionAnswer, Said, Taken, Withdrawn } from "..
 import type { Queue, QueueEdit } from "../agent/operations.ts";
 import type { Does } from "../capability.ts";
 import { RpcFailure } from "../rpc.ts";
-import { nativeRefusal } from "./resources.ts";
+import { nativeRefusal, UnresolvedTurn } from "./resources.ts";
 
 type Waiting = Withdrawn["soon"][number];
 type Output = Exclude<AgentEvent, { type: "agent_start" | "agent_settled" | "queue_update" }>;
@@ -74,7 +74,7 @@ export class NativeConversation implements Does<typeof Conversation> {
   ) {}
 
   readonly say = async (input: Said): Promise<Taken> => {
-    if (this.#lost) throw this.#lost;
+    if (this.#lost) throw new UnresolvedTurn({ waiting: this.#count() });
     if (this.#stopping)
       throw new RpcFailure("conflict", "This thread is stopping. Nothing was sent. Wait for it to stop.");
     const active = this.#active;
@@ -218,13 +218,16 @@ export class NativeConversation implements Does<typeof Conversation> {
       });
     } catch (error) {
       const refused = !flight.accepted && nativeRefusal(error);
-      const failure = refused
-        ? error
-        : new RpcFailure(
-            "thread_failed",
-            "The agent lost contact during a turn. Work may have run. Check the original session before restarting.",
-            { ...EFFECT_UNKNOWN, waiting: this.#count() },
-          );
+      // Another owner may have claimed this journal after startup, before this worker could send.
+      const blocked = !flight.accepted && error instanceof UnresolvedTurn;
+      const failure =
+        refused || blocked
+          ? error
+          : new RpcFailure(
+              "thread_failed",
+              "The agent lost contact during a turn. Work may have run. Check the original session before restarting.",
+              { ...EFFECT_UNKNOWN, waiting: this.#count() },
+            );
       if (!refused) this.#lost = failure;
       if (!flight.accepted && receipt) receipt.reject(failure);
       else {

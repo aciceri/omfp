@@ -3,6 +3,7 @@ import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { INDEX_TOPIC, threadTopic } from "@omfp/protocol";
+import { CallError, effectUnknown } from "../../../client/src/index.ts";
 import { configured } from "./profiles.ts";
 import { client, RawSocket, removeDir, until } from "./support.ts";
 
@@ -149,6 +150,57 @@ test.each([
   },
   20000,
 );
+
+// spec: PRT-635, PRT-658, DMN-1824, DMN-1734
+test("a new prompt blocked by an earlier lost turn stays unsent, even after the daemon reopens the journal", async () => {
+  const f = configured();
+  let t = await f.launch();
+  let c = client(t.daemon);
+  try {
+    const [work] = (await c.call("workspaces.list", {})).workspaces;
+    if (!work) throw new Error("Missing test workspace for native recovery.");
+    const workspaceId = work.id;
+    const profile = (await c.call("harnesses.list", { workspaceId })).profiles.find((p) => p.identity.kind === "codex");
+    if (!profile) throw new Error("Missing test Codex profile for native recovery.");
+    const { id: threadId } = await c.call("harnesses.create", {
+      workspaceId,
+      offer: profile.offer,
+      access: "full",
+      prompt: "lost",
+    });
+    c.subscribe(threadTopic(threadId));
+    await until(c, "original terminal error", (m) => {
+      const state = m.thread(threadId)?.state;
+      const tail = state?.transcript.at(-1)?.message;
+      return state?.settled === true && tail?.role === "assistant" && tail.stopReason === "error";
+    });
+    const original = c.model.thread(threadId)?.state.transcript;
+    if (!original?.length) throw new Error("Missing the initial lost turn in the client history.");
+    const blocked = async () => {
+      const error: unknown = await c
+        .call("thread.prompt", { threadId, text: "do not replay" })
+        .catch((error: unknown) => error);
+      if (!(error instanceof CallError) || error.failure.kind !== "daemon")
+        throw new Error("Expected the daemon to refuse this draft.");
+      expect(effectUnknown(error.failure)).toBe(false);
+      expect(error.failure.error.details).toMatchObject({ previousEffect: "unknown" });
+      expect(error.message).toMatch(/previous.*uncertain.*[Cc]heck/);
+      const state = await c.call("thread.state", { threadId });
+      expect(state).toMatchObject({ transcript: original.map(({ message }) => ({ message })) });
+      expect(JSON.stringify(state)).not.toContain("do not replay");
+    };
+    await blocked();
+    c.close();
+    await t.stop();
+    t = await f.launch();
+    c = client(t.daemon);
+    await blocked();
+  } finally {
+    c.close();
+    await t.stop();
+    removeDir(t);
+  }
+}, 20_000);
 
 // spec: DMN-1817, DMN-1733, DMN-1734
 test.each(["claude", "codex", "antigravity"] as const)(

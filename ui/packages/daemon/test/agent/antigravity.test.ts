@@ -205,7 +205,7 @@ test("Antigravity resumes its own session on a fresh connection, streams the rep
   expect(JSON.stringify(cold.events)).toContain("resume reply");
 });
 
-// spec: DMN-1796
+// spec: DMN-1796, DMN-1824
 test("rejection hides the prompt, an unacknowledged turn blocks replay, and a mode switch interrupts the connection", async () => {
   await using f = await open();
   await expect(f.say("refuse")).rejects.toMatchObject({ code: "omp_error" });
@@ -217,12 +217,12 @@ test("rejection hides the prompt, an unacknowledged turn blocks replay, and a mo
   for (const text of ["die", "bad", "moved"]) {
     await using doomed = await open();
     await expect(doomed.say(text)).rejects.toMatchObject({ details: { effect: "unknown" } });
-    await expect(doomed.say("report")).rejects.toMatchObject({ details: { effect: "unknown" } });
+    await expect(doomed.say("report")).rejects.toMatchObject({ details: { previousEffect: "unknown" } });
     expect(doomed.events).toHaveLength(0);
   }
 });
 
-// spec: DMN-1823, DMN-1796
+// spec: DMN-1823, DMN-1796, DMN-1824
 test("a silent ACP peer still times out before acceptance and the prompt is never replayed", async () => {
   await using f = await open();
   jest.useFakeTimers();
@@ -234,7 +234,7 @@ test("a silent ACP peer still times out before acceptance and the prompt is neve
     jest.useRealTimers();
   }
   await expect(pending).rejects.toMatchObject({ details: { effect: "unknown" } });
-  await expect(f.say("follow")).rejects.toMatchObject({ details: { effect: "unknown" } });
+  await expect(f.say("follow")).rejects.toMatchObject({ details: { previousEffect: "unknown" } });
   expect(f.events).toHaveLength(0);
 });
 

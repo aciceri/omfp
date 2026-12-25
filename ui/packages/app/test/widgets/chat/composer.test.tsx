@@ -307,6 +307,27 @@ describe("composer", () => {
     expect(input().value).toBe("hello");
   });
 
+  // spec: UI-1727, UI-1080, PRT-658
+  test("a previous turn of unknown outcome leaves the blocked follow-up in the editor as unsent", async () => {
+    const { client, host } = renderThread(<ComposerWidget />, withCommands());
+    await userEvent.click(input());
+    await userEvent.keyboard("Please carry on{Enter}");
+    const blocked = new CallError({
+      kind: "daemon",
+      error: {
+        code: "thread_failed",
+        message: "The previous turn has an uncertain outcome. Check the original session.",
+        details: { previousEffect: "unknown" },
+      },
+    });
+    await act(async () => client.callsTo("thread.prompt")[0]?.reject(blocked));
+    expect(input().value).toBe("Please carry on");
+    expect(client.callsTo("thread.prompt")).toHaveLength(1);
+    expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual([
+      "Message not sent: The previous turn has an uncertain outcome. Check the original session. (thread_failed)",
+    ]);
+  });
+
   // spec: UI-1727
   test("a message whose answer was lost, or never came, says it may have been sent, and the draft comes back", async () => {
     const { client, host } = renderThread(<ComposerWidget />, withCommands());

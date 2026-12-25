@@ -9,7 +9,7 @@ import { activity, decode, type ThreadEvent } from "@omfp/core";
 import { EFFECT_UNKNOWN } from "@omfp/protocol";
 import { readNotice } from "../capability.ts";
 import { RpcFailure } from "../rpc.ts";
-import { nativeRefusal } from "./resources.ts";
+import { nativeRefusal, UnresolvedTurn } from "./resources.ts";
 
 export interface Owner {
   readonly sessionDir: string;
@@ -22,13 +22,6 @@ const Receipt = decode.struct({
   session: decode.maybe(Session),
   pending: decode.where(decode.int, (n) => n === 0 || n === 1),
 });
-function uncertain() {
-  return new RpcFailure(
-    "conflict",
-    "The previous native turn has an uncertain outcome. No new turn was sent. Check the original session before continuing in a new thread.",
-    EFFECT_UNKNOWN,
-  );
-}
 
 export function createJournal(owner: Owner) {
   mkdirSync(owner.sessionDir, { recursive: true });
@@ -68,7 +61,7 @@ export function openJournal(owner: Owner) {
   }
   const resume = () => {
     const receipt = state();
-    if (receipt.pending) throw uncertain();
+    if (receipt.pending) throw new UnresolvedTurn("journal");
     return receipt.session ?? undefined;
   };
   const claim = db.transaction((session: string) => {
@@ -86,7 +79,11 @@ export function openJournal(owner: Owner) {
       db.query("UPDATE receipt SET pending=0,session=? WHERE id=1 AND session=? AND pending=1").run(session ?? null, id)
         .changes !== 1
     )
-      throw uncertain();
+      throw new RpcFailure(
+        "conflict",
+        "The native turn lost its pending receipt. Work may have run. Check the original session before continuing.",
+        EFFECT_UNKNOWN,
+      );
   };
   let emitted = false;
   return {

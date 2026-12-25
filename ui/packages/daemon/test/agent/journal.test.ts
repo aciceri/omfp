@@ -98,6 +98,50 @@ test("a competing start, worker loss and reopening cannot silently repeat an unc
   expect(sends).toBe(1);
 });
 
+// spec: DMN-1734, DMN-1824, PRT-658
+test("a competing claim is refused before dispatch and does not clear another worker's pending turn", async () => {
+  using f = fixture();
+  using journal = openJournal(f.owner);
+  using rival = openJournal(f.owner);
+  let sends = 0;
+  const agent = new NativeConversation(
+    {
+      async run(_input, turn) {
+        ++sends;
+        turn.accept();
+      },
+    },
+    rival.note,
+    (_, send) => rival.run("original", send),
+  );
+  await journal.run("original", async () => {
+    const error: unknown = await agent.say({ text: "new draft", when: "alone" }).catch((error: unknown) => error);
+    if (!(error instanceof RpcFailure)) throw new Error("The earlier worker still holds its receipt.");
+    expect(error.details).toEqual({ previousEffect: "unknown" });
+    expect(() => rival.resume()).toThrow(/uncertain/);
+    expect(rival.history()?.messages).toEqual([]);
+  });
+  expect(sends).toBe(0);
+  expect(journal.resume()).toBe("original");
+});
+
+// spec: DMN-1734, DMN-1824, PRT-635, PRT-658
+test("losing the receipt after sending still reports uncertainty for this attempt and leaves the other claim alone", async () => {
+  using f = fixture();
+  using journal = openJournal(f.owner);
+  using peer = new Database(join(f.owner.sessionDir, "native.sqlite"), { readwrite: true });
+  const result: unknown = await journal
+    .run("current", async () => {
+      journal.note(message);
+      peer.run("UPDATE receipt SET session='other' WHERE id=1 AND pending=1");
+    })
+    .catch((failure: unknown) => failure);
+  if (!(result instanceof RpcFailure)) throw new Error("The changed claim must prevent settlement.");
+  expect(result.details).toEqual({ effect: "unknown" });
+  expect(result.message).toMatch(/may have run/);
+  expect(peer.query("SELECT session, pending FROM receipt").all()).toEqual([{ session: "other", pending: 1 }]);
+});
+
 // spec: DMN-1734, DMN-1781, DMN-1782
 test("only a local refusal can return a turn reservation after a cleanup fault", async () => {
   using f = fixture();

@@ -640,9 +640,10 @@ function recordComposerKey(input: HTMLTextAreaElement, activeKey: ActiveKey): vo
   for (const target of composerTargets) {
     if (target.input() === input) {
       target.activeKey = activeKey;
-      queueMicrotask(() => {
+      // A browser runs microtasks between this listener and the keymap's, which still needs the key: clear it after both.
+      setTimeout(() => {
         if (target.activeKey === activeKey) target.activeKey = undefined;
-      });
+      }, 0);
     }
   }
 }

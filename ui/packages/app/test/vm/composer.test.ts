@@ -209,6 +209,9 @@ describe("composer", () => {
   test("on a touch screen a plain enter is left to the text area (a newline); modified enters keep their roles", () => {
     expect(keyAction("Enter", PLAIN, { ...IDLE, touch: true })).toEqual({ type: "none" });
     expect(keyAction("Enter", PLAIN, { ...BUSY, touch: true, repeat: true })).toEqual({ type: "none" });
+    // iOS holds Shift by itself where a sentence starts.
+    expect(keyAction("Enter", { ...PLAIN, shift: true }, { ...IDLE, touch: true })).toEqual({ type: "none" });
+    expect(keyAction("Enter", { ...PLAIN, shift: true }, { ...BUSY, touch: true })).toEqual({ type: "none" });
     expect(keyAction("Enter", { ...PLAIN, ctrl: true }, { ...BUSY, touch: true })).toEqual({
       type: "send",
       mode: "follow-up",

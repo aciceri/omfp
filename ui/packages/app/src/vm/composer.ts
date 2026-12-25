@@ -201,8 +201,8 @@ export interface KeyContext {
   /** The key is auto-repeating (`KeyboardEvent.repeat`). */
   readonly repeat?: boolean;
   /**
-   * A touch screen (`pointer: coarse`, UI-421): its on-screen keyboard's Enter has no modifier, so a plain Enter is
-   * left to the text area (a line break) and the send button sends.
+   * A touch screen (`pointer: coarse`, UI-421): Enter is left to the text area (a line break) and the send button
+   * sends. With Shift too: iOS's keyboard turns Shift on by itself at the start of a sentence.
    */
   readonly touch?: boolean;
   /** A word completion shows after the caret (UI-175). */
@@ -216,7 +216,7 @@ export function keyAction(key: string, modifiers: Modifiers, context: KeyContext
       if (modifiers.alt) {
         return { type: "newline" };
       }
-      if (context.touch === true && !queueModifier(modifiers)) {
+      if (context.touch === true && !modifiers.ctrl && !modifiers.meta) {
         return { type: "none" };
       }
       return context.repeat === true

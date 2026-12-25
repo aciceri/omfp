@@ -1233,8 +1233,8 @@ describe("the composer's bar by pointer and width", () => {
     const { client } = renderThread(<ComposerWidget />, busyEvents());
     expect(input().getAttribute("enterkeyhint")).toBe("enter");
     await userEvent.click(input());
-    await userEvent.keyboard("first{Enter}second");
-    expect(input().value).toBe("first\nsecond");
+    await userEvent.keyboard("first.{Shift>}{Enter}{/Shift}{Enter}second");
+    expect(input().value).toBe("first.\n\nsecond");
     expect(client.callsTo("thread.prompt")).toHaveLength(0);
     await userEvent.click(screen.getByTestId("send"));
     await userEvent.click(input());
@@ -1243,7 +1243,7 @@ describe("the composer's bar by pointer and width", () => {
     await userEvent.click(input());
     await userEvent.keyboard("keyed{Control>}{Enter}{/Control}");
     expect(client.callsTo("thread.prompt").map((call) => call.params)).toEqual([
-      { threadId: THREAD, text: "first\nsecond", behavior: "steer" },
+      { threadId: THREAD, text: "first.\n\nsecond", behavior: "steer" },
       { threadId: THREAD, text: "later", behavior: "followUp" },
       { threadId: THREAD, text: "keyed", behavior: "followUp" },
     ]);

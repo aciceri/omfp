@@ -70,3 +70,28 @@ test("a confirmation distinguishes a command, a read and an edit, without echoin
   expect(display("edit", undefined)).toBeUndefined();
   expect(display("search", raw)).toBeUndefined();
 });
+
+// spec: DMN-1814, DMN-1797, TST-140
+test("only a connected OMFP call names a registered tool, without disclosing its arguments", () => {
+  const raw = { ServerName: "omfp", ToolName: "omfp_call", Arguments: { text: "private" } };
+  const call = { toolCallId: "tool", kind: "execute", name: "call_mcp_tool", rawInput: raw };
+  const options = [no, once];
+  expect(permission({ toolCall: call, options })?.message).toBeUndefined();
+  expect(permission({ toolCall: call, options }, false)?.message).toBeUndefined();
+  for (const name of ["omfp_catalog", "omfp_call", "omfp_eval"]) {
+    const toolCall = { ...call, rawInput: { ...raw, ToolName: name } };
+    expect(permission({ toolCall, options }, true)).toEqual({
+      yes: "yes",
+      no: "no",
+      message: `Call ${name} on this workspace's OMFP server`,
+    });
+  }
+  for (const toolCall of [
+    { ...call, kind: "read" },
+    { ...call, name: "other" },
+    { ...call, rawInput: null },
+    { ...call, rawInput: { ...raw, ServerName: "other" } },
+    { ...call, rawInput: { ...raw, ToolName: "unregistered" } },
+  ])
+    expect(permission({ toolCall, options }, true)?.message).toBeUndefined();
+});

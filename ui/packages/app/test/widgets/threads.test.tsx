@@ -191,7 +191,8 @@ describe("omfp:threads", () => {
     expect(chevron.getAttribute("aria-expanded")).toBe("true");
     await user.click(chevron);
     expect(rows()).toEqual(["t2"]);
-    expect(within(section("w1")).queryByTestId("add-thread")).toBeNull();
+    // The new-thread button stays available in the collapsed workspace's head (UI-1980).
+    expect(within(section("w1")).getByTestId("add-thread").closest(".omfp-wsection__head")).not.toBeNull();
     expect(host.window.get(COLLAPSED_WORKSPACES)).toEqual(["w1"]);
     expect(within(section("w1")).getByTestId("workspace-collapse").getAttribute("aria-expanded")).toBe("false");
     act(() => within(section("w2")).getByTestId("workspace-menu").focus());
@@ -231,8 +232,8 @@ describe("omfp:threads", () => {
     expect(client.callsTo("threads.archive")).toHaveLength(0);
   });
 
-  // spec: UI-020, UI-026, UI-740
-  test("a section's rows: threads, the draft, + thread, then Jobs (N) and Archived (N), collapsed and toggled apart", async () => {
+  // spec: UI-020, UI-026, UI-740, UI-1980
+  test("a section puts its new-thread button in the head, then threads, the draft, Jobs (N) and Archived (N), collapsed and toggled apart", async () => {
     const jobs = { total: 2, manual: 2, schedule: 0, service: 0, running: 0, failing: 0, error: false };
     const { host, user } = setup({
       ...INDEX,
@@ -247,7 +248,10 @@ describe("omfp:threads", () => {
           "[data-testid=thread-row], [data-testid=draft-thread], [data-testid=add-thread], [data-testid=jobs-toggle], [data-testid=archived-toggle]",
         ),
       ].map((element) => element.getAttribute("data-testid"));
-    expect(order()).toEqual(["thread-row", "draft-thread", "add-thread", "jobs-toggle", "archived-toggle"]);
+    expect(order()).toEqual(["add-thread", "thread-row", "draft-thread", "jobs-toggle", "archived-toggle"]);
+    expect(within(section("w2")).getByTestId("add-thread").closest(".omfp-wsection__head")).not.toBeNull();
+    expect(within(section("w2")).getByTestId("add-thread").closest(".omfp-wsection__primary")).not.toBeNull();
+    expect(within(section("w2")).getByTestId("add-thread").closest(".omfp-wsection__actions")).toBeNull();
     expect(within(section("w1")).queryByTestId("jobs-toggle")).toBeNull();
 
     const jobsToggle = within(section("w2")).getByTestId("jobs-toggle");
@@ -286,17 +290,21 @@ describe("omfp:threads", () => {
     expect(host.window.get(SELECTED_THREAD)).toBe("t2");
   });
 
-  // spec: UI-020, UI-442
-  test("a section's head: no badges after the name, the count last, the menu and delete after it to take its place", () => {
+  // spec: UI-020, UI-442, UI-1980
+  test("a section's head: toggle, name, primary new-thread button, count flush right, then menu and delete", () => {
     const jobs = { total: 1, manual: 1, schedule: 0, service: 0, running: 1, failing: 0, error: false };
     setup({ ...INDEX, workspaces: (INDEX.workspaces ?? []).map((candidate) => ({ ...candidate, jobs })) });
     const head = section("w1").querySelector(".omfp-wsection__head");
     expect([...(head?.children ?? [])].map((child) => child.classList[0])).toEqual([
       "omfp-wsection__toggle",
       "omfp-wsection__name",
+      "omfp-wsection__primary",
       "omfp-wsection__count",
       "omfp-wsection__actions",
     ]);
+    expect(head?.querySelector(".omfp-wsection__primary [data-testid]")?.getAttribute("data-testid")).toBe(
+      "add-thread",
+    );
     expect(head?.querySelector(".omfp-wsection__count")?.textContent).toBe("1");
     expect(
       [...(head?.querySelectorAll(".omfp-wsection__actions [data-testid]") ?? [])].map((button) =>
@@ -329,6 +337,24 @@ describe("omfp:threads", () => {
     await user.click(within(section("w1")).getByTestId("draft-thread"));
     expect(host.window.get(SELECTED_THREAD)).toBeUndefined();
     expect(host.window.get(DRAFT_THREAD)?.workspaceId).toBe("w1");
+  });
+
+  // spec: UI-1980, UI-023
+  test("the workspace head's new-thread button stays accessible when collapsed and hides only while renaming", async () => {
+    const { host, user } = setup();
+    await user.click(within(section("w1")).getByTestId("workspace-collapse"));
+    expect(rows()).toEqual(["t2"]);
+    const add = within(section("w1")).getByTestId("add-thread");
+    expect(add.getAttribute("aria-label")).toBe("New thread in checkout");
+    await user.click(add);
+    expect(host.window.get(DRAFT_THREAD)).toEqual({ workspaceId: "w1" });
+    expect(host.window.get(SELECTED_THREAD)).toBeUndefined();
+    // Opening rename hides the primary button until renaming closes.
+    await user.click(within(section("w1")).getByTestId("workspace-menu"));
+    await user.click(await screen.findByTestId("workspace-rename"));
+    expect(within(section("w1")).queryByTestId("add-thread")).toBeNull();
+    await user.keyboard("{Escape}");
+    expect(within(section("w1")).getByTestId("add-thread")).toBeDefined();
   });
 
   // spec: UI-020, UI-023

@@ -61,6 +61,7 @@ export const shell = {
     empty: "No thread",
     noMatch: "No thread matches",
     addThread: "+ thread",
+    addThreadIn: (name: string) => `New thread in ${name}`,
     draft: "draft",
     archived: (count: number) => `Archived (${count})`,
     /** A workspace's declared jobs behind their toggle (UI-740). */

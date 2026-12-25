@@ -1,10 +1,11 @@
 /**
- * The left column the frame renders outside any view (UI-020..023, UI-026, UI-100, UI-169, UI-170, UI-240): the
- * brand, the full-text filter (`/`), the "spawned by" filter in force, then one section per
+ * The left column the frame renders outside any view (UI-020..023, UI-026, UI-100, UI-169, UI-170, UI-240, UI-1980):
+ * the brand, the full-text filter (`/`), the "spawned by" filter in force, then one section per
  * workspace in the daemon's order (UI-620) — `▾`/`▸`, name (the current one in gradient text), path as its tooltip,
- * the thread count flush right, which a menu with rename and remove and a delete button replace on hover and focus,
+ * an always-visible `+` button beside the name to open a new draft thread (even while collapsed), the thread count
+ * flush right, which a menu with rename and remove and a delete button replace on hover and focus,
  * its threads (state mark, title, time; unread titles bold) but those listed under their job (UI-992), each child
- * thread nested under its parent with a toggle collapsing them (UI-1063, UI-1064), its draft thread, "+ thread", then
+ * thread nested under its parent with a toggle collapsing them (UI-1063, UI-1064), its draft thread, then
  * the collapsed "Jobs (N)" (UI-740, `job-rows.tsx`) and "Archived (N)" rows, a light rule between sections, and
  * "+ workspace" below the last one, a row turning into its field (`workspace-fields.tsx`). Sections collapse (`za`);
  * the collapsed sections and parents are window-local and survive reloads. Top-level threads and sections are dragged
@@ -17,7 +18,6 @@
 
 import { decode } from "@omfp/core";
 import {
-  ActionRow,
   Brand,
   Button,
   HintRow,
@@ -509,6 +509,7 @@ function WorkspaceGroup({
   last: boolean;
 } & Dragging): ReactNode {
   const host = useHost();
+  const actions = useThreadActions();
   const { workspace } = section;
   const [collapsedIds, setCollapsed] = useWindowState(COLLAPSED_WORKSPACES);
   const [renaming, setRenaming] = useState(false);
@@ -548,6 +549,15 @@ function WorkspaceGroup({
       current={current}
       currentLabel={text.current}
       {...(renaming ? { editor: <RenameWorkspace workspace={workspace} close={closeRename} /> } : {})}
+      primaryAction={
+        <IconButton
+          label={text.addThreadIn(workspace.name)}
+          icon={<Icon name="plus" />}
+          data-testid="add-thread"
+          data-workspace-id={workspace.id}
+          onPress={() => actions.openDraft(workspace.id)}
+        />
+      }
       actions={
         <>
           <MenuTrigger>
@@ -599,7 +609,7 @@ function WorkspaceGroup({
   );
 }
 
-/** A section's threads, its draft thread, "+ thread", then its jobs and its archived threads behind their toggles
+/** A section's threads, its draft thread, then its jobs and its archived threads behind their toggles
  * (UI-020, UI-023, UI-026, UI-740); its threads drag (UI-621), its archived ones do not. */
 function WorkspaceRows({
   section,
@@ -689,13 +699,6 @@ function WorkspaceRows({
           </li>
         )}
       </RowList>
-      <ActionRow
-        data-testid="add-thread"
-        data-workspace-id={workspace.id}
-        onPress={() => actions.openDraft(workspace.id)}
-      >
-        {text.addThread}
-      </ActionRow>
       {workspace.jobs !== undefined && workspace.jobs !== null && (
         <WorkspaceJobs
           workspaceId={workspace.id}

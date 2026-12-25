@@ -688,6 +688,7 @@ function ToggledSection() {
       toggleLabel={expanded ? "Collapse omfp" : "Expand omfp"}
       toggleProps={{ "data-testid": "toggle" }}
       nameProps={{ "data-testid": "name" }}
+      primaryAction={<button type="button">+</button>}
       actions={<button type="button">Remove</button>}
       data-testid="section"
     >
@@ -860,8 +861,8 @@ describe("shell", () => {
     expect(screen.queryByRole("button", { name: "Delete thread" })).toBeNull();
   });
 
-  // spec: UI-170, UI-339, UI-442
-  test("a workspace head: the ▾/▸ toggle, the name as a heading with its path as tooltip and description, the count, the actions", async () => {
+  // spec: UI-170, UI-339, UI-442, UI-1980
+  test("a workspace head: the ▾/▸ toggle, the name as a heading with its path as tooltip and description, primary action, the count, the actions", async () => {
     const user = userEvent.setup();
     render(<ToggledSection />);
     const section = screen.getByTestId("section");
@@ -879,18 +880,29 @@ describe("shell", () => {
     expect([name.getAttribute("title"), name.getAttribute("aria-description")]).toEqual(["~/ws/omfp", "~/ws/omfp"]);
     expect(section.getAttribute("aria-labelledby")).toBe(name.id);
     const head = section.querySelector(".omfp-wsection__head");
-    expect(head?.textContent).toBe("omfp (current)3Remove");
+    expect(head?.textContent).toBe("omfp (current)+3Remove");
+    expect(head?.querySelector(".omfp-wsection__primary")?.textContent).toBe("+");
     expect(head?.querySelector(".omfp-wsection__actions")?.textContent).toBe("Remove");
     await user.click(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(screen.getByRole("button", { name: "Expand omfp" }).getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByTestId("rows")).toBeNull();
+    // The primary action stays in the head while the section is collapsed.
+    expect(head?.querySelector(".omfp-wsection__primary")?.textContent).toBe("+");
   });
 
-  // spec: UI-442
-  test("a workspace's rename field replaces its name", () => {
-    render(<WorkspaceSection name="omfp" expanded editor={<input aria-label="New name" />} />);
+  // spec: UI-442, UI-1980
+  test("a workspace's rename field replaces its name and hides its primary action", () => {
+    render(
+      <WorkspaceSection
+        name="omfp"
+        expanded
+        primaryAction={<button type="button">New thread</button>}
+        editor={<input aria-label="New name" />}
+      />,
+    );
     expect(screen.queryByRole("heading")).toBeNull();
+    expect(screen.queryByRole("button", { name: "New thread" })).toBeNull();
     expect(screen.getByRole("textbox", { name: "New name" })).toBeDefined();
   });
 

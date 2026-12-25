@@ -2998,6 +2998,17 @@
     color: transparent;
   }
 
+  /* Always-visible primary action beside the name (new thread, UI-1980): keeps its square while a long name yields. */
+  .omfp-wsection__primary {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+  }
+
+  .omfp-wsection__primary .omfp-ic {
+    color: var(--omfp-primary);
+  }
+
   /* Flush right, its digits under the thread rows' times. */
   .omfp-wsection__count {
     flex: none;

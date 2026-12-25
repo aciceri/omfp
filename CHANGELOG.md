@@ -57,6 +57,8 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Changed
 
+- Each workspace's new-thread `+` button now sits directly in its header row beside its name (always visible on
+  desktop, web and phones, even when the workspace is collapsed) instead of below all its threads.
 - A message you send appears in the conversation at once, marked *Sending…*, until omfp has accepted it.
 - The small squares of finished native tool calls touch and form one horizontal line that wraps when full. Claude
   Code's hidden thinking no longer leaves a blank row in the conversation or splits the line. Tap near a square or move

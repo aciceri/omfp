@@ -285,6 +285,7 @@ export function LeftColumn() {
           current
           currentLabel="current"
           toggleLabel="Collapse omfp"
+          primaryAction={<IconButton label="New thread in omfp" icon={<Icon name="plus" />} />}
           actions={<HeadActions name="omfp" />}
         >
           <RowList>
@@ -341,7 +342,6 @@ export function LeftColumn() {
             />
             <ThreadRow state="idle" title="Untitled" placeholder meta="draft" onSelect={() => undefined} />
           </RowList>
-          <ActionRow icon="plus">thread</ActionRow>
           <ToggleRow
             expanded
             end={
@@ -391,6 +391,7 @@ export function LeftColumn() {
           count={2}
           expanded={false}
           toggleLabel="Expand dotfiles"
+          primaryAction={<IconButton label="New thread in dotfiles" icon={<Icon name="plus" />} />}
           actions={<HeadActions name="dotfiles" />}
           headClassName="is-hover"
         />
@@ -400,6 +401,7 @@ export function LeftColumn() {
           count={0}
           expanded
           toggleLabel="Collapse notes"
+          primaryAction={<IconButton label="New thread in notes" icon={<Icon name="plus" />} />}
           actions={<HeadActions name="notes" />}
           headClassName="is-focus"
         >
@@ -408,9 +410,9 @@ export function LeftColumn() {
               <HintRow>No threads · spc n starts one</HintRow>
             </li>
           </RowList>
-          <ActionRow icon="plus">thread</ActionRow>
           <ToggleRow expanded={false}>Archived (2)</ToggleRow>
         </WorkspaceSection>
+        <ActionRow icon="plus">workspace</ActionRow>
       </div>
     </Section>
   );

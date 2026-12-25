@@ -110,7 +110,9 @@ beforeAll(async () => {
     fetch(request) {
       const { pathname } = new URL(request.url);
       const port = pages.port ?? 0;
-      if (pathname === "/") {
+      // Going back can fetch the pushState URL. The next Back may restore "/" in that same
+      // document, so both URLs must serve the page with the cross-origin frame and the video.
+      if (pathname === "/" || pathname === "/pushed") {
         return page(
           port,
           "Test page",
@@ -708,6 +710,15 @@ test("the window's title follows its thread's, and the window reports it to the 
 
 // spec: UI-685, UI-670
 test("the widget follows the page's navigations and loads, and moves it back and forward", async () => {
+  const loaded = (path: string) =>
+    until(`the page loaded on ${path}`, async () => {
+      const current = await guest();
+      try {
+        return (await current.evaluate<string>('document.readyState + " " + location.pathname')) === `complete ${path}`;
+      } finally {
+        current.close();
+      }
+    });
   const page = await guest();
   await logged("load");
   await page.evaluate(`document.getElementById("push").click()`, true);
@@ -725,15 +736,9 @@ test("the widget follows the page's navigations and loads, and moves it back and
   expect(await page.evaluate("location.pathname")).toBe("/two");
   page.close();
   await press("back");
-  await until(
-    "the page back on /pushed",
-    async () => (await guest().then((p) => p.evaluate<string>("location.pathname"))) === "/pushed",
-  );
+  await loaded("/pushed");
   await press("forward");
-  await until(
-    "the page forward on /two",
-    async () => (await guest().then((p) => p.evaluate<string>("location.pathname"))) === "/two",
-  );
+  await loaded("/two");
   // The daemon's own pages never show in a widget (UI-671): the page's navigation there is cancelled, its loading over
   // with the page where it was.
   const now = await guest();
@@ -744,12 +749,18 @@ test("the widget follows the page's navigations and loads, and moves it back and
   expect(await now.evaluate("location.pathname")).toBe("/two");
   now.close();
   await press("back");
+  await loaded("/pushed");
   await press("back");
-  await until(
-    "the first page again, loaded",
-    async () =>
-      (await guest().then((p) => p.evaluate<string>(`document.readyState + " " + location.pathname`))) === "complete /",
-  );
+  await loaded("/");
+  const restored = await guest();
+  try {
+    expect(await restored.evaluate("document.querySelector('iframe#frame')?.getAttribute('src')")).toBe(
+      `http://localhost:${pages.port}/frame`,
+    );
+    expect(await restored.evaluate("!!document.querySelector('video#video')")).toBe(true);
+  } finally {
+    restored.close();
+  }
 }, 60_000);
 
 // spec: UI-696, UI-698, UI-1610, UI-1611

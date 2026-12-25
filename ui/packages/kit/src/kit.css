@@ -2336,6 +2336,17 @@
     color: var(--omfp-error);
   }
 
+  .omfp-resolved[data-outcome="closed"] .omfp-resolved__icon {
+    color: var(--omfp-on-surface-variant);
+  }
+
+  .omfp-resolved:is([data-outcome="closed"], [data-outcome="answered"]) .omfp-resolved__answer {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
   .omfp-resolved__question {
     min-inline-size: 0;
   }

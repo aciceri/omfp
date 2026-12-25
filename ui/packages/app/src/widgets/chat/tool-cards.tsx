@@ -278,7 +278,11 @@ export function ToolBody({ threadId, card }: { threadId: string; card: ToolCard 
       return (
         <>
           <div className="omfp-tool-card__section">
-            <BoundedCode code={card.args} live={live} data-testid="tool-args" />
+            {card.argumentsUnavailable ? (
+              <p className="omfp-tool-card__meta">{text.argumentsUnavailable}</p>
+            ) : (
+              <BoundedCode code={card.args} live={live} data-testid="tool-args" />
+            )}
           </div>
           {card.result !== undefined && (
             <>

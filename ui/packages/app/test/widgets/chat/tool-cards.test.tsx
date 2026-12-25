@@ -1562,6 +1562,43 @@ function GrowingReply({ first, second }: { first: ToolCard; second: ToolCard }) 
   );
 }
 
+// spec: UI-1782
+test.each(["antigravity.read", "antigravity.execute", "codex.command", "claude.Bash"])(
+  "a failed %s distinguishes missing arguments from an actual empty object on replay",
+  async (name) => {
+    for (const supplied of [false, true]) {
+      const state = replay([
+        {
+          kind: "history",
+          session: { session_id: "local", resumed: true },
+          messages: [
+            {
+              role: "assistant",
+              stopReason: "toolUse",
+              content: [{ type: "toolCall", id: "a1", name, ...(supplied ? { arguments: {} } : {}) }],
+            },
+            {
+              role: "toolResult",
+              toolName: name,
+              toolCallId: "a1",
+              isError: true,
+              content: [{ type: "text", text: "failed" }],
+            },
+          ],
+        },
+      ]);
+      const [call] = cards(state);
+      if (!call) throw new Error("Missing failed tool card");
+      expect(call.status).toBe("failed");
+      const row = await open(call);
+      expect(row.textContent?.includes("Arguments weren’t recorded")).toBe(!supplied);
+      expect(within(row).queryByTestId("tool-args")?.textContent).toBe(supplied ? "{}" : undefined);
+      expect(within(row).getByTestId("tool-result").textContent).toContain("failed");
+      cleanup();
+    }
+  },
+);
+
 // spec: DMN-1776
 test.each(["claude.Agent", "codex.spawnAgent"])(
   "a reopened %s stays one native card without managed child actions",

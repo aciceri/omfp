@@ -124,7 +124,7 @@ export function Interactions({ threadId, view }: { threadId: string; view: Threa
       ))}
       {closed.map((row) => (
         <div key={`closed-${row.id}`} className="omfp-interaction-closed" data-testid="interaction-closed">
-          <ResolvedLine outcome="answered" question={row.title} answer={row.text} />
+          <ResolvedLine outcome={row.outcome} question={row.title} answer={row.text} />
           <IconButton
             label={text.dismissClosed}
             icon="×"

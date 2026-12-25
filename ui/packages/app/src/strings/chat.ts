@@ -86,6 +86,7 @@ export const chat = {
     cwd: (cwd: string) => `in ${cwd}`,
     output: "Output",
     noOutput: "No output",
+    argumentsUnavailable: "Arguments weren’t recorded for this native tool.",
     /** The calls a tool made itself (a `codemode` script's, UI-1162): the list's rule and its accessible name. */
     nestedCalls: (count: number) => (count === 1 ? "1 tool call" : `${count} tool calls`),
     error: "Error",

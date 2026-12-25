@@ -43,7 +43,9 @@ export async function programFiles(root: string, folder: string): Promise<string
 async function digest(ui: string, files: readonly string[]): Promise<string> {
   const hash = new Bun.CryptoHasher("sha256");
   for (const file of files) {
-    const content = new Bun.CryptoHasher("sha256").update(await readFile(join(ui, file))).digest("hex");
+    // A packager names its own interpreter in the first line (Nix does); the program stays the same.
+    const program = (await readFile(join(ui, file), "latin1")).replace(/^#!.*/, "");
+    const content = new Bun.CryptoHasher("sha256").update(program, "latin1").digest("hex");
     hash.update(`${content} ${file}\n`);
   }
   return hash.digest("hex");

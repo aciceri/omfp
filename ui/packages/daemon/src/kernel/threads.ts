@@ -473,7 +473,8 @@ export class ThreadRuntime {
         },
         exited: (exit, willRestart) => {
           this.#process({ state: "failed", message: exit.message });
-          if (willRestart) this.#process({ state: "starting" });
+          // A listener of the failure may have cancelled this restart synchronously (DMN-1725).
+          if (willRestart && this.hostState === "starting") this.#process({ state: "starting" });
         },
       },
     );

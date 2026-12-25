@@ -6,7 +6,8 @@
  * exits is terminated and started again with the same init data, so it rebuilds itself (a thread host resumes its
  * session file, a workspace host runs `init.ts` again). Calls in flight fail with `host_restarted`. A host that keeps
  * failing (`maxRestarts` within `restartWindowMs`) stays `failed`: its calls and starts are refused with why until the
- * window has room again, so that using it never spends more starts than its budget (DMN-1719).
+ * window has room again, so that using it never spends more starts than its budget (DMN-1719). The owner can join
+ * or cancel a restart from the exit hook, before it spends a restart (DMN-1725).
  *
  * A Bun worker's `process.env` is the process's environment as the OS started it, without what the kernel set since
  * (DMN-1274): each worker gets a copy of the kernel's `process.env` as it is at the worker's start, so pi in every host
@@ -126,28 +127,28 @@ export class Host {
       const why = `${this.spec.name} keeps failing and is not started again yet: ${this.exit?.message}`;
       return Promise.reject(new RpcFailure(HOST_RESTARTED, why));
     }
+    return this.schedule();
+  }
+
+  /** Reserve one start synchronously. A stop before launch cancels the reservation for every waiter. */
+  private schedule(cause?: Link): Promise<void> {
     this.current = "starting";
     const generation = this.generation;
-    return this.track(
-      this.drained.then(async () => {
-        if (generation !== this.generation) throw this.cancelled();
-        await this.spawn();
-      }),
-    );
-  }
-
-  /** The failure of a start a `stop` (or a newer start) took over. */
-  private cancelled(): RpcFailure {
-    return new RpcFailure(HOST_RESTARTED, `${this.spec.name} was stopped while starting`);
-  }
-
-  /** Makes `start` the one later calls wait for, until it settles or a newer start replaces it. */
-  private track(start: Promise<void>): Promise<void> {
+    const start = this.drained.then(() => {
+      if (generation !== this.generation) throw this.cancelled();
+      if (cause !== undefined) this.restarts.push(this.now());
+      return this.spawn(cause);
+    });
     const tracked = start.finally(() => {
       if (this.starting === tracked) this.starting = undefined;
     });
     this.starting = tracked;
     return tracked;
+  }
+
+  /** The failure of a start a `stop` (or a newer start) took over. */
+  private cancelled(): RpcFailure {
+    return new RpcFailure(HOST_RESTARTED, `${this.spec.name} was stopped while starting`);
   }
 
   /**
@@ -307,7 +308,8 @@ export class Host {
     this.teardown({ code: HOST_RESTARTED, message: `${this.spec.name}: ${exit.message}` });
     this.exit = exit;
     const willRestart = this.room();
-    this.current = willRestart ? "starting" : "failed";
+    this.current = "failed";
+    this.starting = undefined;
     const span = tracer().startSpan(
       "host.exit",
       {
@@ -321,12 +323,11 @@ export class Host {
     );
     countError("host", exit.reason);
     endSpan(span, { code: exit.reason, message: exit.message });
+    // Reserve before notifying the owner. Its hook may call or stop this very host.
+    // Waiters see the restart's outcome. Without a waiter, its own exit hook handles a failure.
+    if (willRestart) this.schedule({ context: span.spanContext() }).catch(() => {});
     // What the owner logs of the failure belongs to its span.
     context.with(trace.setSpan(ROOT_CONTEXT, span), () => this.hooks.exited?.(exit, willRestart));
-    if (!willRestart) return;
-    this.restarts.push(this.now());
-    // Whoever waits on `starting` sees this restart's outcome; nobody else has to: a failure is logged by `exited`.
-    this.track(this.spawn({ context: span.spanContext() })).catch(() => {});
   }
 
   private now(): number {

@@ -143,6 +143,42 @@ test("an error thrown at the host's top level restarts it", async () => {
   expect(await host.call("echo", 3)).toBe(3);
 });
 
+// spec: DMN-1719, DMN-1725
+test.each(["stop", "call", "stop then call", "call then stop"] as const)(
+  "the owner can %s from the exit hook",
+  async (action) => {
+    const starts: number[] = [];
+    const restarts: boolean[] = [];
+    const response = Promise.withResolvers<unknown>();
+    const result = Promise.allSettled([response.promise]);
+    const host = new Host(spec({ deadlineMs: 5_000, now: () => 0 }), {
+      attach: () => {},
+      started: (_, attempts) => starts.push(attempts),
+      exited: (_, restarting) => {
+        restarts.push(restarting);
+        if (action === "stop" || action === "stop then call") void host.stop();
+        response.resolve(action === "stop" ? host.state : host.call("echo", action));
+        if (action === "call then stop") void host.stop();
+      },
+    });
+    hosts.push(host);
+    await host.start();
+    expect((await rejection(host.call("die", null))).code).toBe(HOST_RESTARTED);
+    if (action === "call then stop") {
+      expect(await result).toMatchObject([{ status: "rejected", reason: { code: HOST_RESTARTED } }]);
+    } else {
+      expect(await result).toEqual([{ status: "fulfilled", value: action === "stop" ? "stopped" : action }]);
+    }
+    expect(restarts).toEqual([true]);
+    if (action === "stop" || action === "call then stop") {
+      expect(host.state).toBe("stopped");
+      expect(starts).toEqual([0]);
+    }
+    expect(await host.call("echo", "after the hook")).toBe("after the hook");
+    expect(starts).toEqual([0, action === "call" ? 1 : 0]);
+  },
+);
+
 test("calls in flight fail with host_restarted when another call restarts the host", async () => {
   const { host } = supervised();
   await host.start();

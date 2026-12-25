@@ -165,6 +165,34 @@ test("deleting a thread removes it, its session files and its place", async () =
   expect(await failure(user.call("threads.delete", { threadId: first.id }))).toBe("not_found");
 });
 
+// spec: DMN-070, DMN-1725
+test("a stop from the failure listener remains visible until fresh demand", async () => {
+  const { test: daemon, kernel } = await started();
+  const user = client(daemon);
+  const [id] = await workspaceIds(user);
+  if (!id) throw new Error("The failure listener needs a workspace to start its thread.");
+  const { id: threadId } = await user.call("threads.create", { workspace: { id } });
+  const thread = kernel.threads.require(threadId);
+  const processes: string[] = [];
+  const stopped = Promise.withResolvers<void>();
+  const unsubscribe = kernel.threads.onThreadEvent(threadId, (event) => {
+    if (event.kind !== "process") return;
+    processes.push(event.state.state);
+    if (event.state.state === "failed") stopped.resolve(thread.stop());
+  });
+  try {
+    await user.call("thread.prompt", { threadId, text: "crash" });
+    await within("the owner to stop the crashed thread", stopped.promise);
+    expect(processes).toEqual(["starting", "running", "failed", "stopped"]);
+    expect(thread.summary().process.state).toBe("stopped");
+    expect(thread.hostState).toBe("stopped");
+    await user.call("thread.prompt", { threadId, text: "fresh" });
+    expect(processes.slice(4)).toEqual(["starting", "running"]);
+  } finally {
+    unsubscribe();
+  }
+});
+
 // spec: DMN-282
 // spec: DMN-1069
 test("threads.reorder moves a thread within its workspace and into another one", async () => {

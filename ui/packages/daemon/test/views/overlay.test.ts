@@ -1,7 +1,7 @@
 /** The same declarations and history belong to a workspace across humans, tools, restarts and Git readers. */
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { existsSync, lstatSync, renameSync, symlinkSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, renameSync, symlinkSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { viewsTopic } from "@omfp/protocol";
 import { client, RawSocket, removeDir, testDaemon, until } from "../kernel/support.ts";
@@ -337,6 +337,84 @@ test("bootstrap adopts existing commands once, a legacy edit survives, history p
       });
   } finally {
     db.close();
+    ui.close();
+    await t.stop();
+    removeDir(t);
+  }
+}, 20000);
+
+// spec: DMN-1822
+test("overlapping readers and writers get Git receipts for their own heads", async () => {
+  const t = await testDaemon();
+  const ui = client(t.daemon);
+  try {
+    const workspaceId = (await ui.call("workspaces.list", {})).workspaces[0]?.id;
+    if (!workspaceId) throw new Error("Missing test workspace");
+    const inspect = () => ui.call("overlay.inspect", { workspaceId });
+    const seed = await inspect();
+    const [before, write, after] = await Promise.all([
+      inspect(),
+      ui.call("overlay.edit", { workspaceId, expected: seed.head, change: apply }),
+      inspect(),
+    ]);
+    expect(before.head).toBe(seed.head);
+    expect(write.head).not.toBe(seed.head);
+    expect(after.head).toBe(write.head);
+    for (const { repository, head, document } of [before, write, after]) {
+      if (repository.kind !== "synced") throw new Error("The shared Git copy should be ready after two revisions.");
+      const dir = join(t.dataDir, repository.path);
+      expect(JSON.parse(git(dir, "show", `${repository.commit}:revision.json`))).toMatchObject({ revision: head });
+      expect(JSON.parse(git(dir, "show", `${repository.commit}:overlay.json`))).toEqual(document);
+    }
+  } finally {
+    ui.close();
+    await t.stop();
+    removeDir(t);
+  }
+});
+
+// spec: DMN-1822
+test("an interrupted bootstrap catches up 80 edits across bounded publications and short pages", async () => {
+  const t = await testDaemon();
+  const ui = client(t.daemon);
+  try {
+    const workspaceId = (await ui.call("workspaces.list", {})).workspaces[0]?.id;
+    if (!workspaceId) throw new Error("Missing test workspace");
+    const inspect = () => ui.call("overlay.inspect", { workspaceId });
+    let state = await inspect();
+    const seed = state.head;
+    const dir = join(t.dataDir, state.repository.path);
+    renameSync(dir, `${dir}.saved`);
+    symlinkSync(join(t.dir, "unavailable"), dir);
+    for (let i = 1; i <= 80; i++) {
+      state = await ui.call("overlay.edit", {
+        workspaceId,
+        expected: state.head,
+        change: { kind: "apply", layer: { version: 1, panels: [{ ...panel, title: `Attempt ${i}` }] } },
+      });
+      expect(state.repository).toMatchObject({ kind: "pending", reason: "unavailable" });
+    }
+    unlinkSync(dir);
+    mkdirSync(dir, { mode: 0o700 });
+    const partial = await inspect();
+    expect(partial.repository).toMatchObject({ kind: "pending", reason: "busy" });
+    expect(git(dir, "rev-list", "--count", "HEAD")).toBe("64");
+    let page = await inspect();
+    expect(page.head).toBe(state.head);
+    expect(page.document).toEqual(state.document);
+    expect(page.repository).toMatchObject({ kind: "synced", commit: git(dir, "rev-parse", "HEAD") });
+    expect(git(dir, "rev-list", "--count", "HEAD")).toBe("81");
+    expect(git(dir, "fsck", "--strict")).toBe("");
+    const revisions = page.history.map((r) => r.revision);
+    while (page.before && revisions.length <= 81) {
+      expect(page.history.length).toBe(10);
+      page = await ui.call("overlay.inspect", { workspaceId, before: page.before });
+      revisions.push(...page.history.map((r) => r.revision));
+    }
+    expect(revisions).toHaveLength(81);
+    expect(new Set(revisions).size).toBe(81);
+    expect(revisions.at(-1)).toBe(seed);
+  } finally {
     ui.close();
     await t.stop();
     removeDir(t);

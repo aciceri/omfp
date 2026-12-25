@@ -282,6 +282,18 @@ export class Journal {
       )
       .get(id, generation, commit)?.ordinal;
   }
+  /** A batch can include more recent work than a caller observed. Return its own recorded object only
+   * once the published tip covers this exact ordinal, revision and generation. */
+  published(id: string, row: Revision, tip: string) {
+    return this.#db
+      .query<{ git_oid: string | null }, [string, string, number, string, string]>(
+        `SELECT item.git_oid FROM overlay_history item
+        JOIN overlay_history head ON head.workspace_id=item.workspace_id AND head.generation=item.generation
+        WHERE item.workspace_id=? AND item.generation=? AND item.ordinal=? AND item.revision=?
+        AND head.git_oid=? AND head.ordinal>=item.ordinal`,
+      )
+      .get(id, row.generation, row.ordinal, row.entry.revision, tip)?.git_oid;
+  }
   page(id: string, generation: string, after: number, through: number) {
     return Object.freeze(
       this.#db

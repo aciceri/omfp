@@ -3,7 +3,7 @@
  * After a crash either tip is known. A reader's divergent branch is never reset, imported or executed.
  * Only constant paths and instructions enter the stream. All declaration text is length-framed data.
  */
-import { lstat, mkdir, readFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, opendir, readFile, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { isObject } from "@omfp/core";
 import { OverlayRepository } from "@omfp/protocol";
@@ -109,6 +109,38 @@ async function privateDir(path: string) {
     );
   return created;
 }
+/** Only promote a fully initialized repository into an empty, private directory. A crash before
+ * the rename leaves the destination empty. Never run init over an existing reader's repository. */
+async function prepare(dir: string) {
+  if (!(await privateDir(dir))) {
+    const entries = await opendir(dir);
+    try {
+      if (await entries.read()) return;
+    } finally {
+      await entries.close();
+    }
+  }
+  const scratch = await mkdtemp(`${dir}.creating-`);
+  try {
+    await run(scratch, "initialize", [
+      "init",
+      "--quiet",
+      "--bare",
+      "--object-format=sha1",
+      "--initial-branch=main",
+      "--template=",
+    ]);
+    await rename(scratch, dir);
+  } catch (primary) {
+    try {
+      await rm(scratch, { recursive: true, force: true });
+    } catch (cleanup) {
+      const cause = primary instanceof PublicationError ? primary.message : code(primary);
+      throw new PublicationError("initialize", "unavailable", `${cause}, staging cleanup failed (${code(cleanup)})`);
+    }
+    throw primary;
+  }
+}
 function data(value: string) {
   return `data ${Buffer.byteLength(value)}\n${value}\n`;
 }
@@ -155,8 +187,28 @@ export class OverlayGit {
       this.#reported.delete(id);
     });
   }
-  publish(id: string, row: Revision): Promise<OverlayRepository> {
+  async publish(id: string, row: Revision): Promise<OverlayRepository> {
     const path = `overlays/${id}/${row.generation}.git`;
+    try {
+      const result = await this.#share(id, path, row);
+      if (result.kind === "pending") return result;
+      const commit = this.history.published(id, row, result.commit);
+      if (!commit) return OverlayRepository({ kind: "pending", path, reason: "busy" });
+      this.#reported.delete(id);
+      return OverlayRepository({ kind: "synced", path, commit });
+    } catch (e) {
+      return this.#failure(id, path, e);
+    }
+  }
+  #failure(id: string, path: string, e: unknown) {
+    const error = e instanceof PublicationError ? e : new PublicationError("maintain Git copy", "unavailable", code(e));
+    if (this.#reported.get(id) !== error.message) {
+      this.#reported.set(id, error.message);
+      this.k.log(`Overlay ${id} ${error.message}`);
+    }
+    return OverlayRepository({ kind: "pending", path, reason: error.reason });
+  }
+  #share(id: string, path: string, row: Revision): Promise<OverlayRepository> {
     const current = this.#active.get(path);
     if (current) {
       if (current.target.ordinal < row.ordinal) current.target = row;
@@ -165,19 +217,7 @@ export class OverlayGit {
     if (this.#stopped || this.#active.size >= 4)
       return Promise.resolve(OverlayRepository({ kind: "pending", path, reason: "busy" }));
     const promise = this.#publish(id, path, row)
-      .then((out) => {
-        if (out.kind === "synced") this.#reported.delete(id);
-        return out;
-      })
-      .catch((e: unknown) => {
-        const error =
-          e instanceof PublicationError ? e : new PublicationError("maintain Git copy", "unavailable", code(e));
-        if (this.#reported.get(id) !== error.message) {
-          this.#reported.set(id, error.message);
-          this.k.log(`Overlay ${id} ${error.message}`);
-        }
-        return OverlayRepository({ kind: "pending", path, reason: error.reason });
-      })
+      .catch((e: unknown) => this.#failure(id, path, e))
       .finally(() => this.#active.delete(path));
     this.#active.set(path, { target: row, promise });
     return promise;
@@ -187,15 +227,7 @@ export class OverlayGit {
     const dir = join(this.k.paths.dataDir, path);
     await privateDir(root);
     await privateDir(join(root, id));
-    if (await privateDir(dir))
-      await run(dir, "initialize", [
-        "init",
-        "--quiet",
-        "--bare",
-        "--object-format=sha1",
-        "--initial-branch=main",
-        "--template=",
-      ]);
+    await prepare(dir);
     // This directory belongs to the daemon. Do not follow a redirected HEAD or main.
     const head = await lstat(join(dir, "HEAD"));
     if (!head.isFile() || head.size > 80 || (await readFile(join(dir, "HEAD"), "utf8")).trim() !== `ref: ${branch}`)
@@ -216,7 +248,7 @@ export class OverlayGit {
     if (position === undefined) throw new PublicationError("match tip", "diverged", "main is not an OMFP revision");
     for (let group = 0; group <= 4; group++) {
       const target = this.#active.get(path)?.target ?? first;
-      if (position === target.ordinal && tip) return OverlayRepository({ kind: "synced", path, commit: tip });
+      if (position >= target.ordinal && tip) return OverlayRepository({ kind: "synced", path, commit: tip });
       if (group === 4 || this.#stopped) break;
       const rows = this.history.page(id, first.generation, position, target.ordinal);
       const last = rows.at(-1);

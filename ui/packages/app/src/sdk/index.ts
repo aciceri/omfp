@@ -63,6 +63,7 @@ export {
   restoredImages,
   restoredTexts,
   restoreFailedPrompt,
+  restoreFailedPrompts,
   type SendMode,
   type Suggestion,
   sendMode,

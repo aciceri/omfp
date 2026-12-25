@@ -1,9 +1,20 @@
 /**
- * Composer feedback (UI-1767, UI-1768, UI-1773). A prompt receipt only says the
+ * Composer feedback (UI-1767, UI-1768, UI-1773, UI-1774). A prompt receipt only says the
  * daemon took the message. Agent activity has its own lifetime (UI-1274).
  */
 import { StateMark } from "omfp/kit";
-import { type OmfpHost, SELECTED_THREAD, strings, useClock, useHost, useWindowState, windowKey } from "omfp/sdk";
+import {
+  type Draft,
+  draftKey,
+  type OmfpHost,
+  restoreFailedPrompts,
+  SELECTED_THREAD,
+  strings,
+  useClock,
+  useHost,
+  useWindowState,
+  windowKey,
+} from "omfp/sdk";
 import { type RefObject, useEffect, useMemo } from "react";
 
 const text = strings.chat.composer;
@@ -16,6 +27,45 @@ type Delivery =
 type Field = RefObject<HTMLTextAreaElement | null>;
 
 const deliveryKey = (threadId: string) => windowKey<Delivery | undefined>(`chat/delivery/${threadId}`, undefined);
+
+type Submission = { readonly order: number; readonly draft: Draft };
+type Restoration = {
+  readonly base: Draft;
+  readonly failures: readonly Submission[];
+  readonly shown: Draft;
+};
+type Attempts = { readonly last: number; readonly pending: number; readonly restored: Restoration | undefined };
+
+function restore(current: Draft, prior: Restoration | undefined, failure: Submission): Restoration {
+  // An edit, clear or resubmit makes the entire visible draft the user's again.
+  const intact = prior?.shown === current ? prior : undefined;
+  const base = intact?.base ?? current;
+  const failures = [...(intact?.failures ?? [])];
+  const later = failures.findIndex((entry) => entry.order > failure.order);
+  failures.splice(later < 0 ? failures.length : later, 0, failure);
+  const shown = restoreFailedPrompts(
+    base,
+    failures.map((entry) => entry.draft),
+  );
+  return { base, failures, shown };
+}
+
+/** Shell and chat sends have separate progress indicators but share one draft. Retain the
+ * order of overlapping failures only until the last reply, even across widget remounts. */
+export function trackPrompt(window: OmfpHost["window"], threadId: string, sent: Draft) {
+  const key = windowKey<Attempts | undefined>(`chat/attempts/${threadId}`, undefined);
+  const previous = window.get(key);
+  const order = (previous?.last ?? 0) + 1;
+  window.set(key, { last: order, pending: (previous?.pending ?? 0) + 1, restored: undefined });
+  return (accepted: boolean) => {
+    const active = window.get(key);
+    if (!active) return;
+    const field = draftKey(threadId);
+    const restored = accepted ? active.restored : restore(window.get(field), active.restored, { order, draft: sent });
+    window.set(key, active.pending === 1 ? undefined : { last: active.last, pending: active.pending - 1, restored });
+    if (!accepted && restored) window.set(field, restored.shown);
+  };
+}
 
 // An accepted first message has one chance to continue typing. Navigation can happen before
 // React mounts the loading view, and the transcript can take longer than the confirmation timer.

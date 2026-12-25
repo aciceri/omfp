@@ -107,6 +107,10 @@ before the window selects the thread. If the function throws, the window reports
 the submitted draft. `sendDraft` resolves to `true` for the accepted message. `createDraft` returns the new ID
 on success or `undefined` if setup failed, so a dependent operation such as starting voice can stop.
 
+`restoreFailedPrompts(draft, failures)` returns a draft with the failed messages before the current work.
+Pass the original messages in submission order. An empty list leaves the draft unchanged. Paste chips that
+would conflict expand to their own text. The function changes no window state and sends nothing.
+
 ## Window keys
 
 Read with `useWindowState(KEY)`; the `set` writes a request.

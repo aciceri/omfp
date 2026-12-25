@@ -7,8 +7,10 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { createKeyHandler } from "../../../src/keymap/handler.ts";
 import {
+  type Draft,
   draftKey,
   ERRORS,
+  expandPastes,
   FOCUS_COMPOSER,
   FRAME_LAYOUT,
   type OmfpHost,
@@ -149,7 +151,7 @@ describe("composer", () => {
     expect(screen.getByTestId<HTMLButtonElement>("send").disabled).toBe(false);
   });
 
-  // spec: UI-1768, UI-064, UI-1080, UI-1727
+  // spec: UI-1768, UI-064, UI-1080, UI-1727, UI-1774
   test("each pair of replies clears just its own wait and only two acceptances confirm both messages", async () => {
     const results = ["accepted", "refused", "lost"] as const;
     for (const first of results) {
@@ -169,14 +171,14 @@ describe("composer", () => {
           const calls = client.callsTo("thread.prompt");
           expect(calls.map(({ params }) => params)).toEqual(messages.map((text) => ({ threadId: THREAD, text })));
           expect(status()).toBe("Sending 2 messages…");
-          const restored: string[] = [];
+          const restored = new Set<number>();
           const errors: string[] = [];
           for (const index of order) {
             const result = index === 0 ? first : second;
             await act(async () => {
               if (result === "accepted") calls[index]?.resolve({ agentInvoked: true, promptId: messages[index] });
               else {
-                restored.push(messages[index]);
+                restored.add(index);
                 errors.push(result === "refused" ? "Message not sent" : "Message may have been sent");
                 calls[index]?.reject(
                   result === "refused" ? new Error("refused") : new CallError({ kind: "connection_lost" }),
@@ -184,7 +186,7 @@ describe("composer", () => {
               }
             });
             expect(status()).toBe(index === order[0] ? "Sending…" : errors.length ? "" : "2 messages sent");
-            expect(input().value.split("\n\n").filter(Boolean).sort()).toEqual([...restored].sort());
+            expect(input().value).toBe(messages.filter((_, n) => restored.has(n)).join("\n\n"));
             expect(host.window.get(ERRORS).map(({ text }) => text.split(":")[0])).toEqual(errors);
           }
           act(() => clock.advance(2_000));
@@ -194,6 +196,116 @@ describe("composer", () => {
         }
       }
     }
+  });
+
+  // spec: UI-1774, UI-064, UI-357, UI-060
+  test("three failures restore images and paste chips in send order before newer work in all six reply orders", async () => {
+    const message = (name: string): Draft => ({
+      text: `${name} [Paste #1, 1001 chars]`,
+      pastes: [{ id: 1, text: name.repeat(1001) }],
+      images: [{ type: "image", data: btoa(name), mimeType: "image/png" }],
+    });
+    const drafts = ["a", "b", "c"].map(message);
+    const later = { ...message("d"), text: "d [Paste #1, 1001 chars]\n  " };
+    for (const order of [
+      [0, 1, 2],
+      [0, 2, 1],
+      [1, 0, 2],
+      [1, 2, 0],
+      [2, 0, 1],
+      [2, 1, 0],
+    ]) {
+      const { client, host } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+      const key = draftKey(THREAD);
+      for (const draft of drafts) {
+        act(() => host.window.set(key, draft));
+        fireEvent.submit(screen.getByTestId("composer"));
+      }
+      const calls = client.callsTo("thread.prompt");
+      expect(calls).toHaveLength(3);
+      act(() => host.window.set(key, later));
+      const refused = new Set<number>();
+      for (const index of order) {
+        await act(async () => calls[index]?.reject(new Error("refused")));
+        refused.add(index);
+        const expected = [...drafts.filter((_, n) => refused.has(n)), later];
+        const restored = host.window.get(key);
+        expect(expandPastes(restored.text, restored.pastes)).toBe(
+          expected.map((draft) => expandPastes(draft.text, draft.pastes)).join("\n\n"),
+        );
+        expect(restored.images).toEqual(expected.flatMap((draft) => draft.images));
+        expect(restored.pastes).toEqual((expected[0] ?? later).pastes);
+      }
+      cleanup();
+    }
+  });
+
+  // spec: UI-1774, UI-064, UI-1768
+  test("two equal messages and a shell failure keep their places while another chat is open", async () => {
+    const { client, host, flush } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+    const messages = ["same", "!pwd", "same"];
+    for (const value of messages) {
+      fireEvent.change(input(), { target: { value } });
+      fireEvent.submit(screen.getByTestId("composer"));
+    }
+    const calls = client.callsTo("thread.prompt");
+    expect(calls).toHaveLength(3);
+    await act(async () => calls[2]?.reject(new Error("refused")));
+    expect(input().value).toBe("same");
+    act(() => host.window.set(SELECTED_THREAD, "02T"));
+    client.thread("02T", fixtureEvents("text_reply"));
+    flush();
+    fireEvent.change(input(), { target: { value: "different thread" } });
+    await act(async () => calls[0]?.reject(new Error("refused")));
+    await act(async () => calls[1]?.reject(new Error("refused")));
+    expect(input().value).toBe("different thread");
+    act(() => host.window.set(SELECTED_THREAD, THREAD));
+    client.thread(THREAD, fixtureEvents("text_reply"));
+    flush();
+    expect(input().value).toBe(messages.join("\n\n"));
+    expect(screen.getByTestId("send-status").textContent).toBe("");
+  });
+
+  // spec: UI-1774, UI-357, UI-359
+  test("a failed literal paste marker cannot capture the next draft's paste", async () => {
+    const { client, host } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+    const key = draftKey(THREAD);
+    const token = "[Paste #1, 1001 chars]";
+    const pasted = "x".repeat(1001);
+    fireEvent.change(input(), { target: { value: `explain ${token}` } });
+    fireEvent.submit(screen.getByTestId("composer"));
+    act(() => host.window.set(key, { text: `keep ${token}`, pastes: [{ id: 1, text: pasted }], images: [] }));
+    await act(async () => client.callsTo("thread.prompt")[0]?.reject(new Error("refused")));
+    const restored = host.window.get(key);
+    expect(expandPastes(restored.text, restored.pastes)).toBe(`explain ${token}\n\nkeep ${pasted}`);
+    fireEvent.submit(screen.getByTestId("composer"));
+    expect(client.callsTo("thread.prompt")[1]?.params).toEqual({
+      threadId: THREAD,
+      text: `explain ${token}\n\nkeep ${pasted}`,
+    });
+  });
+
+  // spec: UI-1774, UI-064, UI-1727
+  test.each(["editing", "clearing", "resending"])("a late failure respects %s a restored message", async (action) => {
+    const { client } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+    const submit = () => fireEvent.submit(screen.getByTestId("composer"));
+    for (const value of ["one", "two"]) {
+      fireEvent.change(input(), { target: { value } });
+      submit();
+    }
+    const calls = client.callsTo("thread.prompt");
+    await act(async () => calls[0]?.reject(new Error("refused")));
+    expect(input().value).toBe("one");
+    if (action === "resending") {
+      submit();
+      await act(async () => client.callsTo("thread.prompt")[2]?.resolve({ agentInvoked: true, promptId: "retried" }));
+    } else {
+      fireEvent.change(input(), { target: { value: action === "editing" ? "my edit " : "" } });
+    }
+    await act(async () => calls[1]?.reject(new CallError({ kind: "connection_lost" })));
+    expect(input().value).toBe(action === "editing" ? "two\n\nmy edit " : "two");
+    expect(client.callsTo("thread.prompt")).toHaveLength(action === "resending" ? 3 : 2);
+    expect(screen.getByTestId("send-status").textContent).toBe("");
   });
 
   // spec: UI-060

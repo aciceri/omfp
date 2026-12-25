@@ -7,7 +7,8 @@
  * draft (restored by `u`) then aborting without restoring the queue (UI-063), `thread.abort` restoring it (the Abort
  * button, `Ctrl-C` in normal mode, UI-368), and drafts per thread. With no thread selected, the composer of the draft
  * thread (UI-023): its first message creates the thread. Send readiness and receipts stay visible while the daemon
- * answers and attachments load. The first receipt can carry typing focus into the new chat (UI-1767, UI-1768, UI-1770, UI-1773).
+ * answers and attachments load. The first receipt can carry typing focus into the new chat. Failures restore in
+ * submission order (UI-1767, UI-1768, UI-1770, UI-1773, UI-1774).
  */
 
 import type { AvailableSlashCommand } from "@omfp/core";
@@ -66,7 +67,6 @@ import {
   restoreDraft,
   restoredImages,
   restoredTexts,
-  restoreFailedPrompt,
   SCOPE_ATTRIBUTE,
   SELECTED_THREAD,
   type SendMode,
@@ -117,7 +117,7 @@ import { PasteChips, usePastes } from "./pastes.tsx";
 import { testId, type WidgetProps } from "./props.ts";
 import { QueueChips } from "./queue.tsx";
 import { RunButton } from "./run.tsx";
-import { SendStatus, useDelivery, useFirstReceipt } from "./sending.tsx";
+import { SendStatus, trackPrompt, useDelivery, useFirstReceipt } from "./sending.tsx";
 import { clearedDraftKey, useClock, useObservedElapsed, useSelectedThread } from "./state.ts";
 import { SwarmLaunch } from "./swarm.tsx";
 import { useCoarsePointer } from "./touch.ts";
@@ -1115,7 +1115,7 @@ export const Composer = memo(function Composer({
     }
     const images = draft.images;
     const queued = behavior(chosen);
-    const sent = draft;
+    const settle = trackPrompt(host.window, threadId, draft);
     const ran = /^!!?\s*\S/.test(message) ? { key: `shell/${crypto.randomUUID()}`, command: message } : undefined;
     if (ran !== undefined) {
       setShell(ran);
@@ -1123,6 +1123,7 @@ export const Composer = memo(function Composer({
       delivery.begin();
     }
     const ended = (accepted: boolean) => {
+      settle(accepted);
       if (ran === undefined) delivery.finish(accepted);
       else setShell((current) => (current === ran ? undefined : current));
     };
@@ -1140,7 +1141,6 @@ export const Composer = memo(function Composer({
       },
       (error: unknown) => {
         ended(false);
-        setDraft((previous) => restoreFailedPrompt(previous, sent));
         // Why it failed, back in the draft (UI-1080); a command omp refused says which. An answer that was lost or
         // never came is no refusal: the message may have been sent (UI-1727).
         const why = errorMessage(error);

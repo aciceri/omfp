@@ -1,7 +1,7 @@
 /**
  * The composer (UI-060..064): send mode while busy, `/` command completion, `@` file completion (UI-732), key bindings,
  * omp's word completion as ghost text (UI-175..UI-177), image attachments, drafts restored after an abort or a failed
- * send, and `Ctrl-C` clearing the draft, then aborting (UI-063).
+ * send (including overlapping failures, UI-1774), and `Ctrl-C` clearing the draft, then aborting (UI-063).
  */
 
 import type { AvailableSlashCommand, ImageContent, ThreadState } from "@omfp/core";
@@ -9,7 +9,7 @@ import type { PromptBehavior } from "@omfp/protocol";
 import { MAC } from "../keymap/keymap.ts";
 import type { Draft } from "../sdk/index.ts";
 import { isObject } from "../sdk/json.ts";
-import { expandDraft } from "./paste.ts";
+import { expandDraft, tokenSpans } from "./paste.ts";
 import { slashEntries } from "./slash.ts";
 
 /** Most suggestions shown at once. */
@@ -467,17 +467,29 @@ export function restoreDraft(draft: string, steering: readonly string[], followU
     .join("\n\n");
 }
 
-/**
- * The draft after the draft `failed` failed to send: its text, then what was typed since, one blank line apart; its
- * images, then the images attached since; its paste chips, and those typed since unless both have chips, whose numbers
- * would clash: the later ones then become their text. Nothing the user wrote is lost (UI-064, UI-357).
- */
+/** Restore one failed send or cleared draft before newer work (UI-064, UI-357). */
 export function restoreFailedPrompt(draft: Draft, failed: Draft): Draft {
-  const since = failed.pastes.length === 0 || draft.pastes.length === 0 ? draft : expandDraft(draft);
+  return restoreFailedPrompts(draft, [failed]);
+}
+
+/** Combine the submissions in their original order without rebuilding intermediate drafts (UI-1774).
+ * Keep the first set of chips unless an earlier literal token would steal one. Other pastes
+ * expand in their own draft, where the numbers still identify the right text. */
+export function restoreFailedPrompts(draft: Draft, failed: readonly Draft[]): Draft {
+  if (failed.length === 0) return draft;
+  const all = [...failed, draft];
+  const first = all.findIndex((part) => part.pastes.length > 0);
+  const chips = all[first]?.pastes ?? [];
+  const keep = all.some((part, i) => i < first && tokenSpans(part.text, chips).length > 0) ? -1 : first;
+  const texts = all.map((part, i) => {
+    const text = i === keep || part.pastes.length === 0 ? part.text : expandDraft(part).text;
+    // Drop trailing separators from submitted commands. Keep the unfinished draft exactly as typed.
+    return i === failed.length ? text : text.trimEnd();
+  });
   return {
-    text: restoreDraft(since.text, [failed.text], []),
-    images: [...failed.images, ...since.images],
-    pastes: [...failed.pastes, ...since.pastes],
+    text: texts.filter((text) => text !== "").join("\n\n"),
+    images: all.flatMap((part) => part.images),
+    pastes: keep < 0 ? [] : [...chips],
   };
 }
 

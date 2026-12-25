@@ -71,6 +71,7 @@ import { AgentFiles } from "./agent-files.tsx";
 import { AgentNotices } from "./agent-notices.tsx";
 import { CommandLine } from "./command-line.tsx";
 import { GlobalCommands } from "./commands.tsx";
+import { PaletteWindow } from "./commands-sheet.tsx";
 import { ContextMenuLayer } from "./context-menu.tsx";
 import { Describe } from "./describe.tsx";
 import { CloseThreadDialog, DeleteWorkspaceDialog, ResetViewsDialog } from "./dialogs.tsx";
@@ -231,7 +232,8 @@ export function Frame({
   // The defaults < the daemon's keymap entries (`Settings.keymap`) < the current workspace's `ctx.keys.bind` < the
   // init files', live (UI-097, UI-210, UI-262).
   const configured = useBindings(defaults, settings.keymap, state, init.bindings);
-  const { bindings } = usePalette(host.commands, configured, workspaceId, state?.palette);
+  const palette = usePalette(host.commands, configured, workspaceId, state?.palette);
+  const { bindings } = palette;
   const [whichKey] = useState(() => new WhichKeyState());
   useKeymap(bindings, now, keyTimers, whichKey);
   const [selectedThread] = useWindowState(SELECTED_THREAD);
@@ -480,6 +482,14 @@ export function Frame({
             <Help bindings={bindings} now={now} />
             <Messages />
             <Describe bindings={bindings} />
+            <PaletteWindow
+              key={workspaceId}
+              workspaceId={workspaceId}
+              state={palette}
+              views={modeViews}
+              phone={breakpoint === "mobile"}
+              standalone={standalone}
+            />
             <GlobalCommands
               viewIds={viewIds}
               currentView={view?.id}

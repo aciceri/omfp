@@ -37,6 +37,7 @@ import { threadLaunchPath } from "../sdk/thread-link.tsx";
 import { strings } from "../strings/index.ts";
 import { displayTitle, statusLabel, threadMark, threadStatus } from "../vm/threads.ts";
 import { ThreadMoreButton, ThreadRename } from "../widgets/header/header.tsx";
+import { PaletteButton } from "./commands-sheet.tsx";
 import { MESSAGES_COMMAND } from "./messages.tsx";
 
 const text = strings.shell.mode;
@@ -134,6 +135,7 @@ export function WindowModeLine({
           {mode !== "cmdline" && (
             <>
               <NoticeSlot bindings={bindings} open={open} />
+              {!phone && <PaletteButton bindings={bindings} mode={mode} />}
               <MessagesButton />
               {trail}
             </>

@@ -104,7 +104,7 @@ async function settle(test: TestHost): Promise<void> {
 }
 
 describe("the window state", () => {
-  // spec: UI-1160, UI-351, PRT-122
+  // spec: UI-1160, UI-351, UI-1773, UI-1776, PRT-122
   test("the report carries the thread, the focus, the views with their widgets and a widget's command", async () => {
     const test = setup();
     expect(test.report()?.window).toEqual({
@@ -117,6 +117,17 @@ describe("the window state", () => {
         { id: "work", title: "Work", source: "manifest", widgets: ["omfp:chat", "omfp:workspace"] },
       ],
       commands: [],
+      palette: expect.arrayContaining([
+        {
+          id: "palette.open",
+          title: "Command palette",
+          aliases: ["palette"],
+          keys: expect.arrayContaining([
+            { mode: "normal", keys: "Meta-k" },
+            { mode: "normal", keys: "Ctrl-k" },
+          ]),
+        },
+      ]),
       // A browser tab has no native desktop window (UI-1232).
       desktop: null,
     });
@@ -125,6 +136,12 @@ describe("the window state", () => {
     await settle(test);
     const window = test.report()?.window;
     expect(window?.activeView).toBe("ops");
+    expect(window?.palette?.find((c) => c.id === "tests.run")).toEqual({
+      id: "tests.run",
+      title: "Run the tests",
+      aliases: [],
+      keys: [],
+    });
     expect(window?.commands).toEqual([
       {
         id: "tests.run",

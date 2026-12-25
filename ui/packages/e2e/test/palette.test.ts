@@ -1,0 +1,126 @@
+/** Command palette, real focus, persistent edits and thread drafts across desktop and phone. */
+import { afterEach, expect, test } from "bun:test";
+import type { HarnessCatalog, PaletteList, ThreadSummary } from "@omfp/protocol";
+import { Keys } from "../src/webdriver.ts";
+import { phone } from "./phone.ts";
+import { JOURNEY_MS, start, stopJourneys } from "./support.ts";
+
+afterEach(stopJourneys);
+const sheet = "[data-testid=commands-sheet]";
+const search = "[data-testid=commands-search]";
+const openButton = "[data-testid=palette-open]";
+const pinned = '[data-command="quick.review"]';
+const swarm = "[data-testid=swarm-dialog]";
+const draft = "[data-testid=composer-input]";
+
+// spec: UI-1771, UI-1772, UI-1773, UI-1774, UI-1775, UI-1776, UI-1778, UI-1779, UI-1780
+test(
+  "a workspace edit reaches a native chat live and on reload, opens swarms without launching, and can be undone by touch",
+  async () => {
+    const j = await start("palette", {
+      folders: ["Maple"],
+      model: { native: "Maple" },
+      size: { width: 1366, height: 900 },
+    });
+    const workspaceId = await j.workspaceId("Maple");
+    const { profiles } = await j.call<HarnessCatalog>("harnesses.list", { workspaceId });
+    const profile = profiles.find((p) => p.identity.kind === "claude");
+    if (!profile) throw new Error("Missing test harness");
+    const first = await j.call<ThreadSummary>("harnesses.create", {
+      workspaceId,
+      offer: profile.offer,
+      access: profile.identity.access,
+      prompt: "Compare two trees",
+    });
+    await j.click(`[data-thread-id="${first.id}"][data-testid=thread-row]`);
+    await j.element("[data-testid=message]", "started");
+    const access = profile.identity.access === "full" ? "Full YOLO" : "Supervised";
+    expect(
+      await j.session.execute(
+        `
+      const el = document.querySelector("[data-testid=header-access]");
+      const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      while (walk.nextNode()) {
+        const node=walk.currentNode;
+        const offset=node.data.indexOf(arguments[0]);
+        if (offset<0) continue;
+        const range=document.createRange();
+        range.setStart(node,offset);
+        range.setEnd(node,offset+arguments[0].length);
+        const {left,right}=range.getBoundingClientRect();
+        for(let p=node.parentElement;p && p!==el.parentElement; p=p.parentElement) {
+          const box=p.getBoundingClientRect();
+          if (left<box.left-1 || right>box.right+1) return false;
+        }
+        return true;
+      }
+      return false;
+    `,
+        [access],
+      ),
+    ).toBe(true);
+    await j.type(draft, "Keep my unsent note");
+    await j.click(openButton);
+    await j.element('[data-command="swarm.open"]');
+    await j.element('[data-command="thread.access"]');
+    await j.screenshot("home");
+    const current = await j.call<PaletteList>("palette.list", { workspaceId, query: "swarm" });
+    expect(current.actions).toEqual([]);
+    expect(current.window?.commands.some((c) => c.id === "swarm.open")).toBe(true);
+    await j.call("palette.edit", {
+      workspaceId,
+      expected: current.revision,
+      change: {
+        kind: "put",
+        action: {
+          id: "review",
+          title: "Review swarms",
+          command: "swarm.open",
+          shortcuts: [{ mode: "normal", keys: "Space z s" }],
+          pinned: true,
+        },
+      },
+    });
+    await j.element(pinned, "Review swarms");
+    await j.screenshot("pinned");
+    await j.type(search, "full yolo");
+    await j.element('[data-command="thread.access"][aria-selected="true"]');
+    await j.screenshot("access");
+    await j.keys(Keys.escape);
+    await j.gone(sheet);
+    expect(await j.session.execute("return document.querySelector(arguments[0]).value", [draft])).toBe(
+      "Keep my unsent note",
+    );
+    await j.session.navigate("about:blank");
+    await j.session.navigate(`${j.origin}/#thread=${first.id}`);
+    await j.connected();
+    await j.element(draft);
+    await j.click(openButton);
+    await j.element(pinned);
+    await j.keys(Keys.escape);
+    await j.gone(sheet);
+    await j.session.execute("document.activeElement?.blur()");
+    await j.keys(" zs");
+    await j.element(swarm);
+    await j.screenshot("swarm");
+    await j.keys(Keys.escape);
+    await j.gone(swarm);
+    const touch = await phone(j, 390, { mobile: true });
+    try {
+      await touch.tap("[data-testid=area-action]");
+      await j.element(pinned);
+      await j.screenshot("phone");
+      await touch.tap(".omfp-palette__foot button", "Customize");
+      await j.element(".omfp-palette__action", "Review swarms");
+      await j.screenshot("shortcuts");
+      await touch.tap(".omfp-palette__settings button", "Undo last change");
+      await j.gone(".omfp-palette__action");
+      await touch.tap("[data-testid=sheet-close]");
+      await j.gone(sheet);
+      expect((await j.call<PaletteList>("palette.list", { workspaceId })).actions).toEqual([]);
+    } finally {
+      touch.close();
+    }
+  },
+  JOURNEY_MS,
+);

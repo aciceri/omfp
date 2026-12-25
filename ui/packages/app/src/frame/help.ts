@@ -75,6 +75,7 @@ const DESCRIPTIONS: Readonly<Record<string, string>> = {
   "focus.leave": composer.leave,
   "thread.abort": composer.abortCommand,
   "cmdline.open": commandTitles.cmdline,
+  "palette.open": strings.shell.palette.title,
   "help.open": commandTitles.help,
   "help.describeKey": strings.init.describe.key,
   "help.describeCommand": strings.init.describe.command,

@@ -247,7 +247,8 @@ function ProfileChip({ profile, open }: { profile: HarnessIdentity; open: (() =>
           className="omfp-thread-header__binding"
           title={`${title} · ${strings.shell.handoff.access}`}
         >
-          {name}
+          <span>{text.profileIdentity(profile)}</span>
+          <strong> · {text.profileAccess(profile)}</strong>
         </span>
         <Icon name="chevron-down" />
       </Button>

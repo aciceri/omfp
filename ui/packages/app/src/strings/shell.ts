@@ -21,6 +21,7 @@ const profileTitle = (p: HarnessIdentity) => {
 };
 const modeName = (access: HarnessIdentity["access"]) => (access === "full" ? "Full YOLO" : "Supervised");
 const profileAccess = (p: HarnessIdentity) => modeName(p.access);
+const profileIdentity = (p: HarnessIdentity) => [profileTitle(p), p.account, p.node].join(" · ");
 const profileScope = (p: HarnessIdentity) =>
   [
     p.tools === "omfp" ? "OMFP tools" : "Native tools only",
@@ -244,7 +245,8 @@ export const shell = {
     profileTitle,
     profileLocation: (p: HarnessIdentity) => `${p.account} on ${p.node}`,
     profileAccess,
-    profileName: (p: HarnessIdentity) => [profileTitle(p), p.account, p.node, profileAccess(p)].join(" · "),
+    profileIdentity,
+    profileName: (p: HarnessIdentity) => [profileIdentity(p), profileAccess(p)].join(" · "),
     profileScope,
     profileInfo: (p: HarnessIdentity) =>
       [
@@ -1206,6 +1208,53 @@ export const shell = {
       vimDrop: "Drop the changes and reload the file",
     },
     editorNote: "While the file editor has the focus, vim's own keys apply; the app keymap leaves them alone.",
+  },
+  palette: {
+    title: "Command palette",
+    theme: "Change colour scheme or theme",
+    activeChats: "Threads",
+    pastChats: "Archived threads",
+    changed: "Shortcuts changed. Select a result again.",
+    button: "Commands",
+    search: "Search commands, threads and views",
+    placeholder: "Search commands, threads and views…",
+    clear: "Clear search",
+    shelves: { all: "All", commands: "Commands", threads: "Threads", views: "Views", archive: "Archive" },
+    previous: "Back to commands",
+    pinned: "Pinned",
+    recent: "Recently used",
+    suggested: "Quick actions",
+    matches: "Matches",
+    chats: "Recent threads",
+    shortcuts: "Customize",
+    customize: "Customize palette and shortcuts",
+    undo: "Undo last change",
+    blocked: "Shortcut inactive",
+    unavailable: "Command unavailable in this window",
+    occupied: (by: string) => `In use by ${by}`,
+    moved: "The command to replace is no longer on these keys.",
+    ask: "Ask an agent with OMFP tools",
+    example: "“Pin Review swarms to my palette and bind Space z s to open swarms. Check that the keys are free first.”",
+    instructions:
+      "The agent can use palette_list to inspect this workspace and palette_edit to save the change. Use a thread with OMFP tools enabled.",
+    none: "No saved actions in this workspace.",
+    old: "This window needs a workspace with palette support to save shortcuts. Search is still available.",
+    damaged:
+      "Saved shortcuts could not be read. They are inactive. Check the palette in this workspace before editing.",
+    saveError: "Couldn’t confirm the change. Check the latest shortcuts in this workspace before trying again.",
+    more: "Show more",
+    empty: "No matches",
+    try: "Try a command name, shortcut or phrase.",
+    move: "Move",
+    choose: "Open",
+    close: "Close palette",
+    conversation: "Searching conversations…",
+    conversationError: "Conversation search is unavailable. Try again or search thread titles.",
+    resultCount: (count: number) => (count === 1 ? "1 match" : `${count} matches`),
+    standalone: "This view",
+    displayKey: (key: string) => `Open command palette (${key})`,
+    hotkeys: "Use > for commands, @ for threads or # for views.",
+    missing: "That command is no longer available here. Open the palette again to see what’s available.",
   },
   /** The phone's commands sheet (UI-460..UI-464). */
   commandsSheet: {

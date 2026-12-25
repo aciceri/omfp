@@ -26,7 +26,6 @@ import { SIDE_COLLAPSED, withSide } from "../view/side.ts";
 import { LEFT_WIDTH, resizeLeft } from "../view/sizes.ts";
 import { Resizer } from "../view/splitter.tsx";
 import { threadMark } from "../vm/threads.ts";
-import { CommandsSheet } from "./commands-sheet.tsx";
 import {
   type Breakpoint,
   breakpointOf,
@@ -331,7 +330,7 @@ export function PhoneBar({
 }): ReactNode {
   const [open, setOpen] = useWindowState(LEFT_OPEN);
   const [area, setArea] = useWindowState(MOBILE_AREA);
-  const [commands, setCommands] = useState(false);
+  const { commands } = useHost();
   const areas: ShellArea[] = threads ? ["threads", "chat"] : ["chat"];
   if (side) areas.push("side");
   const select = (id: ShellArea) => {
@@ -349,11 +348,12 @@ export function PhoneBar({
         areas,
         selected: open && threads ? "threads" : side ? area : "chat",
         select,
-        openCommands: () => setCommands(true),
+        openCommands: () => {
+          commands.run("palette.open", ["touch"]);
+        },
       }}
     >
       <div {...{ [DRAWER_CONTROL]: "" }}>{children}</div>
-      {commands && <CommandsSheet onClose={() => setCommands(false)} />}
     </PhoneAreasScope>
   );
 }

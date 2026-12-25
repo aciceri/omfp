@@ -3,6 +3,41 @@
     "core": [
       {
         "mode": "normal",
+        "keys": "Ctrl-k",
+        "command": "palette.open"
+      },
+      {
+        "mode": "normal",
+        "keys": "Meta-k",
+        "command": "palette.open"
+      },
+      {
+        "mode": "normal",
+        "keys": "Meta-Shift-p",
+        "command": "palette.open"
+      },
+      {
+        "mode": "normal",
+        "keys": "Ctrl-Shift-p",
+        "command": "palette.open"
+      },
+      {
+        "mode": "insert",
+        "keys": "Meta-k",
+        "command": "palette.open"
+      },
+      {
+        "mode": "insert",
+        "keys": "Meta-Shift-p",
+        "command": "palette.open"
+      },
+      {
+        "mode": "insert",
+        "keys": "Ctrl-Shift-p",
+        "command": "palette.open"
+      },
+      {
+        "mode": "normal",
         "keys": ":",
         "command": "cmdline.open"
       },
@@ -770,6 +805,20 @@
       "title": "Push notifications to this browser while no omfp window has the focus (:push [on|off])",
       "aliases": [
         "push"
+      ]
+    },
+    {
+      "id": "palette.customize",
+      "title": "Customize palette and shortcuts",
+      "aliases": [
+        "shortcuts"
+      ]
+    },
+    {
+      "id": "palette.open",
+      "title": "Command palette",
+      "aliases": [
+        "palette"
       ]
     },
     {

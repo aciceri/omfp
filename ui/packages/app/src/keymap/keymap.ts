@@ -63,6 +63,11 @@ export interface Binding {
  * binds them from the user's init file, `Settings.keymap`); the threads picker stays at `:threads`.
  */
 export const CORE_BINDINGS: readonly Binding[] = [
+  // Ctrl-k belongs to line editing while typing, even before a flavor has loaded.
+  { mode: "normal", keys: "Ctrl-k", command: "palette.open" },
+  ...(["normal", "insert"] as const).flatMap((mode) =>
+    ["Meta-k", "Meta-Shift-p", "Ctrl-Shift-p"].map((keys) => ({ mode, keys, command: "palette.open" })),
+  ),
   { mode: "normal", keys: ":", command: "cmdline.open" },
   { mode: "normal", keys: "?", command: "help.open" },
   { mode: "normal", keys: "i", command: "composer.focus" },
@@ -233,7 +238,7 @@ export const MAC = typeof navigator !== "undefined" && navigator.platform.starts
 /**
  * The key chip label of a key sequence (UI-148): lowercase words (`spc`, `esc`, `enter`, `alt+enter`, `ctrl+c`),
  * printable keys as typed (`G`, `:`), tokens separated by a space (`spc n`, `d d`); never symbol glyphs. On macOS
- * (`mac`) Alt is the Option key: `opt+a` (UI-280).
+ * (`mac`) Alt is Option and Meta is Command (`opt+a`, `cmd+k`, UI-280, UI-1776).
  */
 export function keyLabel(keys: string, mac = MAC): string {
   return normalizeKeys(keys)
@@ -243,7 +248,7 @@ export function keyLabel(keys: string, mac = MAC): string {
       let rest = token;
       for (let match = MODIFIER.exec(rest); match !== null; match = MODIFIER.exec(rest)) {
         const modifier = (match[1] ?? "").toLowerCase();
-        modifiers.push(mac && modifier === "alt" ? "opt" : modifier);
+        modifiers.push(mac && modifier === "alt" ? "opt" : mac && modifier === "meta" ? "cmd" : modifier);
         rest = rest.slice(match[0].length);
       }
       const base = CHIP_NAMES[rest] ?? ([...rest].length === 1 ? rest : rest.toLowerCase());

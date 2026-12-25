@@ -52,6 +52,7 @@ export function MessageRow({
   streaming,
   continues,
   turn = "past",
+  sending = false,
   actions,
 }: {
   threadId: string;
@@ -60,6 +61,8 @@ export function MessageRow({
   streaming: boolean;
   continues: boolean;
   turn?: Turn;
+  /** Sent from this window and not accepted yet (UI-1979). */
+  sending?: boolean;
   actions?: ReactNode;
 }) {
   const name = (
@@ -68,6 +71,11 @@ export function MessageRow({
       {view.steering && (
         <span className="omfp-message__tag" data-testid="steering-mark">
           {text.steeringMark}
+        </span>
+      )}
+      {sending && (
+        <span className="omfp-message__tag" data-testid="sending-mark">
+          {text.composer.sending(1)}
         </span>
       )}
     </>

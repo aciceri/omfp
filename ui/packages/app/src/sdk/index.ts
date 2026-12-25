@@ -235,6 +235,7 @@ export {
   rawPasteKeys,
   removePaste,
 } from "../vm/paste.ts";
+export { type PendingPrompt, pendingPrompt, settlePending, unlanded } from "../vm/pending.ts";
 export {
   type PendingQueueOp,
   type QueueChip,
@@ -305,6 +306,7 @@ export {
   type Role as MessageRole,
   type RowContent as TranscriptRowContent,
   rowContent as transcriptRowContent,
+  sentMessageView,
   startOfDay,
   transcriptOutline,
   turnOf as transcriptTurn,

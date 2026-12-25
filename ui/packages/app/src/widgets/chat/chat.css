@@ -268,6 +268,20 @@
     white-space: pre-wrap;
   }
 
+  .omfp-pending {
+    padding-block: calc(var(--omfp-msg-gap) / 2);
+  }
+
+  /* The pending message made the entrance; a second one would blink as the transcript takes over. */
+  :root[data-motion="full"] .omfp-transcript__item .omfp-message[data-role="user"] {
+    animation: none;
+  }
+
+  /* Sent and not accepted yet (UI-1979): lighter, still readable. The mark says it in words. */
+  .omfp-pending[data-phase="sending"] .omfp-msg__body {
+    opacity: 0.65;
+  }
+
   .omfp-message__tag,
   .omfp-ask__tag {
     margin-inline-start: var(--omfp-s1);

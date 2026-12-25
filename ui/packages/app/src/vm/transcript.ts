@@ -912,6 +912,21 @@ export function rowContent(state: ThreadState, item: Item): RowContent | undefin
   }
 }
 
+/** The view of a message this window sent and the transcript does not have yet (UI-1979). */
+export function sentMessageView(message: string, images: readonly ImageContent[]): MessageView {
+  const parts: readonly UserContent[] = [
+    ...(message === "" ? [] : [{ type: "text" as const, text: message }]),
+    ...images,
+  ];
+  return {
+    role: "user",
+    label: strings.chat.roleUser,
+    blocks: contentBlocks(parts),
+    error: undefined,
+    steering: false,
+  };
+}
+
 function contentBlocks(content: string | readonly UserContent[] | undefined): Block[] {
   if (content === undefined) {
     return [];

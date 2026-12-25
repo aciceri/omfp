@@ -87,6 +87,7 @@ import {
 import { ImageViewer } from "./image-viewer.tsx";
 import { InterruptedTurn } from "./interrupted.tsx";
 import { blockCardKey, MessageRow, NoticeRowView, SystemRowView } from "./message.tsx";
+import { PendingMessages } from "./pending.tsx";
 import type { WidgetProps } from "./props.ts";
 import { collapsedThinkingHints, NO_MARKS, revealInline, textRanges, useSearchHighlights } from "./search.ts";
 import { useDelivery } from "./sending.tsx";
@@ -123,7 +124,12 @@ export function TranscriptWidget(_props: WidgetProps) {
       key={threadId}
       threadId={threadId}
       state={view.state}
-      footer={<InterruptedTurn threadId={threadId} />}
+      footer={
+        <>
+          <PendingMessages threadId={threadId} state={view.state} />
+          <InterruptedTurn threadId={threadId} />
+        </>
+      }
     />
   );
 }

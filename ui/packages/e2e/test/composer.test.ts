@@ -18,6 +18,7 @@ const ATTACHMENT = `${COMPOSER} [data-testid=attachment]`;
 const REMOVE = `${COMPOSER} [data-testid=attachment-remove]`;
 const SEND = `${COMPOSER} [data-testid=send]`;
 const STATUS = `${COMPOSER} [data-testid=send-status][role=status]`;
+const PENDING = "[data-testid=pending-message]";
 const ACTIVITY = `${COMPOSER} [data-testid=composer-activity]`;
 
 const MULTILINE = `first line${Keys.enter}second line`;
@@ -275,6 +276,7 @@ test(
     await j.type(FIELD, "Missing second receipt");
     await j.keys(Keys.enter);
     await j.element(STATUS, "Sending…");
+    await j.element(PENDING, "Missing second receipt");
     await second("lose-reply");
     await j.element("[data-testid=toasts]", "Message may have been sent");
     await j.click("[data-testid=error] [data-testid=toast-dismiss]");
@@ -284,6 +286,7 @@ test(
     await j.element(`${COMPOSER}[data-busy=false]`);
     await j.element(`${SEND}:enabled`);
     expect(await value()).toBe("Missing second receipt");
+    expect(await j.texts(PENDING)).toEqual([]);
     await j.element(STATUS, "This may have been sent. Check this thread.");
     await j.screenshot("second");
     await j.type(FIELD, " edited");
@@ -295,7 +298,7 @@ test(
   JOURNEY_MS,
 );
 
-// spec: UI-023, UI-030, UI-060, UI-1967, UI-1968, UI-1972, UI-1973
+// spec: UI-023, UI-030, UI-060, UI-1967, UI-1968, UI-1972, UI-1973, UI-1979
 test(
   "the send button lights up and Enter shows progress before each reply",
   async () => {
@@ -377,10 +380,19 @@ test(
     expect(
       await j.session.execute("return document.activeElement === document.querySelector(arguments[0])", [FIELD]),
     ).toBe(true);
+    await j.element(`${PENDING}[data-phase=sending]`, "Second message");
     await j.screenshot("sending");
     await release();
     await j.element(STATUS, "Sent");
     await j.element("[data-testid=message]", "Second reply.");
+    expect(await j.texts(PENDING)).toEqual([]);
+    // The transcript takes over without a second entrance, which would blink.
+    expect(
+      await j.session.execute(`
+        const animation = (role) => getComputedStyle(document.querySelector('[data-testid=message][data-role=' + role + ']')).animationName;
+        return [document.documentElement.dataset.motion, animation('user'), animation('assistant')];
+      `),
+    ).toEqual(["full", "none", "omfp-slide-in"]);
     await j.screenshot("accepted");
     const transcript = await j.texts("[data-testid=message]");
     expect(transcript.filter((line) => line.includes("Second reply."))).toHaveLength(1);
@@ -439,6 +451,8 @@ async function lateReceipts(layout: "desktop" | "phone") {
         [j.session.reference(status)],
       ),
     ).toBe(true);
+    // Both messages are in the transcript already, so neither shows a second time.
+    expect(await j.texts(PENDING)).toEqual([]);
     await j.screenshot("two");
     expect(await deliverReceipt(j, screen ? "oldest" : "newest")).toBe(1);
     await j.element(STATUS, "Sending…");

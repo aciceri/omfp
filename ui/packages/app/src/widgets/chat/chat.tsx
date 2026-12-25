@@ -1,6 +1,6 @@
 /**
- * `omfp:chat`: the conversation of the selected thread — the transcript with the notice of a turn a daemon restart
- * interrupted (UI-932) and the pending interactions inline at its bottom (UI-070), then the queue chips and the
+ * `omfp:chat`: the conversation of the selected thread — the transcript with the messages on their way
+ * (UI-1979), the notice of a turn a daemon restart interrupted (UI-932) and the pending interactions inline at its bottom (UI-070), then the queue chips and the
  * composer; with no thread selected, the draft thread (UI-023, UI-1968).
  */
 
@@ -8,6 +8,7 @@ import { DRAFT_CREATING, DRAFT_MESSAGE, DRAFT_READS, DRAFT_THREAD, isBlank, stri
 import { ComposerWidget } from "./composer.tsx";
 import { Interactions } from "./interactions.tsx";
 import { InterruptedTurn } from "./interrupted.tsx";
+import { PendingMessages } from "./pending.tsx";
 import type { WidgetProps } from "./props.ts";
 import { useSelectedThread } from "./state.ts";
 import { ThreadPlaceholder, Transcript } from "./transcript.tsx";
@@ -44,6 +45,7 @@ export function ChatWidget(_props: WidgetProps) {
         state={view.state}
         footer={
           <>
+            <PendingMessages threadId={threadId} state={view.state} />
             <InterruptedTurn threadId={threadId} />
             <Interactions threadId={threadId} view={view} />
           </>

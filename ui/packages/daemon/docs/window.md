@@ -1,6 +1,6 @@
 # The omfp window
 
-*AI-assisted update to the sign-in instructions by OpenAI Codex (GPT-6). Reasoning effort unavailable.*
+*AI-assisted updates to sign-in and the command palette by OpenAI Codex (GPT-6). Reasoning effort unavailable.*
 
 What the user sees around the widgets, so you can point at it ("press `Space v`", "pick Review in the mode line"),
 with the default flavor loaded (omfp://docs/flavor): its slots hold the left column (`omfp:threads`), the mode line's
@@ -29,6 +29,18 @@ while they run (command, elapsed time) and 10 s after they end (a failed one unt
 opens the thread and the job in `omfp:background`.
 
 `Space /` (`:threads`) is a fuzzy thread picker with live preview; `/` (`:search`) searches the current conversation.
+
+## Command palette
+
+Open **Commands**, press `Cmd-K` on Mac or `Ctrl-K` outside a text field, or enter `:palette`.
+Use `Ctrl-Shift-P` while drafting to leave `Ctrl-K` available for line editing. On a phone, tap the
+commands button and tap the search box when you want the keyboard.
+
+Try `>full yolo` to review access on a native chat, `>swarm` for workers and recent runs,
+`@release` for conversations or `#review` for views. Quotes keep words together. **Archive** includes
+archived threads. Arrow keys move the selection, Enter opens it and Escape goes back.
+Choose **Customize** or enter `:shortcuts` to inspect the workspace's actions, see inactive bindings or
+undo the last edit. To change it for the user, see omfp://docs/keys.
 
 ## Mode line
 

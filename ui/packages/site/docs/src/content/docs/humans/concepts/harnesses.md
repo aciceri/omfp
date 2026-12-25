@@ -256,7 +256,31 @@ the window can test the actual rendering.
 Explicit live evaluation requires full access and replaces the old plugin first. Neither form can undo
 arbitrary filesystem changes. Save lasting changes in `.omfp/init.ts`.
 
+## Put a command on a shortcut
+
+Open **Commands** in the bottom bar or press `Cmd-K` on a Mac. Elsewhere, use `Ctrl-K` outside
+a text field or `Ctrl-Shift-P` while writing. You can also enter `:palette`.
+
+Search for `>swarm` to review recent runs or `>full yolo` to check the access options for a native chat.
+Use `@` to find conversations, `#` for views and quotes to keep words together. The arrow keys move the
+selection. Enter opens it. Escape returns to your draft.
+
+In Pi or a local Codex or Claude thread with **OMFP tools**, try asking for a change.
+
+> Pin “Review swarms” to this workspace. Give it the shortcut Space z s if those keys are free.
+> Check the saved action and the shortcut without starting a swarm.
+
+The agent can use `palette_list` to find the command and `palette_edit` to save a preset. A preset can
+also run a command that your dashboard registers. Each workspace keeps its own actions, shared by its windows.
+Open **Commands → Customize** or type `:shortcuts` to inspect them, find a conflict or undo the last change.
+Your original bindings return when you remove a preset. Keep passwords and other secrets out of presets.
+
 ## Continue or hand off
+
+Select **Supervised** or **Full YOLO** on the current chat, or enter `:access`. When there’s one
+matching profile for the other mode, select it. Review the destination, tools and text before you start
+the linked chat. The original chat keeps its account and permissions. If the other mode is missing, the
+owner can add a separate profile on this machine. Full YOLO alone does not grant OMFP tools.
 
 Returning to a native thread resumes the harness's own session. The account stays fixed. A changed
 profile, workspace, login or organization can prevent a new turn. Restore the original grant or use

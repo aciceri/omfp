@@ -394,9 +394,14 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
       onKeyDownCapture={(event) => keyDown(event, { busy: false, send, leave })}
     >
       {draft.harness && (
-        <p className="omfp-account" data-testid="draft-account" data-access={draft.harness.identity.access}>
+        <p
+          className="omfp-account"
+          data-testid="draft-account"
+          data-access={draft.harness.identity.access}
+          title={`${strings.shell.header.profileName(draft.harness.identity)} · ${strings.shell.header.profileInfo(draft.harness.identity)}`}
+        >
           <strong>{strings.shell.header.profileName(draft.harness.identity)}</strong>{" "}
-          {strings.shell.header.profileInfo(draft.harness.identity)}
+          <span className="omfp-account__meta">{strings.shell.header.profileInfo(draft.harness.identity)}</span>
         </p>
       )}
       <SendStatus
@@ -581,7 +586,7 @@ function ComposerTextArea({ touch, keys, inputRef, onPaste, ghost, ...props }: C
         className="omfp-compose__field"
         label={text.label}
         hideLabel
-        rows={2}
+        rows={touch ? 1 : 2}
         inputRef={inputRef}
         inputProps={{
           ...testId("composer-input"),

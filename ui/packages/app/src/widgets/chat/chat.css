@@ -1427,43 +1427,49 @@
     text-overflow: clip;
   }
 
-  /* On a phone (UI-1273) the actions sit beside the text if both fit. At very narrow widths they get a row of their
-   * own, so the editable field does not have to squeeze beside them (UI-1271). */
-  .omfp-composer[data-phone] {
-    container: omfp-phone-composer / inline-size;
-  }
-
+  /* On a phone (UI-1273, UI-1984) the text input always spans the full width of the composer box so multi-line
+   * prompts never leave an empty dead column beside the buttons; the compact action bar sits cleanly below it. */
   .omfp-composer[data-phone] .omfp-compose {
     display: flex;
-    flex-wrap: wrap;
-    align-items: flex-end;
+    flex-direction: column;
   }
 
   .omfp-composer[data-phone] .omfp-compose > * {
     box-sizing: border-box;
-    flex: 1 0 100%;
+    inline-size: 100%;
   }
 
   .omfp-composer[data-phone] .omfp-compose > .omfp-compose__ghost-host {
-    flex: 1 1 8rem;
     min-inline-size: 0;
   }
 
-  /* The text's last line and the buttons share a compact baseline on phones (UI-1984). */
   .omfp-composer[data-phone] .omfp-compose > .omfp-compose__bar {
-    flex: none;
-    padding: var(--omfp-s1);
-    padding-inline-start: 0;
+    padding: 0 var(--omfp-s1) var(--omfp-s1);
   }
 
   .omfp-composer[data-phone] .omfp-compose__field .omfp-textarea {
-    padding-block: var(--omfp-s1);
+    padding: var(--omfp-s2) var(--omfp-s2) var(--omfp-s1);
   }
 
-  @container omfp-phone-composer (max-width: 18rem) {
-    .omfp-composer[data-phone] .omfp-compose > :is(.omfp-compose__ghost-host, .omfp-compose__bar) {
-      flex: 1 0 100%;
-    }
+  .omfp-composer[data-phone] .omfp-account {
+    position: relative;
+    margin: 0 0 var(--omfp-s1);
+    font-size: var(--omfp-fs-2xs);
+    line-height: 1.25;
+  }
+
+  .omfp-composer[data-phone] .omfp-account strong {
+    display: inline;
+  }
+
+  .omfp-composer[data-phone] .omfp-account__meta {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-start: 0;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 
   .omfp-composer[data-phone] .omfp-compose__actions {

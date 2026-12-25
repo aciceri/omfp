@@ -2869,9 +2869,15 @@
   /* Compact inline draft pickers inside the mobile top mode bar (UI-1984). */
   .omfp-draft-controls {
     display: inline-flex;
-    flex: none;
+    flex: 0 1 auto;
     align-items: center;
     gap: var(--omfp-s1);
+    min-inline-size: 0;
+    max-inline-size: 75%;
+  }
+
+  .omfp-draft-controls .omfp-thread-header__profile {
+    max-inline-size: 100%;
   }
 
   .omfp-draft-controls .omfp-select__button,

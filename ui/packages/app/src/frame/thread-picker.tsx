@@ -23,6 +23,9 @@ export function ThreadPicker() {
       empty={strings.shell.threads.noMatch}
       options={[...threads.values()]
         .filter((thread) => !isArchived(thread))
+        .sort(
+          (a, b) => b.updatedAt - a.updatedAt || a.position - b.position || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+        )
         .map((thread) => ({
           id: thread.id,
           title: displayTitle(thread),

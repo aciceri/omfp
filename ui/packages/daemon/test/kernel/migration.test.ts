@@ -104,3 +104,79 @@ test("a damaged restriction never becomes an unrestricted thread or leaks its co
     store.close();
   }
 });
+
+// spec: DMN-1922
+test("existing stores backfill thread and workspace positions once by most recent active chat", () => {
+  const paths = testDaemonPaths();
+  const file = join(paths.dir, "omfp.sqlite");
+  try {
+    // Seed a pre-upgrade store with oldest-first positions and remove recent_order so migration runs on reopen.
+    const initial = new Store(file);
+    try {
+      const wsA = initial.workspace("wa", "/a", 1);
+      const wsB = initial.workspace("wb", "/b", 2);
+      const wsC = initial.workspace("wc", "/c", 3);
+      initial.updateWorkspace({ id: wsA.id, name: "alpha", position: 0, removedAt: null });
+      initial.updateWorkspace({ id: wsB.id, name: "beta", position: 1, removedAt: null });
+      initial.updateWorkspace({ id: wsC.id, name: "gamma", position: 2, removedAt: null });
+      const base = {
+        title: "t",
+        titleSource: "set" as const,
+        client: null,
+        createdBy: { kind: "user" as const },
+        archivedAt: null,
+        interruptedAt: null,
+        forkedFrom: null,
+        parentThreadId: null,
+        readOnly: false,
+        depth: 0,
+        tools: null,
+        ephemeral: false,
+      };
+      // alpha has oldest chat (updated 10) and a newer job thread (updated 999, which must not boost alpha).
+      initial.insertThread({ ...base, id: "a1", workspaceId: "wa", createdAt: 1, updatedAt: 10, position: 0 });
+      initial.insertThread({
+        ...base,
+        id: "a-job",
+        workspaceId: "wa",
+        createdBy: { kind: "job", job: "nightly" },
+        createdAt: 2,
+        updatedAt: 999,
+        position: 1,
+      });
+      // beta has two chats: b1 (updated 20, pos 0) and b2 (updated 50, pos 1).
+      initial.insertThread({ ...base, id: "b1", workspaceId: "wb", createdAt: 3, updatedAt: 20, position: 0 });
+      initial.insertThread({ ...base, id: "b2", workspaceId: "wb", createdAt: 4, updatedAt: 50, position: 1 });
+      // gamma has no chats.
+      initial.db.query("DELETE FROM feature_migrations WHERE feature = 'recent_order'").run();
+    } finally {
+      initial.close();
+    }
+
+    const upgraded = new Store(file);
+    try {
+      const wsPos = (id: string) => upgraded.workspace(id, `/${id}`, 0).position;
+      expect([wsPos("wb"), wsPos("wa"), wsPos("wc")]).toEqual([0, 1, 2]);
+      const betaThreads = upgraded
+        .threads()
+        .filter((row) => row.workspaceId === "wb")
+        .sort((x, y) => x.position - y.position)
+        .map((row) => row.id);
+      expect(betaThreads).toEqual(["b2", "b1"]);
+      // Manual reorder persists across subsequent reopens (backfill does not re-run).
+      upgraded.updateWorkspace({ id: "wa", name: "alpha", position: 0, removedAt: null });
+      upgraded.updateWorkspace({ id: "wb", name: "beta", position: 1, removedAt: null });
+    } finally {
+      upgraded.close();
+    }
+
+    const reopened = new Store(file);
+    try {
+      expect([reopened.workspace("wa", "/a", 0).position, reopened.workspace("wb", "/b", 0).position]).toEqual([0, 1]);
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    removeDir(paths);
+  }
+});

@@ -29,7 +29,7 @@
 
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { decode, type ThreadState } from "@omfp/core";
+import { activity, decode, type ThreadState } from "@omfp/core";
 import type { PromptResult, ThreadSummary, ThreadsStopped } from "@omfp/protocol";
 import { Image, type Said, type Taken } from "../agent/conversation.ts";
 import { type ChatSnapshot, chatHandoff, chatRecord } from "../handoff/chat.ts";
@@ -193,6 +193,14 @@ export function install(k: KernelContext): void {
   installManagement(k);
   installAgentMethods(k);
   installInterruptions(k);
+  k.threads.onEvent((thread, event) => {
+    const step = activity(event);
+    if (step?.type !== "agent_settled" || step.aborted) return;
+    if (k.threads.get(thread.id) !== thread) return;
+    if (thread.row.archivedAt !== null || thread.row.ephemeral) return;
+    k.threads.update(thread.id, { updatedAt: Date.now() });
+    k.threads.promote(thread.id);
+  });
 }
 
 /**
@@ -210,6 +218,7 @@ export function admitMessage(
   const untitled = thread.row.titleSource === "placeholder" && thread.row.title === "";
   const title = untitled ? placeholderTitle(titleText) : "";
   k.threads.update(thread.id, title === "" ? { updatedAt: Date.now() } : { title, updatedAt: Date.now() });
+  k.threads.promote(thread.id);
   clearInterrupted(k, thread);
   if (call !== undefined) recordPrompt(k, call, thread, text);
   considerTitle(k, thread, titleText, untitled);

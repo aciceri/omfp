@@ -57,6 +57,9 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Changed
 
+- The most recently created or active chat now pops to the top of its workspace's thread list and brings its workspace
+  to the top of the sidebar (with manual drag/keyboard reordering preserved); new drafts open at the top of their
+  workspace, and the `Space /` thread picker lists most recently updated chats first.
 - Each workspace's new-thread `+` button now sits directly in its header row beside its name (always visible on
   desktop, web and phones, even when the workspace is collapsed) instead of below all its threads.
 - A message you send appears in the conversation at once, marked *Sending…*, until omfp has accepted it.

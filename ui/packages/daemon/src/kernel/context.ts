@@ -256,6 +256,11 @@ export interface ThreadRegistry {
    */
   update(id: string, patch: ThreadPatch): ThreadRuntime;
   /**
+   * Moves a top-level non-archived, non-ephemeral, non-job thread to position 0 of its workspace and its workspace to
+   * position 0 (DMN-1922); a no-op when it does not qualify or is already first in the first workspace.
+   */
+  promote(id: string): void;
+  /**
    * Moves the thread to another workspace at `position`: its host stops (its next start runs there), its topic and
    * session stay; stored and published with both workspaces. Siblings' places are the caller's (`update`).
    */

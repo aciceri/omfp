@@ -232,8 +232,8 @@ describe("omfp:threads", () => {
     expect(client.callsTo("threads.archive")).toHaveLength(0);
   });
 
-  // spec: UI-020, UI-026, UI-740, UI-1980
-  test("a section puts its new-thread button in the head, then threads, the draft, Jobs (N) and Archived (N), collapsed and toggled apart", async () => {
+  // spec: UI-020, UI-026, UI-740, UI-1980, UI-1983
+  test("a section puts its new-thread button in the head, then the draft, threads, Jobs (N) and Archived (N), collapsed and toggled apart", async () => {
     const jobs = { total: 2, manual: 2, schedule: 0, service: 0, running: 0, failing: 0, error: false };
     const { host, user } = setup({
       ...INDEX,
@@ -248,7 +248,7 @@ describe("omfp:threads", () => {
           "[data-testid=thread-row], [data-testid=draft-thread], [data-testid=add-thread], [data-testid=jobs-toggle], [data-testid=archived-toggle]",
         ),
       ].map((element) => element.getAttribute("data-testid"));
-    expect(order()).toEqual(["add-thread", "thread-row", "draft-thread", "jobs-toggle", "archived-toggle"]);
+    expect(order()).toEqual(["add-thread", "draft-thread", "thread-row", "jobs-toggle", "archived-toggle"]);
     expect(within(section("w2")).getByTestId("add-thread").closest(".omfp-wsection__head")).not.toBeNull();
     expect(within(section("w2")).getByTestId("add-thread").closest(".omfp-wsection__primary")).not.toBeNull();
     expect(within(section("w2")).getByTestId("add-thread").closest(".omfp-wsection__actions")).toBeNull();

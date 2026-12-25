@@ -381,11 +381,15 @@ export class Kernel implements KernelContext {
   }
 
   /** The threads of a workspace, by their place (then oldest first). */
-  #threadIds(workspaceId: string): string[] {
+  #orderedThreads(workspaceId: string): ThreadRuntime[] {
     return [...this.#threads.values()]
       .filter((thread) => thread.row.workspaceId === workspaceId)
-      .sort((a, b) => a.row.position - b.row.position || a.row.createdAt - b.row.createdAt)
-      .map((thread) => thread.id);
+      .sort((a, b) => a.row.position - b.row.position || a.row.createdAt - b.row.createdAt);
+  }
+
+  /** The thread ids of a workspace, by their place (then oldest first). */
+  #threadIds(workspaceId: string): string[] {
+    return this.#orderedThreads(workspaceId).map((thread) => thread.id);
   }
 
   #snapshot(): IndexSnapshot {
@@ -442,6 +446,7 @@ export class Kernel implements KernelContext {
             "conflict",
             "The reserved thread ID is invalid or in use. No thread was created. Check its owner.",
           );
+        const existing = this.#orderedThreads(workspace.id);
         const row: ThreadRow = {
           id,
           ...(spec.reservation && { swarmId: spec.reservation.runId }),
@@ -454,7 +459,7 @@ export class Kernel implements KernelContext {
           createdBy: Object.freeze(spec.createdBy ? { ...spec.createdBy } : { kind: "user" as const }),
           createdAt: now,
           updatedAt: now,
-          position: this.#threadIds(workspace.id).length,
+          position: existing.length,
           archivedAt: null,
           interruptedAt: null,
           forkedFrom: spec.forkedFrom ? Object.freeze({ ...spec.forkedFrom }) : null,
@@ -464,12 +469,28 @@ export class Kernel implements KernelContext {
           tools: narrowTools(spec.tools ?? null, parent?.row.tools ?? null),
           ephemeral: spec.ephemeral === true,
         };
+        const top = promotesToTop(row);
+        if (top) row.position = 0;
         const thread = this.#thread(row, workspace);
         thread.initialize();
         this.#store.insertThread(row);
         this.#threads.set(row.id, thread);
+        if (top) {
+          existing.forEach((sibling, index) => {
+            const position = index + 1;
+            if (sibling.row.position !== position) {
+              sibling.row.position = position;
+              this.#store.updateThread(sibling.row);
+              this.index.upsertThread(sibling.summary());
+            }
+          });
+        }
         this.index.upsertThread(thread.summary());
-        this.index.upsertWorkspace(this.workspaces.dto(workspace));
+        if (top && workspace.position !== 0) {
+          this.#place([workspace, ...this.#ordered().filter((other) => other !== workspace)]);
+        } else {
+          this.index.upsertWorkspace(this.workspaces.dto(workspace));
+        }
         return thread;
       },
       remove: (id) => {
@@ -527,6 +548,28 @@ export class Kernel implements KernelContext {
         this.index.upsertThread(thread.summary());
         if (moved) this.index.upsertWorkspace(this.workspaces.dto(thread.workspace));
         return thread;
+      },
+      promote: (id) => {
+        const thread = this.threads.require(id);
+        if (!promotesToTop(thread.row)) return;
+        const workspace = thread.workspace;
+        let threadMoved = false;
+        if (thread.row.position !== 0) {
+          const order = [thread, ...this.#orderedThreads(workspace.id).filter((sibling) => sibling !== thread)];
+          order.forEach((entry, position) => {
+            if (entry.row.position !== position) {
+              entry.row.position = position;
+              this.#store.updateThread(entry.row);
+              this.index.upsertThread(entry.summary());
+              threadMoved = true;
+            }
+          });
+        }
+        if (workspace.position !== 0) {
+          this.#place([workspace, ...this.#ordered().filter((other) => other !== workspace)]);
+        } else if (threadMoved) {
+          this.index.upsertWorkspace(this.workspaces.dto(workspace));
+        }
       },
       move: (id, workspaceId, position) => {
         const thread = this.threads.require(id);
@@ -640,6 +683,11 @@ export class Kernel implements KernelContext {
     };
     return registry;
   }
+}
+
+/** Whether `row` is a top-level active chat that pops itself and its workspace to the top (DMN-1922). */
+function promotesToTop(row: ThreadRow): boolean {
+  return row.parentThreadId === null && row.archivedAt === null && !row.ephemeral && row.createdBy.kind !== "job";
 }
 
 /** The absolute, resolved path of a workspace folder; throws unless it is a directory. */

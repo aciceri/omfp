@@ -284,7 +284,7 @@ export function forkTitle(source: string): string {
 }
 
 /**
- * `threads.fork` (DMN-1072, DMN-303, DMN-304): a new thread in the source's workspace, last in it, whose session is a copy of
+ * `threads.fork` (DMN-1072, DMN-303, DMN-304): a new thread in the source's workspace (at position 0, DMN-1922), whose session is a copy of
  * the source's newest session, cut after `entryId` when given; its lineage is the summary's `forkedFrom`. Fails before
  * anything is created when the source has no conversation yet or `entryId` is no message of it.
  */

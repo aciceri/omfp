@@ -681,7 +681,6 @@ function WorkspaceRows({
   return (
     <>
       <RowList data-drop={target !== undefined && target.beforeId === undefined ? "end" : undefined}>
-        {rows(section.threadIds, false)}
         {draftHere && (
           <ThreadRow
             state="idle"
@@ -693,6 +692,7 @@ function WorkspaceRows({
             selectProps={{ "data-testid": "draft-thread", "data-workspace-id": workspace.id }}
           />
         )}
+        {rows(section.threadIds, false)}
         {section.threadIds.length === 0 && !draftHere && (
           <li>
             <HintRow>{text.empty}</HintRow>

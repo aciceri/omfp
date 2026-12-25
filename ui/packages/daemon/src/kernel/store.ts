@@ -99,6 +99,48 @@ const KERNEL_MIGRATIONS = [
   "ALTER TABLE threads RENAME TO agent_threads",
 ];
 
+/**
+ * One-time ordering backfill for existing stores (DMN-1922): puts the most recently updated threads first in each
+ * workspace and the workspaces with the most recent active chats first, without touching the `kernel` migration count.
+ */
+const RECENT_ORDER_MIGRATIONS = [
+  `UPDATE agent_threads
+   SET position = (
+     SELECT ranked.pos
+     FROM (
+       SELECT id, ROW_NUMBER() OVER (PARTITION BY workspace_id ORDER BY updated_at DESC, created_at DESC, id DESC) - 1 AS pos
+       FROM agent_threads
+     ) AS ranked
+     WHERE ranked.id = agent_threads.id
+   )`,
+  `UPDATE workspaces
+   SET position = (
+     SELECT ranked.pos
+     FROM (
+       SELECT w.id,
+         ROW_NUMBER() OVER (
+           ORDER BY
+             CASE WHEN MAX(t.updated_at) IS NULL THEN 1 ELSE 0 END ASC,
+             MAX(t.updated_at) DESC,
+             w.position ASC,
+             w.id ASC
+         ) - 1 AS pos
+       FROM workspaces w
+       LEFT JOIN agent_threads t
+         ON t.workspace_id = w.id
+        AND t.archived_at IS NULL
+        AND t.ephemeral = 0
+        AND t.parent_thread_id IS NULL
+        AND json_valid(t.created_by)
+        AND json_extract(t.created_by, '$.kind') != 'job'
+       WHERE w.removed_at IS NULL AND w.position IS NOT NULL
+       GROUP BY w.id
+     ) AS ranked
+     WHERE ranked.id = workspaces.id
+   )
+   WHERE removed_at IS NULL AND position IS NOT NULL`,
+];
+
 const THREAD_COLUMNS = `id, workspace_id AS workspaceId, title, title_source AS titleSource, client,
   created_by AS createdBy, created_at AS createdAt, updated_at AS updatedAt, position, archived_at AS archivedAt,
   interrupted_at AS interruptedAt, forked_from AS forkedFrom, parent_thread_id AS parentThreadId,
@@ -162,6 +204,9 @@ export class Store {
     this.#db.run("PRAGMA journal_mode = WAL");
     this.#db.run("CREATE TABLE IF NOT EXISTS feature_migrations (feature TEXT PRIMARY KEY, applied INTEGER NOT NULL)");
     this.migrate("kernel", KERNEL_MIGRATIONS);
+    if (this.#db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'workspaces'").get() !== null) {
+      this.migrate("recent_order", RECENT_ORDER_MIGRATIONS);
+    }
   }
 
   /** The database, for the tables of features (created through `migrate`). */

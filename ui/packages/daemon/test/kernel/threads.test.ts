@@ -191,10 +191,10 @@ test("threads persist across a restart of the daemon", async () => {
   reader.subscribe(INDEX_TOPIC);
   await until(reader, "the index", (model) => model.topic(INDEX_TOPIC)?.sync.kind === "live");
   expect([...reader.model.index.threads.values()].map(({ id, title, position }) => ({ id, title, position }))).toEqual([
-    { id: one.id, title: "one", position: 0 },
-    { id: two.id, title: "two", position: 1 },
+    { id: one.id, title: "one", position: 1 },
+    { id: two.id, title: "two", position: 0 },
   ]);
-  expect(reader.model.index.workspaces.get(workspaceId)?.threadIds).toEqual([one.id, two.id]);
+  expect(reader.model.index.workspaces.get(workspaceId)?.threadIds).toEqual([two.id, one.id]);
   expect(one.id < two.id).toBe(true);
 });
 

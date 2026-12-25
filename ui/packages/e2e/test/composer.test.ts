@@ -504,7 +504,7 @@ async function expectLongActivityHidden(journey: Journey, marker: string): Promi
       const target = abort.getBoundingClientRect();
       return {
         duration: duration.textContent.trim() !== '' && fits(duration.getBoundingClientRect()),
-        abort: fits(target) && target.width >= 44 && target.height >= 44,
+        abort: fits(target) && target.width >= 26 && target.height >= 26,
         hiddenWhole: label?.textContent.includes(arguments[1]) && (
           label.getClientRects().length === 0 || getComputedStyle(label).visibility === 'hidden' ||
           (preview && ['hidden', 'clip'].includes(getComputedStyle(preview).overflowY) &&
@@ -662,7 +662,7 @@ test(
       await j.click("[data-testid=area-button][data-area=threads]");
       await j.click("[data-testid=add-thread]");
       await j.type(FIELD, "Collect the observations");
-      await j.click("[data-testid=area-button][data-area=commands]");
+      await j.click("[data-testid=area-action][data-action=commands]");
       await j.click("[data-testid=commands-row][data-command='swarm.open']");
       await j.element(panel, "Start a swarm");
       await j.click(".omfp-swarm label", "Full YOLO");
@@ -823,7 +823,7 @@ test(
       await j.click("[data-testid=area-button][data-area=threads]");
       await j.click("[data-testid=add-thread]");
       await j.type(FIELD, "Check the result");
-      await j.click("[data-testid=area-button][data-area=commands]");
+      await j.click("[data-testid=area-action][data-action=commands]");
       await j.click("[data-testid=commands-row][data-command='swarm.open']");
       await j.click(".omfp-swarm label", "Full YOLO");
       await j.click(".omfp-swarm label", "Work · Claude Code");

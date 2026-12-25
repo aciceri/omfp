@@ -365,6 +365,43 @@ test.each(["codex", "claude"] as const)(
   20000,
 );
 
+// spec: AGT-550, DMN-1738
+test.each(["codex", "claude"] as const)(
+  "a %s turn uses the active MCP tool catalog to change only its own palette",
+  async (kind) => {
+    const f = configured();
+    f.write([{ ...f[kind], tools: "omfp" }]);
+    const t = await f.launch();
+    const c = client(t.daemon);
+    try {
+      const workspaceId = (await c.call("workspaces.list", {})).workspaces[0]?.id ?? "";
+      const [profile] = (await c.call("harnesses.list", { workspaceId })).profiles;
+      if (!profile) throw new Error("Missing OMFP profile for the palette test");
+      const { id } = await c.call("harnesses.create", {
+        workspaceId,
+        offer: profile.offer,
+        access: "full",
+        prompt: "tool:palette",
+      });
+      c.subscribe(threadTopic(id));
+      await until(
+        c,
+        "a settled palette edit",
+        (m) => m.thread(id)?.state.transcript.length === 2 && m.thread(id)?.state.settled === true,
+      );
+      expect(JSON.stringify(c.model.thread(id)?.state.transcript.at(-1))).toContain("palette edited");
+      expect((await c.call("palette.list", { workspaceId })).actions).toEqual([
+        { id: "focus", title: "Focus view", command: "view.focus", shortcuts: [{ mode: "normal", keys: "Space z f" }] },
+      ]);
+    } finally {
+      c.close();
+      await t.stop();
+      removeDir(t);
+    }
+  },
+  20000,
+);
+
 // spec: DMN-1738
 test("a supervised install asks before applying and cannot spend an approval after revocation", async () => {
   const f = configured();

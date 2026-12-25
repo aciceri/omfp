@@ -4,6 +4,7 @@ import type { Binding } from "../agent/binding.ts";
 import type { Harness } from "../agent/harness.ts";
 import { offer } from "../agent/offer.ts";
 import { Queue } from "../agent/operations.ts";
+import type { InvokePalette } from "../agent/palette.ts";
 import type { AgentScope } from "../contracts.ts";
 import type { WorkerLease } from "../peer/enrollment.ts";
 import { ToolAccess } from "./access.ts";
@@ -18,7 +19,12 @@ export interface NativeInit extends AgentScope {
   readonly configDir: string | undefined;
 }
 
-export function nativeHarness(threadId: string, binding: Binding, configDir: string | undefined): Harness<NativeInit> {
+export function nativeHarness(
+  threadId: string,
+  binding: Binding,
+  configDir: string | undefined,
+  invokePalette: InvokePalette,
+): Harness<NativeInit> {
   const owner = (sessionDir: string) => ({ threadId, sessionDir, revision: binding.revision });
   return {
     entry: new URL("../hosts/native.ts", import.meta.url),
@@ -26,7 +32,7 @@ export function nativeHarness(threadId: string, binding: Binding, configDir: str
       Object.values(Queue).map((operation) => operation.name),
       installations[binding.identity.kind].steer,
     ),
-    ...(binding.identity.tools === "omfp" && { tools: new ToolAccess(binding, configDir) }),
+    ...(binding.identity.tools === "omfp" && { tools: new ToolAccess(binding, configDir, invokePalette) }),
     create: (dir) => createJournal(owner(dir)),
     async history(dir) {
       using journal = openJournal(owner(dir));

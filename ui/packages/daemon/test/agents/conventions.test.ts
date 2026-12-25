@@ -42,6 +42,9 @@ test("the system prompt carries the omfp conventions, the init file's prompt and
   expect(system).toContain("LIB-RULES: keep it small.");
   // The tools the model gets: omfp_call names the methods agents use most; the old one-method tools are gone.
   expect(system).toContain('"name":"omfp_call"');
+  expect(system).toContain('"name":"palette_list"');
+  expect(system).toContain('"name":"palette_edit"');
+  expect(system).toContain("palette_list then palette_edit");
   expect(system).toContain("agents.notify { title, body }");
   expect(system).toContain("Use this tool for protocol calls from a thread.");
   expect(system).toContain("call it through `codemode` when available");

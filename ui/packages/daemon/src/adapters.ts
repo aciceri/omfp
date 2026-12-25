@@ -13,6 +13,15 @@ export function adapters(k: KernelContext, deadlineMs: number): Harnesses {
   return {
     agentDir,
     standby: pi.standby,
-    select: ({ id, harness }) => (harness ? nativeHarness(id, harness, k.paths.configDir) : pi),
+    select: ({ id, harness }) =>
+      harness
+        ? nativeHarness(id, harness, k.paths.configDir, ({ method, params }) =>
+            k.methods.call(method, params, {
+              client: `thread/${id}`,
+              connection: null,
+              principal: { kind: "agent", threadId: id },
+            }),
+          )
+        : pi,
   };
 }

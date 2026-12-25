@@ -68,6 +68,8 @@ export const BUILTIN_TOOLS: Readonly<Record<string, true>> = {
   codemode: true,
   omfp_eval: true,
   omfp_call: true,
+  palette_list: true,
+  palette_edit: true,
   omfp_thread_wait: true,
   omfp_card: true,
   ask: true,

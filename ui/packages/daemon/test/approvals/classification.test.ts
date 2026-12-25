@@ -4,6 +4,18 @@
 import { expect, test } from "bun:test";
 import { asked, modeAsks } from "../../src/pi/features/approvals.ts";
 
+// spec: AGT-551
+test("only listing the palette is read-only and an approval shows the proposed action", () => {
+  const change = { kind: "remove", id: "focus" };
+  for (const mode of ["always-ask", "always-ask-cached", "write"] as const) {
+    expect(modeAsks(mode, "palette_list", {})).toBe(false);
+    expect(modeAsks(mode, "omfp_call", { method: "palette.list" })).toBe(false);
+    expect(modeAsks(mode, "palette_edit", { change })).toBe(true);
+    expect(modeAsks(mode, "omfp_call", { method: "palette.edit" })).toBe(true);
+  }
+  expect(asked("palette_edit", { change })).toContain(JSON.stringify(change));
+});
+
 // spec: DMN-953, DMN-1718
 test("outside yolo every tool that may write or execute asks; only reads run freely", () => {
   const writing: [string, unknown][] = [

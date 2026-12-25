@@ -6,6 +6,7 @@ import { activity, decode, type ThreadEvent } from "@omfp/core";
 import { ToolDecision } from "../agent/approval.ts";
 import type { Binding } from "../agent/binding.ts";
 import { type InteractionAnswer, LONG_CALL_DEADLINE_MS } from "../agent/conversation.ts";
+import { type InvokePalette, isPaletteTool, paletteRequest, paletteTools } from "../agent/palette.ts";
 import { callTask, taskTools } from "../agent/tasks.ts";
 import { serve } from "../capability.ts";
 import { type ToolCall, type ToolRun, WorkspaceMethods } from "../contracts.ts";
@@ -47,6 +48,7 @@ export class ToolAccess {
   constructor(
     private readonly binding: Binding,
     private readonly configDir: string | undefined,
+    private readonly invokePalette: InvokePalette,
   ) {}
   observe(event: ThreadEvent) {
     const step = activity(event);
@@ -107,11 +109,11 @@ export class ToolAccess {
       const value = await ws.callHost(WorkspaceMethods.toolCatalog, null, undefined, guard);
       guard();
       const menu = catalog(value);
-      if (!permit) return JSON.stringify(menu);
+      const builtins = permit ? [...paletteTools, ...taskTools] : paletteTools;
       return JSON.stringify({
         activation: menu.activation,
-        pool: permit.pool,
-        tools: [...taskTools, ...menu.tools.filter((tool) => !taskTools.some((t) => t.name === tool.name))],
+        ...(permit && { pool: permit.pool }),
+        tools: [...builtins, ...menu.tools.filter((tool) => !builtins.some((t) => t.name === tool.name))],
       });
     }
     const { activation } = tool.input;
@@ -152,11 +154,17 @@ export class ToolAccess {
         throw error;
       }
     }
-    if (thread.row.swarmId && taskTools.some((t) => t.name === tool.input.name)) {
+    const { name, args } = tool.input;
+    if (isPaletteTool(name) || (thread.row.swarmId && taskTools.some((t) => t.name === name))) {
       const menu = catalog(await ws.callHost(WorkspaceMethods.toolCatalog, null, undefined, guard));
       guard();
       if (menu.activation !== activation) throw denied();
-      return callTask(permit, tool.input.name, tool.input.args);
+      if (isPaletteTool(name)) {
+        const result = await this.invokePalette(paletteRequest(name, args, ws.id));
+        guard();
+        return JSON.stringify(result);
+      }
+      return callTask(permit, name, args);
     }
     const run: ToolRun = {
       activation,

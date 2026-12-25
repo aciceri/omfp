@@ -24,6 +24,39 @@ export async function connectTools(config: unknown) {
     close: rpc.close,
     async invoke(text: string) {
       const activation = await current();
+      if (text === "palette") {
+        const catalog = decode.struct({
+          tools: decode.arrayOf(
+            decode.struct({ name: decode.str, description: decode.str, parameters: decode.object }),
+          ),
+        })(JSON.parse(await call("omfp_catalog", {})));
+        for (const name of ["palette_list", "palette_edit"]) {
+          if (catalog.tools.filter((t) => t.name === name).length !== 1) return "missing " + name;
+        }
+        const send = (name: string, args: unknown, active = activation) =>
+          call("omfp_call", { activation: active, name, args });
+        const list = await send("palette_list", { query: "view" });
+        if (list === "declined") return list;
+        const { revision: expected } = decode.struct({ revision: decode.str })(JSON.parse(list));
+        const edit = {
+          expected,
+          change: {
+            kind: "put",
+            action: {
+              id: "focus",
+              title: "Focus view",
+              command: "view.focus",
+              shortcuts: [{ mode: "normal", keys: "Space z f" }],
+            },
+          },
+        };
+        if ((await send("palette_edit", edit, "00000000-0000-0000-0000-000000000000")) !== "declined")
+          return "old activation accepted";
+        if ((await send("palette_edit", { ...edit, workspaceId: "different" })) !== "declined") return "scope accepted";
+        if ((await send("palette_edit", edit)) === "declined") return "declined";
+        if ((await send("palette_edit", edit)) !== "declined") return "old revision accepted";
+        return "palette edited";
+      }
       if (text === "delegate" || text === "nested") {
         const tasks =
           text === "delegate"

@@ -28,6 +28,8 @@ export const THREAD_TOOL_NAMES: readonly string[] = [
   "codemode",
   // omfp's own tools.
   "omfp_call",
+  "palette_list",
+  "palette_edit",
   "omfp_thread_wait",
   "omfp_eval",
   "omfp_card",

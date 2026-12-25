@@ -29,6 +29,7 @@ import { readOnlyTool } from "./declared-tools.ts";
  * and card tools (the user answers them).
  */
 const READ_ONLY_TOOLS: Record<string, true> = {
+  palette_list: true,
   read: true,
   grep: true,
   find: true,
@@ -56,6 +57,8 @@ const ASKED_PARAMS = 2_000;
  * `omfp_eval`, a card's), after the tool's name; a protocol call's method with its params.
  */
 export function asked(tool: string, input: Record<string, unknown>): string {
+  if (tool === "palette_edit")
+    return `Change this workspace’s command palette and shortcuts? ${JSON.stringify(input.change ?? {})}`;
   const detail =
     "command" in input && typeof input.command === "string"
       ? input.command

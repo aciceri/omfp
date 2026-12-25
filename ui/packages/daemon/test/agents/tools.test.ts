@@ -22,6 +22,41 @@ async function started(...args: Parameters<typeof agents>): Promise<Agents> {
   return a;
 }
 
+// spec: AGT-550, AGT-551
+test("Pi lists and revises the user's palette by named tools and sees the same presets from omfp_call", async () => {
+  const a = await started();
+  const thread = await newThread(a);
+  const first = await callTool(a, thread, "palette_list", {});
+  expect(first.isError).toBe(false);
+  expect(JSON.parse(first.text)).toMatchObject({ revision: "initial", actions: [] });
+  const action = {
+    id: "focus",
+    command: "view.focus",
+    title: "Focus view",
+    pinned: true,
+    shortcuts: [{ mode: "normal" as const, keys: "Space z f" }],
+  };
+  const change = { kind: "put", action };
+  const made = await callTool(a, thread, "palette_edit", { expected: "initial", change });
+  expect(made.isError).toBe(false);
+  const saved = await a.client.call("palette.list", { workspaceId: a.workspaceId });
+  expect(saved.actions).toEqual([action]);
+  const viaRpc = await callTool(a, thread, "omfp_call", { method: "palette.list" });
+  expect(JSON.parse(viaRpc.text)).toEqual(saved);
+  const stale = await callTool(a, thread, "palette_edit", { expected: "initial", change: { kind: "reset" } });
+  expect(stale.isError).toBe(true);
+  expect(stale.text).toContain("changed");
+  expect(
+    (
+      await callTool(a, thread, "omfp_call", {
+        method: "palette.edit",
+        params: { expected: saved.revision, change: { kind: "undo" } },
+      })
+    ).isError,
+  ).toBe(false);
+  expect((await a.client.call("palette.list", { workspaceId: a.workspaceId })).actions).toEqual([]);
+}, 20000);
+
 // spec: DMN-1020
 test("local:// is the thread's own folder for read, write and edit", async () => {
   const a = await started();

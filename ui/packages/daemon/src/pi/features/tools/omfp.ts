@@ -7,6 +7,7 @@
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { paletteRequest, paletteTools } from "../../../agent/palette.ts";
 import {
   ACTS_ON_OWN_WORKSPACE,
   CALL_TOOL,
@@ -34,6 +35,16 @@ const CALL_DESCRIPTION =
 
 /** Registers the tools on the thread's inline extension. */
 export function registerOmfpTools(pi: ExtensionAPI, host: ThreadHostContext): void {
+  for (const tool of paletteTools)
+    pi.registerTool<(typeof tool)["parameters"]>({
+      ...tool,
+      label: tool.name === "palette_list" ? "List palette commands" : "Edit workspace palette",
+      async execute(_id, args) {
+        const { method, params } = paletteRequest(tool.name, args, host.init.workspaceId);
+        const result = await callKernel(host, method, params);
+        return textResult(JSON.stringify(result), { method });
+      },
+    });
   pi.registerTool({
     name: CALL_TOOL,
     label: "omfp call",

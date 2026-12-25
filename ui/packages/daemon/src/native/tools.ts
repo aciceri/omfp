@@ -26,7 +26,8 @@ const install = Type.Object(
 export const tools = [
   {
     name: "omfp_catalog",
-    description: "Read the current activation and workspace tools. Read again after any edit or stale activation.",
+    description:
+      "Read the current activation and workspace tools, including palette_list and palette_edit for commands and shortcuts. Read again after any plugin edit or stale activation.",
     inputSchema: catalog,
   },
   {

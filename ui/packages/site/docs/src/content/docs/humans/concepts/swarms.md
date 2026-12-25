@@ -86,11 +86,12 @@ Use Work's `harnesses.json` from the account guide, including `office-pool`. On 
 ### Keep existing local threads
 
 If Home already has local conversations without login checks, changing their profile's `login`
-would invalidate their saved grants. On an existing Full YOLO Claude or Codex profile with native tools
+would invalidate their saved grants. On an existing Full YOLO Claude or Codex profile
 and no login check, add `"checkedWorker": { "id": "home-pool", "login": "developer@home.example" }`.
 Use the email the local SDK reports. You can also specify `organization` inside that object.
 Only enroll the new ID in the peer files. It shares the profile's permissions, workspaces, sign-in
-and slots. The worker checks the login before each turn. No credentials move between machines.
+and slots. The worker checks the login before each turn. It has native tools only, even when
+local chats can change OMFP. No credentials move between machines.
 
 Use one checked worker per provider account. All its local aliases must use the same resolved sign-in
 directory. Removing the field retires that worker and leaves the original conversations available.

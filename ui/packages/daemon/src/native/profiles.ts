@@ -1,4 +1,4 @@
-/** Owned configuration. The client selects a grant, never supplies a home or store (DMN-1733, DMN-1807, DMN-1808). */
+/** Owned configuration. The client selects a grant, never supplies a home or store (DMN-1733, DMN-1807, DMN-1816). */
 import { createHash } from "node:crypto";
 import { lstatSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute } from "node:path";
@@ -16,7 +16,7 @@ const version = where(int, (n) => n === 1);
 const label = where(field, (s) => s.trim() === s && s.length <= 320);
 const Worker = exact(struct({ id: ProfileName, login: label, organization: optional(label) }));
 const workerProblems = {
-  launch: "Use checkedWorker on an unchecked Full YOLO Claude or Codex profile with native tools.",
+  launch: "Use checkedWorker on an unchecked Full YOLO Claude or Codex profile.",
   repeated: "Choose only one checkedWorker for this provider account.",
   id: "Give every profile and checkedWorker a distinct ID.",
   store: "Use the same sign-in directory for all aliases of the checkedWorker account.",
@@ -32,7 +32,8 @@ const Profile = struct({
   kind: HarnessKind,
   account: ProfileName,
   access: HarnessAccess,
-  tools: HarnessTools,
+  tools: optional(HarnessTools),
+  includeNativeChats: optional(decode.bool),
   home: path,
   claudeConfigDir: optional(path),
   command: where(arrayOf(field), (cmd) => cmd.length > 0 && cmd.length <= 32 && isAbsolute(cmd[0] ?? "")),
@@ -56,6 +57,8 @@ const Config = exact(
 );
 export interface LocalProfile {
   readonly binding: Binding;
+  /** The exact former grant accepted for saved sessions only. Never a new offer. */
+  readonly nativeChat?: Binding;
   readonly home: string;
   readonly command: readonly string[];
   readonly sdk?: string;
@@ -87,10 +90,25 @@ export function machine(configDir: string | undefined, cwd: string): Machine {
     const limits = new Map<string, number>();
     const identities = new Map<string, string>();
     const workers = new Set<string>();
-    for (const { kind, account, slots, login, organization, checkedWorker, access, tools } of config.profiles) {
+    for (const {
+      kind,
+      account,
+      slots,
+      login,
+      organization,
+      checkedWorker,
+      access,
+      tools,
+      includeNativeChats,
+    } of config.profiles) {
+      if (includeNativeChats && tools === "native")
+        throw new RpcFailure(
+          "conflict",
+          "Cannot use harnesses.json. A native-only profile cannot add OMFP tools to saved chats. Remove includeNativeChats or choose OMFP tools. No profile was selected.",
+        );
       const key = `${kind}:${account}`;
       if (checkedWorker) {
-        if (login || kind === "antigravity" || access !== "full" || tools !== "native") invalidWorker("launch");
+        if (login || kind === "antigravity" || access !== "full") invalidWorker("launch");
         if (workers.has(key)) invalidWorker("repeated");
         workers.add(key);
       }
@@ -103,7 +121,7 @@ export function machine(configDir: string | undefined, cwd: string): Machine {
     const workerStores = new Map<string, string>();
     const project = realpathSync(cwd);
     for (const entry of config.profiles) {
-      const { id, kind, account, access, tools, home, command, sdk, model, slots, workspaces, checkedWorker } = entry;
+      const { id, kind, account, access, home, command, sdk, model, slots, workspaces, checkedWorker } = entry;
       if (names.has(id)) invalidWorker("id");
       if (!installations[kind].accepts(entry)) fail();
       names.add(id);
@@ -154,16 +172,8 @@ export function machine(configDir: string | undefined, cwd: string): Machine {
       }
       if (!workspaces.includes(project)) continue;
       // Only the worker acquires the login check. The original launch keeps its exact saved grant.
-      for (const { id, login, organization } of checkedWorker ? [entry, checkedWorker] : [entry]) {
-        const identity = Object.freeze({
-          id,
-          kind,
-          account,
-          access,
-          tools,
-          checksLogin: login !== undefined,
-          node: config.node,
-        });
+      for (const seat of checkedWorker ? [entry, checkedWorker] : [entry]) {
+        const { id, login, organization } = seat;
         // Capacity and other projects may change without moving an existing session.
         const launch = {
           home: folder,
@@ -174,11 +184,30 @@ export function machine(configDir: string | undefined, cwd: string): Machine {
           ...(organization && { organization }),
           ...((entry.claudeConfigDir !== undefined || store !== original) && { store }),
         };
-        const revision = createHash("sha256")
-          .update(JSON.stringify([identity, project, { ...launch, privateStorage }]))
-          .digest("hex");
-        const binding = Object.freeze({ version: 1, identity, revision });
-        eligible.push(Object.freeze({ binding, slots: limits.get(provider) ?? slots, ...launch }));
+        const bind = (tools: HarnessIdentity["tools"]): Binding => {
+          // Keep the original field order. Previous releases hashed this representation.
+          const identity = Object.freeze({
+            id,
+            kind,
+            account,
+            access,
+            tools,
+            checksLogin: login !== undefined,
+            node: config.node,
+          });
+          const revision = createHash("sha256")
+            .update(JSON.stringify([identity, project, { ...launch, privateStorage }]))
+            .digest("hex");
+          return Object.freeze({ version: 1, identity, revision });
+        };
+        eligible.push(
+          Object.freeze({
+            binding: bind(seat === checkedWorker ? "native" : (entry.tools ?? "omfp")),
+            ...(seat === entry && entry.includeNativeChats && { nativeChat: bind("native") }),
+            slots: limits.get(provider) ?? slots,
+            ...launch,
+          }),
+        );
       }
     }
     return Object.freeze({
@@ -202,13 +231,34 @@ export function boundProfile(
   profiles: readonly LocalProfile[],
   revision: string | undefined,
   identity: HarnessIdentity,
-) {
-  return profiles.find((p) => p.binding.revision === revision && isDeepStrictEqual(p.binding.identity, identity));
+): LocalProfile | undefined {
+  const match = (b: Binding) => b.revision === revision && isDeepStrictEqual(b.identity, identity);
+  for (const profile of profiles) {
+    if (match(profile.binding)) return profile;
+    // Managed seats keep the original tool boundary even when local chats are upgraded.
+    if (profile.nativeChat && match(profile.nativeChat)) {
+      const { nativeChat, ...rest } = profile;
+      return Object.freeze({ ...rest, binding: nativeChat });
+    }
+  }
+  return;
 }
 
-export function resolveProfile(configDir: string | undefined, cwd: string, binding: Binding) {
+/** Pick the visible grant on restore. Never depend on this observation for authorization. */
+export function connectedChat(configDir: string | undefined, cwd: string, saved: Binding) {
+  if (saved.identity.tools !== "native") return;
+  try {
+    return loadProfiles(configDir, cwd).find((p) => p.nativeChat && isDeepStrictEqual(p.nativeChat, saved))?.binding;
+  } catch (error) {
+    // A missing installation must not prevent cold history. Launch rechecks and reports the cause.
+    if (!(error instanceof RpcFailure) || error.code !== "conflict") throw error;
+    return;
+  }
+}
+
+export function resolveProfile(configDir: string | undefined, cwd: string, binding: Binding, prior?: Binding) {
   const profile = boundProfile(loadProfiles(configDir, cwd), binding.revision, binding.identity);
-  if (!profile)
+  if (!profile || (prior && !isDeepStrictEqual(profile.nativeChat, prior)))
     throw new RpcFailure(
       "conflict",
       "This thread requires its original profile and workspace. No prompt was sent. Restore the grant or create a separate thread.",

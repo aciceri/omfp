@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { readBinding } from "../../src/agent/binding.ts";
 import { profileEnvironment } from "../../src/native/account.ts";
 import { installations } from "../../src/native/installations.ts";
-import { loadProfiles, resolveProfile } from "../../src/native/profiles.ts";
+import { boundProfile, loadProfiles, resolveProfile } from "../../src/native/profiles.ts";
 
 function fixture() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "harness-profiles-")));
@@ -161,7 +161,41 @@ test("aliases cannot hide different identities or share an SDK store across acco
   expect(() => resolveProfile(f.root, f.project, original.binding)).toThrow(/original/);
 });
 
-// spec: DMN-1808
+// spec: DMN-1816, DMN-1817
+test("the local tool default never expands the remote seat or a pinned native assignment", () => {
+  using f = fixture();
+  const checkedWorker = { id: "Remote", login: f.a.login };
+  const local = { ...f.a, access: "full", login: undefined, checkedWorker };
+  f.write([local]);
+  const [before, worker] = loadProfiles(f.root, f.project);
+  if (!before || !worker) throw new Error("Missing original grants.");
+  for (const tools of [undefined, "omfp"]) {
+    f.write([{ ...local, tools }]);
+    const [regular, unchanged] = loadProfiles(f.root, f.project);
+    expect(regular?.binding.identity.tools).toBe("omfp");
+    expect(unchanged).toEqual(worker);
+    expect(() => resolveProfile(f.root, f.project, before.binding)).toThrow(/original/);
+    f.write([{ ...local, tools, includeNativeChats: true }]);
+    const profiles = loadProfiles(f.root, f.project);
+    expect(profiles).toHaveLength(2);
+    expect(profiles[1]).toEqual(worker);
+    expect(boundProfile(profiles, before.binding.revision, before.binding.identity)?.binding).toEqual(before.binding);
+    expect(boundProfile(profiles, worker.binding.revision, before.binding.identity)).toBeUndefined();
+    expect(
+      boundProfile(profiles, before.binding.revision, { ...before.binding.identity, access: "supervised" }),
+    ).toBeUndefined();
+    expect(profiles[0]?.binding).toEqual(regular?.binding);
+  }
+  for (const invalid of [
+    { ...local, includeNativeChats: true },
+    { ...local, tools: "omfp", includeNativeChats: 1 },
+  ]) {
+    f.write([invalid]);
+    expect(() => loadProfiles(f.root, f.project)).toThrow(/harnesses.json/);
+  }
+});
+
+// spec: DMN-1816
 test("a checked worker keeps the original local grants and the same slot and login store", () => {
   using f = fixture();
   const local = { ...f.a, login: undefined };
@@ -191,7 +225,7 @@ test("a checked worker keeps the original local grants and the same slot and log
   expect(loadProfiles(f.root, f.project)).toEqual(prior);
 });
 
-// spec: DMN-1808
+// spec: DMN-1816
 test("a checked worker cannot widen access, invent a store, change accounts or exceed the catalog", () => {
   using f = fixture();
   const checkedWorker = { id: "Remote", login: f.a.login };
@@ -205,7 +239,7 @@ test("a checked worker cannot widen access, invent a store, change accounts or e
   const local = { ...entry, id: "Local", checkedWorker: undefined };
   for (const profiles of [
     [{ ...entry, access: "supervised" }],
-    [{ ...entry, tools: "omfp" }],
+    [{ ...entry, tools: "other" }],
     [{ ...entry, login: f.b.login }],
     [{ ...entry, kind: "antigravity", sdk: undefined }],
     [{ ...entry, checkedWorker: { id: "Remote" } }],

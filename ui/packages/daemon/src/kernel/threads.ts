@@ -281,7 +281,7 @@ export class ThreadRuntime {
     return {
       id: this.id,
       ...(this.row.swarmId && { swarmId: this.row.swarmId }),
-      ...(this.row.harness && { harness: this.row.harness.identity }),
+      ...(this.row.harness && { harness: this.context.harness.identity ?? this.row.harness.identity }),
       ...(this.#offer === complete ? {} : { agentMethods: this.#offer.methods }),
       title: this.row.title,
       titleSource: this.row.titleSource,

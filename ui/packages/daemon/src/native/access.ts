@@ -49,6 +49,7 @@ export class ToolAccess {
     private readonly binding: Binding,
     private readonly configDir: string | undefined,
     private readonly invokePalette: InvokePalette,
+    private readonly prior?: Binding,
   ) {}
   observe(event: ThreadEvent) {
     const step = activity(event);
@@ -102,7 +103,7 @@ export class ToolAccess {
         this.binding.identity.tools !== "omfp"
       )
         throw denied();
-      resolveProfile(this.configDir, ws.path, this.binding);
+      resolveProfile(this.configDir, ws.path, this.binding, this.prior);
     };
     guard();
     if (tool.name === "omfp_catalog") {

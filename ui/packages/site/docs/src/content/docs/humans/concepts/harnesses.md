@@ -80,7 +80,7 @@ work. The second explicitly allows unattended turns on the same account. Leave i
       "command": ["/opt/agents/claude"],
       "sdk": "/opt/agents/node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs",
       "access": "supervised",
-      "tools": "native",
+      "tools": "omfp",
       "slots": 1,
       "workspaces": ["/srv/work/atlas"]
     },
@@ -207,17 +207,33 @@ If a request cannot be represented, omfp declines or cancels it.
 | `id`, `node`, `account` | Short public labels. Use 1–63 letters, digits, dots, underscores or hyphens, beginning with a letter or digit. Give each node and each profile a distinct name. Use the same account label for aliases of one sign-in. |
 | `login` | The exact email the SDK must report before a prompt or an approval sent by omfp. A missing or mismatched answer stops the send. Omitting this field gives an unchecked local profile. A label alone cannot verify a sign-in. |
 | `organization` | Optional extra check with `login`. Match the exact Claude organization or Codex workspace name reported by the harness. Useful when one email belongs to two organizations. |
-| `checkedWorker` | Add a separately verified worker to an unchecked Full YOLO Claude or Codex profile with native tools. Give it its own `id`, a required `login` and an optional `organization`. The original threads keep their grants. |
+| `checkedWorker` | Add a separately verified worker to an unchecked Full YOLO Claude or Codex profile. Give it its own `id`, a required `login` and an optional `organization`. This worker always uses native tools only. |
 | `slots` | Maximum simultaneous managed turns, 1–32. Node and account limits both apply. Aliases of the same provider and account share the smallest configured limit and must agree on login checks. A busy ordinary thread also consumes capacity. |
 | `model` | Optional model identifier for Claude Code or Codex. Omit it to use the harness default. |
 | `workspaces` | An explicit list of eligible project roots on this machine. A parent directory does not grant every project beneath it. |
 | `tools: "native"` | Pure harness mode. omfp adds no workspace tools. The harness keeps any tools and settings it loads itself. |
-| `tools: "omfp"` | Local bridge. The agent can discover and call workspace tools and propose live changes. |
+| `tools: "omfp"` | Default for local profiles. The agent can discover and call workspace tools and propose live changes. |
+| `includeNativeChats` | Optional. Add the bridge to matching saved local chats when the daemon restores them. Defaults to false. |
 
 The window sees the public labels and whether sign-in verification is required. The executable, SDK,
 login and home stay in local settings. The child process gets the chosen home and a limited environment.
 omfp does not pass through provider keys or the daemon's token. A shared OS account can still read
 files it owns. Give mutually untrusted projects separate OS users or machines.
+
+### Give existing chats OMFP tools
+
+For a new local profile, omit `tools` or set it to `"omfp"`. To keep a profile independent
+of OMFP's tools, set `"tools": "native"`. Neither choice changes the agent's login.
+
+To connect existing native-only chats, update the window and daemon first. On the original
+profile set `"tools": "omfp"` and `"includeNativeChats": true`. Keep the account, command,
+access, sign-in settings and project unchanged. Wait for work to finish and restart the daemon.
+Check for **OMFP tools** on the chat, then ask it to list the palette commands. omfp uses the
+same vendor session and display history. Existing swarm assignments keep their original tools.
+
+Removing the flag withdraws this extra grant. To reopen the old chats in pure mode, restore
+the original profile and restart. Chats created with the bridge still need a matching bridge
+profile. Before downgrading, restore the previous configuration and keep a copy of the newer one.
 
 ### Permissions and tools are independent
 

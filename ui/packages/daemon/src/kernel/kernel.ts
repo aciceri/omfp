@@ -353,7 +353,7 @@ export class Kernel implements KernelContext {
   #thread(row: ThreadRow, workspace: WorkspaceRuntime): ThreadRuntime {
     return new ThreadRuntime(row, {
       dataDir: this.paths.dataDir,
-      harness: this.#agents.select(row),
+      harness: this.#agents.select(row, row.swarmId ? undefined : workspace.path),
       imageBase: this.http.imageBase,
       timing: this.config.timing,
       workspace,

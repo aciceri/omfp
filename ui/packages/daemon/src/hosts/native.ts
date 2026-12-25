@@ -23,7 +23,7 @@ import { onDrain, serveHost } from "../supervisor.ts";
 serveHost<NativeInit>(async (endpoint, init) => {
   const { configDir, cwd, binding, sessionDir, threadId } = init;
   const authorize = () => {
-    const profile = resolveProfile(configDir, init.project, binding);
+    const profile = resolveProfile(configDir, init.project, binding, init.prior);
     const lease = init.worker;
     if (lease && (Date.now() >= lease.until || !workerGrant(configDir, init.project, binding.revision, lease)))
       throw new RpcFailure(
@@ -36,7 +36,7 @@ serveHost<NativeInit>(async (endpoint, init) => {
   const { kind, access, tools } = binding.identity;
   const resources = new NativeResources();
   try {
-    const journal = openJournal({ threadId, sessionDir, revision: binding.revision });
+    const journal = openJournal({ threadId, sessionDir, revision: (init.prior ?? binding).revision });
     resources.defer("journal", () => journal[Symbol.dispose]());
     const publish = (event: ThreadEvent) => {
       journal.note(event);

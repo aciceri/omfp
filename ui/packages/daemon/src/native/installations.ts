@@ -12,7 +12,6 @@ interface Launch {
   readonly sdk?: string;
   readonly login?: string;
   readonly model?: string;
-  readonly tools: HarnessIdentity["tools"];
 }
 interface Installation {
   readonly directory: string;

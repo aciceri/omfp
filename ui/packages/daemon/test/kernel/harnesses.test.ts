@@ -150,6 +150,74 @@ test.each([
   20000,
 );
 
+// spec: DMN-1817, DMN-1733, DMN-1734
+test.each(["claude", "codex", "antigravity"] as const)(
+  "%s keeps its original session and history when the owner adds OMFP tools, revokes them or rolls back",
+  async (kind) => {
+    const f = configured();
+    const pure = f[kind];
+    f.write([pure]);
+    let t = await f.launch();
+    let c = client(t.daemon);
+    try {
+      const workspaceId = (await c.call("workspaces.list", {})).workspaces[0]?.id ?? "";
+      const profile = (await c.call("harnesses.list", { workspaceId })).profiles[0];
+      if (!profile) throw new Error("Missing pure profile");
+      const { id } = await c.call("harnesses.create", {
+        workspaceId,
+        offer: profile.offer,
+        access: "full",
+        prompt: "native-agent",
+      });
+      const state = () => c.model.thread(id)?.state;
+      const restart = async (replacement: unknown) => {
+        c.close();
+        await t.stop();
+        f.write([replacement]);
+        t = await f.launch();
+        c = client(t.daemon);
+        c.subscribe(threadTopic(id));
+        await until(c, "restored history", () => !!state()?.transcript.length);
+        return (await c.call("threads.list", {})).threads.find((r) => r.id === id)?.harness;
+      };
+      c.subscribe(threadTopic(id));
+      await until(c, "initial native receipt", () => !!state()?.settled && state()?.transcript.length === 4);
+      const original = state()?.session?.session_id;
+      expect(original).toBeTruthy();
+      const upgrade = { ...pure, tools: undefined, includeNativeChats: true };
+      const send = (text: string) => c.call("thread.prompt", { threadId: id, text });
+      expect(await restart({ ...upgrade, access: "supervised" })).toEqual(profile.identity);
+      await expect(send("no access change")).rejects.toThrow(/original/);
+      expect(await restart(upgrade)).toEqual({ ...profile.identity, tools: "omfp" });
+      await send("tool:palette");
+      await until(
+        c,
+        "saved palette edit",
+        () => !!state()?.settled && JSON.stringify(state()?.transcript.at(-1)).includes("palette edited"),
+      );
+      expect(state()?.session?.session_id).toBe(original);
+      expect((await c.call("palette.list", { workspaceId })).actions[0]?.id).toBe("focus");
+      f.write([{ ...upgrade, includeNativeChats: false }]);
+      await expect(send("revoked")).rejects.toThrow(/original/);
+      expect(await restart(pure)).toEqual(profile.identity);
+      expect(state()?.session?.session_id).toBe(original);
+      expect(JSON.stringify(state()?.transcript.at(-1))).toContain("palette edited");
+      await send("follow");
+      await until(
+        c,
+        "original profile resumed",
+        () => !!state()?.settled && !JSON.stringify(state()?.transcript.at(-1)).includes("palette edited"),
+      );
+      expect(state()?.session?.session_id).toBe(original);
+    } finally {
+      c.close();
+      await t.stop();
+      removeDir(t);
+    }
+  },
+  30000,
+);
+
 // spec: DMN-1068, DMN-1251, DMN-1772, PRT-649
 test.each(["claude", "codex"])(
   "a %s turn keeps queued images with the first matching draft across promotion and removal",

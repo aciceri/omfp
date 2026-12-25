@@ -71,10 +71,10 @@ test("only the chosen peer may continue a paid turn, including across restart", 
   }
 }, 30000);
 
-// spec: DMN-1808, DMN-1751
+// spec: DMN-1816, DMN-1751
 test("peers can enroll only the checked worker and lose the grant if its check changes", async () => {
   const f = configured();
-  const base = { ...f.claude, login: undefined };
+  const base = { ...f.claude, login: undefined, tools: "omfp", includeNativeChats: true };
   const set = (login: string) => f.write([{ ...base, checkedWorker: { id: "Remote", login } }]);
   set(f.claude.login);
   const worker = await f.launch();
@@ -86,7 +86,7 @@ test("peers can enroll only the checked worker and lose the grant if its check c
     const call = (cmd: Command) => exchange(permit.outgoing(worker), "work", cmd);
     const offer = await call({ action: "offer" });
     if (offer.kind !== "seat") throw new Error("The new worker should be available on its own grant.");
-    expect(offer.seat.identity).toMatchObject({ id: "Remote", checksLogin: true });
+    expect(offer.seat.identity).toMatchObject({ id: "Remote", checksLogin: true, tools: "native" });
     expect(JSON.stringify(offer)).not.toContain(f.claude.login);
     set("changed@example.invalid");
     const send = (grant: string): Command => ({

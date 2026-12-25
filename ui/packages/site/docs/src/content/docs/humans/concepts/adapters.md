@@ -86,8 +86,8 @@ for a native thread. Use the thread summary to identify the actual harness.
 
 ## Give the agent only the intended calls
 
-Begin with pure mode. A native session can work with its own tools without an omfp bridge. To
-let the agent reshape the workspace, opt into `tools: "omfp"`. The bridge exposes a catalog,
+Test pure mode with `tools: "native"`. A native session can work with its own tools without an
+omfp bridge. Local profiles default to `tools: "omfp"`. The bridge exposes a catalog,
 a call and an evaluation tool. Check the activation and the live task grant again just before
 the operation. A tool discovered before a plugin reload may have the same name and different code.
 

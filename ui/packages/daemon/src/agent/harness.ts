@@ -14,6 +14,8 @@ import type { offer } from "./offer.ts";
 /** A thread's initial scope is common. Only the producer and its worker see the adapter's additional fields. */
 export interface Harness<Init extends AgentScope = AgentScope> {
   readonly entry: URL | string;
+  /** A restored chat may gain an owner-approved local tool bridge while keeping its original receipt. */
+  readonly identity?: Binding["identity"];
   readonly standby?: HostStandby;
   readonly tools?: {
     attach(endpoint: Endpoint, thread: ThreadRuntime): void;
@@ -31,7 +33,7 @@ export interface Harness<Init extends AgentScope = AgentScope> {
 export interface Harnesses {
   readonly agentDir: string | undefined;
   readonly standby: HostStandby | undefined;
-  select(row: { readonly id: string; readonly harness?: Binding }): Harness;
+  select(row: { readonly id: string; readonly harness?: Binding }, localChatProject: string | undefined): Harness;
 }
 
 /** The tools of a thread limited to `limit` too (a parent's list for its child): those of `tools` also in `limit`. */

@@ -1269,7 +1269,7 @@ function activityHistory(): ThreadEvent {
   };
 }
 
-// spec: UI-1797, UI-1798, UI-1799
+// spec: UI-1860, UI-1861, UI-1862
 test("one mark per status-only call, whole-second widths, stable colors and no tool cards after reopening", () => {
   const open = () => {
     renderThread(<TranscriptWidget />, [activityHistory()]);
@@ -1297,7 +1297,7 @@ test("one mark per status-only call, whole-second widths, stable colors and no t
   expect(open()).toEqual(inks);
 });
 
-// spec: UI-1798
+// spec: UI-1861
 test("stable colors separate common Codex and Claude tools, even when adjacent calls have unrelated IDs", () => {
   const names = [
     "codex.commandExecution",
@@ -1334,7 +1334,7 @@ test("stable colors separate common Codex and Claude tools, even when adjacent c
   expect(screen.getAllByRole("option").map((mark) => mark.dataset.ink)).toEqual(["4", "3", "2", "0", "7", "6", "5"]);
 });
 
-// spec: UI-1798, UI-1799, UI-1782
+// spec: UI-1861, UI-1862, UI-1782
 test("inspect the tiny marks by hover, one keyboard stop and touch without adding rows", async () => {
   renderThread(<TranscriptWidget />, [activityHistory()]);
   const strip = screen.getByRole("listbox", { name: "7 completed tools" });
@@ -1368,7 +1368,26 @@ test("inspect the tiny marks by hover, one keyboard stop and touch without addin
   expect(screen.queryAllByTestId("tool-card")).toHaveLength(0);
 });
 
-// spec: UI-1797, UI-052, UI-695
+// spec: UI-1862
+test("a tap beside the marks names the nearest one, and a finger moved along the strip names them in turn", () => {
+  renderThread(<TranscriptWidget />, [activityHistory()]);
+  const strip = screen.getByRole("listbox", { name: "7 completed tools" });
+  // Two lines of four and three marks, 4 px each, 2 px apart.
+  for (const [i, mark] of within(strip).getAllByRole("option").entries()) {
+    const line = Math.floor(i / 4);
+    mark.getBoundingClientRect = () => new DOMRect((i % 4) * 4, 10 + line * 6, 4, 4);
+  }
+  const at = (type: "pointerDown" | "pointerMove", clientX: number, clientY: number) => {
+    fireEvent[type](strip, { pointerType: "touch", clientX, clientY });
+    return screen.getByRole("tooltip").textContent;
+  };
+  expect(at("pointerDown", 5, 0)).toContain("2 of 7");
+  expect(at("pointerMove", 14, 2)).toContain("4 of 7");
+  expect(at("pointerMove", 1, 30)).toContain("5 of 7");
+  expect(at("pointerDown", 40, 20)).toContain("7 of 7");
+});
+
+// spec: UI-1860, UI-052, UI-695
 test("retain a live command and its output, a failure, and a pending native tool beside a strip", () => {
   const name = "antigravity.execute";
   const begin = (id: string): ThreadEvent => ({

@@ -781,7 +781,7 @@ describe("native activity", () => {
     content: [{ type: "text" as const, text: "completed" }],
   });
 
-  // spec: UI-1797, UI-191
+  // spec: UI-1860, UI-191
   test("a strip spans separate messages, mixed tools and out-of-order completions without losing call order", () => {
     const state = transcriptOf(
       [call("a")],
@@ -801,7 +801,35 @@ describe("native activity", () => {
     expect(block && block.type === "activity" && block.cards.map((c) => c.toolCallId)).toEqual(["a", "b", "c", "d"]);
   });
 
-  // spec: UI-1797, UI-1782, UI-052
+  // spec: UI-1860
+  test("messages with nothing to show take no row and never part a strip, on any day", () => {
+    const state = transcriptOf(
+      { role: "user", content: "Go", timestamp: local(12, 21) },
+      { role: "assistant", content: [], stopReason: "stop", timestamp: local(12, 21) },
+      { role: "assistant", content: [call("a", "claude.Read")], timestamp: local(12, 21) },
+      done("a", "claude.Read"),
+      { role: "assistant", content: [], stopReason: "stop", timestamp: local(12, 22) },
+      [{ type: "thinking", thinking: " " }],
+      { role: "assistant", content: [call("b", "claude.Bash")], timestamp: local(12, 22) },
+      done("b", "claude.Bash"),
+      { role: "assistant", content: [], timestamp: local(13, 1) },
+      { role: "assistant", content: [{ type: "text", text: "Done" }], timestamp: local(13, 1) },
+      { role: "assistant", content: [], stopReason: "aborted" },
+      { role: "assistant", content: [], errorMessage: "stopped" },
+    );
+    expect(rowShapes(state)).toEqual([["m0", "text"], ["m2", "activity"], ["m9", "text"], ["m10"], ["m11"]]);
+    const kinds = items(state).map(({ kind }) => (kind.type === "message" ? [kind.continues, kind.day?.at] : []));
+    // The first shown reply names the assistant; the first shown message of a day carries its separator.
+    expect(kinds).toEqual([
+      [false, local(12, 21)],
+      [false, undefined],
+      [true, local(13, 1)],
+      [true, undefined],
+      [true, undefined],
+    ]);
+  });
+
+  // spec: UI-1860, UI-1782, UI-052
   test("compact only a matching native success with no arguments, intent, details or useful output", () => {
     const state = transcriptOf(
       [
@@ -848,7 +876,7 @@ describe("native activity", () => {
     ]);
   });
 
-  // spec: UI-1797, UI-765
+  // spec: UI-1860, UI-765
   test("interruption leaves a native call visible and preserves regular groups of file reads", () => {
     const state = transcriptOf(
       {
@@ -864,7 +892,7 @@ describe("native activity", () => {
     expect(messageView(state, 0).interrupted).toBe(true);
   });
 
-  // spec: UI-1797, UI-043, UI-750
+  // spec: UI-1860, UI-043, UI-750
   test("text, notices, days, interruptions and prompts break strips", () => {
     const frame: NoticeFrame = { type: "unknown", data: { type: "example" } };
     const state = transcriptOf(

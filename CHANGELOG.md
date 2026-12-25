@@ -50,6 +50,9 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Changed
 
+- The small squares of finished native tool calls touch and form one horizontal line that wraps when full. Claude
+  Code's hidden thinking no longer leaves a blank row in the conversation or splits the line. Tap near a square or move
+  a finger along the line to see which tool each one stands for.
 - When omfp stands behind a server that asks for a sign-in, a window whose sign-in expired says so and offers
   **Sign in** instead of reconnecting for ever, and the app installs from there.
 - On a phone or a weak network, a window notices within about half a minute that its connection died in silence, and

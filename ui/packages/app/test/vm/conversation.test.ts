@@ -34,7 +34,7 @@ const MESSAGES: AgentMessage[] = [
 ];
 
 describe("the conversation as Markdown", () => {
-  // spec: UI-1797, UI-792
+  // spec: UI-1860, UI-792
   test("a strip exports the original calls in order with their durations and results", () => {
     const state = conversation([
       {

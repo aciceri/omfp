@@ -392,34 +392,28 @@
     color: var(--omfp-on-surface-variant);
   }
 
-  /* Status-only calls (UI-1797..UI-1799). Keep a full-height touch target and a single line of ink.
-     The one-pixel gutters belong to the marks, so the pointer never falls between adjacent calls. */
+  /* Status-only calls (UI-1860..UI-1862): a line of ink, its marks touching, that wraps when full. The strip's target
+     reaches into the gap between messages (the item's own padding) instead of taking a row's height. */
   .omfp-tool-strip {
+    --reach: max(calc(var(--omfp-msg-gap) / 2), 10px);
     display: flex;
+    flex-wrap: wrap;
+    row-gap: calc(var(--omfp-activity-cell) / 2);
+    box-sizing: border-box;
     max-inline-size: 100%;
-    min-inline-size: 0;
+    min-inline-size: min(var(--omfp-touch), 100%);
     inline-size: fit-content;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: thin;
-    overscroll-behavior-inline: contain;
-    outline-offset: 1px;
+    margin-block: calc(-1 * var(--reach));
+    padding-block: var(--reach);
+    cursor: help;
+    touch-action: pan-y;
   }
 
   .omfp-tool-strip__mark {
     flex: none;
-    display: grid;
-    align-items: center;
-    padding-inline: 1px;
-    block-size: var(--omfp-row-h);
-    cursor: help;
-  }
-
-  .omfp-tool-strip__mark::before {
-    content: "";
-    display: block;
     block-size: var(--omfp-activity-cell);
     inline-size: calc(var(--omfp-activity-seconds) * var(--omfp-activity-cell));
+    max-inline-size: 100%;
     background: currentColor;
   }
 
@@ -448,19 +442,19 @@
     color: var(--omfp-activity-7);
   }
 
-  .omfp-tool-strip__mark[aria-selected="true"]::before {
+  .omfp-tool-strip__mark[aria-selected="true"] {
     box-shadow:
       0 2px currentColor,
       0 -2px currentColor;
   }
 
   @media (forced-colors: active) {
-    .omfp-tool-strip__mark::before {
+    .omfp-tool-strip__mark {
       forced-color-adjust: none;
       background: CanvasText;
     }
 
-    .omfp-tool-strip__mark[aria-selected="true"]::before {
+    .omfp-tool-strip__mark[aria-selected="true"] {
       background: Highlight;
     }
   }

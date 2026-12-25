@@ -72,7 +72,7 @@ function blockMarkdown(block: Block): string {
     case "readGroup":
     case "activity":
     case "omfpGroup":
-      // Disclosure in chat never changes what gets exported (UI-765, UI-1796, UI-1797).
+      // Disclosure in chat never changes what gets exported (UI-765, UI-1796, UI-1860).
       return block.cards.map(toolMarkdown).join("\n\n");
     case "record":
       return block.summary;

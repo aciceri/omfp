@@ -292,7 +292,7 @@ describe("tokens.css", () => {
     expect(differing(dark, { ...SURFACE_TOKENS, "pop-bg": "var(--omfp-surface-container)" })).toEqual({});
   });
 
-  // spec: UI-1798, UI-1800
+  // spec: UI-1861, UI-1800
   test("short activity marks remain distinct from the light and dark chat surfaces", () => {
     for (const scheme of [light, dark]) {
       const colors = Array.from({ length: 8 }, (_, i) => value(scheme, `activity-${i}`));
@@ -304,7 +304,7 @@ describe("tokens.css", () => {
     }
   });
 
-  // spec: UI-1798, UI-1800
+  // spec: UI-1861, UI-1800
   test("common tools within a harness also differ in lightness without hue", () => {
     // Slots pinned by the transcript tests. The 1.4 ratio is a regression floor between marks,
     // separate from the 3:1 contrast against the chat and the text alternative.

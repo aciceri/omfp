@@ -1,7 +1,7 @@
-/** Native tools with a success receipt but no payload. One tab stop per strip (UI-1797..UI-1799). */
+/** Native tools with a success receipt but no payload. One tab stop per strip (UI-1860..UI-1862). */
 import { Tooltip, TooltipTrigger } from "omfp/kit";
 import { formatDuration, strings, type ToolCard } from "omfp/sdk";
-import { type CSSProperties, type KeyboardEvent, memo, useId, useRef, useState } from "react";
+import { type CSSProperties, type KeyboardEvent, memo, type PointerEvent, useId, useRef, useState } from "react";
 
 const text = strings.chat.tool;
 
@@ -23,21 +23,44 @@ function describe(card: ToolCard, index: number, count: number) {
   );
 }
 
-/** One element per call, even for an hours-long task. The hit area is taller than the ink. */
+/**
+ * The mark of `strip` nearest to a pointer: a mark is a few pixels wide, so the strip takes the pointer for all of them
+ * and a tap beside one still names it (UI-1862).
+ */
+function nearestMark({ currentTarget: strip, target, clientX, clientY }: PointerEvent<HTMLDivElement>): number {
+  const marks = Array.from(strip.children);
+  const hit = target instanceof Element ? marks.indexOf(target) : -1;
+  if (hit >= 0) return hit;
+  let nearest = 0;
+  let line = Number.POSITIVE_INFINITY;
+  let along = Number.POSITIVE_INFINITY;
+  for (const [index, mark] of marks.entries()) {
+    const { left, right, top, bottom } = mark.getBoundingClientRect();
+    // The nearest line first, then the nearest mark on it.
+    const dy = Math.max(top - clientY, 0, clientY - bottom);
+    const dx = Math.max(left - clientX, 0, clientX - right);
+    if (dy < line || (dy === line && dx < along)) {
+      nearest = index;
+      line = dy;
+      along = dx;
+    }
+  }
+  return nearest;
+}
+
+/** One element per call, even for an hours-long task. */
 const Mark = memo(function Mark({
   id,
   card,
   index,
   count,
   active,
-  inspect,
 }: {
   readonly id: string;
   readonly card: ToolCard;
   readonly index: number;
   readonly count: number;
   readonly active: boolean;
-  readonly inspect: (index: number) => void;
 }) {
   const anchor = useRef<HTMLSpanElement>(null);
   const label = describe(card, index, count);
@@ -56,14 +79,6 @@ const Mark = memo(function Mark({
         className="omfp-tool-strip__mark"
         data-ink={ink(card.name)}
         style={style}
-        onPointerEnter={(event) => {
-          if (event.pointerType !== "touch") inspect(index);
-        }}
-        onPointerDown={(event) => {
-          event.preventDefault();
-          event.currentTarget.parentElement?.focus({ preventScroll: true });
-          inspect(index);
-        }}
       />
       {active && (
         <TooltipTrigger isOpen>
@@ -119,6 +134,15 @@ export function ActivityStrip({ cards }: { readonly cards: readonly ToolCard[] }
       onKeyDown={navigate}
       onFocus={() => inspect((previous) => previous ?? 0)}
       onBlur={() => inspect(null)}
+      onPointerDown={(event) => {
+        event.preventDefault();
+        // A finger is captured by the mark it lands on: let go, or its moves along the strip would all name that mark.
+        const { target, pointerId } = event;
+        if (target instanceof Element && target.hasPointerCapture(pointerId)) target.releasePointerCapture(pointerId);
+        event.currentTarget.focus({ preventScroll: true });
+        inspect(nearestMark(event));
+      }}
+      onPointerMove={(event) => inspect(nearestMark(event))}
       onPointerLeave={(event) => {
         if (event.pointerType !== "touch") inspect(null);
       }}
@@ -131,7 +155,6 @@ export function ActivityStrip({ cards }: { readonly cards: readonly ToolCard[] }
           count={cards.length}
           index={i}
           active={selected === i}
-          inspect={inspect}
         />
       ))}
     </div>

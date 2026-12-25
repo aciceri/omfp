@@ -8,7 +8,7 @@
  * lookups of tool calls and results per transcript, each message's view while its tool runs and results stay the
  * same, each content block's display block. A delta then yields the same item list and the same row content for
  * every finished message, so their (memoized) rows do not render again; only the streaming reply's row does.
- * The row index and cards share a test for OMFP calls and status-only native activity (UI-1796, UI-1797).
+ * The row index and cards share a test for OMFP calls and status-only native activity (UI-1796, UI-1860).
  */
 
 import type {
@@ -198,7 +198,7 @@ function endsWithRead(message: AssistantMessage): boolean {
 type Channel = "codex" | "claude" | "antigravity" | "pi";
 type Receipt = Channel | "activity";
 
-/** Native journals record a completion marker, not the command's output. Live frames can carry more (UI-1797). */
+/** Native journals record a completion marker, not the command's output. Live frames can carry more (UI-1860). */
 function statusOnly(result: ToolResultMessage): boolean {
   const parts = result.content ?? [];
   if (result.details !== undefined || parts.length > 1) return false;
@@ -234,6 +234,14 @@ function receipt(name: string | undefined, result: ToolResultMessage | undefined
 
 function canFoldReceipts(message: AssistantMessage): boolean {
   return message.errorMessage === undefined && message.stopReason !== "aborted" && message.stopReason !== "error";
+}
+
+/**
+ * Whether `message` shows nothing at all: Claude Code sends each hidden thinking block as a message of its own, which
+ * the daemon records without content. It takes no row, so it cannot part the calls around it (UI-1860).
+ */
+function showsNothing(message: AssistantMessage): boolean {
+  return canFoldReceipts(message) && (message.content ?? []).every(blankContent);
 }
 
 /** Join only messages made entirely of completed calls. Visible text, including an approval, keeps its row.
@@ -290,7 +298,7 @@ function shownNotices(notices: readonly Notice[]): (number | null)[] {
 /**
  * The transcript's rows in order: each notice goes after the messages that preceded it (an operation's later notices
  * in its first one's row, `shownNotices`), tool results shown inside their call's card are left out, and the streaming
- * reply comes last; each message and the streaming reply say whether they continue their turn (UI-470).
+ * reply comes last; an assistant message with nothing to show gets no row (UI-1860); each message and the streaming reply say whether they continue their turn (UI-470).
  * A message of reads continues a row ending in reads, even when streaming (UI-765). Rows of completed OMFP calls
  * from one harness also join (UI-1796). Notices, records and day separators break both groups.
  * The same array while the transcript, notices and streaming flags stay the same.
@@ -330,6 +338,9 @@ export function items(state: ThreadState): readonly Item[] {
   for (const [index, { message }] of state.transcript.entries()) {
     noticesUpTo(index);
     if (message.role === "toolResult" && message.toolCallId !== undefined && called.has(message.toolCallId)) {
+      continue;
+    }
+    if (message.role === "assistant" && showsNothing(message)) {
       continue;
     }
     const at = sentAt(message);
@@ -462,7 +473,7 @@ export type Block =
    */
   | { readonly type: "readGroup"; readonly cards: readonly ToolCard[]; readonly status: CardStatus }
   | { readonly type: "omfpGroup"; readonly source: Channel; readonly cards: readonly ToolCard[] }
-  /** One compact strip in call order. Each card remains available for inspection and export (UI-1797). */
+  /** One compact strip in call order. Each card remains available for inspection and export (UI-1860). */
   | { readonly type: "activity"; readonly cards: readonly ToolCard[] }
   /** A message kind without its own renderer: a one-line summary and its JSON. */
   | { readonly type: "record"; readonly summary: string; readonly json: string };
@@ -768,7 +779,7 @@ function groupKind(card: ToolCard, results: TranscriptIndex["results"] | undefin
   );
 }
 
-/** UI-765, UI-1796, UI-1797. Group runs of like cards, retaining any blanks outside the run. */
+/** UI-765, UI-1796, UI-1860. Group runs of like cards, retaining any blanks outside the run. */
 function groupTools(state: ThreadState, blocks: readonly Block[], foldReceipts: boolean): Block[] {
   const results = foldReceipts ? transcriptIndex(state.transcript).results : undefined;
   const grouped: Block[] = [];

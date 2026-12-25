@@ -1,4 +1,4 @@
-/** Native receipt strips in the built client on desktop and a touch phone (UI-1797..UI-1799). */
+/** Native receipt strips in the built client on desktop and a touch phone (UI-1860..UI-1862). */
 import { afterEach, expect, test } from "bun:test";
 import { copyFileSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
@@ -10,7 +10,7 @@ import { JOURNEY_MS, start, stopJourneys } from "./support.ts";
 
 afterEach(stopJourneys);
 
-// spec: UI-1797, UI-1798, UI-1799, UI-052, UI-205
+// spec: UI-1860, UI-1861, UI-1862, UI-052, UI-205
 test(
   "a run of native status marks survives reload and touch inspection beside a visible error",
   async () => {
@@ -50,10 +50,10 @@ test(
           `
         const strip = document.querySelector(arguments[0]);
         const boxes = Array.from(strip.children, el => el.getBoundingClientRect());
-        const ink = Array.from(strip.children, el => getComputedStyle(el, '::before'));
+        const ink = Array.from(strip.children, el => getComputedStyle(el));
         return {
-          horizontal: boxes.every((box, i) => box.top === boxes[0].top && (i === 0 || box.left >= boxes[i-1].right)),
-          rows: strip.clientHeight / strip.firstElementChild.clientHeight,
+          horizontal: boxes.every((box, i) => box.top === boxes[0].top && (i === 0 || Math.abs(box.left - boxes[i-1].right) < 0.1)),
+          target: strip.clientHeight >= 24 && strip.clientHeight <= 32,
           overflow: strip.scrollWidth - strip.clientWidth,
           height: ink.every(style => style.height === '4px'),
           colors: new Set(ink.map(style => style.backgroundColor)).size
@@ -61,9 +61,9 @@ test(
       `,
           [strip],
         ),
-      ).toEqual({ horizontal: true, rows: 1, overflow: 0, height: true, colors: 4 });
+      ).toEqual({ horizontal: true, target: true, overflow: 0, height: true, colors: 4 });
       return j.session.execute(
-        `return Array.from(document.querySelector(arguments[0]).children, el => getComputedStyle(el, '::before').backgroundColor);`,
+        `return Array.from(document.querySelector(arguments[0]).children, el => getComputedStyle(el).backgroundColor);`,
         [strip],
       );
     };
@@ -87,7 +87,7 @@ test(
         await j.session.execute(
           `
      const strip=document.querySelector(arguments[0]);
-     return strip.offsetHeight===44 && strip.firstElementChild.offsetTop===strip.lastElementChild.offsetTop && strip.getBoundingClientRect().right<=innerWidth &&
+     return strip.offsetHeight>=24 && strip.offsetHeight<=32 && strip.firstElementChild.offsetTop===strip.lastElementChild.offsetTop && strip.getBoundingClientRect().right<=innerWidth &&
        document.documentElement.scrollWidth<=innerWidth;`,
           [strip],
         ),
@@ -103,13 +103,13 @@ test(
         const mark = strip.firstElementChild;
         mark.style.setProperty("--omfp-activity-seconds", "10800");
         return {
-          length: getComputedStyle(mark, "::before").width,
-          canScroll: strip.scrollWidth > strip.clientWidth,
+          length: Math.round(100 * mark.getBoundingClientRect().width / strip.getBoundingClientRect().width) / 100,
+          wrapped: strip.children[1].getBoundingClientRect().top > mark.getBoundingClientRect().top,
           contained: strip.getBoundingClientRect().right <= innerWidth && document.documentElement.scrollWidth <= innerWidth
         };`,
           [strip],
         ),
-      ).toEqual({ length: "43200px", canScroll: true, contained: true });
+      ).toEqual({ length: 1, wrapped: true, contained: true });
       await j.keys("\uE010");
       await j.element(tip, "antigravity.other");
       expect(

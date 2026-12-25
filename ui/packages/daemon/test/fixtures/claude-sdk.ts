@@ -14,6 +14,7 @@ type Options = {
   permissionMode: string;
   allowDangerouslySkipPermissions?: boolean;
   model?: string;
+  effort?: string;
   canUseTool(name: string, input: unknown, params: unknown): Promise<{ behavior: string }>;
 };
 export function query({ prompt, options }: { prompt: AsyncIterable<unknown>; options: Options }) {
@@ -31,6 +32,7 @@ export function query({ prompt, options }: { prompt: AsyncIterable<unknown>; opt
   let tools: Awaited<ReturnType<typeof connectTools>>;
   let logins = 0;
   let probes = 0;
+  let currentEffort = options.effort ?? "high";
   const interrupted = Promise.withResolvers<void>();
   async function* events() {
     for await (const input of prompt) {
@@ -43,7 +45,14 @@ export function query({ prompt, options }: { prompt: AsyncIterable<unknown>; opt
         throw new Error("Missing user content");
       if (options.model === "withdraw") writeFileSync(join(options.cwd, "unexpected-request"), "paid");
       const text = input.message.content[0]?.text;
-      yield { type: "system", subtype: "init", session_id, cwd: options.cwd, permissionMode: options.permissionMode };
+      yield {
+        type: "system",
+        subtype: "init",
+        session_id,
+        cwd: options.cwd,
+        permissionMode: options.permissionMode,
+        ...(options.model !== "no-effort" && { effort: currentEffort }),
+      };
       if (text === "lost") return;
       if (text === "wait") await interrupted.promise;
       if (text === "native-agent") {
@@ -60,13 +69,16 @@ export function query({ prompt, options }: { prompt: AsyncIterable<unknown>; opt
       }
       const reply =
         (typeof text === "string" ? patchResponse(options.cwd, text) : undefined) ??
-        (typeof text === "string" && text.startsWith("tool:") && tools
-          ? await tools.invoke(text.slice(5))
-          : text === "permission"
-            ? (await options.canUseTool("Bash", { command: "pwd" }, { signal: new AbortController().signal })).behavior
-            : options.resume
-              ? "resumed"
-              : "started");
+        (text === "effort?"
+          ? `effort=${currentEffort}`
+          : typeof text === "string" && text.startsWith("tool:") && tools
+            ? await tools.invoke(text.slice(5))
+            : text === "permission"
+              ? (await options.canUseTool("Bash", { command: "pwd" }, { signal: new AbortController().signal }))
+                  .behavior
+              : options.resume
+                ? "resumed"
+                : "started");
       const id = options.model === "wrong" ? "other" : session_id;
       yield {
         type: "assistant",
@@ -99,7 +111,29 @@ export function query({ prompt, options }: { prompt: AsyncIterable<unknown>; opt
             : "approved@example.invalid",
       };
     },
-    initializationResult: async () => ({ commands: [], models: [] }),
+    initializationResult: async () => ({
+      commands: [],
+      models:
+        options.model === "no-effort"
+          ? []
+          : [
+              {
+                value: "claude-opus-5-6",
+                resolvedModel: "claude-opus-5-6",
+                displayName: "Claude Opus 5.6",
+                supportsEffort: true,
+                supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
+              },
+            ],
+    }),
+    getSettings: async () => ({ applied: { effort: currentEffort } }),
+    applyFlagSettings:
+      options.model === "no-effort"
+        ? undefined
+        : async (settings: { effortLevel?: string | null }) => {
+            if (options.model === "reject-effort") throw new Error("private effort error");
+            if (typeof settings.effortLevel === "string") currentEffort = settings.effortLevel;
+          },
     setMcpServers:
       options.model === "legacy"
         ? undefined

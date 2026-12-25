@@ -17,6 +17,7 @@ async function setup(
   variant = "normal",
   login = "approved@example.invalid",
   bridge?: Bridge["config"],
+  thinkingLevel?: string,
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "codex-thread-")));
   const events: ThreadEvent[] = [];
@@ -37,6 +38,7 @@ async function setup(
         env: profileEnvironment("codex", { home: root }),
         access: full ? "full" : "supervised",
         ...(bridge && { bridge }),
+        ...(thinkingLevel && { thinkingLevel }),
       },
       resume,
       send,
@@ -175,5 +177,35 @@ test("a native process loss settles once and cannot dispatch to a replacement or
     });
   } finally {
     await close();
+  }
+});
+
+// spec: DMN-2032
+test("Codex discovers reasoning efforts from model/list, applies initial and live effort on turn/start, and omits thinking when absent", async () => {
+  const first = await setup(true, undefined, "normal", "approved@example.invalid", undefined, "high");
+  try {
+    expect(first.session.thinking).toBeDefined();
+    expect(await first.session.thinking?.levels()).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    expect((await first.session.thinking?.current())?.thinkingLevel).toBe("high");
+    await first.agent.say({ text: "effort?", when: "alone" });
+    expect(await first.settled.next()).toBe(false);
+    expect(JSON.stringify(first.events)).toContain("effort=high");
+
+    const updated = await first.session.thinking?.set("xhigh");
+    expect(updated?.thinkingLevel).toBe("xhigh");
+    await first.agent.say({ text: "effort?", when: "alone" });
+    expect(await first.settled.next()).toBe(false);
+    expect(JSON.stringify(first.events)).toContain("effort=xhigh");
+
+    expect(() => first.session.thinking?.set("bogus")).toThrow(/Unknown reasoning level/);
+  } finally {
+    await first.close();
+  }
+
+  const legacy = await setup(true, undefined, "no-effort");
+  try {
+    expect(legacy.session.thinking).toBeUndefined();
+  } finally {
+    await legacy.close();
   }
 });

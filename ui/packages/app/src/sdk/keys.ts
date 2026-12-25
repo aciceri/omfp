@@ -122,7 +122,7 @@ export const PENDING_TAB = windowKey<PendingTab | undefined>("pendingTab", undef
 /** A model belongs to the default Pi draft only. A native offer is scoped to one workspace and daemon. */
 export type DraftThread = { readonly workspaceId: string } & (
   | { readonly model?: string; readonly pi?: true; readonly harness?: never }
-  | { readonly model?: never; readonly pi?: never; readonly harness: HarnessOption }
+  | { readonly model?: never; readonly pi?: never; readonly harness: HarnessOption; readonly thinkingLevel?: string }
 );
 
 /** Whether the user has yet to choose: only then may the configured default apply (UI-2050). `pi` records that Pi

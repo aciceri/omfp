@@ -57,7 +57,7 @@ import {
   copyStoredChoice,
   creationAgents,
   rememberCreatedChoice,
-  rememberCreatedThinking,
+  rememberThinking,
   rememberWorkspaceChoice,
 } from "./auth/models.ts";
 import { agentJobsOf } from "./jobs.ts";
@@ -350,7 +350,7 @@ class Subagents {
       // The item's model replaces the parent's; its thinking level stays unless the item gives `effort`.
       copyStoredChoice(this.k, parent.id, thread.id);
       if (item.model !== undefined) rememberCreatedChoice(this.k, thread.id, item.model);
-      if (item.effort !== undefined) rememberCreatedThinking(this.k, thread.id, item.effort);
+      if (item.effort !== undefined) rememberThinking(this.k, thread.id, item.effort);
       // A parent that never had a choice stored (created before `agents.model`): the workspace's default (DMN-1362).
       rememberWorkspaceChoice(this.k, thread.id, agents);
       const child: Child = {

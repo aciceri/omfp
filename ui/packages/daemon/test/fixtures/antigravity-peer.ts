@@ -35,6 +35,22 @@ let prompt: unknown;
 let request = "";
 let opened = "";
 let cancelled = false;
+let thoughtLevel = "high";
+const configOptions = () => [
+  {
+    id: "thought_level",
+    name: "Thinking Level",
+    category: "thought_level",
+    type: "select",
+    currentValue: thoughtLevel,
+    options: [
+      { value: "low", name: "Low" },
+      { value: "medium", name: "Medium" },
+      { value: "high", name: "High" },
+      { value: "xhigh", name: "Extra High" },
+    ],
+  },
+];
 const done = (stopReason = "end_turn") => send({ id: prompt, result: { stopReason } });
 for await (const line of console) {
   const frame: unknown = JSON.parse(line);
@@ -87,7 +103,17 @@ for await (const line of console) {
             ? { sessionId: variant === "other" ? "another" : sessionId }
             : {}),
           ...(variant !== "mode-absent" && { modes: { currentModeId: variant === "mode" ? "auto" : "default" } }),
+          ...(variant !== "no-effort" && { configOptions: configOptions() }),
         });
+      break;
+    case "session/set_config_option":
+      if (params.sessionId !== sessionId || params.configId !== "thought_level" || typeof params.value !== "string")
+        throw new Error("Unexpected config option.");
+      if (variant === "reject-effort") fail(-32602);
+      else {
+        thoughtLevel = params.value;
+        result({ configOptions: configOptions() });
+      }
       break;
     case "session/prompt": {
       if (!opened || prompt || params.sessionId !== sessionId || !Array.isArray(params.prompt))
@@ -108,6 +134,11 @@ for await (const line of console) {
           });
         }
         chunk("One check failed. The remaining checks passed.");
+        done();
+        break;
+      }
+      if (request === "effort?") {
+        chunk(`effort=${thoughtLevel}`);
         done();
         break;
       }

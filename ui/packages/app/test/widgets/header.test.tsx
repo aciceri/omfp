@@ -21,7 +21,7 @@ import {
 } from "../../src/sdk/index.ts";
 import { Composer } from "../../src/widgets/chat/composer.tsx";
 import { ClockContext } from "../../src/widgets/chat/state.ts";
-import { ThreadMoreButton, ThreadRename } from "../../src/widgets/header/header.tsx";
+import { DraftModeControls, ThreadMoreButton, ThreadRename } from "../../src/widgets/header/header.tsx";
 import { HeaderWidget } from "../../src/widgets/header/index.ts";
 import { captureDownloads } from "../support/downloads.ts";
 import { folder, thread, workspace } from "../support/fixtures.ts";
@@ -1383,4 +1383,86 @@ test("copy the running chat as a clean link without a login or the current view 
   } finally {
     history.replaceState(null, "", original);
   }
+});
+
+// spec: UI-2051
+test("native drafts and threads offer reasoning selection on desktop and phone", async () => {
+  const user = userEvent.setup();
+  const draftTest = testHost();
+  const profile = { identity: away, offer: grant };
+  draftTest.client.answers.set("harnesses.list", () => ({ profiles: [profile] }));
+  draftTest.client.answers.set("harnesses.create", () =>
+    thread("t-native", "New", "w1", {
+      harness: away,
+      agentMethods: ["thread.thinking_levels", "thread.set_thinking"],
+    }),
+  );
+  draftTest.client.index({ workspaces: [workspace("w1")], threads: [] });
+  draftTest.host.window.set(DRAFT_THREAD, { workspaceId: "w1", harness: profile });
+  renderWithHost(<HeaderWidget widgetId="header" instanceId="h1" />, draftTest);
+  await choose(user, "draft-thinking-select", "xhigh");
+  expect(draftTest.host.window.get(DRAFT_THREAD)).toEqual({
+    workspaceId: "w1",
+    harness: profile,
+    thinkingLevel: "xhigh",
+  });
+  cleanup();
+
+  // Desktop native thread: reasoning select sits directly in the header row (both running and stopped).
+  const stoppedNative = thread("t-stop", "Stopped native", "w1", {
+    harness: away,
+    process: { state: "stopped" },
+    agentMethods: ["thread.thinking_levels", "thread.set_thinking"],
+  });
+  const stoppedTest = setup(stoppedNative);
+  stoppedTest.client.answers.set("thread.state", () => ({ thinkingLevel: "high" }));
+  stoppedTest.flush();
+  await waitFor(() =>
+    expect(within(screen.getByTestId("thinking-select")).getByRole("button").textContent).toContain("high"),
+  );
+  expect(stoppedTest.client.callsTo("thread.thinking_levels")).toHaveLength(0);
+  await choose(stoppedTest.user, "thinking-select", "xhigh");
+  expect(stoppedTest.client.callsTo("thread.set_thinking").map((c) => c.params)).toEqual([
+    { threadId: "t-stop", level: "xhigh" },
+  ]);
+  cleanup();
+
+  // Phone draft: the mode bar holds the draft's controls, so the reasoning select sits there (UI-1984).
+  const barTest = testHost();
+  barTest.client.answers.set("harnesses.list", () => ({ profiles: [profile] }));
+  barTest.client.index({ workspaces: [workspace("w1")], threads: [] });
+  const draft = { workspaceId: "w1", harness: profile };
+  barTest.host.window.set(FRAME_LAYOUT, "mobile");
+  barTest.host.window.set(DRAFT_THREAD, draft);
+  renderWithHost(<DraftModeControls draft={draft} />, barTest);
+  await choose(user, "draft-thinking-select", "low");
+  expect(barTest.host.window.get(DRAFT_THREAD)).toEqual({ ...draft, thinkingLevel: "low" });
+  cleanup();
+
+  // Phone native thread: reasoning select is available inside the ⋯ popover.
+  const phoneTest = testHost();
+  const runningNative = thread("t-phone", "Phone native", "w1", {
+    harness: away,
+    process: { state: "running" },
+    agentMethods: ["thread.thinking_levels", "thread.set_thinking"],
+  });
+  phoneTest.client.answers.set("thread.state", () => ({ thinkingLevel: "medium" }));
+  phoneTest.client.answers.set("thread.thinking_levels", () => ({
+    levels: ["low", "medium", "high", "xhigh", "max"],
+  }));
+  phoneTest.client.answers.set("thread.set_thinking", () => ({}));
+  phoneTest.client.index({ workspaces: [workspace("w1")], threads: [runningNative] });
+  phoneTest.host.window.set(FRAME_LAYOUT, "mobile");
+  renderWithHost(<ThreadMoreButton summary={runningNative} shown />, phoneTest);
+  phoneTest.client.connected();
+  phoneTest.flush();
+  const phoneUser = userEvent.setup();
+  const more = await openMore(phoneUser);
+  await waitFor(() =>
+    expect(within(within(more).getByTestId("thinking-select")).getByRole("button").textContent).toContain("medium"),
+  );
+  await choose(phoneUser, "thinking-select", "xhigh");
+  expect(phoneTest.client.callsTo("thread.set_thinking").map((c) => c.params)).toEqual([
+    { threadId: "t-phone", level: "xhigh" },
+  ]);
 });

@@ -106,6 +106,8 @@ test.each([
       });
       expect(saved.harness).toEqual(profile.identity);
       expect(saved.agentMethods).toEqual([
+        "thread.thinking_levels",
+        "thread.set_thinking",
         "thread.queue.remove",
         "thread.queue.promote",
         ...(kind === "codex" ? ["thread.steer"] : []),
@@ -882,6 +884,92 @@ test.each(["codex", "claude", "antigravity"] as const)(
       expect(info.history).toHaveLength(2);
       expect(info.selected).toMatchObject({ actor: { kind: "agent", threadId: id }, summary: "Track the queue" });
       expect(info.document.panels).toEqual([{ id: "queue", title: "Queue", rows: [{ label: "Ready", value: "3" }] }]);
+    } finally {
+      c.close();
+      await t.stop();
+      removeDir(t);
+    }
+  },
+  20000,
+);
+
+// spec: DMN-2032
+test.each([
+  ["claude", "xhigh", "max", ["low", "medium", "high", "xhigh", "max"]],
+  ["codex", "high", "xhigh", ["low", "medium", "high", "xhigh", "max"]],
+  ["antigravity", "low", "xhigh", ["low", "medium", "high", "xhigh"]],
+] as const)(
+  "%s creates with thinkingLevel, switches live via thread.set_thinking, and preserves the level across restarts without cold starts",
+  async (kind, initialLevel, nextLevel, expectedLevels) => {
+    const f = configured();
+    f.write([f[kind]]);
+    let t = await f.launch();
+    let c = client(t.daemon);
+    try {
+      const workspaceId = (await c.call("workspaces.list", {})).workspaces[0]?.id ?? "";
+      const [profile] = (await c.call("harnesses.list", { workspaceId })).profiles;
+      if (!profile) throw new Error("Missing profile");
+      await expect(
+        c.call("harnesses.create", {
+          workspaceId,
+          offer: profile.offer,
+          access: "full",
+          thinkingLevel: "invalid level!",
+        }),
+      ).rejects.toMatchObject({ failure: { error: { code: "bad_request" } } });
+
+      const { id } = await c.call("harnesses.create", {
+        workspaceId,
+        offer: profile.offer,
+        access: "full",
+        thinkingLevel: initialLevel,
+        prompt: "effort?",
+      });
+      c.subscribe(threadTopic(id));
+      await until(
+        c,
+        "initial effort reply",
+        (m) => m.thread(id)?.state.settled === true && m.thread(id)?.state.transcript.length === 2,
+      );
+      expect(JSON.stringify(c.model.thread(id)?.state.transcript.at(-1))).toContain(`effort=${initialLevel}`);
+      expect(await c.call("thread.thinking_levels", { threadId: id })).toEqual({ levels: [...expectedLevels] });
+      expect((await c.call("thread.state", { threadId: id })) as Record<string, unknown>).toMatchObject({
+        thinkingLevel: initialLevel,
+      });
+
+      await c.call("thread.set_thinking", { threadId: id, level: nextLevel });
+      expect((await c.call("thread.state", { threadId: id })) as Record<string, unknown>).toMatchObject({
+        thinkingLevel: nextLevel,
+      });
+      await c.call("thread.prompt", { threadId: id, text: "effort?" });
+      await until(
+        c,
+        "switched effort reply",
+        (m) => m.thread(id)?.state.settled === true && m.thread(id)?.state.transcript.length === 4,
+      );
+      expect(JSON.stringify(c.model.thread(id)?.state.transcript.at(-1))).toContain(`effort=${nextLevel}`);
+
+      // Restart daemon: thread.state reports the persisted level without starting the native worker,
+      // and the next prompt resumes with the persisted level.
+      c.close();
+      await t.stop();
+      t = await f.launch();
+      c = client(t.daemon);
+      c.subscribe(INDEX_TOPIC);
+      c.subscribe(threadTopic(id));
+      await until(c, "thread listed after restart", (m) => m.index.threads.has(id));
+      expect((await c.call("thread.state", { threadId: id })) as Record<string, unknown>).toMatchObject({
+        thinkingLevel: nextLevel,
+      });
+      expect(c.model.index.threads.get(id)?.process.state).toBe("stopped");
+
+      await c.call("thread.prompt", { threadId: id, text: "effort?" });
+      await until(
+        c,
+        "restored effort reply",
+        (m) => m.thread(id)?.state.settled === true && m.thread(id)?.state.transcript.length === 6,
+      );
+      expect(JSON.stringify(c.model.thread(id)?.state.transcript.at(-1))).toContain(`effort=${nextLevel}`);
     } finally {
       c.close();
       await t.stop();

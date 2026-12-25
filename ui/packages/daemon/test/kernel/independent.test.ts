@@ -106,6 +106,7 @@ test("without either Pi package a native thread changes a rule and keeps its ses
       offer: profile.offer,
       access: "full",
       prompt: "tool:edit",
+      thinkingLevel: "low",
     });
     c.subscribe(threadTopic(id));
     await until(
@@ -115,6 +116,8 @@ test("without either Pi package a native thread changes a rule and keeps its ses
     );
     const sessionId = c.model.thread(id)?.state.session?.session_id;
     expect(sessionId).toBeTruthy();
+    expect(await c.call("thread.state", { threadId: id })).toMatchObject({ thinkingLevel: "low" });
+    await c.call("thread.set_thinking", { threadId: id, level: "high" });
     expect(JSON.stringify(c.model.thread(id)?.state.transcript.at(-1))).toContain(`fresh for ${id}`);
     expect(await c.call("workspace.call", { workspaceId, method: "board" })).toBe("ready");
     c.close();
@@ -123,6 +126,7 @@ test("without either Pi package a native thread changes a rule and keeps its ses
     daemon = await start();
     c = client(daemon);
     c.subscribe(threadTopic(id));
+    expect(await c.call("thread.state", { threadId: id })).toMatchObject({ thinkingLevel: "high" });
     await c.call("thread.prompt", { threadId: id, text: "follow" });
     await until(
       c,

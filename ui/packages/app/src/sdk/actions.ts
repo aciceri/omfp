@@ -580,6 +580,7 @@ async function submitDraft(
             workspaceId: draft.workspaceId,
             offer: draft.harness.offer,
             access: draft.harness.identity.access,
+            ...(draft.thinkingLevel === undefined ? {} : { thinkingLevel: draft.thinkingLevel }),
             ...input,
           });
     const id = identify(thread);

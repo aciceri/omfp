@@ -4,11 +4,12 @@
  */
 import { pathToFileURL } from "node:url";
 import { type AssistantContent, decode, isObject, type ThreadEvent } from "@omfp/core";
+import type { ModelChoiceState } from "../agent/operations.ts";
 import { RpcFailure } from "../rpc.ts";
 import { admission, type NativeOptions } from "./account.ts";
 import { Approvals } from "./approvals.ts";
 import { Cards } from "./cards.ts";
-import type { Session, Turn } from "./conversation.ts";
+import type { NativeThinking, Session, Turn } from "./conversation.ts";
 import { observe, requireTools } from "./readiness.ts";
 import { lost } from "./requests.ts";
 import { NativeResources } from "./resources.ts";
@@ -22,10 +23,87 @@ interface Query {
     readonly omfp: NonNullable<NativeOptions["bridge"]> & { readonly type: "stdio" };
   }): Promise<unknown>;
   mcpServerStatus?(): Promise<unknown>;
+  supportedModels?(): Promise<unknown>;
+  getSettings?(): Promise<unknown>;
+  applyFlagSettings?(settings: { readonly effortLevel?: string | null }): Promise<void>;
   initializationResult(): Promise<unknown>;
   setPermissionMode(mode: string): Promise<void>;
   interrupt(): Promise<unknown>;
   next(): Promise<IteratorResult<unknown>>;
+}
+
+interface ClaudeModelEntry {
+  readonly value: string;
+  readonly resolvedModel?: string;
+  readonly displayName: string;
+  readonly supportsEffort: boolean;
+  readonly supportedEffortLevels: readonly string[];
+}
+
+function parseClaudeModels(raw: unknown): readonly ClaudeModelEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const entries: ClaudeModelEntry[] = [];
+  for (const item of raw) {
+    if (!isObject(item) || typeof item.value !== "string" || !item.value.trim()) continue;
+    const seen = new Set<string>();
+    const levels: string[] = [];
+    if (Array.isArray(item.supportedEffortLevels)) {
+      for (const candidate of item.supportedEffortLevels) {
+        if (typeof candidate !== "string") continue;
+        const level = candidate.trim();
+        if (!level || seen.has(level)) continue;
+        seen.add(level);
+        levels.push(level);
+      }
+    }
+    const resolvedModel =
+      typeof item.resolvedModel === "string" && item.resolvedModel.trim() ? item.resolvedModel.trim() : undefined;
+    const displayName =
+      typeof item.displayName === "string" && item.displayName.trim() ? item.displayName.trim() : item.value;
+    entries.push({
+      value: item.value,
+      ...(resolvedModel === undefined ? {} : { resolvedModel }),
+      displayName,
+      supportsEffort: item.supportsEffort === true || (item.supportsEffort !== false && levels.length > 0),
+      supportedEffortLevels: levels,
+    });
+  }
+  return entries;
+}
+
+function matchClaudeModel(
+  models: readonly ClaudeModelEntry[],
+  activeId: string | undefined,
+): ClaudeModelEntry | undefined {
+  if (activeId !== undefined) {
+    const lower = activeId.toLowerCase();
+    const direct = models.find(
+      (entry) =>
+        entry.value === activeId ||
+        entry.resolvedModel === activeId ||
+        entry.value.toLowerCase() === lower ||
+        entry.resolvedModel?.toLowerCase() === lower,
+    );
+    if (direct) return direct;
+  }
+  return models.find((entry) => entry.supportsEffort && entry.supportedEffortLevels.length > 0) ?? models[0];
+}
+
+function readClaudeSettings(raw: unknown): { readonly effort?: string; readonly model?: string } {
+  if (!isObject(raw)) return {};
+  const applied = isObject(raw.applied) ? raw.applied : undefined;
+  const effective = isObject(raw.effective) ? raw.effective : undefined;
+  const effort =
+    typeof applied?.effort === "string" && applied.effort.trim()
+      ? applied.effort.trim()
+      : typeof effective?.effortLevel === "string" && effective.effortLevel.trim()
+        ? effective.effortLevel.trim()
+        : undefined;
+  const model = typeof effective?.model === "string" && effective.model.trim() ? effective.model.trim() : undefined;
+  return {
+    ...(effort === undefined ? {} : { effort }),
+    ...(model === undefined ? {} : { model }),
+  };
 }
 const Added = decode.struct({
   added: decode.bounded(decode.oneOf(["omfp"]), 1, 1),
@@ -165,6 +243,9 @@ export async function openClaude(
   const prompts = new Prompts(id);
   let active: Turn | undefined;
   let query: Query;
+  let claudeModels: readonly ClaudeModelEntry[] = [];
+  let activeModelId: string | undefined = options.model;
+  let currentLevel: string | undefined;
   const check = admission("claude", options, async () => query.accountInfo?.());
   const questions = new Approvals(check, publish);
   const resources = new NativeResources();
@@ -181,6 +262,7 @@ export async function openClaude(
         ...(full ? { allowDangerouslySkipPermissions: true } : {}),
         ...(resume ? { resume } : { sessionId: id }),
         ...(options.model ? { model: options.model } : {}),
+        ...(options.thinkingLevel ? { effort: options.thinkingLevel } : {}),
         settingSources: ["user", "project", "local"],
         includePartialMessages: true,
         canUseTool: async (name: string, input: unknown, context: unknown) =>
@@ -197,6 +279,17 @@ export async function openClaude(
     query = candidate;
     const init = await query.initializationResult();
     if (!isObject(init) || !Array.isArray(init.commands)) throw lost("SDK initialization");
+    claudeModels = parseClaudeModels(init.models);
+    if (claudeModels.length === 0 && typeof query.supportedModels === "function") {
+      const listed = await observe(undefined, async () => query.supportedModels?.()).catch(() => undefined);
+      claudeModels = parseClaudeModels(listed);
+    }
+    if (typeof query.getSettings === "function") {
+      const settings = await observe(undefined, async () => query.getSettings?.()).catch(() => undefined);
+      const parsed = readClaudeSettings(settings);
+      if (activeModelId === undefined && parsed.model !== undefined) activeModelId = parsed.model;
+      if (parsed.effort !== undefined) currentLevel = parsed.effort;
+    }
     // Ask the installed CLI to apply this mode before releasing any input.
     await query.setPermissionMode(mode);
     await check(() => undefined);
@@ -228,8 +321,65 @@ export async function openClaude(
       );
     }
   }
+  const availableLevels = (): readonly string[] => {
+    const matched = matchClaudeModel(claudeModels, activeModelId);
+    if (!matched?.supportsEffort) return [];
+    return matched.supportedEffortLevels;
+  };
+  const currentChoice = (): ModelChoiceState => {
+    const matched = matchClaudeModel(claudeModels, activeModelId);
+    const levels = availableLevels();
+    const idValue = activeModelId ?? matched?.resolvedModel ?? matched?.value;
+    const model =
+      idValue === undefined ? null : { provider: "claude", id: idValue, name: matched?.displayName ?? idValue };
+    const thinkingLevel =
+      currentLevel !== undefined && levels.includes(currentLevel)
+        ? currentLevel
+        : options.thinkingLevel !== undefined && levels.includes(options.thinkingLevel)
+          ? options.thinkingLevel
+          : levels.includes("high")
+            ? "high"
+            : (levels[0] ?? "");
+    return { model, thinkingLevel };
+  };
+  const initialLevels = availableLevels();
+  if (currentLevel === undefined) {
+    currentLevel =
+      options.thinkingLevel !== undefined && initialLevels.includes(options.thinkingLevel)
+        ? options.thinkingLevel
+        : initialLevels.includes("high")
+          ? "high"
+          : initialLevels[0];
+  }
+  const applyFlagSettings = query.applyFlagSettings;
+  const thinking: NativeThinking | undefined =
+    typeof applyFlagSettings === "function" && initialLevels.length > 0
+      ? {
+          levels: () => [...availableLevels()],
+          current: () => currentChoice(),
+          async set(level: string) {
+            const levels = availableLevels();
+            if (!levels.includes(level))
+              throw new RpcFailure(
+                "bad_request",
+                `Unknown reasoning level ${level}. Choose one of: ${levels.join(", ")}.`,
+              );
+            try {
+              await applyFlagSettings.call(query, { effortLevel: level });
+            } catch {
+              throw new RpcFailure(
+                "unsupported",
+                "Claude Code could not apply the requested reasoning level. The previous setting remains in force.",
+              );
+            }
+            currentLevel = level;
+            return currentChoice();
+          },
+        }
+      : undefined;
   return {
     id,
+    ...(thinking === undefined ? {} : { thinking }),
     async close() {
       questions.clear();
       prompts.put();
@@ -267,12 +417,11 @@ export async function openClaude(
             const { done, value } = await query.next();
             if (done || !isObject(value) || typeof value.type !== "string") throw lost("Claude result");
             if (value.session_id !== undefined && value.session_id !== id) throw lost("Claude identity");
-            if (
-              value.type === "system" &&
-              value.subtype === "init" &&
-              (value.cwd !== options.cwd || value.permissionMode !== mode)
-            )
-              throw lost("Claude settings");
+            if (value.type === "system" && value.subtype === "init") {
+              if (value.cwd !== options.cwd || value.permissionMode !== mode) throw lost("Claude settings");
+              if (typeof value.model === "string" && value.model.trim()) activeModelId = value.model.trim();
+              if (typeof value.effort === "string" && value.effort.trim()) currentLevel = value.effort.trim();
+            }
             if (value.type === "result") {
               if (value.session_id !== id) throw lost("Claude result identity");
               if (value.subtype !== "success" || value.is_error === true)

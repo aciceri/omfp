@@ -2,6 +2,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { Harnesses } from "./agent/harness.ts";
+import { storedThinkingLevel } from "./features/auth/models.ts";
 import type { KernelContext } from "./kernel/context.ts";
 import { nativeHarness } from "./native/launch.ts";
 import { piHarness } from "./pi/launch.ts";
@@ -15,12 +16,18 @@ export function adapters(k: KernelContext, deadlineMs: number): Harnesses {
     standby: pi.standby,
     select: ({ id, harness }, localChatProject) =>
       harness
-        ? nativeHarness(id, harness, k.paths.configDir, localChatProject, ({ method, params }) =>
-            k.methods.call(method, params, {
-              client: `thread/${id}`,
-              connection: null,
-              principal: { kind: "agent", threadId: id },
-            }),
+        ? nativeHarness(
+            id,
+            harness,
+            k.paths.configDir,
+            localChatProject,
+            ({ method, params }) =>
+              k.methods.call(method, params, {
+                client: `thread/${id}`,
+                connection: null,
+                principal: { kind: "agent", threadId: id },
+              }),
+            () => storedThinkingLevel(k, id),
           )
         : pi,
   };

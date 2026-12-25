@@ -60,12 +60,21 @@ export function installHarnesses(
     const params = new Params("harnesses.create", raw);
     if (
       !isObject(raw) ||
-      Object.keys(raw).some((key) => !["workspaceId", "offer", "access", "prompt", "images", "title"].includes(key))
+      Object.keys(raw).some(
+        (key) => !["workspaceId", "offer", "access", "prompt", "images", "title", "thinkingLevel"].includes(key),
+      )
     )
       throw params.invalid("Choose a current offer. Launch settings belong to the daemon.");
     const requested = params.string("offer"),
       access = params.string("access");
     const workspaceId = params.string("workspaceId");
+    const thinkingLevel = params.raw("thinkingLevel");
+    if (
+      thinkingLevel !== undefined &&
+      thinkingLevel !== null &&
+      (typeof thinkingLevel !== "string" || !/^[A-Za-z0-9._-]{1,64}$/.test(thinkingLevel))
+    )
+      throw params.invalid("Choose a valid reasoning level.");
     const harness = selected(workspaceId, requested, access, call);
     const title = params.optionalString("title");
     return create(

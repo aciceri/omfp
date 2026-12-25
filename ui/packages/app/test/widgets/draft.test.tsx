@@ -96,6 +96,18 @@ describe("the configured default account (UI-2050)", () => {
     ]);
   });
 
+  // spec: UI-2050, UI-2051
+  test("an effort chosen on the default account goes with the first message", async () => {
+    const { client, user } = setup(undefined, { accounts: false });
+    await act(async () => client.callsTo("harnesses.list")[0]?.resolve(catalog));
+    await user.click(within(screen.getByTestId("draft-thinking-select")).getByRole("button"));
+    await user.click(screen.getByRole("option", { name: "xhigh" }));
+    await user.type(screen.getByTestId("composer-input"), "hello{Enter}");
+    expect(client.callsTo("harnesses.create").map((c) => c.params)).toEqual([
+      { workspaceId: "w1", offer: claude.offer, access: "full", thinkingLevel: "xhigh", prompt: "hello" },
+    ]);
+  });
+
   // spec: UI-2050
   test("a message stays in the box when the accounts cannot be read", async () => {
     const { client, user, host } = setup(undefined, { accounts: false });

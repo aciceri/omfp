@@ -14,6 +14,7 @@ async function setup(
   model = "ok",
   login = "approved@example.invalid",
   bridge?: ReturnType<typeof openBridge>,
+  thinkingLevel?: string,
 ) {
   const events: ThreadEvent[] = [];
   const settled = new Signals<boolean>();
@@ -32,6 +33,7 @@ async function setup(
       env: {},
       access,
       ...(bridge && { bridge: bridge.config }),
+      ...(thinkingLevel && { thinkingLevel }),
       model,
       login,
     },
@@ -257,5 +259,42 @@ test("wrong Claude session IDs and missing results cannot publish a successful a
     } finally {
       await session.close();
     }
+  }
+});
+
+// spec: DMN-2032
+test("Claude discovers effort levels, applies initial and live effort via applyFlagSettings, and omits thinking when unsupported", async () => {
+  const first = await setup("full", undefined, "ok", "approved@example.invalid", undefined, "xhigh");
+  try {
+    expect(first.session.thinking).toBeDefined();
+    expect(await first.session.thinking?.levels()).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    expect((await first.session.thinking?.current())?.thinkingLevel).toBe("xhigh");
+    await first.agent.say({ when: "alone", text: "effort?" });
+    expect(await first.settled.next()).toBe(false);
+    expect(JSON.stringify(first.events)).toContain("effort=xhigh");
+
+    const updated = await first.session.thinking?.set("max");
+    expect(updated?.thinkingLevel).toBe("max");
+    await first.agent.say({ when: "alone", text: "effort?" });
+    expect(await first.settled.next()).toBe(false);
+    expect(JSON.stringify(first.events)).toContain("effort=max");
+
+    await expect(first.session.thinking?.set("bogus")).rejects.toMatchObject({ code: "bad_request" });
+  } finally {
+    await first.session.close();
+  }
+
+  const rejecting = await setup("full", undefined, "reject-effort");
+  try {
+    await expect(rejecting.session.thinking?.set("low")).rejects.toMatchObject({ code: "unsupported" });
+  } finally {
+    await rejecting.session.close();
+  }
+
+  const legacy = await setup("full", undefined, "no-effort");
+  try {
+    expect(legacy.session.thinking).toBeUndefined();
+  } finally {
+    await legacy.session.close();
   }
 });

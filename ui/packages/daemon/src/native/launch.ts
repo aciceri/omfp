@@ -4,7 +4,7 @@ import type { Binding } from "../agent/binding.ts";
 import type { InvokeCustomization } from "../agent/customizations.ts";
 import type { Harness } from "../agent/harness.ts";
 import { offer } from "../agent/offer.ts";
-import { Queue } from "../agent/operations.ts";
+import { Models, Queue } from "../agent/operations.ts";
 import type { AgentScope } from "../contracts.ts";
 import type { WorkerLease } from "../peer/enrollment.ts";
 import { ToolAccess } from "./access.ts";
@@ -18,6 +18,7 @@ export interface NativeInit extends AgentScope {
   readonly project: string;
   readonly worker?: WorkerLease;
   readonly configDir: string | undefined;
+  readonly thinkingLevel?: string;
 }
 
 export function nativeHarness(
@@ -26,6 +27,7 @@ export function nativeHarness(
   configDir: string | undefined,
   localChatProject: string | undefined,
   invokeCustomization: InvokeCustomization,
+  storedThinkingLevel?: () => string | undefined,
 ): Harness<NativeInit> {
   const connected = localChatProject === undefined ? undefined : connectedChat(configDir, localChatProject, saved);
   const binding = connected ?? saved;
@@ -35,7 +37,12 @@ export function nativeHarness(
     identity: binding.identity,
     entry: new URL("../hosts/native.ts", import.meta.url),
     initial: offer(
-      Object.values(Queue).map((operation) => operation.name),
+      [
+        ...Object.values(Queue).map((operation) => operation.name),
+        Models.levels.name,
+        Models.setThinking.name,
+        Models.current.name,
+      ],
       installations[binding.identity.kind].steer,
     ),
     ...(binding.identity.tools === "omfp" && {
@@ -50,7 +57,16 @@ export function nativeHarness(
       const project = thread.workspace.path;
       resolveProfile(configDir, project, binding, prior);
       const worker = thread.permit?.worker;
-      return { ...scope, configDir, binding, project, ...(prior && { prior }), ...(worker && { worker }) };
+      const thinkingLevel = storedThinkingLevel?.();
+      return {
+        ...scope,
+        configDir,
+        binding,
+        project,
+        ...(prior && { prior }),
+        ...(worker && { worker }),
+        ...(thinkingLevel && { thinkingLevel }),
+      };
     },
   };
 }

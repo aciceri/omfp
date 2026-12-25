@@ -2880,6 +2880,11 @@
     max-inline-size: 100%;
   }
 
+  /* The account's name gives way first: the effort beside it is a single short word (UI-2051). */
+  .omfp-draft-controls .omfp-draft-thinking {
+    flex: none;
+  }
+
   .omfp-draft-controls .omfp-select__button,
   .omfp-draft-controls .omfp-button {
     block-size: calc(var(--omfp-bar-h) - 2 * var(--omfp-bw));

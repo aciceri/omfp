@@ -16,6 +16,7 @@ export function profileStore(kind: HarnessKind, home: string) {
 export interface NativeOptions extends Invocation {
   readonly access: "supervised" | "full";
   readonly model?: string;
+  readonly thinkingLevel?: string;
   readonly login?: string;
   readonly organization?: string;
   readonly bridge?: Bridge["config"];

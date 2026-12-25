@@ -2648,7 +2648,11 @@ export interface Methods {
   "workspaces.reorder": { params: ReorderWorkspaceParams; result: Empty };
   "harnesses.list": { params: { workspaceId: string }; result: HarnessCatalog };
   "harnesses.create": {
-    params: Pick<CreateThreadParams, "title" | "prompt" | "images"> & { workspaceId: string; offer: string; access: HarnessIdentity["access"] };
+    params: Pick<CreateThreadParams, "title" | "prompt" | "images" | "thinkingLevel"> & {
+      workspaceId: string;
+      offer: string;
+      access: HarnessIdentity["access"];
+    };
     result: ThreadSummary;
   };
   "harnesses.handoff": { params: Handoff; result: ThreadSummary };

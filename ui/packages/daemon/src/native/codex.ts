@@ -3,14 +3,62 @@
  * with the turn that accepted the input. A successful interrupt request is not a terminal event.
  */
 import { isObject, type ThreadEvent } from "@omfp/core";
+import type { ModelChoiceState } from "../agent/operations.ts";
 import { RpcFailure } from "../rpc.ts";
 import { admission, type NativeOptions } from "./account.ts";
 import { Approvals, type Decision } from "./approvals.ts";
 import { Cards } from "./cards.ts";
-import type { Session, Turn } from "./conversation.ts";
+import type { NativeThinking, Session, Turn } from "./conversation.ts";
 import { requireTools } from "./readiness.ts";
 import { type Incoming, lost, requests } from "./requests.ts";
 import { NativeResources } from "./resources.ts";
+
+interface CodexModelEntry {
+  readonly id: string;
+  readonly model: string;
+  readonly displayName: string;
+  readonly isDefault: boolean;
+  readonly defaultReasoningEffort?: string;
+  readonly supportedReasoningEfforts: readonly string[];
+}
+
+function parseCodexModels(raw: unknown): readonly CodexModelEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const entries: CodexModelEntry[] = [];
+  for (const item of raw) {
+    if (!isObject(item)) continue;
+    const model = typeof item.model === "string" && item.model.trim() ? item.model.trim() : undefined;
+    const id = typeof item.id === "string" && item.id.trim() ? item.id.trim() : model;
+    const resolved = model ?? id;
+    if (!resolved) continue;
+    const seen = new Set<string>();
+    const efforts: string[] = [];
+    if (Array.isArray(item.supportedReasoningEfforts)) {
+      for (const option of item.supportedReasoningEfforts) {
+        if (!isObject(option) || typeof option.reasoningEffort !== "string") continue;
+        const level = option.reasoningEffort.trim();
+        if (!level || seen.has(level)) continue;
+        seen.add(level);
+        efforts.push(level);
+      }
+    }
+    const defaultReasoningEffort =
+      typeof item.defaultReasoningEffort === "string" && item.defaultReasoningEffort.trim()
+        ? item.defaultReasoningEffort.trim()
+        : undefined;
+    const displayName =
+      typeof item.displayName === "string" && item.displayName.trim() ? item.displayName.trim() : resolved;
+    entries.push({
+      id: id ?? resolved,
+      model: model ?? resolved,
+      displayName,
+      isDefault: item.isDefault === true,
+      ...(defaultReasoningEffort === undefined ? {} : { defaultReasoningEffort }),
+      supportedReasoningEfforts: efforts,
+    });
+  }
+  return entries;
+}
 
 type Message = Parameters<Session["run"]>[0];
 type Publish = (event: ThreadEvent) => void;
@@ -219,6 +267,12 @@ export async function openCodex(options: NativeOptions, resume: string | undefin
   const policy = full ? "never" : "on-request";
   let id: string;
   let compact: boolean;
+  let activeModel: string | undefined = options.model;
+  let activeModelProvider = "codex";
+  let activeEffort: string | undefined;
+  let levels: readonly string[] = [];
+  let displayName: string | undefined;
+  let defaultEffort: string | undefined;
   try {
     const hello = await rpc.ask("initialize", {
       clientInfo: { name: "omfp", title: "OMFP", version: "1" },
@@ -229,15 +283,17 @@ export async function openCodex(options: NativeOptions, resume: string | undefin
     // The version selects the wire shape only. It cannot authorize a prompt or establish readiness.
     const version = typeof hello.userAgent === "string" && /^omfp\/0\.(\d{1,4})\.\d+(?:\s|$)/.exec(hello.userAgent);
     compact = !!version && Number(version[1]) >= 180;
+    const config: Record<string, unknown> = {
+      ...(options.bridge && { mcp_servers: { omfp: { ...options.bridge, required: true, enabled: true } } }),
+      ...(options.thinkingLevel && { model_reasoning_effort: options.thinkingLevel }),
+    };
     const info = await check(() =>
       rpc.ask(resume ? "thread/resume" : "thread/start", {
         ...(resume ? { threadId: resume, ...(compact && { excludeTurns: true }) } : {}),
         cwd: options.cwd,
         approvalPolicy: policy,
         sandbox: full ? "danger-full-access" : "workspace-write",
-        ...(options.bridge && {
-          config: { mcp_servers: { omfp: { ...options.bridge, required: true, enabled: true } } },
-        }),
+        ...(Object.keys(config).length > 0 && { config }),
         ...(options.model ? { model: options.model } : {}),
       }),
     );
@@ -265,11 +321,61 @@ export async function openCodex(options: NativeOptions, resume: string | undefin
         "Codex could not apply the requested access. No prompt was sent. Check the managed settings or use another profile.",
       );
     id = thread.id;
+    if (typeof info.model === "string" && info.model.trim()) activeModel = info.model.trim();
+    else if (typeof thread.model === "string" && thread.model.trim()) activeModel = thread.model.trim();
+    if (typeof info.modelProvider === "string" && info.modelProvider.trim())
+      activeModelProvider = info.modelProvider.trim();
+    if (typeof info.reasoningEffort === "string" && info.reasoningEffort.trim())
+      activeEffort = info.reasoningEffort.trim();
+    else if (typeof thread.reasoningEffort === "string" && thread.reasoningEffort.trim())
+      activeEffort = thread.reasoningEffort.trim();
+    const listed = await rpc.ask("model/list", {}).catch(() => undefined);
+    const catalog = parseCodexModels(listed?.data);
+    const matched =
+      (activeModel ? catalog.find((entry) => entry.model === activeModel || entry.id === activeModel) : undefined) ??
+      catalog.find((entry) => entry.isDefault) ??
+      catalog[0];
+    if (matched) {
+      levels = matched.supportedReasoningEfforts;
+      displayName = matched.displayName;
+      defaultEffort = matched.defaultReasoningEffort;
+      if (activeModel === undefined) activeModel = matched.model;
+    }
   } catch (error) {
     const resources = new NativeResources();
     resources.defer("Codex", rpc.close);
     return resources.failed(error);
   }
+  let currentLevel: string | undefined =
+    (activeEffort !== undefined && levels.includes(activeEffort) ? activeEffort : undefined) ??
+    (options.thinkingLevel !== undefined && levels.includes(options.thinkingLevel)
+      ? options.thinkingLevel
+      : undefined) ??
+    (defaultEffort !== undefined && levels.includes(defaultEffort) ? defaultEffort : undefined) ??
+    levels[0];
+  let overrideEffort: string | undefined =
+    options.thinkingLevel !== undefined && levels.includes(options.thinkingLevel) ? options.thinkingLevel : undefined;
+  const currentChoice = (): ModelChoiceState => ({
+    model: activeModel ? { provider: activeModelProvider, id: activeModel, name: displayName ?? activeModel } : null,
+    thinkingLevel: currentLevel ?? "",
+  });
+  const thinking: NativeThinking | undefined =
+    levels.length > 0 && currentLevel !== undefined
+      ? {
+          levels: () => [...levels],
+          current: () => currentChoice(),
+          set(level: string) {
+            if (!levels.includes(level))
+              throw new RpcFailure(
+                "bad_request",
+                `Unknown reasoning level ${level}. Choose one of: ${levels.join(", ")}.`,
+              );
+            currentLevel = level;
+            overrideEffort = level;
+            return currentChoice();
+          },
+        }
+      : undefined;
 
   async function send<T>(signal: AbortSignal, dispatch: () => T) {
     if (!options.bridge) return check(dispatch, signal);
@@ -302,6 +408,7 @@ export async function openCodex(options: NativeOptions, resume: string | undefin
 
   return {
     id,
+    ...(thinking === undefined ? {} : { thinking }),
     close: rpc.close,
     async run(input: Message, turn: Turn) {
       const running = new Running(rpc, id, full, turn, questions);
@@ -309,7 +416,11 @@ export async function openCodex(options: NativeOptions, resume: string | undefin
       try {
         const accepted = await send(turn.signal, () => {
           active = running;
-          return rpc.ask("turn/start", { threadId: id, input: inputs(input) });
+          return rpc.ask("turn/start", {
+            threadId: id,
+            input: inputs(input),
+            ...(overrideEffort !== undefined ? { effort: overrideEffort } : {}),
+          });
         });
         if (!isObject(accepted.turn) || typeof accepted.turn.id !== "string" || !accepted.turn.id)
           throw lost("turn receipt");

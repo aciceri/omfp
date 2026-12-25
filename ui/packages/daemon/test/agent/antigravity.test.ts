@@ -18,6 +18,7 @@ async function open(
   resume?: string,
   installed?: string,
   openTools?: () => Bridge,
+  thinkingLevel?: string,
 ) {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "omfp-agy-")));
   const events: ThreadEvent[] = [];
@@ -41,6 +42,7 @@ async function open(
         cwd: home,
         access,
         ...(openTools && { openTools }),
+        ...(thinkingLevel && { thinkingLevel }),
         authorize() {
           if (!granted)
             throw new RpcFailure("conflict", "The test grant was withdrawn. Restore it before asking again.");
@@ -52,6 +54,7 @@ async function open(
     const agent = new NativeConversation(session, publish);
     return {
       agent,
+      session,
       events,
       settled,
       questions,
@@ -311,6 +314,33 @@ test("Full access selects just allow_once. Ambiguous choices, forms, foreign ses
   await quiet.settled.next();
   expect(quiet.questions.pending).toBe(0);
   expect(JSON.stringify(quiet.events)).toContain('"no"');
+});
+
+// spec: DMN-2032
+test("Antigravity reads ACP thought_level options, applies session/set_config_option across per-turn pipes, and omits thinking when absent", async () => {
+  await using f = await open("normal", "full", undefined, undefined, undefined, "low");
+  expect(f.session.thinking).toBeDefined();
+  expect(await f.session.thinking?.levels()).toEqual(["low", "medium", "high", "xhigh"]);
+  expect((await f.session.thinking?.current())?.thinkingLevel).toBe("low");
+  await f.say("effort?");
+  expect(await f.settled.next()).toBe(false);
+  expect(JSON.stringify(f.events)).toContain("effort=low");
+
+  // Between turns the ACP pipe is closed; changing the level must re-apply on the next turn's fresh pipe.
+  const updated = await f.session.thinking?.set("xhigh");
+  expect(updated?.thinkingLevel).toBe("xhigh");
+  f.events.length = 0;
+  await f.say("effort?");
+  expect(await f.settled.next()).toBe(false);
+  expect(JSON.stringify(f.events)).toContain("effort=xhigh");
+
+  await expect(f.session.thinking?.set("bogus")).rejects.toMatchObject({ code: "bad_request" });
+
+  await using rejecting = await open("reject-effort", "full");
+  await expect(rejecting.session.thinking?.set("low")).rejects.toMatchObject({ code: "unsupported" });
+
+  await using legacy = await open("no-effort", "full");
+  expect(legacy.session.thinking).toBeUndefined();
 });
 
 const cli = process.env.OMFP_TEST_AGY;

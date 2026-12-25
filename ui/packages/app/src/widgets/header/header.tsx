@@ -93,6 +93,13 @@ import { HandoffDialog } from "./handoff.tsx";
 
 const text = strings.shell.header;
 
+/** Default reasoning levels offered before a native worker has started (draft or stopped thread). */
+const NATIVE_THINKING_LEVELS: Readonly<Record<HarnessIdentity["kind"], readonly string[]>> = {
+  claude: ["low", "medium", "high", "xhigh", "max"],
+  codex: ["low", "medium", "high", "xhigh", "max"],
+  antigravity: ["low", "medium", "high", "xhigh"],
+};
+
 export function HeaderWidget(_props: WidgetProps): ReactNode {
   const [selected] = useWindowState(SELECTED_THREAD);
   const [draft] = useWindowState(DRAFT_THREAD);
@@ -134,6 +141,7 @@ export function DraftModeControls({ draft }: { draft: DraftThread }): ReactNode 
           }
         />
       )}
+      <DraftThinking draft={draft} creating={creating} />
       {(supported || draft.harness) && (
         <ProfilePicker key={draft.workspaceId} draft={draft} creating={creating} supported={supported} pi={pi} />
       )}
@@ -161,11 +169,38 @@ function DraftHeader({ draft }: { draft: DraftThread }): ReactNode {
           }
         />
       )}
+      <DraftThinking draft={draft} creating={creating} />
       {/* Keep the account picker at the row's end as the model button changes to Pi login (UI-1766). */}
       {(supported || draft.harness) && (
         <ProfilePicker key={draft.workspaceId} draft={draft} creating={creating} supported={supported} pi={pi} />
       )}
     </ChatHeader>
+  );
+}
+
+/** The effort a native draft's first message runs with (UI-2051). */
+function DraftThinking({ draft, creating }: { draft: DraftThread; creating: boolean }) {
+  const [, setDraft] = useWindowState(DRAFT_THREAD);
+  if (draft.harness === undefined) return null;
+  return (
+    <Select
+      label={text.thinking}
+      hideLabel
+      placeholder={text.thinkingPlaceholder}
+      data-testid="draft-thinking-select"
+      className="omfp-draft-thinking"
+      isDisabled={creating}
+      items={NATIVE_THINKING_LEVELS[draft.harness.identity.kind].map((level) => ({ id: level, label: level }))}
+      selectedKey={draft.thinkingLevel ?? null}
+      onSelectionChange={(key) => {
+        if (key === null) return;
+        setDraft((current) =>
+          current?.workspaceId === draft.workspaceId && current.harness
+            ? { ...current, thinkingLevel: String(key) }
+            : current,
+        );
+      }}
+    />
   );
 }
 
@@ -264,7 +299,15 @@ function ProfilePicker({
           current?.workspaceId !== workspaceId
             ? current
             : selected
-              ? { workspaceId, harness: selected }
+              ? {
+                  workspaceId,
+                  harness: selected,
+                  ...(current.harness &&
+                  current.thinkingLevel !== undefined &&
+                  NATIVE_THINKING_LEVELS[selected.identity.kind].includes(current.thinkingLevel)
+                    ? { thinkingLevel: current.thinkingLevel }
+                    : {}),
+                }
               : { workspaceId, pi: true },
         );
       }}
@@ -351,6 +394,16 @@ function ThreadHeader({ summary }: { summary: ThreadSummary }): ReactNode {
       {/* Only while background work runs: the one way to it now that the default view has no Background tab. */}
       <BackgroundBadge threadId={summary.id} />
       {summary.harness && <ProfileChip profile={summary.harness} open={continuation.open} />}
+      {summary.harness && (
+        <ThinkingSelect
+          threadId={summary.id}
+          view={view}
+          {...(summary.process.state === "running"
+            ? {}
+            : { fallbackLevels: NATIVE_THINKING_LEVELS[summary.harness.kind] })}
+          onChanged={refreshSession}
+        />
+      )}
       <ModelSelect
         threadId={summary.id}
         view={view}
@@ -364,6 +417,7 @@ function ThreadHeader({ summary }: { summary: ThreadSummary }): ReactNode {
         view={view}
         onChanged={refreshSession}
         continuation={continuation}
+        thinkingInHeader={summary.harness !== undefined}
       />
     </ChatHeader>
   );
@@ -491,6 +545,7 @@ function More({
   onChanged,
   trigger,
   model,
+  thinkingInHeader = false,
   isOpen,
   onOpenChange,
 }: SessionProps & {
@@ -500,6 +555,8 @@ function More({
   trigger?: ReactNode;
   /** The model selector, where nothing beside the popover shows it. */
   model?: ReactNode;
+  /** Thinking selector already sits in the desktop header row (native threads). */
+  thinkingInHeader?: boolean;
   /** Open, when the caller controls it (`thread.pickModel`). */
   isOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
@@ -554,7 +611,16 @@ function More({
             )}
             {!view.archived && <Compaction threadId={threadId} onDone={close} />}
             {model}
-            <ThinkingSelect threadId={threadId} view={view} onChanged={onChanged} />
+            {!thinkingInHeader && (
+              <ThinkingSelect
+                threadId={threadId}
+                view={view}
+                {...(summary.harness === undefined || summary.process.state === "running"
+                  ? {}
+                  : { fallbackLevels: NATIVE_THINKING_LEVELS[summary.harness.kind] })}
+                onChanged={onChanged}
+              />
+            )}
             {summary.harness ? (
               <p className="omfp-account" data-testid="harness-account" data-access={summary.harness.access}>
                 <strong>{text.profileName(summary.harness)}</strong> {text.profileInfo(summary.harness)}
@@ -634,10 +700,11 @@ function useThreadDetails(
   }, [host, call, threadId, running, authRevision, usableCount, report, modelsOffered, levelsOffered]);
   useEffect(() => {
     // Read again on every login or logout, turn boundary and compaction: omp sends no event with the context usage.
+    // Stopped native threads also read their saved thinking level without starting a worker.
     void authRevision;
     void settled;
     void compactions;
-    if (!running || threadId === undefined) {
+    if (threadId === undefined || (!running && !(levelsOffered && !modelsOffered))) {
       return;
     }
     let live = true;
@@ -653,7 +720,7 @@ function useThreadDetails(
     return () => {
       live = false;
     };
-  }, [call, threadId, running, authRevision, settled, compactions]);
+  }, [call, threadId, running, authRevision, settled, compactions, levelsOffered, modelsOffered]);
   useEffect(() => {
     setSaved(undefined);
     if (!failed || threadId === undefined) {
@@ -1062,15 +1129,26 @@ function UnavailableModel({ view }: { view: HeaderView }): ReactNode {
   );
 }
 
-function ThinkingSelect({ threadId, view, onChanged }: SessionProps): ReactNode {
+function ThinkingSelect({
+  threadId,
+  view,
+  fallbackLevels,
+  onChanged,
+}: SessionProps & { readonly fallbackLevels?: readonly string[] }): ReactNode {
   const call = useCall();
   const change = useSessionChange(onChanged);
   const list = useSupports("thread.thinking_levels", threadId);
   const set = useSupports("thread.set_thinking", threadId);
   if (!list || !set) return null;
+  const levels =
+    fallbackLevels !== undefined
+      ? view.thinking !== undefined && !fallbackLevels.includes(view.thinking)
+        ? [view.thinking, ...fallbackLevels]
+        : fallbackLevels
+      : view.thinkingLevels;
   const onThinking = (key: Key | null) => {
     const level = String(key ?? "");
-    if (view.thinkingLevels.includes(level) && level !== view.thinking) {
+    if (levels.includes(level) && level !== view.thinking) {
       change(call("thread.set_thinking", { threadId, level }));
     }
   };
@@ -1080,7 +1158,7 @@ function ThinkingSelect({ threadId, view, onChanged }: SessionProps): ReactNode 
       hideLabel
       placeholder={text.thinkingPlaceholder}
       data-testid="thinking-select"
-      items={view.thinkingLevels.map((level) => ({ id: level, label: level }))}
+      items={levels.map((level) => ({ id: level, label: level }))}
       selectedKey={view.thinking ?? null}
       onSelectionChange={onThinking}
     />

@@ -3,7 +3,7 @@ import type { ThreadEvent } from "@omfp/core";
 import type { HarnessIdentity } from "@omfp/protocol";
 import { Conversation } from "../agent/conversation.ts";
 import { readyWithOperations } from "../agent/offer.ts";
-import { Queue } from "../agent/operations.ts";
+import { Models, Queue } from "../agent/operations.ts";
 import { serve } from "../capability.ts";
 import { ThreadNotices } from "../contracts.ts";
 import { profileEnvironment } from "../native/account.ts";
@@ -55,6 +55,7 @@ serveHost<NativeInit>(async (endpoint, init) => {
       env: profileEnvironment(kind, profile),
       authorize,
       ...(profile.model && { model: profile.model }),
+      ...(init.thinkingLevel && { thinkingLevel: init.thinkingLevel }),
       ...(profile.login && { login: profile.login }),
       ...(profile.organization && { organization: profile.organization }),
     };
@@ -95,6 +96,18 @@ serveHost<NativeInit>(async (endpoint, init) => {
     resources.defer("turn", () => conversation.stop(null));
     serve(endpoint, Conversation, conversation);
     serve(endpoint, Queue, conversation.queue);
+    if (session.thinking !== undefined) {
+      const thinking = session.thinking;
+      serve(
+        endpoint,
+        { levels: Models.levels, setThinking: Models.setThinking, current: Models.current },
+        {
+          levels: async () => ({ levels: [...(await thinking.levels())] }),
+          setThinking: async ({ level }) => await thinking.set(level),
+          current: async () => await thinking.current(),
+        },
+      );
+    }
     const sessionFile = `omfp:thread/${threadId}`;
     publish(
       history ?? {

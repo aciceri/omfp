@@ -41,7 +41,15 @@ import { checkToolList } from "../pi/tool-names.ts";
 import { RpcFailure } from "../rpc.ts";
 import { DEFAULT_MAX_DEPTH } from "../workspace/settings.ts";
 import { approvalMode, rememberApprovalMode } from "./approvals.ts";
-import { createdChoice, creationAgents, rememberCreatedChoice, rememberWorkspaceChoice } from "./auth/models.ts";
+import {
+  createdChoice,
+  creationAgents,
+  installThinking,
+  rememberCreatedChoice,
+  rememberThinking,
+  rememberWorkspaceChoice,
+  storedThinkingLevel,
+} from "./auth/models.ts";
 import { installHarnesses } from "./harnesses.ts";
 import { recordPrompt } from "./history.ts";
 import { installAgentMethods } from "./threads/agent.ts";
@@ -138,6 +146,7 @@ export async function promptThread(
 }
 
 export function install(k: KernelContext): void {
+  installThinking(k);
   k.topics.define("thread", async (id) => {
     if (id === undefined) throw new RpcFailure("bad_request", "unknown topic `thread`");
     const thread = k.threads.require(id);
@@ -170,6 +179,9 @@ export function install(k: KernelContext): void {
     if (!spec.harness) {
       rememberApprovalMode(k, thread.id, params.string("access") === "full" ? "yolo" : "always-ask");
       rememberWorkspaceChoice(k, thread.id, defaults);
+    } else {
+      const thinkingLevel = params.optionalString("thinkingLevel");
+      if (thinkingLevel !== undefined) rememberThinking(k, thread.id, thinkingLevel);
     }
     return firstPrompt(
       k,
@@ -492,7 +504,19 @@ async function prompt(k: KernelContext, raw: unknown, call: CallContext): Promis
 async function threadState(k: KernelContext, raw: unknown): Promise<ThreadState> {
   const thread = k.threads.require(new Params("thread.state", raw).string("threadId"));
   await thread.hydrate();
-  if (thread.row.swarmId || thread.row.harness) return thread.state;
+  if (thread.row.swarmId) return thread.state;
+  if (thread.row.harness) {
+    if (thread.hostState !== "running" || !thread.offers("current")) {
+      const thinkingLevel = storedThinkingLevel(k, thread.id);
+      const saved = thinkingLevel === undefined ? undefined : { thinkingLevel };
+      return saved === undefined ? thread.state : { ...thread.state, ...saved };
+    }
+    const choice = await thread.agent.current(null).catch((error: unknown) => {
+      k.log(`thread ${thread.id}: cannot read its model: ${String(error)}`);
+      return undefined;
+    });
+    return choice === undefined ? thread.state : { ...thread.state, ...choice };
+  }
   await thread.start();
   if (!thread.offers("current")) return thread.state;
   const choice = await thread.agent.current(null).catch((error: unknown) => {

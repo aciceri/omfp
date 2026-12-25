@@ -144,14 +144,41 @@ export function copyStoredChoice(k: KernelContext, from: string, to: string): vo
     .run(from, to);
 }
 
-/** Gives thread `threadId`, just created, thinking level `level` over the choice it got, which its host applies. */
-export function rememberCreatedThinking(k: KernelContext, threadId: string, level: string): void {
+/** Stores thinking level `level` for thread `threadId`, over the choice it has. */
+export function rememberThinking(k: KernelContext, threadId: string, level: string): void {
   k.store.db
     .query(
       `INSERT INTO thread_models (thread_id, thinking_level) VALUES (?1, ?2)
        ON CONFLICT (thread_id) DO UPDATE SET thinking_level = ?2`,
     )
     .run(threadId, level);
+}
+
+/** The thread's stored thinking level, if any, without starting its host. */
+export function storedThinkingLevel(k: KernelContext, threadId: string): string | undefined {
+  const row = k.store.db
+    .query<{ thinkingLevel: string | null }, [string]>(
+      "SELECT thinking_level AS thinkingLevel FROM thread_models WHERE thread_id = ?",
+    )
+    .get(threadId);
+  return row?.thinkingLevel ?? undefined;
+}
+
+/** The thinking level of any thread. Native ones have it on a daemon without Pi too (DMN-2032). */
+export function installThinking(k: KernelContext): void {
+  k.store.migrate("models", MIGRATIONS);
+  k.methods.define("thread.thinking_levels", async (params) => {
+    const thread = k.threads.require(new Params("thread.thinking_levels", params).string("threadId"));
+    return thread.agent.levels(null);
+  });
+  k.methods.define("thread.set_thinking", async (params): Promise<Empty> => {
+    const checked = new Params("thread.set_thinking", params);
+    const thread = k.threads.require(checked.string("threadId"));
+    const level = checked.string("level");
+    const state = await thread.agent.setThinking({ level });
+    rememberThinking(k, thread.id, state.thinkingLevel);
+    return {};
+  });
 }
 
 export function installThreadModels(k: KernelContext): void {
@@ -163,10 +190,6 @@ export function installThreadModels(k: KernelContext): void {
   const storeModel = db.query<unknown, [string, string, string, string]>(
     `INSERT INTO thread_models (thread_id, provider, model_id, thinking_level) VALUES (?1, ?2, ?3, ?4)
      ON CONFLICT (thread_id) DO UPDATE SET provider = ?2, model_id = ?3, thinking_level = ?4`,
-  );
-  const storeThinking = db.query<unknown, [string, string]>(
-    `INSERT INTO thread_models (thread_id, thinking_level) VALUES (?1, ?2)
-     ON CONFLICT (thread_id) DO UPDATE SET thinking_level = ?2`,
   );
 
   k.methods.define("thread.models", async (params): Promise<AvailableModels> => {
@@ -182,18 +205,6 @@ export function installThreadModels(k: KernelContext): void {
     // Switching models may clamp the thinking level: both are kept as the host applied them.
     storeModel.run(thread.id, choice.provider, choice.modelId, state.thinkingLevel);
     thread.notify(MODEL_APPLIED_NOTICE, null);
-    return {};
-  });
-  k.methods.define("thread.thinking_levels", async (params) => {
-    const thread = k.threads.require(new Params("thread.thinking_levels", params).string("threadId"));
-    return thread.agent.levels(null);
-  });
-  k.methods.define("thread.set_thinking", async (params): Promise<Empty> => {
-    const checked = new Params("thread.set_thinking", params);
-    const thread = k.threads.require(checked.string("threadId"));
-    const level = checked.string("level");
-    const state = await thread.agent.setThinking({ level });
-    storeThinking.run(thread.id, state.thinkingLevel);
     return {};
   });
   k.methods.define(STORED_CHOICE_METHOD, (params, call): StoredModelChoice | null => {

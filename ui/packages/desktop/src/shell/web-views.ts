@@ -1335,7 +1335,7 @@ function leaveFullscreen(native: Native, host: Host): Promise<boolean> {
     const windowWas = host.tookFullscreen(contents.id) && !host.window.isDestroyed() && host.window.isFullScreen();
     unconfirm(native, host, true, windowWas);
     // Through the page's isolated preload: no user activation for the page, nothing of its own world to call.
-    contents.send("omfp:exit-fullscreen");
+    contents.send("omfp:exit-fullscreen", true);
   }
   const exiting = new Promise<boolean>((resolve) => {
     const timer = setTimeout(() => {
@@ -1487,6 +1487,8 @@ function watchNative(native: Native): void {
     show(native, native.owner);
   });
   contents.on("leave-html-full-screen", () => {
+    // Cancel even an exit which arrived before its document's first fullscreenchange (UI-1725).
+    if (native.unconfirmed?.guest && !contents.isDestroyed()) contents.send("omfp:exit-fullscreen", false);
     native.fullscreen = false;
     fullscreenEnded(native);
     const owner = native.owner;

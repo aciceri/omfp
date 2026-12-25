@@ -10,7 +10,6 @@
 import { type Binding, keyLabel, type Mode } from "../keymap/keymap.ts";
 import type { Command } from "../sdk/index.ts";
 import { strings } from "../strings/index.ts";
-import { queueKeys } from "../vm/composer.ts";
 import { rawPasteKeys } from "../vm/paste.ts";
 import { unique } from "./cmdline.ts";
 
@@ -69,6 +68,9 @@ const DESCRIPTIONS: Readonly<Record<string, string>> = {
   "menu.open": commandTitles.menu,
   "notice.open": strings.shell.notices.open,
   "composer.focus": composer.focus,
+  "composer.send": composer.sendCommand,
+  "composer.queue": composer.queueCommand,
+  "composer.newline": composer.newlineCommand,
   "composer.interrupt": composer.interruptCommand,
   "composer.restore": composer.restoreCommand,
   ...composer.lineKeys,
@@ -144,14 +146,8 @@ export function builtinDescription(id: string): string | undefined {
 
 const keys = text.keys;
 
-/** Keys the composer handles itself (UI-060, UI-061, UI-176). */
+/** Keys the composer handles itself (UI-060, UI-176). */
 const COMPOSER_KEYS: readonly HelpRow[] = [
-  { keys: [keyLabel("Enter")], description: keys.send },
-  {
-    keys: [keyLabel(queueKeys()), keyLabel("Shift-Enter"), keyLabel("Ctrl-q")],
-    description: keys.queue,
-  },
-  { keys: [keyLabel("Alt-Enter")], description: keys.newline },
   { keys: [keyLabel("Tab")], description: keys.complete },
   { keys: [keyLabel("ArrowRight")], description: keys.acceptWord },
   { keys: [keyLabel(rawPasteKeys())], description: keys.pasteRaw },

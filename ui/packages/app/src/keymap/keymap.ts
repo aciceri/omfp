@@ -74,6 +74,12 @@ export const CORE_BINDINGS: readonly Binding[] = [
   { mode: "view", keys: "Esc", command: "view.leave" },
   { mode: "insert", keys: "Esc", command: "focus.leave" },
   { mode: "insert", keys: "Ctrl-c", command: "composer.interrupt" },
+  { mode: "insert", keys: "Enter", command: "composer.send" },
+  { mode: "insert", keys: "Ctrl-Enter", command: "composer.queue" },
+  { mode: "insert", keys: "Meta-Enter", command: "composer.queue" },
+  { mode: "insert", keys: "Shift-Enter", command: "composer.queue" },
+  { mode: "insert", keys: "Ctrl-q", command: "composer.queue" },
+  { mode: "insert", keys: "Alt-Enter", command: "composer.newline" },
   { mode: "normal", keys: "Ctrl-c", command: "thread.abort" },
 ];
 

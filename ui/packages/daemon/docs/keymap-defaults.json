@@ -67,6 +67,36 @@
         "command": "composer.interrupt"
       },
       {
+        "mode": "insert",
+        "keys": "Enter",
+        "command": "composer.send"
+      },
+      {
+        "mode": "insert",
+        "keys": "Ctrl-Enter",
+        "command": "composer.queue"
+      },
+      {
+        "mode": "insert",
+        "keys": "Meta-Enter",
+        "command": "composer.queue"
+      },
+      {
+        "mode": "insert",
+        "keys": "Shift-Enter",
+        "command": "composer.queue"
+      },
+      {
+        "mode": "insert",
+        "keys": "Ctrl-q",
+        "command": "composer.queue"
+      },
+      {
+        "mode": "insert",
+        "keys": "Alt-Enter",
+        "command": "composer.newline"
+      },
+      {
         "mode": "normal",
         "keys": "Ctrl-c",
         "command": "thread.abort"
@@ -619,6 +649,18 @@
       "scope": "composer"
     },
     {
+      "id": "composer.newline",
+      "title": "Insert a new line",
+      "aliases": [],
+      "scope": "composer"
+    },
+    {
+      "id": "composer.queue",
+      "title": "Queue a follow-up while busy (send while idle)",
+      "aliases": [],
+      "scope": "composer"
+    },
+    {
       "id": "composer.restore",
       "title": "Restore this thread's last Ctrl-C-cleared draft, including images and pastes (normal-mode u)",
       "aliases": []
@@ -626,6 +668,12 @@
     {
       "id": "composer.selectAll",
       "title": "Select the whole draft",
+      "aliases": [],
+      "scope": "composer"
+    },
+    {
+      "id": "composer.send",
+      "title": "Send message (steer while busy)",
       "aliases": [],
       "scope": "composer"
     },

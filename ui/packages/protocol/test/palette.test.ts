@@ -65,13 +65,18 @@ test("palette changes own every field and allow empty lists and deliberate edits
     expect(() => PaletteAction({ ...base, ...edit })).toThrow();
 });
 
-// spec: PRT-655
+// spec: PRT-655, UI-1987
 test("only reachable keyboard chords, modes and sequences can be assigned", () => {
   for (const [mode, keys] of [
     ["normal", "Space d"],
     ["threads", "g t"],
     ["view", "j"],
     ["insert", "Meta-Shift-j"],
+    ["insert", "Enter"],
+    ["insert", "Shift-Enter"],
+    ["insert", "Ctrl-Shift-Enter"],
+    ["insert", "Alt-Enter"],
+    ["insert", "Meta-Enter"],
     ["normal", "Ctrl-Shift-a"],
     ["insert", "F6"],
   ] as const) {
@@ -81,8 +86,10 @@ test("only reachable keyboard chords, modes and sequences can be assigned", () =
     ["insert", "x"],
     ["insert", "Space x"],
     ["insert", "Alt-h"],
+    ["insert", "Shift-Enter x"],
     ["cmdline", "Ctrl-n"],
     ["normal", "Esc"],
+    ["normal", "Shift-Enter"],
     ["view", "Enter"],
     ["normal", ":"],
     ["normal", "Space  x"],

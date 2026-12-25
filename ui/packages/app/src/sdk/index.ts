@@ -12,7 +12,7 @@
 // View models, strings and helpers the built-in widgets use (AGT-016, AGT-021): a copied built-in imports them from
 // `omfp/sdk` like any agent widget.
 export { elementScroll, useVirtualizer, type VirtualItem } from "@tanstack/react-virtual";
-export { keyLabel } from "../keymap/keymap.ts";
+export { type Binding, keyLabel, keyToken } from "../keymap/keymap.ts";
 export type { Noun } from "../strings/chat.ts";
 export { strings } from "../strings/index.ts";
 export { type AnsiRun, ansiLines, ansiRuns } from "../vm/ansi.ts";
@@ -41,10 +41,13 @@ export {
   activityOf,
   alternative,
   behavior,
+  type ComposerBinding,
   canAbort,
   commandsOf,
   complete,
   completeFile,
+  composerCommandKeys,
+  composerQueueModifier,
   type FileMention,
   fileMention,
   fileSuggestions,
@@ -56,6 +59,9 @@ export {
   isBusy,
   keyAction,
   type Modifiers,
+  preferredNewlineKey,
+  preferredQueueKey,
+  preferredSendKey,
   queueKeys,
   queueModifier,
   restoreCleared,
@@ -375,7 +381,7 @@ export { type Background, useBackground, useBackgroundBadge, useRunningInBackgro
 export { CardWidget, type CardWidgetProps, CardWidgetScope } from "./card.tsx";
 export { changeRunsKey, useChangeRuns } from "./change-runs.ts";
 export { type Clock, ClockContext, useClock, useTickingClock } from "./clock.ts";
-export { type Command, CommandRegistry, SCOPE_ATTRIBUTE, scopesAt } from "./commands.ts";
+export { type Command, CommandRegistry, presetOf, SCOPE_ATTRIBUTE, scopesAt } from "./commands.ts";
 export {
   type ComposerPart,
   type ComposerPartProps,
@@ -498,6 +504,7 @@ export {
   FRAME_LAYOUT,
   type FrameLayout,
   HANDOFF,
+  KEYMAP_BINDINGS,
   LOGIN,
   type LoginRequest,
   MODEL_CHANGING,

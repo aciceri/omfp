@@ -29,23 +29,32 @@ export { id as presetId, label as presetText, revision as presetRevision, worksp
 
 const token =
   /^(?:Ctrl-)?(?:Alt-)?(?:Meta-)?(?:Shift-)?(?:[a-z0-9]|Space|F(?:[1-9]|1\d|2[0-4])|Arrow(?:Up|Down|Left|Right)|Home|End|PageUp|PageDown)$/;
+const enterToken = /^(?:Ctrl-)?(?:Alt-)?(?:Meta-)?(?:Shift-)?Enter$/;
 const recovery = new Set(["Ctrl-c", "Meta-c", "Meta-v", "Meta-x", "Meta-z", "Ctrl-v", "Ctrl-x", "Ctrl-z"]);
-/** The matcher's literal tokens, including Space leaders. Inside text inputs only single explicit chords apply. */
+/** The matcher's literal tokens, including Space leaders. Inside text inputs only single explicit chords or Enter chords apply (UI-1987). */
 function assignable(s: PaletteShortcut) {
   const parts = s.keys.split(" ");
-  if (
-    parts.length > 4 ||
-    parts.some(
+  if (s.mode === "insert") {
+    if (parts.length !== 1) return false;
+    if (enterToken.test(s.keys)) return true;
+    return (
+      !recovery.has(s.keys) &&
+      token.test(s.keys) &&
+      !/Shift-[0-9]$/.test(s.keys) &&
+      !(/Shift-[a-z]$/.test(s.keys) && !/Ctrl-|Meta-/.test(s.keys)) &&
+      /^(?:Ctrl-|(?:Alt-)?Meta-|F\d)/.test(s.keys)
+    );
+  }
+  return (
+    parts.length <= 4 &&
+    !parts.some(
       (p) =>
         recovery.has(p) ||
         !(token.test(p) || /^[A-Z]$/.test(p)) ||
         /Shift-[0-9]$/.test(p) ||
         (/Shift-[a-z]$/.test(p) && !/Ctrl-|Meta-/.test(p)),
     )
-  )
-    return false;
-  if (s.mode === "insert") return parts.length === 1 && /^(?:Ctrl-|(?:Alt-)?Meta-|F\d)/.test(s.keys);
-  return true;
+  );
 }
 export function overlappingKeys(a: Pick<PaletteShortcut, "keys">, b: Pick<PaletteShortcut, "keys">) {
   return a.keys === b.keys || a.keys.startsWith(`${b.keys} `) || b.keys.startsWith(`${a.keys} `);

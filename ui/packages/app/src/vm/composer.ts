@@ -173,6 +173,78 @@ export function queueKeys(mac = MAC): string {
   return mac ? "Meta-Enter" : "Ctrl-Enter";
 }
 
+/** A binding shape needed to resolve composer insert-mode keys (UI-1987). */
+export interface ComposerBinding {
+  readonly mode: string;
+  readonly keys: string;
+  readonly command: string;
+  readonly source?: string;
+}
+
+/**
+ * Effective `insert`-mode bindings targeting `commandId` (directly or via a palette preset mapped by `targetOf`),
+ * with custom layers ordered before defaults so UI chips show overrides first (UI-148, UI-1987).
+ */
+export function composerCommandKeys(
+  bindings: readonly ComposerBinding[] | undefined,
+  commandId: string,
+  targetOf: (id: string) => string = (id) => id,
+): readonly string[] {
+  if (bindings === undefined) {
+    return [];
+  }
+  const overrides: string[] = [];
+  const defaults: string[] = [];
+  for (const binding of bindings) {
+    if (binding.mode !== "insert" || targetOf(binding.command) !== commandId) {
+      continue;
+    }
+    if (binding.source === undefined) {
+      defaults.push(binding.keys);
+    } else {
+      overrides.push(binding.keys);
+    }
+  }
+  return [...overrides, ...defaults];
+}
+
+/** Whether `modifiers` matches any `Enter` chord currently bound to `composer.queue` (UI-1987). */
+export function composerQueueModifier(modifiers: Modifiers, queueBindings: readonly string[] | undefined): boolean {
+  if (queueBindings === undefined) {
+    return queueModifier(modifiers);
+  }
+  if (!modifiers.ctrl && !modifiers.alt && !modifiers.meta && !modifiers.shift) {
+    return false;
+  }
+  const chord = `${modifiers.ctrl ? "Ctrl-" : ""}${modifiers.alt ? "Alt-" : ""}${modifiers.meta ? "Meta-" : ""}${modifiers.shift ? "Shift-" : ""}Enter`;
+  return queueBindings.includes(chord);
+}
+
+const DEFAULT_QUEUE_KEYS = new Set(["Ctrl-Enter", "Meta-Enter", "Shift-Enter", "Ctrl-q"]);
+
+/** The key chip to display for `composer.queue` (UI-061, UI-148, UI-1987). */
+export function preferredQueueKey(queueBindings: readonly string[] | undefined, mac = MAC): string {
+  const platform = queueKeys(mac);
+  if (queueBindings === undefined || queueBindings.length === 0) {
+    return platform;
+  }
+  const first = queueBindings[0];
+  if (first !== undefined && !DEFAULT_QUEUE_KEYS.has(first)) {
+    return first;
+  }
+  return queueBindings.includes(platform) ? platform : (first ?? platform);
+}
+
+/** The key chip to display for `composer.newline` (UI-060, UI-148, UI-1987). */
+export function preferredNewlineKey(newlineBindings: readonly string[] | undefined): string {
+  return newlineBindings?.[0] ?? "Alt-Enter";
+}
+
+/** The key chip to display for `composer.send` (UI-060, UI-148, UI-1987). */
+export function preferredSendKey(sendBindings: readonly string[] | undefined): string {
+  return sendBindings?.[0] ?? "Enter";
+}
+
 /** Ctrl+Q: queue a follow-up, as in omp's TUI. */
 function isQueueChord(key: string, modifiers: Modifiers): boolean {
   return key.toLowerCase() === "q" && modifiers.ctrl && !modifiers.alt && !modifiers.meta && !modifiers.shift;

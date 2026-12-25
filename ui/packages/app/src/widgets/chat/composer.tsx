@@ -31,11 +31,14 @@ import {
 import {
   activityOf,
   alternative,
+  type Binding,
   behavior,
   canAbort,
   canSendPrompt,
   commandsOf,
   complete,
+  composerCommandKeys,
+  composerQueueModifier,
   DRAFT_CREATING,
   DRAFT_MESSAGE,
   DRAFT_READS,
@@ -54,14 +57,18 @@ import {
   interruptAction,
   isBlank,
   isBusy,
+  KEYMAP_BINDINGS,
   keyAction,
   keyLabel,
+  keyToken,
   MODEL_CHANGING,
   type Modifiers,
   mayHaveRun,
   type OmfpHost,
-  queueKeys,
-  queueModifier,
+  preferredNewlineKey,
+  preferredQueueKey,
+  preferredSendKey,
+  presetOf,
   rawPasteKeys,
   restoreCleared,
   restoreDraft,
@@ -72,6 +79,7 @@ import {
   type SendMode,
   type SlashRoute,
   type Suggestion,
+  scopesAt,
   sendMode,
   slashAction,
   slashLineCommands,
@@ -339,6 +347,7 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
     host.commands.run("view.focus");
   };
   useFocusCommands(inputRef, leave);
+  const composerBindings = useComposerBindings();
   const { insert, pastes, word, onSelect, keyDown, field } = useComposerInput({
     draft: message,
     setDraft: setMessage,
@@ -348,7 +357,9 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
     threadId: undefined,
     touch,
     locked,
+    bindings: composerBindings.bindings,
   });
+  useComposerCommands(inputRef, pastes.onChange, () => send(), false, touch, locked);
   const attach = (files: readonly File[]) => {
     if (locked || host.window.get(DRAFT_CREATING) || files.length === 0) return;
     // A read belongs to the draft it started in: once that draft is gone (sent, discarded, its workspace removed),
@@ -411,11 +422,21 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
       />
       <KitComposer mode={insert ? "insert" : "normal"}>
         {field({
-          keys: "Enter Alt+Enter Escape Tab ArrowRight",
+          keys: composerAriaKeys(composerBindings.sendKeys, undefined, composerBindings.newlineKeys, false),
           placeholder: labels.placeholder,
           onPaste: images.onPaste,
         })}
-        <ComposerBar hints={keyless ? undefined : <KeyHints abortable={false} interruptHint={false} />}>
+        <ComposerBar
+          hints={
+            keyless ? undefined : (
+              <KeyHints
+                abortable={false}
+                interruptHint={false}
+                newlineKey={preferredNewlineKey(composerBindings.newlineKeys)}
+              />
+            )
+          }
+        >
           <AttachmentPicker disabled={locked} onFiles={attach} />
           {parts.map((part) =>
             part.DraftButton === undefined ? null : (
@@ -427,7 +448,7 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
             variant={disabled ? "secondary" : "primary"}
             size="sm"
             icon={<Icon name="arrow-up" />}
-            kbd={keyless ? undefined : keyLabel("Enter")}
+            kbd={keyless ? undefined : keyLabel(preferredSendKey(composerBindings.sendKeys))}
             data-testid="send"
             data-mode="draft"
             isDisabled={disabled}
@@ -440,8 +461,25 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
   );
 }
 
-function sendKey(mode: SendMode): string {
-  return keyLabel(mode === "follow-up" ? queueKeys() : "Enter");
+function sendKey(mode: SendMode, sendKeys?: readonly string[], queueKeyList?: readonly string[]): string {
+  return keyLabel(mode === "follow-up" ? preferredQueueKey(queueKeyList) : preferredSendKey(sendKeys));
+}
+
+function composerAriaKeys(
+  sendKeys: readonly string[] | undefined,
+  queueKeyList: readonly string[] | undefined,
+  newlineKeys: readonly string[] | undefined,
+  includeQueue: boolean,
+): string {
+  if (sendKeys === undefined && queueKeyList === undefined && newlineKeys === undefined) {
+    return includeQueue
+      ? "Enter Control+Enter Meta+Enter Shift+Enter Control+Q Alt+Enter Escape Tab ArrowRight"
+      : "Enter Alt+Enter Escape Tab ArrowRight";
+  }
+  const bound = [...(sendKeys ?? []), ...(includeQueue ? (queueKeyList ?? []) : []), ...(newlineKeys ?? [])].map(
+    ariaKeys,
+  );
+  return [...new Set([...bound, "Escape", "Tab", "ArrowRight"])].join(" ");
 }
 
 /** The key hints of the composer's bar (UI-148, UI-172); a touch screen has no such keys and shows none (UI-1273). The
@@ -450,10 +488,12 @@ function KeyHints({
   abortable,
   interruptHint,
   canRestore = false,
+  newlineKey = "Alt-Enter",
 }: {
   abortable: boolean;
   interruptHint: boolean;
   canRestore?: boolean;
+  newlineKey?: string;
 }) {
   return (
     <>
@@ -473,7 +513,7 @@ function KeyHints({
         </ComposerHint>
       )}
       <ComposerHint>
-        <Kbd>{keyLabel("Alt-Enter")}</Kbd> {text.hint.newline}
+        <Kbd>{keyLabel(newlineKey)}</Kbd> {text.hint.newline}
       </ComposerHint>
       <ComposerHint>
         <Kbd>{keyLabel("Esc")}</Kbd> {text.hint.leave}
@@ -564,6 +604,170 @@ function composerKey(
 function useFocusCommands(inputRef: RefObject<HTMLTextAreaElement | null>, leave: () => void): void {
   useCommand({ id: "composer.focus", title: text.focus, run: () => inputRef.current?.focus() });
   useCommand({ id: "focus.leave", title: text.leave, scope: "composer", run: leave });
+}
+
+interface ActiveKey {
+  readonly key: string;
+  readonly modifiers: Modifiers;
+  readonly repeat: boolean;
+}
+
+interface ComposerCommandTarget {
+  readonly input: () => HTMLTextAreaElement | null;
+  readonly onChange: (value: string) => void;
+  readonly send: (mode: SendMode) => void;
+  readonly busy: () => boolean;
+  readonly touch: () => boolean;
+  readonly locked: () => boolean;
+  activeKey: ActiveKey | undefined;
+}
+
+const composerTargets = new Set<ComposerCommandTarget>();
+
+function focusedComposerTarget(): ComposerCommandTarget | undefined {
+  for (const target of composerTargets) {
+    const input = target.input();
+    if (input !== null && input === document.activeElement) return target;
+  }
+  return undefined;
+}
+
+function recordComposerKey(input: HTMLTextAreaElement, activeKey: ActiveKey): void {
+  for (const target of composerTargets) {
+    if (target.input() === input) {
+      target.activeKey = activeKey;
+      queueMicrotask(() => {
+        if (target.activeKey === activeKey) target.activeKey = undefined;
+      });
+    }
+  }
+}
+
+/** Enter or Shift+Enter without Ctrl/Meta/Alt: stays a newline on touch screens (UI-421). */
+function isTouchNewlineEnter(active: ActiveKey | undefined): boolean {
+  return (
+    active !== undefined &&
+    active.key === "Enter" &&
+    !active.modifiers.ctrl &&
+    !active.modifiers.meta &&
+    !active.modifiers.alt
+  );
+}
+
+function isPlainCtrlQ(active: ActiveKey | undefined): boolean {
+  return (
+    active !== undefined &&
+    active.key.toLowerCase() === "q" &&
+    active.modifiers.ctrl &&
+    !active.modifiers.alt &&
+    !active.modifiers.meta &&
+    !active.modifiers.shift
+  );
+}
+
+/** Effective insert-mode bindings for `composer.send`, `composer.queue`, and `composer.newline` (UI-1987). */
+function useComposerBindings() {
+  const host = useHost();
+  const [bindings] = useWindowState(KEYMAP_BINDINGS);
+  const commands = useSyncExternalStore(
+    useCallback((listener) => host.commands.subscribe(listener), [host.commands]),
+    () => host.commands.list(),
+  );
+  if (bindings === undefined) {
+    return {
+      bindings: undefined,
+      sendKeys: undefined,
+      queueKeys: undefined,
+      newlineKeys: undefined,
+    };
+  }
+  const targets = new Map<string, string>();
+  for (const command of commands) {
+    const preset = presetOf(command);
+    if (preset !== undefined) {
+      targets.set(command.id, preset.command);
+    }
+  }
+  const targetOf = (id: string) => targets.get(id) ?? id;
+  return {
+    bindings,
+    sendKeys: composerCommandKeys(bindings, "composer.send", targetOf),
+    queueKeys: composerCommandKeys(bindings, "composer.queue", targetOf),
+    newlineKeys: composerCommandKeys(bindings, "composer.newline", targetOf),
+  };
+}
+
+/** Registers rebindable `composer.send`, `composer.queue` and `composer.newline` commands (UI-1987). */
+function useComposerCommands(
+  inputRef: RefObject<HTMLTextAreaElement | null>,
+  onChange: (value: string) => void,
+  send: (mode: SendMode) => void,
+  busy: boolean,
+  touch: boolean,
+  locked: boolean,
+): void {
+  const latest = useRef({ onChange, send, busy, touch, locked });
+  latest.current = { onChange, send, busy, touch, locked };
+  useEffect(() => {
+    const target: ComposerCommandTarget = {
+      input: () => inputRef.current,
+      onChange: (value) => latest.current.onChange(value),
+      send: (mode) => latest.current.send(mode),
+      busy: () => latest.current.busy,
+      touch: () => latest.current.touch,
+      locked: () => latest.current.locked,
+      activeKey: undefined,
+    };
+    composerTargets.add(target);
+    return () => {
+      composerTargets.delete(target);
+    };
+  }, [inputRef]);
+  useCommand({
+    id: "composer.send",
+    title: text.sendCommand,
+    scope: "composer",
+    enabled: () => {
+      const target = focusedComposerTarget();
+      if (target === undefined) return false;
+      if (target.touch() && isTouchNewlineEnter(target.activeKey)) return false;
+      return true;
+    },
+    run: () => {
+      const target = focusedComposerTarget();
+      if (target === undefined || target.activeKey?.repeat || target.locked()) return;
+      target.send(sendMode(target.busy(), false));
+    },
+  });
+  useCommand({
+    id: "composer.queue",
+    title: text.queueCommand,
+    scope: "composer",
+    enabled: () => {
+      const target = focusedComposerTarget();
+      if (target === undefined) return false;
+      if (target.touch() && isTouchNewlineEnter(target.activeKey)) return false;
+      if (!target.busy() && isPlainCtrlQ(target.activeKey)) return false;
+      return true;
+    },
+    run: () => {
+      const target = focusedComposerTarget();
+      if (target === undefined || target.activeKey?.repeat || target.locked()) return;
+      target.send(sendMode(target.busy(), true));
+    },
+  });
+  useCommand({
+    id: "composer.newline",
+    title: text.newlineCommand,
+    scope: "composer",
+    enabled: () => focusedComposerTarget() !== undefined,
+    run: () => {
+      const target = focusedComposerTarget();
+      const input = target?.input() ?? null;
+      if (target === undefined || input === null || target.locked()) return;
+      insertLineBreak(input, target.onChange);
+    },
+  });
 }
 
 interface ComposerTextAreaProps
@@ -745,6 +949,7 @@ function useComposerInput({
   onModifiers,
   onKey,
   onLineStep,
+  bindings,
 }: {
   draft: Draft;
   setDraft: (update: (previous: Draft) => Draft) => void;
@@ -764,7 +969,10 @@ function useComposerInput({
   /** `Ctrl-p` / `Ctrl-n` at the first / last line while no suggestion shows: whether it took the key (which ends the
    * word completion, UI-177). */
   onLineStep?: (direction: "up" | "down") => boolean;
+  /** Live window keymap bindings when mounted inside the frame (UI-1987). */
+  bindings?: readonly Binding[] | undefined;
 }) {
+  const host = useHost();
   const [insert, setInsert] = useState(false);
   const pastes = usePastes(draft, setDraft, inputRef);
   const completions = useCompletions({
@@ -806,6 +1014,7 @@ function useComposerInput({
       return;
     }
     const modifiers = modifiersOf(event);
+    recordComposerKey(inputRef.current, { key: event.key, modifiers, repeat: event.repeat });
     pastes.onKeyDown(event, modifiers);
     onModifiers?.(modifiers);
     if (!locked && completions.onKeyDown(event, inputRef.current)) {
@@ -814,6 +1023,34 @@ function useComposerInput({
     if (onKey?.(event)) {
       word.dismiss();
       event.stopPropagation();
+      return;
+    }
+    if (bindings !== undefined) {
+      // Word completion ghost accept stays local to the composer (UI-176).
+      const plain = !modifiers.shift && !modifiers.alt && !modifiers.ctrl && !modifiers.meta;
+      if (word.ghost !== undefined && plain && (event.key === "Tab" || event.key === "ArrowRight")) {
+        event.stopPropagation();
+        event.preventDefault();
+        if (!locked) {
+          word.accept(event.key === "Tab", pastes.onChange);
+        }
+        return;
+      }
+      // When the completion menu is open and did not claim Enter (modified Enter or no highlighted option), run the
+      // active insert-mode binding before React Aria's Autocomplete can consume Enter (UI-1987).
+      if (completions.open && event.key === "Enter") {
+        event.stopPropagation();
+        const token = keyToken(event.nativeEvent);
+        const binding = token === undefined ? undefined : bindings.find((b) => b.mode === "insert" && b.keys === token);
+        if (binding !== undefined) {
+          const args = binding.args ?? [];
+          const command = host.commands.resolve(binding.command, scopesAt(inputRef.current), args);
+          if (command !== undefined && (binding.source !== "palette" || presetOf(command) !== undefined)) {
+            event.preventDefault();
+            void command.run(args);
+          }
+        }
+      }
       return;
     }
     composerKey(event, inputRef.current, {
@@ -1028,6 +1265,7 @@ export const Composer = memo(function Composer({
   useSlashLineCommands(threadId, commands, setDraft, inputRef);
   const summary = useThreadSummary(threadId);
   const destination = layout === "mobile" ? summary?.harness : undefined;
+  const composerBindings = useComposerBindings();
   const { insert, pastes, word, onSelect, keyDown, field } = useComposerInput({
     draft,
     setDraft,
@@ -1037,6 +1275,7 @@ export const Composer = memo(function Composer({
     threadId,
     onCommand: (suggestion) => setDraft((previous) => ({ ...previous, text: complete(suggestion) })),
     touch,
+    bindings: composerBindings.bindings,
     onTyped: () => {
       // Typing ends a history walk; the recalled text stays as the draft (UI-362).
       history.end();
@@ -1044,7 +1283,7 @@ export const Composer = memo(function Composer({
       lastInterrupt.current = undefined;
       setInterruptHint(false);
     },
-    onModifiers: (modifiers) => setQueueHeld(queueModifier(modifiers)),
+    onModifiers: (modifiers) => setQueueHeld(composerQueueModifier(modifiers, composerBindings.queueKeys)),
     // Up on the first line, Down on the last line: the prompt history (UI-361, UI-362).
     onKey: history.onKey,
     // `Ctrl-p` / `Ctrl-n` walk the prompt history at the first / last line (UI-760).
@@ -1205,6 +1444,7 @@ export const Composer = memo(function Composer({
   }, [clock, interruptHint]);
 
   useFocusCommands(inputRef, leave);
+  useComposerCommands(inputRef, pastes.onChange, send, busy, touch, false);
   useCommand({ id: "composer.interrupt", title: text.interruptCommand, scope: "composer", run: interrupt });
   useCommand({
     id: "composer.restore",
@@ -1246,7 +1486,7 @@ export const Composer = memo(function Composer({
       onDragOver={(event) => event.preventDefault()}
       onDrop={onDrop}
       onKeyDownCapture={(event) => keyDown(event, { busy, send, leave })}
-      onKeyUpCapture={(event) => setQueueHeld(queueModifier(modifiersOf(event)))}
+      onKeyUpCapture={(event) => setQueueHeld(composerQueueModifier(modifiersOf(event), composerBindings.queueKeys))}
     >
       {destination && (
         <div className="omfp-account omfp-composer__destination" data-testid="composer-account">
@@ -1277,7 +1517,12 @@ export const Composer = memo(function Composer({
       )}
       <KitComposer mode={insert ? "insert" : "normal"}>
         {field({
-          keys: "Enter Control+Enter Meta+Enter Shift+Enter Control+Q Alt+Enter Escape Tab ArrowRight",
+          keys: composerAriaKeys(
+            composerBindings.sendKeys,
+            composerBindings.queueKeys,
+            composerBindings.newlineKeys,
+            true,
+          ),
           placeholder,
           onPaste,
           onBlur: () => setQueueHeld(false),
@@ -1296,6 +1541,9 @@ export const Composer = memo(function Composer({
           onSend={sendLatest}
           onAttach={attach}
           sendDisabled={disabled}
+          sendKeys={composerBindings.sendKeys}
+          queueKeys={composerBindings.queueKeys}
+          newlineKey={preferredNewlineKey(composerBindings.newlineKeys)}
         />
       </KitComposer>
     </form>
@@ -1402,6 +1650,9 @@ const ComposerActions = memo(function ComposerActions({
   onSend,
   onAttach,
   sendDisabled,
+  sendKeys,
+  queueKeys: queueKeyList,
+  newlineKey,
 }: {
   threadId: string;
   abortable: boolean;
@@ -1416,6 +1667,9 @@ const ComposerActions = memo(function ComposerActions({
   onSend: (mode: SendMode) => void;
   onAttach: (files: readonly File[]) => void;
   sendDisabled: boolean;
+  sendKeys?: readonly string[] | undefined;
+  queueKeys?: readonly string[] | undefined;
+  newlineKey: string;
 }) {
   const short = keyless || tight;
   const labels = short ? text.sendShort : text.send;
@@ -1424,7 +1678,14 @@ const ComposerActions = memo(function ComposerActions({
   return (
     <ComposerBar
       hints={
-        keyless ? undefined : <KeyHints abortable={abortable} interruptHint={interruptHint} canRestore={canRestore} />
+        keyless ? undefined : (
+          <KeyHints
+            abortable={abortable}
+            interruptHint={interruptHint}
+            canRestore={canRestore}
+            newlineKey={newlineKey}
+          />
+        )
       }
     >
       <AttachmentPicker onFiles={onAttach} />
@@ -1433,7 +1694,7 @@ const ComposerActions = memo(function ComposerActions({
       {other !== undefined && (
         <Button
           size="sm"
-          kbd={keyless ? undefined : sendKey(other)}
+          kbd={keyless ? undefined : sendKey(other, sendKeys, queueKeyList)}
           data-testid="send-alternative"
           data-mode={other}
           isDisabled={sendDisabled}
@@ -1447,7 +1708,7 @@ const ComposerActions = memo(function ComposerActions({
         variant={sendDisabled ? "secondary" : "primary"}
         size="sm"
         icon={<Icon name="arrow-up" />}
-        kbd={keyless ? undefined : sendKey(mode)}
+        kbd={keyless ? undefined : sendKey(mode, sendKeys, queueKeyList)}
         data-testid="send"
         data-mode={mode}
         isDisabled={sendDisabled}

@@ -11,6 +11,8 @@ import {
   commandsOf,
   complete,
   completeFile,
+  composerCommandKeys,
+  composerQueueModifier,
   fileMention,
   fileSuggestions,
   followGhost,
@@ -21,6 +23,9 @@ import {
   isBusy,
   keyAction,
   type Modifiers,
+  preferredNewlineKey,
+  preferredQueueKey,
+  preferredSendKey,
   queueKeys,
   reasoningPreview,
   restoreCleared,
@@ -493,5 +498,31 @@ describe("composer", () => {
       mimeType: "image/png",
     });
     expect(imageAttachment("text/plain", bytes("hi"))).toBeUndefined();
+  });
+
+  // spec: UI-1987, UI-148
+  test("composer binding helpers prefer custom overrides and match rebound queue modifiers", () => {
+    const bindings = [
+      { mode: "insert", keys: "Enter", command: "composer.send" },
+      { mode: "insert", keys: "Ctrl-Enter", command: "composer.queue" },
+      { mode: "insert", keys: "Meta-Enter", command: "composer.queue" },
+      { mode: "insert", keys: "Shift-Enter", command: "composer.newline", source: "config" },
+      { mode: "insert", keys: "Ctrl-Shift-Enter", command: "composer.queue", source: "config" },
+      { mode: "insert", keys: "Alt-Enter", command: "composer.newline" },
+    ];
+    const newlineKeys = composerCommandKeys(bindings, "composer.newline");
+    const queueKeyList = composerCommandKeys(bindings, "composer.queue");
+    const sendKeys = composerCommandKeys(bindings, "composer.send");
+    expect(newlineKeys).toEqual(["Shift-Enter", "Alt-Enter"]);
+    expect(queueKeyList).toEqual(["Ctrl-Shift-Enter", "Ctrl-Enter", "Meta-Enter"]);
+    expect(sendKeys).toEqual(["Enter"]);
+    expect(preferredNewlineKey(newlineKeys)).toBe("Shift-Enter");
+    expect(preferredQueueKey(queueKeyList, true)).toBe("Ctrl-Shift-Enter");
+    expect(preferredQueueKey(queueKeyList, false)).toBe("Ctrl-Shift-Enter");
+    expect(preferredSendKey(sendKeys)).toBe("Enter");
+    expect(composerQueueModifier({ ...PLAIN, shift: true }, queueKeyList)).toBe(false);
+    expect(composerQueueModifier({ ...PLAIN, ctrl: true, shift: true }, queueKeyList)).toBe(true);
+    expect(composerQueueModifier({ ...PLAIN, meta: true }, queueKeyList)).toBe(true);
+    expect(composerQueueModifier(PLAIN, queueKeyList)).toBe(false);
   });
 });

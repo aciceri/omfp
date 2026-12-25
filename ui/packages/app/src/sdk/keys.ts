@@ -2,6 +2,7 @@
 
 import type { ImageContent } from "@omfp/core";
 import type { HarnessOption, InboxEntry, RunInfo } from "@omfp/protocol";
+import type { Binding } from "../keymap/keymap.ts";
 import { decodeHiddenTabs, type HiddenTabs, NO_HIDDEN_TABS } from "../vm/hidden-tabs.ts";
 import { decodeTabChoices, NO_TAB_CHOICES, type TabChoices } from "../vm/tab-choices.ts";
 import { decodeViewChoices, NO_VIEW_CHOICES, type ViewChoices } from "../vm/view-choices.ts";
@@ -22,6 +23,9 @@ export type FrameLayout = "wide" | "narrow" | "mobile";
 
 /** The frame's layout, set by the frame; a phone's chat header gives its place to the mode line (UI-419). */
 export const FRAME_LAYOUT = windowKey<FrameLayout>("frameLayout", "wide");
+
+/** Effective key bindings installed by the frame (UI-095, UI-148, UI-1987); `undefined` outside a frame. */
+export const KEYMAP_BINDINGS = windowKey<readonly Binding[] | undefined>("keymapBindings", undefined);
 
 /** A large paste kept as a chip (UI-357): its number in the draft and its text. */
 export interface Paste {

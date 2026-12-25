@@ -35,6 +35,7 @@ import {
   chooseView,
   EDITOR_MODE,
   FRAME_LAYOUT,
+  KEYMAP_BINDINGS,
   type ReportTimers,
   SELECTED_THREAD,
   useActiveView,
@@ -801,8 +802,9 @@ function useFileErrorReports(errors: readonly FileErrorReport[]): void {
  * or the window losing the focus drops a waiting sequence (UI-322).
  */
 function useKeymap(bindings: readonly Binding[], now: () => number, timers: KeyTimers, whichKey: WhichKeyState): void {
-  const { commands } = useHost();
+  const { commands, window: windowStore } = useHost();
   useLayoutEffect(() => {
+    windowStore.set(KEYMAP_BINDINGS, bindings);
     const handler = createKeyHandler({
       bindings,
       commands,
@@ -818,8 +820,11 @@ function useKeymap(bindings: readonly Binding[], now: () => number, timers: KeyT
       document.removeEventListener("pointerdown", cancel, true);
       window.removeEventListener("blur", cancel);
       cancel();
+      if (windowStore.get(KEYMAP_BINDINGS) === bindings) {
+        windowStore.set(KEYMAP_BINDINGS, undefined);
+      }
     };
-  }, [bindings, commands, now, timers, whichKey]);
+  }, [bindings, commands, windowStore, now, timers, whichKey]);
 }
 
 interface SafetyNetProps {

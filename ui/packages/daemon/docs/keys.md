@@ -112,7 +112,8 @@ snapshot. Reserve `{"kind":"reset"}` for a request to clear every custom action.
 There are at most 64 actions within 32,768 JSON code units and six shortcuts per action.
 
 The palette runs after the keymap layers below. Choose free sequences of up to four keys. Use `Space` for a
-leader. In `insert`, choose one Ctrl or Meta chord or a function key. Escape, copy, paste, cut, undo and
+leader. In `insert`, choose one Ctrl or Meta chord, a function key, or an Enter chord (such as `Shift-Enter`,
+`Ctrl-Shift-Enter`, or `Alt-Enter`). Escape, copy, paste, cut, undo and
 interruption stay available. To replace an existing shortcut deliberately, include its current command ID as
 `replaces` in that shortcut. A different owner or a longer or shorter sequence blocks replacement. For
 `normal`, the ownership check covers both `threads` and `view`.

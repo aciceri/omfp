@@ -23,7 +23,7 @@ const shortcut = Type.Object(
       minLength: 1,
       maxLength: 100,
       description:
-        "One to four space-separated keys, e.g. Space z f. Insert accepts a single Ctrl or Meta chord or function key. Escape and editing keys are protected.",
+        "One to four space-separated keys, e.g. Space z f. Insert accepts a single Ctrl or Meta chord, function key, or Enter chord (e.g. Shift-Enter, Ctrl-Shift-Enter, Alt-Enter). Escape and editing keys are protected.",
     }),
     replaces: Type.Optional(
       Type.String({

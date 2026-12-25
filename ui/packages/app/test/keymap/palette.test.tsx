@@ -178,3 +178,30 @@ test("catalog shows effective key ownership but never forwards private arguments
     ),
   ).toHaveLength(512);
 });
+
+// spec: UI-1987, UI-1772
+test("palette shortcuts can replace Shift-Enter on composer.queue and bind Ctrl-Shift-Enter", () => {
+  const composerBase: readonly Binding[] = [
+    { mode: "insert", keys: "Enter", command: "composer.send" },
+    { mode: "insert", keys: "Shift-Enter", command: "composer.queue" },
+    { mode: "insert", keys: "Alt-Enter", command: "composer.newline" },
+  ];
+  const actions = [
+    {
+      id: "newline",
+      title: "Insert newline",
+      command: "composer.newline",
+      shortcuts: [{ mode: "insert" as const, keys: "Shift-Enter", replaces: "composer.queue" }],
+    },
+    {
+      id: "queue",
+      title: "Queue follow-up",
+      command: "composer.queue",
+      shortcuts: [{ mode: "insert" as const, keys: "Ctrl-Shift-Enter" }],
+    },
+  ];
+  const plan = paletteBindings(composerBase, actions);
+  expect(plan.blocked).toEqual([]);
+  expect(plan.bindings.find((b) => b.mode === "insert" && b.keys === "Shift-Enter")?.command).toBe("quick.newline");
+  expect(plan.bindings.find((b) => b.mode === "insert" && b.keys === "Ctrl-Shift-Enter")?.command).toBe("quick.queue");
+});

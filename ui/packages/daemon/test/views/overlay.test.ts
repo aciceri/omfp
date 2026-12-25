@@ -449,3 +449,49 @@ test("cross-workspace inspection, preview and edits are refused even through raw
     removeDir(t);
   }
 });
+
+// spec: DMN-1817, UI-1987
+test("workspace overlay persists insert-mode composer Enter chord rebindings", async () => {
+  const t = await testDaemon();
+  const ui = client(t.daemon);
+  try {
+    const workspaceId = (await ui.call("workspaces.list", {})).workspaces[0]?.id;
+    if (!workspaceId) throw new Error("Missing test workspace");
+    const initial = await ui.call("overlay.inspect", { workspaceId });
+    const layer = {
+      version: 1 as const,
+      actions: [
+        {
+          id: "composer-newline",
+          title: "Insert newline",
+          command: "composer.newline",
+          shortcuts: [{ mode: "insert" as const, keys: "Shift-Enter", replaces: "composer.queue" }],
+        },
+        {
+          id: "composer-queue",
+          title: "Queue follow-up",
+          command: "composer.queue",
+          shortcuts: [{ mode: "insert" as const, keys: "Ctrl-Shift-Enter" }],
+        },
+      ],
+    };
+    const preview = await ui.call("overlay.preview", {
+      workspaceId,
+      expected: initial.head,
+      summary: "Rebind Shift+Enter to newline and Ctrl+Shift+Enter to queue",
+      change: { kind: "apply", layer },
+    });
+    expect(preview.document.actions).toEqual(layer.actions);
+    const saved = await ui.call("overlay.edit", {
+      workspaceId,
+      expected: initial.head,
+      summary: "Rebind Shift+Enter to newline and Ctrl+Shift+Enter to queue",
+      change: { kind: "apply", layer },
+    });
+    expect(saved.document.actions).toEqual(layer.actions);
+  } finally {
+    ui.close();
+    await t.stop();
+    removeDir(t);
+  }
+});

@@ -3,11 +3,16 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { METHODS, type OverlayInspection, type OverlayPreview, type OverlayProposal } from "@omfp/protocol";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { SELECTED_THREAD, type WidgetComponent } from "../../src/sdk/index.ts";
+import { helpSections } from "../../src/frame/help.ts";
+import { CORE_BINDINGS, mergeBindings } from "../../src/keymap/keymap.ts";
+import { DRAFT_THREAD, SELECTED_THREAD, type WidgetComponent } from "../../src/sdk/index.ts";
+import { BUILTIN_WIDGETS } from "../../src/view/registry.ts";
 import { thread, workspace } from "../support/fixtures.ts";
 import { Frame } from "../support/flavor-frame.tsx";
 import { renderWithHost, testHost } from "../support/host.tsx";
+import { PointerMedia } from "../support/pointer.ts";
 import { installResizeObserver, resize } from "../support/resize.ts";
+import { eventsUntil, fixtureEvents, isEvent } from "../widgets/chat/fixtures.ts";
 
 let restore = () => {};
 beforeEach(() => {
@@ -269,4 +274,189 @@ test("older daemons offer no working history command", () => {
   const command = host.commands.list().find((c) => c.id === "overlay.history");
   expect(command?.enabled?.([]) ?? false).toBe(false);
   expect(commands()).toEqual([]);
+});
+
+// spec: UI-1987, UI-148, UI-421
+test("config keymap rebinding Shift-Enter to newline and Ctrl-Shift-Enter to queue works in thread and draft composers", async () => {
+  const host = testHost(undefined, { importer: () => new Promise<unknown>(() => {}) });
+  host.client.answers.set("widgets.report", () => ({}));
+  host.client.answers.set("settings.set", () => ({}));
+  const t = renderWithHost(<Frame registry={BUILTIN_WIDGETS} now={() => 0} />, host);
+  t.client.connected(METHODS);
+  t.client.index({
+    workspaces: [{ ...workspace(workspaceId), name: "Modding" }],
+    threads: [thread("t1", "First thread", workspaceId)],
+    settings: {
+      ui: {},
+      keymap: [
+        { mode: "insert", keys: "Shift-Enter", command: "composer.newline" },
+        { mode: "insert", keys: "Ctrl-Shift-Enter", command: "composer.queue" },
+      ],
+      error: null,
+    },
+  });
+  act(() => t.host.window.set(SELECTED_THREAD, "t1"));
+  t.client.thread("t1", eventsUntil("text_reply", isEvent("message_update", "text_end")));
+  t.flush();
+  resize(screen.getByTestId("app"), 1360);
+
+  const user = userEvent.setup();
+  const field = screen.getByTestId("composer-input") as HTMLTextAreaElement;
+  await user.click(field);
+
+  // Composer hint and queue chip reflect the user config bindings.
+  expect(screen.getByTestId("composer").textContent).toContain("shift+enter newline");
+  expect(screen.getByTestId("send-alternative").textContent).toContain("ctrl+shift+enter");
+
+  // Holding Shift alone does NOT flip the busy send button to follow-up; holding Ctrl+Shift does.
+  await user.keyboard("{Shift>}");
+  expect(screen.getByTestId("send").dataset.mode).toBe("steer");
+  await user.keyboard("{Control>}");
+  expect(screen.getByTestId("send").dataset.mode).toBe("follow-up");
+  expect(screen.getByTestId("send").textContent).toContain("ctrl+shift+enter");
+  await user.keyboard("{/Control}{/Shift}");
+  expect(screen.getByTestId("send").dataset.mode).toBe("steer");
+
+  // Shift+Enter inserts a newline; Ctrl+Shift+Enter queues a follow-up.
+  await user.keyboard("line one{Shift>}{Enter}{/Shift}line two");
+  expect(field.value).toBe("line one\nline two");
+  expect(t.client.callsTo("thread.prompt")).toHaveLength(0);
+
+  await user.keyboard("{Control>}{Shift>}{Enter}{/Shift}{/Control}");
+  expect(t.client.callsTo("thread.prompt").map((call) => call.params)).toEqual([
+    { threadId: "t1", text: "line one\nline two", behavior: "followUp" },
+  ]);
+  expect(field.value).toBe("");
+
+  // :help reflects the rebound keys in the insert section (Shift-Enter on newline, Ctrl-Shift-Enter on queue).
+  const merged = mergeBindings(
+    CORE_BINDINGS,
+    [
+      { mode: "insert", keys: "Shift-Enter", command: "composer.newline" },
+      { mode: "insert", keys: "Ctrl-Shift-Enter", command: "composer.queue" },
+    ],
+    "config",
+  );
+  const insertRows = helpSections(merged, t.host.commands.list()).find((s) => s.id === "insert")?.rows ?? [];
+  expect(insertRows.find((r) => r.command === "composer.newline")?.keys).toContain("shift+enter");
+  expect(insertRows.find((r) => r.command === "composer.queue")?.keys).toContain("ctrl+shift+enter");
+  expect(insertRows.find((r) => r.command === "composer.queue")?.keys).not.toContain("shift+enter");
+
+  // Draft composer also honors Shift+Enter as newline.
+  act(() => {
+    t.host.window.set(SELECTED_THREAD, undefined);
+    t.host.window.set(DRAFT_THREAD, { workspaceId });
+  });
+  t.flush();
+  const draftField = screen.getByTestId("composer-input") as HTMLTextAreaElement;
+  await user.click(draftField);
+  expect(screen.getByTestId("composer").textContent).toContain("shift+enter newline");
+  await user.keyboard("draft one{Shift>}{Enter}{/Shift}draft two");
+  expect(draftField.value).toBe("draft one\ndraft two");
+  expect(t.client.callsTo("threads.create")).toHaveLength(0);
+});
+
+// spec: UI-1987, UI-148, UI-421
+test("overlay rebinding Shift-Enter to newline and Ctrl-Shift-Enter to queue works live in the composer", async () => {
+  const host = testHost(undefined, { importer: () => new Promise<unknown>(() => {}) });
+  host.client.answers.set("widgets.report", () => ({}));
+  host.client.answers.set("settings.set", () => ({}));
+  const t = renderWithHost(<Frame registry={BUILTIN_WIDGETS} now={() => 0} />, host);
+  t.client.connected(METHODS);
+  t.client.index({
+    workspaces: [{ ...workspace(workspaceId), name: "Maple" }],
+    threads: [thread("t1", "First thread", workspaceId)],
+  });
+  act(() => t.host.window.set(SELECTED_THREAD, "t1"));
+  t.client.thread("t1", eventsUntil("text_reply", isEvent("message_update", "text_end")));
+  const actions = [
+    {
+      id: "composer-newline",
+      title: "Insert a new line",
+      command: "composer.newline",
+      shortcuts: [{ mode: "insert" as const, keys: "Shift-Enter", replaces: "composer.queue" }],
+    },
+    {
+      id: "composer-queue",
+      title: "Queue follow-up",
+      command: "composer.queue",
+      shortcuts: [{ mode: "insert" as const, keys: "Ctrl-Shift-Enter" }],
+    },
+  ];
+  t.client.views(workspaceId, {
+    palette: { revision: head, actions, canUndo: true },
+  });
+  t.flush();
+  resize(screen.getByTestId("app"), 1360);
+
+  const user = userEvent.setup();
+  const field = screen.getByTestId("composer-input") as HTMLTextAreaElement;
+  await user.click(field);
+
+  // Composer hint reflects the rebound newline key.
+  expect(screen.getByTestId("composer").textContent).toContain("shift+enter newline");
+
+  // Holding Shift alone does NOT switch the busy send button to Queue follow-up; Ctrl+Shift does.
+  await user.keyboard("{Shift>}");
+  expect(screen.getByTestId("send").dataset.mode).toBe("steer");
+  await user.keyboard("{Control>}");
+  expect(screen.getByTestId("send").dataset.mode).toBe("follow-up");
+  await user.keyboard("{/Control}{/Shift}");
+  expect(screen.getByTestId("send").dataset.mode).toBe("steer");
+
+  // Shift+Enter inserts a newline instead of sending/queuing; Ctrl+Shift+Enter queues a follow-up (ignoring repeats).
+  await user.keyboard("line one{Shift>}{Enter}{/Shift}line two");
+  expect(field.value).toBe("line one\nline two");
+  expect(t.client.callsTo("thread.prompt")).toHaveLength(0);
+
+  await user.keyboard("{Control>}{Shift>}{Enter}{Enter>2/}{/Shift}{/Control}");
+  expect(t.client.callsTo("thread.prompt").map((call) => call.params)).toEqual([
+    { threadId: "t1", text: "line one\nline two", behavior: "followUp" },
+  ]);
+  expect(field.value).toBe("");
+
+  // Removing the overlay restores default Shift+Enter = queue follow-up.
+  t.client.views(workspaceId, {
+    palette: { revision: later, actions: [], canUndo: false },
+  });
+  t.flush();
+  expect(screen.getByTestId("composer").textContent).toContain("alt+enter newline");
+  await user.keyboard("back to default{Shift>}{Enter}{/Shift}");
+  expect(
+    t.client
+      .callsTo("thread.prompt")
+      .map((call) => call.params)
+      .at(-1),
+  ).toEqual({
+    threadId: "t1",
+    text: "back to default",
+    behavior: "followUp",
+  });
+
+  // Idle Ctrl-q passes through without sending, while Ctrl-Shift-Enter sends.
+  t.client.views(workspaceId, {
+    palette: { revision: head, actions, canUndo: true },
+  });
+  t.client.thread("t1", fixtureEvents("text_reply"));
+  t.flush();
+  await user.keyboard("idle draft{Control>}q{/Control}");
+  expect(field.value).toBe("idle draft");
+  const promptsBefore = t.client.callsTo("thread.prompt").length;
+  await user.keyboard("{Control>}{Shift>}{Enter}{/Shift}{/Control}");
+  expect(t.client.callsTo("thread.prompt")).toHaveLength(promptsBefore + 1);
+  expect(t.client.callsTo("thread.prompt").at(-1)?.params).toEqual({ threadId: "t1", text: "idle draft" });
+
+  // Touch screen plain Enter and Shift+Enter stay newlines inside Frame even with default bindings (UI-421).
+  t.client.views(workspaceId, {
+    palette: { revision: later, actions: [], canUndo: false },
+  });
+  t.flush();
+  const pointer = new PointerMedia(true);
+  try {
+    await user.keyboard("touch one{Enter}{Shift>}{Enter}{/Shift}touch two");
+    expect(field.value).toBe("touch one\n\ntouch two");
+    expect(t.client.callsTo("thread.prompt")).toHaveLength(promptsBefore + 1);
+  } finally {
+    pointer.restore();
+  }
 });

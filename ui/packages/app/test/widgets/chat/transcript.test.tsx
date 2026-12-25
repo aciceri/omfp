@@ -18,6 +18,7 @@ import {
 } from "../../../src/sdk/index.ts";
 import { TranscriptWidget } from "../../../src/widgets/chat/index.ts";
 import { renderWithHost } from "../../support/host.tsx";
+import { installResizeObserver, resize } from "../../support/resize.ts";
 import { fixtureEvents, isEvent } from "./fixtures.ts";
 import { ManualClock, renderThread, THREAD } from "./harness.tsx";
 import { fakeLayout, LIST_TOP, pagedLayout } from "./layout.ts";
@@ -865,6 +866,25 @@ describe("transcript", () => {
     expect([element.scrollTop, element.dataset.pinned]).toEqual([4395, "false"]);
     fireEvent.scroll(element);
     expect([element.scrollTop, element.dataset.pinned]).toEqual([4395, "false"]);
+  });
+
+  // spec: UI-1866
+  test("a view at its end stays there when a phone's keyboard takes a part of its height; one scrolled up stays put", () => {
+    const restore = installResizeObserver();
+    try {
+      renderThread(<TranscriptWidget />, longHistory(50));
+      const element = transcript();
+      scrollTo(element, 4400, 5000);
+      Object.defineProperty(element, "clientHeight", { configurable: true, value: 139 });
+      resize(element, 402);
+      expect([element.scrollTop, element.dataset.pinned]).toEqual([5000, "true"]);
+      fireEvent.wheel(element, { deltaY: -120 });
+      scrollTo(element, 2000, 5000);
+      resize(element, 402);
+      expect([element.scrollTop, element.dataset.pinned]).toEqual([2000, "false"]);
+    } finally {
+      restore();
+    }
   });
 
   // spec: UI-044

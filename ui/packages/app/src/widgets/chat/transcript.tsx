@@ -443,7 +443,8 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
       follow(containerRef.current);
     }
   });
-  // Growth outside this component's renders (the interactions footer) too.
+  // Growth outside this component's renders (the interactions footer) too, and the view's own height: a phone's
+  // keyboard takes half of it (UI-1866).
   useEffect(() => {
     const container = containerRef.current;
     const content = contentRef.current;
@@ -452,6 +453,7 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
     }
     const observer = new ResizeObserver(() => follow(container));
     observer.observe(content);
+    observer.observe(container);
     return () => observer.disconnect();
   }, [follow]);
   // A navigation command moved the current item: focus it, now if it is rendered, else once it is (a far move renders

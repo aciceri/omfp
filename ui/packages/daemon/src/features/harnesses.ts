@@ -75,7 +75,7 @@ export function installHarnesses(
     );
   });
   function begin(
-    { workspaceId, offer, access, prompt }: Omit<Handoff, "sourceThreadId">,
+    { workspaceId, offer, access, prompt, context }: Omit<Handoff, "sourceThreadId">,
     call: CallContext,
     origin: { readonly from: string } | { readonly admit: Admission },
   ) {
@@ -90,6 +90,7 @@ export function installHarnesses(
       new Params("from" in origin ? "harnesses.handoff" : "handoffs.start", {
         prompt,
         access,
+        context,
       }),
       call,
       "admit" in origin ? origin.admit : undefined,

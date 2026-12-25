@@ -60,7 +60,7 @@ export type HarnessCatalog = decode.Of<typeof HarnessCatalog>;
 
 export const HandoffText = where(str, (s) => s.length <= 65536 && s.trim() !== "" && !s.includes("\0"));
 
-/** PRT-648. A fresh conversation. The source supplies a local link, never its credentials or transcript. */
+/** PRT-648, PRT-691. A fresh conversation, never the source's credentials. `context: "chat"` gives it the whole chat. */
 export const Destination = (raw: unknown) => (raw === "pi" ? "pi" : Offer(raw));
 export const Handoff = decode.exact(
   struct({
@@ -69,6 +69,7 @@ export const Handoff = decode.exact(
     offer: Destination,
     access: HarnessAccess,
     prompt: HandoffText,
+    context: decode.optional(oneOf(["chat"])),
   }),
 );
 export type Handoff = decode.Of<typeof Handoff>;

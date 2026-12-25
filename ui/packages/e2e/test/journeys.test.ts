@@ -27,9 +27,9 @@ test(
   JOURNEY_MS,
 );
 
-// spec: UI-1731, UI-1737, UI-1739
+// spec: UI-1731, UI-1737, UI-1739, UI-1978
 test(
-  "without Pi, start with a work account and hand selected text to a new personal thread",
+  "without Pi, start with a work account and hand the chat to a new personal thread",
   async () => {
     const j = await start("native", { folders: ["alpha"], model: { native: "alpha" } });
     await j.click("[data-testid=add-thread]");
@@ -54,7 +54,7 @@ test(
     await j.element("[data-testid=harness-account]", "personal");
     const messages = await j.texts("[data-testid=message]");
     expect(messages.find((message) => message.includes("reply "))).toContain("Check the count");
-    expect(messages.join(" ")).not.toContain("Original request");
+    expect(messages.join(" ")).toContain("Original request");
     await j.screenshot("account");
     await j.click("[data-testid=header-more]");
     await j.click("[data-testid=fork-lineage]", "Handed off from");

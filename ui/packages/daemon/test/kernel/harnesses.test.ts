@@ -1,6 +1,6 @@
 // Native conversation through the daemon, its WebSocket and real worker supervision (PRT-639, DMN-1735).
 import { expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { INDEX_TOPIC, threadTopic } from "@omfp/protocol";
 import { CallError, effectUnknown } from "../../../client/src/index.ts";
@@ -659,6 +659,66 @@ test("a linked handoff starts a fresh session with chosen text only, and the ori
     expect(restored.find((thread) => thread.id === fresh.id)?.provenance.createdBy).toEqual(fresh.provenance.createdBy);
     expect(restored.find((thread) => thread.id === original.id)?.harness).toEqual(from.identity);
     await expect(c.call("harnesses.handoff", request)).rejects.toThrow(/account|profile/i);
+  } finally {
+    c.close();
+    await t.stop();
+    removeDir(t);
+  }
+}, 30000);
+
+// spec: PRT-691, DMN-1921
+test("a handoff with its chat gives the new agent every message and a private record deleted with the thread", async () => {
+  const f = configured();
+  const t = await f.launch(true);
+  const c = client(t.daemon);
+  try {
+    const [work] = (await c.call("workspaces.list", {})).workspaces;
+    if (!work) throw new Error("Missing test workspace");
+    const workspaceId = work.id;
+    const profiles = (await c.call("harnesses.list", { workspaceId })).profiles;
+    const from = profiles.find((p) => p.identity.kind === "claude");
+    const to = profiles.find((p) => p.identity.kind === "codex");
+    if (!from || !to) throw new Error("Missing user-selected profiles");
+    const original = await c.call("harnesses.create", {
+      workspaceId,
+      offer: from.offer,
+      access: "full",
+      prompt: "the first question",
+    });
+    c.subscribe(threadTopic(original.id));
+    await until(
+      c,
+      "initial turn",
+      (m) => m.thread(original.id)?.state.transcript.length === 2 && m.thread(original.id)?.state.settled === true,
+    );
+    const request = {
+      sourceThreadId: original.id,
+      workspaceId,
+      offer: to.offer,
+      access: "full",
+      prompt: "carry on",
+    } as const;
+    const raw = await RawSocket.ready(t.daemon);
+    try {
+      expect(await raw.request("harnesses.handoff", { ...request, context: "everything" })).toMatchObject({
+        ok: false,
+      });
+    } finally {
+      raw.close();
+    }
+    const fresh = await c.call("harnesses.handoff", { ...request, context: "chat" });
+    expect(fresh.title).toBe("carry on");
+    c.subscribe(threadTopic(fresh.id));
+    await until(c, "new turn", (m) => m.thread(fresh.id)?.state.settled === true);
+    const said = JSON.stringify(c.model.thread(fresh.id)?.state.transcript[0]?.message);
+    expect(said).toContain("carry on");
+    expect(said).toContain("the first question");
+    const record = /\/[^\s"\\]+handoff\.md/.exec(said)?.[0] ?? "";
+    expect(record).toContain(fresh.id);
+    expect(readFileSync(record, "utf8")).toContain("## User\n\nthe first question");
+    expect(statSync(record).mode & 0o777).toBe(0o600);
+    await c.call("threads.delete", { threadId: fresh.id });
+    expect(existsSync(record)).toBe(false);
   } finally {
     c.close();
     await t.stop();

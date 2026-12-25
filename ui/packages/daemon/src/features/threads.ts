@@ -27,11 +27,12 @@
  * `threads/interrupted.ts` (turns a daemon stop or a crash interrupted).
  */
 
-import { rm } from "node:fs/promises";
-import { dirname } from "node:path";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { decode, type ThreadState } from "@omfp/core";
 import type { PromptResult, ThreadSummary, ThreadsStopped } from "@omfp/protocol";
 import { Image, type Said, type Taken } from "../agent/conversation.ts";
+import { type ChatSnapshot, chatHandoff, chatRecord } from "../handoff/chat.ts";
 import type { CallContext, KernelContext } from "../kernel/context.ts";
 import { Params, ProtocolError, toErrorBody } from "../kernel/errors.ts";
 import type { ThreadRuntime } from "../kernel/threads.ts";
@@ -154,6 +155,8 @@ export function install(k: KernelContext): void {
         "conflict",
         "The source thread is no longer in this workspace. Nothing was sent. Refresh the thread before handing it off.",
       );
+    // Taken before anything is created: a chat that cannot be read leaves no thread behind (DMN-1921).
+    const chat = source && params.optionalString("context") === "chat" ? await chatOf(k, source) : undefined;
     const handoff = admit?.();
     const thread = k.threads.create(spec);
     if (handoff) {
@@ -172,7 +175,7 @@ export function install(k: KernelContext): void {
       k,
       thread,
       call,
-      source || handoff ? { handoff: text } : text,
+      source || handoff ? { handoff: text, ...(chat && { chat }) } : text,
       images,
       handoff ? () => handoff.rollback(thread.id) : undefined,
     );
@@ -330,16 +333,29 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
   return firstPrompt(k, thread, call, text, images, () => rollbackWorkspace(created));
 }
 
+async function chatOf(k: KernelContext, threadId: string): Promise<ChatSnapshot> {
+  const thread = k.threads.require(threadId);
+  await thread.hydrate();
+  const { transcript, settled } = thread.state;
+  return { id: thread.id, title: thread.row.title, working: !settled, entries: transcript };
+}
+
 async function firstPrompt(
   k: KernelContext,
   thread: ThreadRuntime,
   call: CallContext,
-  first: string | { readonly handoff: string },
+  first: string | { readonly handoff: string; readonly chat?: ChatSnapshot },
   images: Image[] | undefined,
   rollback?: () => Promise<void> | void,
 ) {
   if (first !== "" || images !== undefined) {
+    // Beside the thread's sessions, so that it is deleted with the thread.
+    const record = join(dirname(thread.sessionDir), "handoff.md");
     try {
+      if (typeof first !== "string" && first.chat) {
+        await mkdir(dirname(record), { recursive: true });
+        await writeFile(record, chatRecord(first.chat), { mode: 0o600, flag: "wx" });
+      }
       await thread.start();
     } catch (error) {
       // The thread's host never ran for it: the call leaves nothing behind (DMN-211).
@@ -353,7 +369,10 @@ async function firstPrompt(
       // Only the selected excerpt should name this conversation. The agent and history keep a safe
       // introduction so a shell or slash command at the start of the excerpt stays ordinary text.
       const titleText = typeof first === "string" ? first : first.handoff;
-      const text = typeof first === "string" ? first : `Continue from this user-selected handoff.\n\n${first.handoff}`;
+      const text =
+        typeof first === "string"
+          ? first
+          : `Continue from this user-selected handoff.\n\n${first.chat ? chatHandoff(first.handoff, first.chat, record) : first.handoff}`;
       await promptThread(
         k,
         thread,

@@ -1129,13 +1129,19 @@ test("the access command offers a matching mode and requires a separate click, e
   await t.user.click(choice);
   expect(screen.getByTestId("handoff-target").textContent).toContain("Away · Antigravity · local · Mac · Full YOLO");
   expect(screen.getByRole("alert").textContent).toContain("without asking");
-  expect(screen.getByTestId("handoff-send").hasAttribute("disabled")).toBe(true);
   await t.user.type(screen.getByRole("textbox"), "Review the plan");
   expect(t.client.callsTo("harnesses.handoff")).toHaveLength(0);
   expect(t.host.window.get(SELECTED_THREAD)).toBe("t1");
   await t.user.click(screen.getByTestId("handoff-send"));
   expect(t.client.callsTo("harnesses.handoff").map((c) => c.params)).toEqual([
-    { workspaceId: "w1", sourceThreadId: "t1", prompt: "Review the plan", offer: grant, access: "full" },
+    {
+      workspaceId: "w1",
+      sourceThreadId: "t1",
+      prompt: "Review the plan",
+      offer: grant,
+      access: "full",
+      context: "chat",
+    },
   ]);
   expect(t.client.callsTo("thread.prompt")).toHaveLength(0);
   expect(t.client.callsTo("threads.update")).toHaveLength(0);
@@ -1260,6 +1266,7 @@ test("handoff requires a destination and a typed excerpt, then a link opens the 
       prompt: "Review one file",
       access: "full",
       offer,
+      context: "chat",
     },
   ]);
   expect(t.host.window.get(SELECTED_THREAD)).toBe("t2");
@@ -1331,6 +1338,35 @@ test("the handoff keeps the selected text editable while the source receives ano
   await t.user.clear(editor);
   await t.user.click(dialog.getByRole("button", { name: "Recent chat" }));
   expect(editor.value).toBe("You\nlate message");
+});
+
+// spec: UI-1978
+test("the whole chat goes along without a note, and leaving it out says so and asks for text", async () => {
+  const t = accessSetup();
+  t.client.answers.set("harnesses.list", () => ({ profiles: [{ identity: away, offer: grant }] }));
+  t.client.answers.set("harnesses.handoff", () => thread("elsewhere", "Other", "w2"));
+  await fromMore(t.user, "handoff-open");
+  const dialog = within(await screen.findByTestId("handoff-dialog"));
+  await t.user.click(await dialog.findByTestId("access-choice"));
+  const whole = dialog.getByRole("checkbox", { name: "Include the whole chat" }) as HTMLInputElement;
+  const send = dialog.getByTestId("handoff-send") as HTMLButtonElement;
+  expect(whole.checked).toBe(true);
+  await t.user.click(whole);
+  expect(send.disabled).toBe(true);
+  expect(dialog.getByRole("status").textContent).toContain("only the text");
+  await t.user.click(whole);
+  expect(send.disabled).toBe(false);
+  await t.user.click(send);
+  expect(t.client.callsTo("harnesses.handoff").map((c) => c.params)).toEqual([
+    {
+      workspaceId: "w1",
+      sourceThreadId: "t1",
+      prompt: "Continue where this chat stopped.",
+      offer: grant,
+      access: "full",
+      context: "chat",
+    },
+  ]);
 });
 
 // spec: UI-1757

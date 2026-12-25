@@ -1,6 +1,6 @@
-/** UI-1739, UI-1754, UI-1755, UI-1760, UI-1761, UI-1769, UI-1783. A user sends one edited excerpt to another account or a paired inbox. */
+/** UI-1739, UI-1754, UI-1755, UI-1760, UI-1761, UI-1769, UI-1783, UI-1978. A user sends the whole chat or one edited excerpt to another account or a paired inbox. */
 import type { Handoff, HandoffIndex, HarnessIdentity, HarnessOption, OpenHandoff, ThreadSummary } from "@omfp/protocol";
-import { Button, Dialog, Select, TextArea } from "omfp/kit";
+import { Button, Checkbox, Dialog, Select, TextArea } from "omfp/kit";
 import {
   canReceiveNote,
   copyToChat,
@@ -189,12 +189,13 @@ export function HandoffDialog({ source, incoming, close }: Props) {
   const [prompt, edit] = useState(incoming?.prompt ?? "");
   const conversation = useThread(source?.id);
   const [note, setNote] = useState<string>();
+  const [whole, setWhole] = useState(true);
   const [discard, setDiscard] = useState(false);
   const [attempt, setAttempt] = useState<Readonly<{ id: string; target: Target; prompt: string; sent: boolean }>>();
   function insert(range: "last" | "recent" | "reply") {
-    if (!conversation || prompt || sending || unknown) return;
+    if (!conversation || sending || unknown) return;
     const excerpt = handoffExcerpt(conversation.state.transcript, range);
-    edit(excerpt.text);
+    if (excerpt.text) edit(prompt.trim() ? `${prompt.trimEnd()}\n\n${excerpt.text}` : excerpt.text);
     setNote(!excerpt.text ? text.empty : excerpt.shortened ? text.omitted : undefined);
   }
   const [sending, setSending] = useState(false);
@@ -209,7 +210,10 @@ export function HandoffDialog({ source, incoming, close }: Props) {
     setError(undefined);
     setDiscard(false);
   }
-  const ready = online && !sending && !unknown && !!selected && !invalid && prompt.trim() !== "";
+  // Only a new thread on this machine can read the record of the chat. Other targets get the text alone.
+  const carries = source !== undefined && !existing && !route;
+  const ready =
+    online && !sending && !unknown && !!selected && !invalid && (prompt.trim() !== "" || (carries && whole));
   async function send() {
     if (!ready || !selected) return;
     setSending(true);
@@ -258,10 +262,19 @@ export function HandoffDialog({ source, incoming, close }: Props) {
         else setError(text.retryDraft);
         return;
       }
-      const request = { workspaceId, offer: selected.profile ? selected.id : "pi", access: selected.access, prompt };
+      const request = {
+        workspaceId,
+        offer: selected.profile ? selected.id : "pi",
+        access: selected.access,
+        prompt: prompt.trim() ? prompt : text.resume,
+      };
       const next = incoming
         ? await call("handoffs.start", { ...request, id: incoming.id, grant: incoming.grant })
-        : await call("harnesses.handoff", { ...request, sourceThreadId: source.id });
+        : await call("harnesses.handoff", {
+            ...request,
+            sourceThreadId: source.id,
+            ...(whole && { context: "chat" as const }),
+          });
       const id = handoffThreadId(next, source ? { ...request, sourceThreadId: source.id } : request, selected.profile);
       if (!id) {
         setUnknown(true);
@@ -411,7 +424,20 @@ export function HandoffDialog({ source, incoming, close }: Props) {
                   : text.scope}
             </p>
           )}
-          {!prompt && conversation?.state.transcript.length ? (
+          {carries && (
+            <>
+              <Checkbox
+                data-testid="handoff-whole"
+                isSelected={whole}
+                isDisabled={sending || unknown}
+                onChange={setWhole}
+              >
+                {text.whole}
+              </Checkbox>
+              <p role={whole ? undefined : "status"}>{whole ? text.wholeHint : text.textOnly}</p>
+            </>
+          )}
+          {(!prompt || !carries) && conversation?.state.transcript.length ? (
             <>
               <div className="omfp-handoff__context">
                 <Button

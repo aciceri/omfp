@@ -10,6 +10,8 @@ import { type Exit, type Invocation, openPipe } from "./pipe.ts";
 type Params = Record<string, unknown>;
 export type Incoming = { readonly method: string; readonly params: Params; readonly id?: string | number };
 type Pending = ReturnType<typeof Promise.withResolvers<Params>>;
+/** An ordinary reply has a deadline. An ACP prompt's reply ends the turn, possibly hours after acceptance (DMN-1823). */
+type Deadline = number | { readonly acceptWithinMs: number; readonly turn: { readonly accepted: boolean } };
 
 export function lost(stage: string, exit?: Exit) {
   return new RpcFailure(
@@ -68,7 +70,7 @@ export function requests(
     closed: pipe.closed,
     close: pipe.close,
     send: pipe.send,
-    async ask(method: string, params: Params, timeoutMs = 8_000): Promise<Params> {
+    async ask(method: string, params: Params, deadline: Deadline = 8_000): Promise<Params> {
       if (pending.size >= 32)
         throw new RpcFailure(
           "limit_reached",
@@ -76,12 +78,16 @@ export function requests(
         );
       const id = next++;
       const call = Promise.withResolvers<Params>();
-      const timer = setTimeout(() => {
-        if (pending.delete(id)) {
-          call.reject(lost(method));
-          void pipe.close();
-        }
-      }, timeoutMs);
+      const timer = setTimeout(
+        () => {
+          if (typeof deadline !== "number" && deadline.turn.accepted) return;
+          if (pending.delete(id)) {
+            call.reject(lost(method));
+            void pipe.close();
+          }
+        },
+        typeof deadline === "number" ? deadline : deadline.acceptWithinMs,
+      );
       pending.set(id, call);
       try {
         pipe.send({ id, method, params, ...(protocol === "jsonrpc" && { jsonrpc: "2.0" }) });

@@ -281,7 +281,11 @@ export async function openAntigravity(
             leave = bridge?.enter(turn.signal);
             turn.signal.addEventListener("abort", interrupt, { once: true });
             const prompt = [...(text ? [{ type: "text", text }] : []), ...(images ?? [])];
-            return rpc.ask("session/prompt", { sessionId: id, prompt }, LONG_CALL_DEADLINE_MS);
+            return rpc.ask(
+              "session/prompt",
+              { sessionId: id, prompt },
+              { acceptWithinMs: LONG_CALL_DEADLINE_MS, turn },
+            );
           }, turn.signal);
           response.finish(result.stopReason);
         } finally {

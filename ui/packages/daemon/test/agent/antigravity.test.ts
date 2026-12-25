@@ -1,5 +1,5 @@
 // DMN-1813, DMN-1796, DMN-1797. One actual JSON-RPC subprocess per prompt. The installed CLI test uses a new, unsigned-in home.
-import { expect, test } from "bun:test";
+import { expect, jest, test } from "bun:test";
 import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -220,6 +220,43 @@ test("rejection hides the prompt, an unacknowledged turn blocks replay, and a mo
     await expect(doomed.say("report")).rejects.toMatchObject({ details: { effect: "unknown" } });
     expect(doomed.events).toHaveLength(0);
   }
+});
+
+// spec: DMN-1823, DMN-1796
+test("a silent ACP peer still times out before acceptance and the prompt is never replayed", async () => {
+  await using f = await open();
+  jest.useFakeTimers();
+  const pending = f.say("no-receipt");
+  try {
+    // Let the peer's first retirement tick elapse before returning to the real clock.
+    jest.advanceTimersByTime(601_000);
+  } finally {
+    jest.useRealTimers();
+  }
+  await expect(pending).rejects.toMatchObject({ details: { effect: "unknown" } });
+  await expect(f.say("follow")).rejects.toMatchObject({ details: { effect: "unknown" } });
+  expect(f.events).toHaveLength(0);
+});
+
+// spec: DMN-1823, DMN-1796, DMN-1797
+test("accepted Antigravity work survives hours under the clock and still finishes once", async () => {
+  await using f = await open();
+  jest.useFakeTimers();
+  let question: string;
+  try {
+    await f.say("approve");
+    question = await f.questions.next();
+    jest.advanceTimersByTime(3 * 60 * 60_000);
+  } finally {
+    jest.useRealTimers();
+  }
+  await f.answer(question, true);
+  expect(await f.settled.next()).toBe(false);
+  expect(JSON.stringify(f.events)).toContain('"one"');
+  expect(JSON.stringify(f.events)).not.toContain("lost contact");
+  await f.say("follow");
+  await f.settled.next();
+  expect(JSON.stringify(f.events)).toContain("resume reply");
 });
 
 // spec: DMN-1796, DMN-1797

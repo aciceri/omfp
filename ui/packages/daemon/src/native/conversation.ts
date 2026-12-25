@@ -14,6 +14,8 @@ type Waiting = Withdrawn["soon"][number];
 type Output = Exclude<AgentEvent, { type: "agent_start" | "agent_settled" | "queue_update" }>;
 export interface Turn {
   readonly signal: AbortSignal;
+  /** True once this turn has taken the prompt, including through a tool or a permission request. */
+  readonly accepted: boolean;
   /** Publish the user's message only after the harness has accepted the turn. */
   accept(): void;
   emit(event: Output): void;
@@ -190,6 +192,9 @@ export class NativeConversation implements Does<typeof Conversation> {
     this.#active = flight;
     const turn: Turn = {
       signal: flight.controller.signal,
+      get accepted() {
+        return flight.accepted;
+      },
       accept: () => {
         if (this.#active !== flight || flight.accepted) return;
         flight.accepted = true;

@@ -96,6 +96,7 @@ for await (const line of console) {
       const text: unknown = params.prompt[0];
       if (!isObject(text) || typeof text.text !== "string") throw new Error("The first block should hold the prompt.");
       request = text.text;
+      if (request === "no-receipt") break;
       if (request.startsWith("tool:")) {
         // Stdio can beat the ACP tool announcement on the other pipe.
         chunk(tools ? await tools.invoke(request.slice(5)) : "absent");

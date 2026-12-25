@@ -148,6 +148,19 @@ export const shell = {
     awaitingMany: (count: number) => `${count} threads await input`,
     threadState: (title: string, state: string) => `${title}: ${state}`,
   },
+  updates: {
+    ready: "omfp was updated.",
+    reload: "Reload",
+    done: "You are on the updated omfp.",
+    waiting: (title: string | null) =>
+      `${title === null ? "The installed version" : `Update “${title}”`} starts when nothing is running.`,
+    restart: "Restart now",
+    previous: "This is omfp before the last update.",
+    undo: "Undo the update",
+    tryAgain: "Open the updated omfp",
+    undoCommand: "Go back to omfp before the last update",
+    tooMuchDraft: "The images in your unsent message are too large to keep. Send or remove them, then reload.",
+  },
   token: {
     title: "Connect to the daemon",
     help: "Open the link printed by `omfp daemon`, or paste the access token from its data directory.",

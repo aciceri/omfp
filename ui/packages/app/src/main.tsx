@@ -26,6 +26,7 @@ import { Frame } from "./frame/frame.tsx";
 import { browserNotifications } from "./frame/notifications.ts";
 import { browserPush } from "./frame/push.ts";
 import { registerServiceWorker } from "./frame/service-worker.ts";
+import { browserUpdates, restoreDrafts } from "./frame/updates.ts";
 import { onWake } from "./frame/wake.ts";
 import { Gallery } from "./gallery/gallery.tsx";
 import { isGalleryPath } from "./gallery/params.ts";
@@ -107,6 +108,7 @@ function Connection({ token, onToken }: { token: string; onToken: (token: string
     <OmfpProvider host={host}>
       <Frame
         door={door}
+        {...(updates === undefined ? {} : { updates })}
         {...(notifications === undefined ? {} : { notifications })}
         {...(push === undefined ? {} : { push })}
       />
@@ -173,6 +175,7 @@ function openHost(token: string): { host: OmfpHost; client: Client } {
     }
     followPlace(host);
   }
+  restoreDrafts(host, window.sessionStorage);
   return { host, client };
 }
 
@@ -193,4 +196,13 @@ const worker = gallery
 const notifications = gallery ? undefined : browserNotifications(worker);
 const door = browserDoor({ location: window.location, fetch: (url, init) => window.fetch(url, init) });
 const push = browserPush(worker, pageStorage());
+const updates = gallery
+  ? undefined
+  : browserUpdates({
+      document,
+      location: window.location,
+      history: window.history,
+      storage: window.sessionStorage,
+      takeOver: () => worker?.takeOver() ?? Promise.resolve(),
+    });
 createRoot(container).render(gallery ? <Gallery search={window.location.search} /> : <Root />);

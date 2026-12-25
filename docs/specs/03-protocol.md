@@ -110,6 +110,8 @@ session events as the reducer of `@omfp/core` consumes them (D-26). Methods a wo
 | PRT-010 | Every request MUST have a client-chosen `id`, unique per connection; the response echoes it. Responses MAY arrive out of request order. |
 | PRT-635 | **An effect that is not known**: an error for a request the daemon passed to a host that then answered too late or went away MUST carry `details: { effect: "unknown" }`: what was asked may have been done. An error for a request that was never passed on (refused, or its host not running) MUST NOT carry it. A client treats a response it never got (the connection dropped after the request was sent) the same way. |
 | PRT-658 | A native prompt blocked before dispatch by an unresolved earlier turn MUST carry `details.previousEffect` set to `unknown` and omit `details.effect`. Keep `effect` for the current request (PRT-635). Neither marker authorizes retry or release of the original reservation. |
+| PRT-670 | The `index` state MAY carry `release`: `web`, the mark of the page the daemon serves now (`null` when that page has none), and `pending`, the update waiting for a restart with its title, or `null`. `release_changed` replaces it. A client MUST read a missing `release` as unknown. |
+| PRT-671 | `releases.list` MUST answer the releases of this installation, newest first, with `current`, `previous`, `waiting` and `problem`. `releases.apply { id }` and `releases.undo` answer the same after the change. A daemon without its launcher MUST answer `unsupported`, an unknown release `not_found`, an undo or restart with nothing to do `conflict`. |
 
 ## Topics, snapshots and catch-up
 

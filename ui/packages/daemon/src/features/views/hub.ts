@@ -151,6 +151,9 @@ export class ViewsHub {
 
   constructor(private readonly k: KernelContext) {
     this.files = new ModuleFiles(() => this.exports());
+    k.web.onChange(() => {
+      this.#exports = null;
+    });
     k.store.migrate("views", STORE_MIGRATIONS);
     this.#palettes = new Palettes(k, (id, palette, overlay) => {
       const log = this.#logs.get(id);
@@ -185,9 +188,9 @@ export class ViewsHub {
     });
   }
 
-  /** The export names of the bundle's import-map modules (`<webDir>/widget-exports.json`), read once. */
+  /** The export names of the bundle's import-map modules (`<webDir>/widget-exports.json`), read once per bundle. */
   exports(): Exports | undefined {
-    if (this.#exports === null) this.#exports = readExports(this.k.options.webDir);
+    if (this.#exports === null) this.#exports = readExports(this.k.web.dir);
     return this.#exports;
   }
 

@@ -34,6 +34,7 @@ import { secret } from "./kernel/ids.ts";
 import { writeStarterInit } from "./kernel/starter.ts";
 import { DEFAULT_MODEL } from "./pi/models.ts";
 import { defaultConfigDir, defaultDataDir, defaultHome } from "./places.ts";
+import { READY, RESTART, takeLaunched } from "./releases/child.ts";
 
 const USAGE = `usage: omfp daemon [options]
 
@@ -158,6 +159,7 @@ if (values["user-init"] === undefined && writeStarterInit(userInit)) {
   process.stderr.write(`omfp: wrote the starter ${userInit} (the default flavor and the browser plugin)\n`);
 }
 
+const launched = takeLaunched(process.env);
 const daemon = await startDaemon({
   dataDir,
   home: resolve(values.home),
@@ -175,29 +177,36 @@ const daemon = await startDaemon({
   ...(values["workspace-host"] === undefined ? {} : { workspaceHost: resolve(values["workspace-host"]) }),
   ...(idleMinutes === undefined ? {} : { idleTimeoutMs: idleMinutes * 60_000 }),
   log: (line) => process.stderr.write(`${line}\n`),
+  ...(launched === undefined ? {} : { releases: { launched, restart: () => stop("an update", RESTART) } }),
 });
 process.stdout.write(`${daemon.url} ${daemon.token}\n`);
 const page = daemon.url.replace(/^ws:/, "http:").replace(/\/api\/ws$/, "/");
 process.stderr.write(`omfp: ${page}#token=${encodeURIComponent(daemon.token)}\n`);
 
 let stopping = false;
-for (const signal of ["SIGINT", "SIGTERM"] as const) {
-  process.on(signal, () => {
-    if (stopping) {
-      process.stderr.write(`omfp: ${signal} again, exiting now\n`);
-      process.exit(1);
-    }
-    stopping = true;
-    setTimeout(() => {
-      process.stderr.write(`omfp: not stopped within ${STOP_GRACE_MS} ms, exiting now\n`);
-      process.exit(1);
-    }, STOP_GRACE_MS).unref();
-    daemon.stop().then(
-      () => process.exit(0),
-      (error: unknown) => {
-        process.stderr.write(`${String(error)}\n`);
-        process.exit(1);
-      },
-    );
-  });
+/** Stops the daemon gracefully and exits with `code`; asked again, exits at once. */
+function stop(why: string, code: number): void {
+  if (stopping) {
+    process.stderr.write(`omfp: ${why} again, exiting now\n`);
+    process.exit(1);
+  }
+  stopping = true;
+  setTimeout(() => {
+    process.stderr.write(`omfp: not stopped within ${STOP_GRACE_MS} ms, exiting now\n`);
+    // A launcher that waits for an update still gets to start it.
+    process.exit(code === RESTART ? RESTART : 1);
+  }, STOP_GRACE_MS).unref();
+  daemon.stop().then(
+    () => process.exit(code),
+    (error: unknown) => {
+      process.stderr.write(`${String(error)}\n`);
+      process.exit(code === RESTART ? RESTART : 1);
+    },
+  );
+}
+for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => stop(signal, 0));
+if (launched !== undefined) {
+  process.send?.(READY);
+  // Its launcher died without a word: a daemon nobody can stop or restart must not stay behind.
+  process.on("disconnect", () => stop("the launcher is gone", 0));
 }

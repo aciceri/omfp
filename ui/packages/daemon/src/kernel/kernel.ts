@@ -44,6 +44,7 @@ import { Routes } from "./routes.ts";
 import { Store, type ThreadRow, type WorkspaceRow } from "./store.ts";
 import { ThreadRuntime } from "./threads.ts";
 import { UserHostRuntime } from "./user-host.ts";
+import { WebBundles } from "./web.ts";
 import { Windows } from "./windows.ts";
 import { type HostTiming, topLevelFolders, uniqueName, WorkspaceRuntime } from "./workspaces.ts";
 
@@ -119,6 +120,8 @@ export class Kernel implements KernelContext {
   readonly hosts = new HostHandlerTable();
   /** The telemetry of the kernel and its hosts (DMN-1260); export failures go to the daemon's log only. */
   readonly telemetry: TelemetryHub;
+  readonly web: WebBundles;
+  readonly busy = new Set<() => boolean>();
   readonly paths: KernelPaths;
   readonly options: Readonly<DaemonOptions>;
   readonly #store: Store;
@@ -145,6 +148,7 @@ export class Kernel implements KernelContext {
     this.telemetry = new TelemetryHub(config.versions, (line) => config.log(line));
     this.paths = config.paths;
     this.options = config.daemon;
+    this.web = new WebBundles(config.daemon.webDir);
     this.#agents = config.agents(this, config.timing.deadlineMs);
     this.#store = new Store(join(config.paths.dataDir, "omfp.sqlite"));
     this.store = this.#store;
@@ -298,7 +302,7 @@ export class Kernel implements KernelContext {
       row.name !== null && !this.#nameTaken(row.name) ? row.name : uniqueName(basename(row.path), this.#nameTaken);
     const workspace = new WorkspaceRuntime(row, name, this.#workspaces.size, {
       entry: this.config.workspaceHost,
-      ...(this.options.webDir !== undefined && { webDir: this.options.webDir }),
+      ...(this.web.dir !== undefined && { webDir: this.web.dir }),
       timing: this.config.timing,
       dataDir: this.paths.dataDir,
       userInit: this.paths.userInit,
@@ -395,6 +399,7 @@ export class Kernel implements KernelContext {
       widgets: [],
       models: null,
       login: null,
+      release: null,
     };
   }
 
@@ -667,6 +672,8 @@ function applyIndex(state: IndexSnapshot, event: IndexEvent): IndexSnapshot {
       return { ...state, models: event.models };
     case "login_changed":
       return { ...state, login: event.login ?? null };
+    case "release_changed":
+      return { ...state, release: event.release };
   }
 }
 

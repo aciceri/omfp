@@ -62,6 +62,7 @@ import type { DaemonOptions } from "./daemon.ts";
 import type { EventLog, TopicSource } from "./event-log.ts";
 import type { ThreadRow } from "./store.ts";
 import type { ThreadRuntime } from "./threads.ts";
+import type { WebBundles } from "./web.ts";
 import type { WorkspaceRuntime } from "./workspaces.ts";
 
 /** Who calls a method. */
@@ -395,6 +396,10 @@ export interface KernelContext {
   readonly hosts: HostHandlers;
   readonly telemetry: TelemetryHub;
   readonly http: HttpRoutes;
+  /** The web bundle served, which an update may change (D-41). */
+  readonly web: WebBundles;
+  /** What a restart for an update waits for (D-41): each says whether it runs something the restart would cut. */
+  readonly busy: Set<() => boolean>;
   readonly paths: KernelPaths;
   /** The options the daemon was started with. */
   readonly options: Readonly<DaemonOptions>;

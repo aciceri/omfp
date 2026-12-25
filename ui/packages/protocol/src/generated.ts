@@ -790,7 +790,42 @@ export type IndexEvent =
   | {
     kind: "login_changed";
     login?: LoginActivity | null;
+  }
+  /** Another web bundle is served, or an update waits for a restart (PRT-670): replaces `release`. */
+  | {
+    kind: "release_changed";
+    release: ReleaseStatus | null;
   };
+
+/** What a window needs to know of updates (PRT-670). */
+export type ReleaseStatus = {
+  /** The update that waits until the daemon may restart; its title, `null` for a return to the installed version. */
+  pending: { title: string | null } | null;
+  /** The mark of the page the daemon serves now: a window showing another one is outdated. `null` when unmarked. */
+  web: string | null;
+};
+
+/** A version of omfp made over the installed one (D-41). */
+export type ReleaseInfo = {
+  /** ISO 8601. */
+  createdAt: string;
+  id: string;
+  title: string;
+};
+
+/** Result of `releases.list`, `releases.apply` and `releases.undo` (PRT-671). */
+export type ReleasesState = {
+  /** The release chosen; `null` is the installed version. */
+  current: string | null;
+  /** Where `releases.undo` goes; `null` is the installed version. */
+  previous: string | null;
+  /** The release last taken back because it did not run. */
+  problem: { message: string; release: string } | null;
+  /** The newest first. */
+  releases: ReleaseInfo[];
+  /** Whether `current` still waits for the daemon's restart. */
+  waiting: boolean;
+};
 
 /** State of the `index` topic. */
 export type IndexSnapshot = {
@@ -806,6 +841,8 @@ export type IndexSnapshot = {
    * `auth.status` does, then every `auth.status` and every login or logout again.
    */
   models?: number | null;
+  /** The page served and a waiting update (PRT-670); missing or `null` before the daemon knows. */
+  release?: ReleaseStatus | null;
   settings: Settings;
   theme: Theme;
   threads: ThreadSummary[];
@@ -2569,6 +2606,10 @@ export type WriteFileParams = {
 
 /** Params and result type of every method (PRT-010). */
 export interface Methods {
+  "releases.list": { params: Empty; result: ReleasesState };
+  "releases.apply": { params: { id: string }; result: ReleasesState };
+  "releases.undo": { params: Empty; result: ReleasesState };
+  "releases.restart": { params: Empty; result: Empty };
   "system.hello": { params: HelloParams; result: HelloResult };
   "subscribe": { params: SubscribeParams; result: SubscribeResult };
   "unsubscribe": { params: TopicParams; result: Empty };

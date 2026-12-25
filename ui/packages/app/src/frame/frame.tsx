@@ -113,6 +113,8 @@ import {
 } from "./responsive.tsx";
 import { ConnectionBanner, StatusLiveRegion, Toasts } from "./status.tsx";
 import { ThreadPicker } from "./thread-picker.tsx";
+import { UpdateNotice } from "./update-notice.tsx";
+import type { Updates } from "./updates.ts";
 import { ViewAppCommand } from "./view-app.tsx";
 import { ViewPicker } from "./view-picker.tsx";
 import { useWelcome, Welcome } from "./welcome.tsx";
@@ -141,6 +143,8 @@ export interface FrameProps {
   readonly push?: PushBrowser;
   /** What may stand before the daemon (UI-1851); none by default (main.tsx passes the browser's). */
   readonly door?: Door;
+  /** The way to another build of the page (UI-1870); absent where the page cannot tell which one it is. */
+  readonly updates?: Updates;
   readonly hasFocus?: () => boolean;
   readonly focusWindow?: () => void;
   /** Timers of the out-of-sight widget checks agents ask for (UI-1210); the global timers by default. */
@@ -159,6 +163,7 @@ export function Frame({
   notifications,
   push,
   door,
+  updates,
   hasFocus = documentHasFocus,
   focusWindow = focusThisWindow,
   checkTimers,
@@ -328,6 +333,7 @@ export function Frame({
             data-launching={(launching && !launched) || undefined}
           >
             <ConnectionBanner door={door} />
+            {updates !== undefined && <UpdateNotice updates={updates} />}
             {standalone && (
               <nav className="omfp-banner" aria-label={strings.shell.standalone.navigation}>
                 <a href="/">{strings.shell.standalone.back}</a>

@@ -90,7 +90,7 @@ export function install(k: KernelContext): void {
     if (declared !== undefined) {
       from = dirname(declared.path);
     } else {
-      const webDir = k.options.webDir;
+      const webDir = k.web.dir;
       if (webDir === undefined) {
         throw new RpcFailure("not_found", "no built-in widgets: the daemon serves no web bundle");
       }

@@ -25,6 +25,7 @@ import {
   type ParsedTopic,
   type Position,
   parseTopic,
+  type ReleaseStatus,
   type RunInfo,
   type Settings,
   type SubscribeParams,
@@ -86,6 +87,8 @@ export interface Index {
   readonly widgets: readonly WidgetInfo[];
   readonly models: number | null;
   readonly login: LoginActivity | null;
+  /** The page the daemon serves and a waiting update (PRT-670); `null` until the daemon says. */
+  readonly release: ReleaseStatus | null;
 }
 
 /** A pending dialog request of a thread. */
@@ -263,6 +266,7 @@ const EMPTY_INDEX: Index = {
   widgets: [],
   models: null,
   login: null,
+  release: null,
 };
 
 function byId<T extends { id: string }>(items: readonly T[]): Map<string, T> {
@@ -309,6 +313,7 @@ function indexFromSnapshot(snapshot: IndexSnapshot): Index {
     widgets: snapshot.widgets ?? [],
     models: snapshot.models ?? null,
     login: snapshot.login ?? null,
+    release: snapshot.release ?? null,
   };
 }
 
@@ -334,6 +339,8 @@ function applyIndexEvent(index: Index, event: IndexEvent): Index {
       return { ...index, models: event.models };
     case "login_changed":
       return { ...index, login: event.login ?? null };
+    case "release_changed":
+      return { ...index, release: event.release ?? null };
   }
 }
 
@@ -737,6 +744,7 @@ export class Model implements ModelView {
       case "widgets_changed":
       case "models_changed":
       case "login_changed":
+      case "release_changed":
         if (parsed?.kind === "index") {
           this.#index = applyIndexEvent(this.#index, event);
           this.#dirty.index = true;

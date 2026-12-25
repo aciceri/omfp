@@ -53,7 +53,7 @@ export function install(k: KernelContext): void {
       const declared = await declaredReads.read(caller, uri, toolCallId);
       if (declared !== undefined) return declared;
     }
-    return readUri(uri, { defined: (method) => k.methods.has(method), webDir: k.options.webDir });
+    return readUri(uri, { defined: (method) => k.methods.has(method), webDir: k.web.dir });
   });
   k.methods.define(AgentMethods.readCancel, async (raw, call) => {
     const caller = agent(call, AgentMethods.readCancel);

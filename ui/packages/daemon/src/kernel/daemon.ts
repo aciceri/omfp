@@ -20,6 +20,7 @@ import { adapters } from "../adapters.ts";
 import type { ModelChoice } from "../contracts.ts";
 import { FEATURES } from "../features/index.ts";
 import type { Clock } from "../features/jobs/clock.ts";
+import type { Launched } from "../releases/child.ts";
 import type { TelemetryVersions } from "../telemetry/sdk.ts";
 import { daemonVersions, hasPi } from "../versions.ts";
 import { CdpRelay } from "./cdp-relay.ts";
@@ -116,6 +117,8 @@ export interface DaemonOptions {
    * `features/lifecycle.ts`); default 15 minutes, `0` never stops one.
    */
   idleTimeoutMs?: number;
+  /** What its launcher (`launch.ts`) told it and how to be started again; default: it cannot update itself (D-41). */
+  releases?: { readonly launched: Launched; readonly restart: () => void };
 }
 
 /** A running daemon. */
@@ -223,7 +226,6 @@ function serve(
   };
   let stopping: Promise<void> | undefined;
   const open = new Set<Connection>();
-  const webDir = options.webDir;
   const server = Bun.serve<SocketData>({
     hostname: options.hostname ?? "127.0.0.1",
     port: options.port ?? 0,
@@ -249,7 +251,7 @@ function serve(
       }
       if (pathname !== "/api/ws") {
         const routed = kernel.http.serve(request);
-        if (routed === undefined) return serveHttp(request, webDir);
+        if (routed === undefined) return serveHttp(request, kernel.web);
         return routed.catch((error: unknown) => {
           kernel.log(`${pathname}: ${error instanceof Error ? error.message : String(error)}`);
           return new Response("internal error", { status: 500 });

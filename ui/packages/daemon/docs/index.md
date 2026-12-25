@@ -26,6 +26,7 @@ need.
 - omfp://docs/window — the user's window: left column, mode line, tabs, `:` commands, composer, logging in.
 - omfp://docs/checking — checking your widgets, init files and views in the user's window, phones included.
 - omfp://docs/scripting — scripts outside omfp: `omfp call <method> [<params>]`, its exit statuses, the raw protocol.
+- omfp://docs/evolving — changing omfp itself: its own windows and daemon, live, with an undo.
 - omfp://docs/troubleshooting — symptoms and their causes.
 - omfp://keymap — the core's keys, the default flavor's, and the built-in commands.
 - omfp://schemas/views.json — the JSON Schema of a workspace's views manifest (the `views/<id>` topic, `views.set`).

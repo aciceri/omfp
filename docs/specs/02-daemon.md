@@ -456,6 +456,22 @@ runs as the user, like any program on the machine: it can read the daemon's toke
 in the environment of a job or a terminal, DMN-1411) and call the protocol as a window, which may answer dialogs and
 set a thread's mode. The modes are no sandbox: outside `yolo` they put each command before the user before it runs.
 
+## Releases
+
+A release (D-41) is a version of omfp made from a checkout over the installed one. `omfp evolve` makes it, the running
+daemon takes it, and the launcher every installed `omfp-daemon` starts with keeps the way back.
+
+| ID | Requirement |
+| --- | --- |
+| DMN-1850 | `omfp evolve [<checkout>]` MUST copy the checkout's program into the data directory, check its types, build its windows and start its daemon once on empty places before it names a release or tells the running daemon. A failed step MUST say what failed and leave nothing changed. |
+| DMN-1851 | `omfp evolve` MUST refuse a checkout that needs other dependencies than those installed, one that changes how existing data is stored, and one older than the data, and MUST say that a full install or a newer checkout is needed. |
+| DMN-1852 | A release whose daemon code equals the running one MUST be served to new windows at once, without a restart. Files of the bundles served before MUST stay reachable, so an open window still loads its later parts. |
+| DMN-1853 | A release with other daemon code MUST wait until no turn, question, terminal or job that is no service runs, then restart the daemon on it. `releases.restart` MUST restart at once. An undo or another release before the restart MUST replace the waiting one. |
+| DMN-1854 | The launcher MUST start the daemon again when it asks. When a release does not serve within 60 s, or ends with an error in its first 60 s, the launcher MUST run the version before, and the installed one if that fails too. `releases.list` MUST then name the release and why it was taken back. |
+| DMN-1855 | A release belongs to the installation it was made over. After another installation starts, that one MUST run, and the older releases MUST NOT be offered or applied. |
+| DMN-1856 | The daemon MUST keep the releases in use and the five newest others, and delete the rest. |
+| DMN-1857 | `releases.apply`, `releases.undo` and `releases.restart` MUST be refused to agents and workspace code. An agent uses the `omfp evolve` command, under its thread's approval mode. |
+
 ## Telemetry
 
 OpenTelemetry through `@opentelemetry/api`, a no-op until the user's init file turns it on; Bun has no

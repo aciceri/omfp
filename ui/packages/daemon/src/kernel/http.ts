@@ -6,7 +6,7 @@
  * WebSocket upgrade at `/api/ws`, refused with 403 when the request carries an `Origin` other than the daemon's own
  * (`http(s)://<Host>`) or one of the allowed origins (exact strings; a client without `Origin` is no browser
  * and may connect); `/theme.css`, empty while there is no user theme; `404` under the secret widget and file bases
- * nobody routes; and the web bundle's static files, with `index.html` (HTTP `no-store`) for every other path so the app
+ * nobody routes; and the static files of the web bundle (then of the ones served before it, `web.ts`), with `index.html` (HTTP `no-store`) for every other path so the app
  * can route it. A view's app links its own generated manifest (UI-1008, UI-1021, UI-1702); the browser worker separately
  * precaches a verified generic shell (UI-1600).
  */
@@ -14,7 +14,8 @@
 import { stat } from "node:fs/promises";
 import { isIP } from "node:net";
 import { join, sep } from "node:path";
-import { viewAppMode, viewAppPath, webManifest, withViewAppManifest } from "../../../app/index-html.ts";
+import { PREVIOUS_PAGE, viewAppMode, viewAppPath, webManifest, withViewAppManifest } from "../../../app/index-html.ts";
+import type { WebBundles } from "./web.ts";
 
 /** Paths answered `404` rather than with the app: unhandled widget/file/image requests and browser-only offline
  * aliases. */
@@ -60,7 +61,10 @@ export function originAllowed(origin: string | null, host: string | null, allowe
 }
 
 /** Answers a request that is no WebSocket upgrade. */
-export async function serveHttp(request: Request, webDir: string | undefined): Promise<Response> {
+export async function serveHttp(
+  request: Request,
+  { dir: webDir, older }: Pick<WebBundles, "dir" | "older">,
+): Promise<Response> {
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response("method not allowed", { status: 405 });
   }
@@ -74,11 +78,13 @@ export async function serveHttp(request: Request, webDir: string | undefined): P
   // App parameters may encode a folder with slashes. They are never used as file paths.
   const relative = app === undefined ? safeRelative(pathname) : "";
   if (relative === undefined) return notFound();
-  const index = join(webDir, "index.html");
-  if (relative !== "") {
-    const path = join(webDir, relative);
-    if (path !== index && (await stat(path).catch(() => undefined))?.isFile()) return new Response(Bun.file(path));
+  if (relative !== "" && relative !== "index.html") {
+    for (const dir of [webDir, ...older]) {
+      const path = join(dir, relative);
+      if ((await stat(path).catch(() => undefined))?.isFile()) return new Response(Bun.file(path));
+    }
   }
+  const index = join((url.searchParams.has(PREVIOUS_PAGE) ? older[0] : undefined) ?? webDir, "index.html");
   const page = Bun.file(index);
   if (!(await page.exists())) return notFound();
   const headers = { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" };

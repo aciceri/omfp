@@ -16,6 +16,10 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Added
 
+- omfp can change itself. `omfp evolve` turns an edited checkout into the running version: it checks the types, builds
+  the windows and tries the daemon first. Changes to the windows reach every open device at once, phones included.
+  Changes to the daemon restart it when nothing is running, or on **Restart now**. **Undo** and `omfp evolve --undo` go
+  back, and a version that does not run is taken back by itself.
 - An app for iPhone and iPad (`ios/`): it asks for the address of your omfp, signs you in with a passkey in the system's
   sign-in window when something in front of omfp asks for it, and shows omfp full screen.
 - Choose Pi, Codex, Claude Code or Antigravity for a new conversation. A reply stays with the original session and

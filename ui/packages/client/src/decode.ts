@@ -24,6 +24,7 @@ import {
   type ParsedTopic,
   ProfileName,
   parseTopic,
+  type ReleaseStatus,
   type ServerFrame,
   type Settings,
   type SubscribeResult,
@@ -162,6 +163,12 @@ function loginActivity(value: unknown): LoginActivity | null {
   };
 }
 
+function isReleaseStatus(value: unknown): value is ReleaseStatus | null | undefined {
+  if (isNullish(value)) return true;
+  if (!isObject(value) || !isOptionalString(value.web)) return false;
+  return isNullish(value.pending) || (isObject(value.pending) && isOptionalString(value.pending.title));
+}
+
 const INDEX_EVENTS: Record<IndexEvent["kind"], (event: Record<string, unknown>) => boolean> = {
   workspace_upserted: (event) => hasId(event.workspace),
   workspace_removed: (event) => typeof event.workspaceId === "string",
@@ -173,6 +180,7 @@ const INDEX_EVENTS: Record<IndexEvent["kind"], (event: Record<string, unknown>) 
   widgets_changed: (event) => isWidgetList(event.widgets),
   models_changed: (event) => isSeq(event.models),
   login_changed: (event) => isLoginActivity(event.login),
+  release_changed: (event) => isReleaseStatus(event.release),
 };
 
 /** The theme when the daemon sends none (DMN-1273): the built-in themes only. */
@@ -540,6 +548,9 @@ export function decodeIndexSnapshot(value: unknown): Decoded<IndexSnapshot> {
   if (!isLoginActivity(value.login)) {
     return invalid("expected `login` to be `{ providerId, name, url, instructions, progress }` or `null`");
   }
+  if (!isReleaseStatus(value.release)) {
+    return invalid("expected `release` to be `{ web, pending: { title } | null }` or `null`");
+  }
   const login = loginActivity(value.login);
   // Every list holds objects with a string `id`, the key the model files them under.
   return valid({
@@ -550,6 +561,7 @@ export function decodeIndexSnapshot(value: unknown): Decoded<IndexSnapshot> {
     widgets: value.widgets ?? [],
     models: value.models ?? null,
     login,
+    release: value.release ?? null,
   });
 }
 

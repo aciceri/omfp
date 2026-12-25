@@ -538,6 +538,25 @@ describe("model", () => {
     expect(decodeServerFrame(changed(1.5)).ok).toBe(false);
   });
 
+  // spec: PRT-670
+  test("the page served and a waiting update: the index follows them, and refuses a malformed status", () => {
+    const model = new Model();
+    model.track(INDEX_TOPIC);
+    expect(model.applySubscribed(INDEX_TOPIC, snapshot("i1", 1, indexState())).ok).toBe(true);
+    expect(model.index.release).toBeNull();
+    const release = { web: "aa", pending: { title: "Faster search" } };
+    expect(model.applyEvent(indexFrame("i1", 2, { kind: "release_changed", release }))).toBe("applied");
+    expect(model.index.release).toEqual(release);
+    const broken = {
+      ...indexFrame("i1", 3, { kind: "release_changed", release }),
+      event: { kind: "release_changed", release: { web: 1 } },
+    };
+    expect(decodeServerFrame(broken).ok).toBe(false);
+    expect(
+      model.applySubscribed(INDEX_TOPIC, snapshot("i2", 1, { ...indexState(), release: { web: null, pending: 1 } })).ok,
+    ).toBe(false);
+  });
+
   // spec: DMN-290, UI-640
   test("the running login: the index follows it; snapshots without one have none, missing parts read as null", () => {
     const model = new Model();

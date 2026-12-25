@@ -17,6 +17,10 @@ export const CONNECTION_ONLY: readonly string[] = [
   "widgets.report",
   "windows.answer",
   "user.call",
+  // Which omfp runs is the user's to say (D-41); an agent stages a release with the `omfp evolve` command.
+  "releases.apply",
+  "releases.undo",
+  "releases.restart",
 ];
 
 /** Throws `unauthorized` when a workspace's code may not call `method`. */

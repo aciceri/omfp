@@ -126,6 +126,14 @@ export function install(k: KernelContext): void {
       k.log(`jobs: cannot tear down the jobs of workspace ${workspace.name}: ${String(error)}`);
     });
   });
+  // A service starts again with the daemon; another run would be cut.
+  k.busy.add(() =>
+    k.workspaces
+      .list()
+      .some(({ id }) =>
+        declared.list(id).jobs.some(({ run }) => run?.status === "running" && run.trigger !== "service"),
+      ),
+  );
   // Shutdown waits for the killed processes to end (DMN-1121): a job ignoring SIGTERM gets its SIGKILL, and runs end
   // in the store before it closes.
   k.onStop(() => declared.close());

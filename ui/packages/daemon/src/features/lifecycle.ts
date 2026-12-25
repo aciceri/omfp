@@ -48,6 +48,15 @@ export function hasNothingToDo(k: KernelContext, thread: ThreadRuntime): boolean
 }
 
 export function install(k: KernelContext): void {
+  k.busy.add(() =>
+    k.threads
+      .list()
+      .some(
+        (thread) =>
+          thread.hostState !== "stopped" &&
+          (thread.state.interactions.length > 0 || thread.calls > 0 || hasPendingWork(k, thread)),
+      ),
+  );
   const timeout = k.options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
   if (timeout <= 0) return;
   const clock = k.options.clock ?? systemClock;

@@ -1,9 +1,8 @@
-/** A run starts from a copy of the draft. No turn is sent through the ordinary composer (UI-1732). */
+/** A run starts blank from a chat or with a copy of the draft (UI-1732, UI-1774). */
 import type { HarnessOption, SwarmPlan, SwarmView } from "@omfp/protocol";
 import { Button, Checkbox, Dialog, Radio, RadioGroup, Select, TextArea, TextField } from "omfp/kit";
 import {
   DRAFT_MESSAGE,
-  type DraftThread,
   decodeHarnesses,
   errorMessage,
   expandPastes,
@@ -69,10 +68,18 @@ function choices(
   return accounts;
 }
 
-export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () => void }) {
+export function SwarmLaunch({
+  source,
+  workspaceId,
+  close,
+}: {
+  source: "chat" | "draft";
+  workspaceId: string;
+  close: () => void;
+}) {
   const [message] = useWindowState(DRAFT_MESSAGE);
-  const [goal, setGoal] = useState(() => expandPastes(message.text, message.pastes));
-  const catalog = useCall("harnesses.list", { workspaceId: draft.workspaceId });
+  const [goal, setGoal] = useState(() => (source === "draft" ? expandPastes(message.text, message.pastes) : ""));
+  const catalog = useCall("harnesses.list", { workspaceId });
   const profiles = catalog.refreshing || catalog.error ? undefined : decodeHarnesses(catalog.data);
   const [selectedAccess, setAccess] = useState<SwarmPlan["access"]>();
   const access = selectedAccess ?? profiles?.defaultSwarmAccess ?? "supervised";
@@ -86,10 +93,7 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
   const [limit, setLimit] = useState("");
   const [prices, setPrices] = useState<Readonly<Record<string, string>>>({});
   // One launch per workspace in this window. Never persist the plan or restore account selections from it.
-  const key = useMemo(
-    () => windowKey<Launch | undefined>(`swarm/launch/${draft.workspaceId}`, undefined),
-    [draft.workspaceId],
-  );
+  const key = useMemo(() => windowKey<Launch | undefined>(`swarm/launch/${workspaceId}`, undefined), [workspaceId]);
   const { window } = useHost();
   const [last, remember] = useWindowState(key);
   const sending = last?.phase === "sending";
@@ -101,10 +105,7 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
   const [delivery, setDelivery] = useState(false);
   const [branch, setBranch] = useState("");
   const [repair, setRepair] = useState("");
-  const branches = useCall(
-    "swarms.targets",
-    delivery && canPush && access === "full" ? { workspaceId: draft.workspaceId } : null,
-  );
+  const branches = useCall("swarms.targets", delivery && canPush && access === "full" ? { workspaceId } : null);
   const targets = readTargets(branches.data);
   const target =
     delivery && !branches.refreshing && !branches.error && access === "full"
@@ -112,7 +113,7 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
       : undefined;
   const supportsPeers = useSupports("swarms.offers");
   const checkPeers = supportsPeers && access === "full";
-  const remote = useCall("swarms.offers", checkPeers ? { workspaceId: draft.workspaceId } : null);
+  const remote = useCall("swarms.offers", checkPeers ? { workspaceId } : null);
   const peers = checkPeers && !remote.error && !remote.refreshing ? decodeHarnesses(remote.data) : undefined;
   const accounts = choices(
     profiles?.profiles ?? [],
@@ -146,7 +147,7 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
       ? readPlan({
           version: 1,
           requestId: "pending",
-          workspaceId: draft.workspaceId,
+          workspaceId,
           access,
           ...(capped && { budget }),
           slots: Number(limits.slots),
@@ -214,13 +215,13 @@ export function SwarmLaunch({ draft, close }: { draft: DraftThread; close: () =>
       data-testid="swarm-dialog"
     >
       {run ? (
-        <Run key={run.runId} workspaceId={draft.workspaceId} {...run} close={close} />
+        <Run key={run.runId} workspaceId={workspaceId} {...run} close={close} />
       ) : (
         <>
           {sending ? (
             <p role="status">{text.sending}</p>
           ) : (
-            <Recent workspaceId={draft.workspaceId} open={(runId) => setRun({ runId })} />
+            <Recent workspaceId={workspaceId} open={(runId) => setRun({ runId })} />
           )}
           {(uncertain || error) && (
             <div role="alert">

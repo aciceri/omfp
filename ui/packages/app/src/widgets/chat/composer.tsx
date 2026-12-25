@@ -120,6 +120,22 @@ import { GhostText, useWordCompletion } from "./word-completion.tsx";
 
 const text = strings.chat.composer;
 
+function useSwarmCommand(available: boolean, open: () => void) {
+  useCommand({
+    id: "swarm.open",
+    aliases: ["swarm"],
+    title: strings.swarm.command,
+    enabled: (args) => available && !args?.length,
+    run: open,
+  });
+}
+
+function ChatSwarm({ workspaceId }: { workspaceId: string }) {
+  const [open, setOpen] = useState(false);
+  useSwarmCommand(useSupports("swarms.start"), () => setOpen(true));
+  return open ? <SwarmLaunch workspaceId={workspaceId} source="chat" close={() => setOpen(false)} /> : null;
+}
+
 export function ComposerWidget(_props: WidgetProps) {
   const { threadId, view } = useSelectedThread();
   const [draft] = useWindowState(DRAFT_THREAD);
@@ -132,7 +148,14 @@ export function ComposerWidget(_props: WidgetProps) {
     return (
       <div className="omfp-composer-area">
         <DraftComposer draft={draft} launch={() => setLaunch(true)} />
-        {launch && <SwarmLaunch key={draft.workspaceId} draft={draft} close={() => setLaunch(false)} />}
+        {launch && (
+          <SwarmLaunch
+            key={draft.workspaceId}
+            workspaceId={draft.workspaceId}
+            source="draft"
+            close={() => setLaunch(false)}
+          />
+        )}
       </div>
     );
   }
@@ -159,6 +182,7 @@ export function ComposerWidget(_props: WidgetProps) {
       {parts.map((part) =>
         part.Panel === undefined ? null : <part.Panel key={part.id} threadId={threadId} state={state} />,
       )}
+      {summary && <ChatSwarm key={`swarm/${threadId}`} workspaceId={summary.workspaceId} />}
       <QueueChips threadId={threadId} state={state} />
       {summary?.swarmId ? (
         <RunButton key={threadId} workspaceId={summary.workspaceId} threadId={threadId} runId={summary.swarmId} />
@@ -275,6 +299,7 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
   /** The message is on its way: sent, taken by a part making the thread, or in a `threads.create` still pending
    * after the part gave up. It is read-only and takes no images meanwhile. */
   const locked = sending || creating || held;
+  useSwarmCommand(swarms && !locked, launch);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const reads = draftReads(host);
   const touch = useCoarsePointer();

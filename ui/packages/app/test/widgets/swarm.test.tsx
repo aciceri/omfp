@@ -4,9 +4,9 @@ import { CallError } from "@omfp/client";
 import { SwarmPlan, SwarmView } from "@omfp/protocol";
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { DRAFT_MESSAGE, threadActions } from "../../src/sdk/index.ts";
+import { DRAFT_MESSAGE, draftKey, SELECTED_THREAD, threadActions } from "../../src/sdk/index.ts";
 import { ChatWidget } from "../../src/widgets/chat/index.ts";
-import { folder, workspace } from "../support/fixtures.ts";
+import { folder, thread, workspace } from "../support/fixtures.ts";
 import { renderWithHost } from "../support/host.tsx";
 
 afterEach(cleanup);
@@ -35,6 +35,49 @@ function setup(legacy = false, methods?: readonly string[]) {
   });
   return { ...t, user: userEvent.setup() };
 }
+
+// spec: UI-1774
+test("the swarm command reviews a run from a chat without inheriting either draft or starting anything", async () => {
+  const t = renderWithHost(<ChatWidget />);
+  t.client.connected();
+  t.client.index({ workspaces: [workspace(id)], threads: [thread("t1", "Maple", id)] });
+  act(() => {
+    t.host.window.set(SELECTED_THREAD, "t1");
+    t.host.window.set(DRAFT_MESSAGE, { text: "other workspace", images: [], pastes: [] });
+    t.host.window.set(draftKey("t1"), { text: "not sent", images: [], pastes: [] });
+  });
+  t.client.thread("t1", []);
+  t.flush();
+  expect(t.host.commands.run("swarm", ["full"])).toBe(false);
+  act(() => {
+    expect(t.host.commands.run("swarm")).toBe(true);
+  });
+  const panel = within(await screen.findByRole("dialog"));
+  act(() => t.client.callsTo("harnesses.list").at(-1)?.resolve({ profiles: offers }));
+  expect((panel.getByRole("textbox", { name: "Goal" }) as HTMLTextAreaElement).value).toBe("");
+  await userEvent.setup().click(panel.getByRole("radio", { name: "Full YOLO" }));
+  expect((panel.getByRole("radio", { name: "Full YOLO" }) as HTMLInputElement).checked).toBe(true);
+  expect((panel.getByRole("button", { name: "Start swarm" }) as HTMLButtonElement).disabled).toBe(true);
+  expect(t.client.callsTo("swarms.start")).toHaveLength(0);
+  expect(t.client.callsTo("thread.prompt")).toHaveLength(0);
+  expect(t.host.window.get(SELECTED_THREAD)).toBe("t1");
+  expect(t.host.window.get(draftKey("t1")).text).toBe("not sent");
+  expect(t.host.window.get(DRAFT_MESSAGE).text).toBe("other workspace");
+});
+
+// spec: UI-1774
+test("in a draft the swarm command uses the same unsent goal as the button and stays unavailable on older daemons", async () => {
+  const old = setup(true);
+  expect(old.host.commands.run("swarm")).toBe(false);
+  cleanup();
+  const t = setup();
+  act(() => {
+    expect(t.host.commands.run("swarm")).toBe(true);
+  });
+  const panel = within(await screen.findByRole("dialog"));
+  expect((panel.getByRole("textbox", { name: "Goal" }) as HTMLTextAreaElement).value).toBe("Fix both files");
+  expect(t.client.callsTo("swarms.start")).toHaveLength(0);
+});
 
 // spec: UI-1746
 test("a configured Full YOLO default shows its scope, selects no account and allows a supervised run", async () => {

@@ -1,6 +1,7 @@
 /** UI-1732. The operator chooses accounts and authority together. */
 export const swarm = {
   open: "Swarm",
+  command: "Open swarms and recent runs",
   title: "Start a swarm",
   access: "Run permissions",
   supervised: "Supervised",

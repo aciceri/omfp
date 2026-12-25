@@ -800,6 +800,13 @@
       ]
     },
     {
+      "id": "swarm.open",
+      "title": "Open swarms and recent runs",
+      "aliases": [
+        "swarm"
+      ]
+    },
+    {
       "id": "tab.next",
       "title": "Next tab of the focused tabs",
       "aliases": []

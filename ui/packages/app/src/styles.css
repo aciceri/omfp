@@ -268,6 +268,8 @@
   }
 
   .omfp-modal-overlay:has(.omfp-palette__body[data-phone]) {
+    inset-block-end: auto;
+    block-size: var(--vvh, 100dvh);
     align-items: flex-end;
     padding-block-start: 0;
   }
@@ -283,7 +285,18 @@
   }
 
   .omfp-palette__body[data-phone] {
-    block-size: min(42rem, 88dvh);
+    /* A software keyboard may leave the layout viewport unchanged. Reserve the safe areas and the dialog border. */
+    block-size: min(
+      42rem,
+      88dvh,
+      calc(
+        var(--vvh, 100dvh) -
+        max(env(safe-area-inset-top, 0px), var(--omfp-s2)) -
+        env(safe-area-inset-bottom, 0px) -
+        2 *
+        var(--omfp-bw)
+      )
+    );
   }
 
   .omfp-palette__grip {
@@ -310,6 +323,16 @@
     min-inline-size: var(--omfp-touch);
     min-block-size: var(--omfp-touch);
     padding-inline: var(--omfp-s2);
+  }
+
+  .omfp-palette__body[data-phone] .omfp-palette__filters {
+    padding-inline: var(--omfp-s1);
+    gap: 0;
+  }
+
+  .omfp-palette__body[data-phone] .omfp-palette__filters .omfp-button {
+    flex-grow: 1;
+    padding-inline: var(--omfp-s1);
   }
 
   .omfp-palette__body[data-phone] .omfp-palette__workspace {

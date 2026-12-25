@@ -355,7 +355,7 @@ function CommandsSheet({
               className="omfp-palette__field"
               icon={<Icon name="search" />}
               inputRef={search}
-              placeholder={text.placeholder}
+              placeholder={phone ? text.phonePlaceholder : text.placeholder}
               value={value}
               onChange={(next) => {
                 reset();

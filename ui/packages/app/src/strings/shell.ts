@@ -1218,6 +1218,7 @@ export const shell = {
     button: "Commands",
     search: "Search commands, threads and views",
     placeholder: "Search commands, threads and views…",
+    phonePlaceholder: "Search…",
     clear: "Clear search",
     shelves: { all: "All", commands: "Commands", threads: "Threads", views: "Views", archive: "Archive" },
     previous: "Back to commands",

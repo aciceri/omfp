@@ -159,3 +159,56 @@ test(
   },
   JOURNEY_MS,
 );
+
+// spec: UI-1786
+test(
+  "320 CSS px: phone palette fits the filters and stays usable above the keyboard",
+  async () => {
+    const j = await start("small-palette", { folders: ["Maple"] });
+    await j.openThread("Maple", "Find my commands");
+    const touch = await phone(j, 320, { mobile: true });
+    try {
+      await touch.tap("[data-testid=area-action]");
+      await touch.tap(search);
+      // Exercise the same visual-height input as a phone keyboard without resizing the layout viewport.
+      const fit = await j.session.executeAsync(
+        `
+        const [selector, done] = arguments;
+        const field = document.querySelector(selector);
+        const panel = field.closest("[data-testid=commands-sheet]");
+        const root = document.documentElement;
+        const height = 320;
+        root.style.setProperty("--vvh", height + "px");
+        document.fonts.ready.then(() => {
+          const tabs = panel.querySelector(".omfp-palette__filters");
+          const buttons = Array.from(tabs.querySelectorAll("button"));
+          const ctx = document.createElement("canvas").getContext("2d");
+          ctx.font = getComputedStyle(field).font;
+          const list = panel.querySelector("[role=listbox]");
+          const foot = panel.querySelector(".omfp-palette__foot button");
+          done({
+            search: field.placeholder.length > 0 && ctx.measureText(field.placeholder).width <= field.clientWidth,
+            filters: buttons.length === 5 && tabs.scrollWidth <= tabs.clientWidth + 1 &&
+              buttons.every(b => b.offsetHeight >= 44 && b.offsetWidth >= 44),
+            results: list.clientHeight >= 44 && list.getBoundingClientRect().top + 44 <= height,
+            customize: foot.getBoundingClientRect().bottom <= height
+          });
+        });
+      `,
+        [search],
+      );
+      await j.screenshot("keyboard");
+      expect(fit).toEqual({ search: true, filters: true, results: true, customize: true });
+      await touch.tap(".omfp-palette__foot button", "Customize");
+      await j.element(".omfp-palette__settings");
+      expect(
+        await j.session.execute(
+          "return document.querySelector('.omfp-palette__settings').getBoundingClientRect().bottom <= 320",
+        ),
+      ).toBe(true);
+    } finally {
+      touch.close();
+    }
+  },
+  JOURNEY_MS,
+);

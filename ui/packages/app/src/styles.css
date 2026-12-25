@@ -138,9 +138,10 @@
 
   .omfp-palette__item {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     box-sizing: border-box;
-    gap: var(--omfp-s3);
+    gap: var(--omfp-s1) var(--omfp-s3);
     min-block-size: var(--omfp-touch);
     padding: var(--omfp-s2) var(--omfp-s3);
     border-radius: var(--omfp-r-row);
@@ -167,7 +168,8 @@
 
   .omfp-palette__main {
     display: flex;
-    flex: 1;
+    /* UI-1788. Move a long shortcut below the label before it can squeeze the name away. */
+    flex: 1 1 min(48%, 12rem);
     flex-direction: column;
     gap: var(--omfp-glyph-gap);
     min-inline-size: 0;
@@ -223,6 +225,7 @@
   .omfp-palette__action,
   .omfp-palette__settings section {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     justify-items: start;
     gap: var(--omfp-s2);
     margin-block: var(--omfp-s3);
@@ -231,8 +234,16 @@
     padding: var(--omfp-s3);
   }
 
+  .omfp-palette__item > .omfp-kbd,
+  .omfp-palette__action .omfp-kbd {
+    box-sizing: border-box;
+    max-inline-size: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.3;
+  }
+
   .omfp-palette__settings section {
-    grid-template-columns: minmax(0, 1fr);
     background: var(--omfp-surface-container-low);
   }
 

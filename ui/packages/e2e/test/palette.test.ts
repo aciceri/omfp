@@ -168,15 +168,35 @@ test(
   JOURNEY_MS,
 );
 
-// spec: UI-1786
+// spec: UI-1786, UI-1788
 test(
   "320 CSS px: phone palette fits the filters and stays usable above the keyboard",
   async () => {
     const j = await start("small-palette", { folders: ["Maple"] });
     await j.openThread("Maple", "Find my commands");
+    const workspaceId = await j.workspaceId("Maple");
+    const { revision } = await j.call<PaletteList>("palette.list", { workspaceId });
+    await j.call("palette.edit", {
+      workspaceId,
+      expected: revision,
+      change: {
+        kind: "put",
+        action: {
+          id: "night",
+          title: "Night theme",
+          command: "window.theme",
+          args: ["dark"],
+          pinned: true,
+          shortcuts: [
+            { mode: "normal", keys: "Space Ctrl-Shift-ArrowRight Ctrl-Shift-ArrowRight Ctrl-Shift-ArrowRight" },
+          ],
+        },
+      },
+    });
     const touch = await phone(j, 320, { mobile: true });
     try {
       await touch.tap("[data-testid=area-action]");
+      await j.element('[data-command="quick.night"]', "Night theme");
       await touch.tap(search);
       // Exercise the same visual-height input as a phone keyboard without resizing the layout viewport.
       const fit = await j.session.executeAsync(
@@ -209,11 +229,32 @@ test(
       expect(fit).toEqual({ search: true, filters: true, results: true, customize: true });
       await touch.tap(".omfp-palette__foot button", "Customize");
       await j.element(".omfp-palette__settings");
-      expect(
-        await j.session.execute(
-          "return document.querySelector('.omfp-palette__settings').getBoundingClientRect().bottom <= 320",
-        ),
-      ).toBe(true);
+      const settings = await j.session.execute(`
+        const panel = document.querySelector('.omfp-palette__settings');
+        const keys = panel.querySelector('.omfp-palette__action kbd');
+        return {
+          reachable: panel.getBoundingClientRect().bottom <= 320,
+          fits: panel.scrollWidth <= panel.clientWidth + 1,
+          keys: keys.scrollWidth <= keys.clientWidth + 1
+        };
+      `);
+      await touch.tap(".omfp-palette__top button", "Back to commands");
+      await j.element('[data-command="quick.night"]', "Night theme");
+      const action = await j.session.execute(`
+        const row = document.querySelector('[data-command="quick.night"]');
+        const list = row.closest('[role=listbox]');
+        const title = row.querySelector('.omfp-sheet__label');
+        const keys = row.querySelector('kbd');
+        return {
+          fits: list.scrollWidth <= list.clientWidth + 1,
+          label: title.clientWidth > 0 && title.scrollWidth <= title.clientWidth + 1,
+          keys: keys.scrollWidth <= keys.clientWidth + 1
+        };
+      `);
+      expect({ settings, action }).toEqual({
+        settings: { reachable: true, fits: true, keys: true },
+        action: { fits: true, label: true, keys: true },
+      });
     } finally {
       touch.close();
     }

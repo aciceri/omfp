@@ -26,7 +26,11 @@ export function browserDoor(page: {
     signInNeeded: async () => {
       const url = new URL(`/${MANIFEST_NAME}?${PAST_THE_CACHE}`, page.location.href);
       try {
-        const response = await page.fetch(url.href, { cache: "no-store", redirect: "manual" });
+        const response = await page.fetch(url.href, {
+          cache: "no-store",
+          credentials: "same-origin",
+          redirect: "manual",
+        });
         // The daemon gives this file to anyone and never redirects it: either answer is somebody else's.
         return response.status === 401 || response.type === "opaqueredirect";
       } catch {

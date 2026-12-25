@@ -400,7 +400,10 @@ export class Client {
       this.#cancelRetry?.();
       this.#cancelRetry = undefined;
       this.#attempt = 0;
-      this.#run(() => this.#open());
+      this.#run(() => {
+        this.#model.setConnection({ kind: "connecting" });
+        this.#open();
+      });
     } else if (link.ready && this.#liveness !== undefined) {
       const liveness = this.#liveness;
       this.#onLink(link, () => this.#askForLife(link, liveness));

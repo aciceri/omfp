@@ -207,6 +207,7 @@ describe("session", () => {
     }
     const { attempts } = rig.net;
     rig.client.wake();
+    expect(rig.status).toEqual({ kind: "connecting" });
     expect(rig.net.attempts).toBe(attempts + 1);
     // Already on its way: no second attempt beside it.
     rig.client.wake();

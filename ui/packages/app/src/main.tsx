@@ -145,9 +145,10 @@ function openHost(token: string): { host: OmfpHost; client: Client } {
     ...(storage === undefined ? {} : { storage }),
     ...(app?.standalone === true ? { standaloneApp: app } : {}),
     importer: async (url) => {
-      // A stale tab may still have the previous alias in memory after another tab changes the login.
-      if (url.startsWith(OFFLINE_WIDGET_PREFIX) && storage?.getItem(TOKEN_KEY) !== token) {
-        throw new Error("Offline widget is no longer available for this login");
+      // A stale tab may still have the previous alias in memory after another tab changes the login, and environments
+      // without a service worker (such as WKWebView) cannot serve offline aliases locally (UI-1981).
+      if (url.startsWith(OFFLINE_WIDGET_PREFIX) && (worker === undefined || storage?.getItem(TOKEN_KEY) !== token)) {
+        throw new Error("Offline widget is not available");
       }
       return importWidget(url);
     },

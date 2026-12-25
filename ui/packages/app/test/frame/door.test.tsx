@@ -1,10 +1,12 @@
 /** L1 and L4 tests of a sign-in that ran out before the daemon. */
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { act, cleanup, screen } from "@testing-library/react";
+import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { browserDoor } from "../../src/frame/door.ts";
+import { Frame } from "../../src/frame/frame.tsx";
 import { ConnectionBanner } from "../../src/frame/status.tsx";
+import { workspace } from "../support/fixtures.ts";
 import { renderWithHost, testHost } from "../support/host.tsx";
 
 afterEach(cleanup);
@@ -74,5 +76,53 @@ describe("the way to the daemon", () => {
     expect(screen.queryByTestId("connection-sign-in")).not.toBeNull();
     await settle(() => client.connected());
     expect(screen.queryByTestId("connection-banner")).toBeNull();
+  });
+
+  // spec: UI-1982
+  test("an expired sign-in during module imports shows only the sign-in banner, never widget or init errors, and retries once signed in", async () => {
+    let status = 401;
+    const { door: way } = door(async () => new Response(null, { status }));
+    const imported: string[] = [];
+    let failImports = true;
+    const base = testHost(undefined, {
+      importer: async (url) => {
+        imported.push(url);
+        if (failImports) throw new TypeError("Importing a module script failed.");
+        if (url.includes("/init/")) return { default: () => {} };
+        return { default: () => <span data-testid="loaded-views">views</span> };
+      },
+    });
+    const { client, flush } = renderWithHost(<Frame door={way} />, base);
+    client.connected();
+    client.index({
+      workspaces: [workspace("w1")],
+      init: "u1",
+      widgets: [{ name: "views", source: "user", entry: "index.tsx", version: "v1" }],
+      settings: {
+        keymap: [],
+        ui: {},
+        error: null,
+        shell: { modeLine: "omfp:views" },
+      },
+    });
+    flush();
+
+    await waitFor(() =>
+      expect(screen.getByTestId("connection-banner").textContent).toContain("Your sign-in has expired."),
+    );
+    expect(screen.queryAllByTestId("widget-error")).toHaveLength(0);
+    expect(screen.queryAllByTestId("init-error")).toHaveLength(0);
+
+    // Once signed in again and the window returns to the front, the banner clears and widgets/init retry cleanly.
+    status = 200;
+    failImports = false;
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await screen.findByTestId("loaded-views");
+    expect(screen.queryByTestId("connection-banner")).toBeNull();
+    expect(screen.queryAllByTestId("widget-error")).toHaveLength(0);
+    expect(screen.queryAllByTestId("init-error")).toHaveLength(0);
+    expect(imported.some((url) => url.includes("?retry=1"))).toBe(true);
   });
 });

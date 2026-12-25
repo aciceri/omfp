@@ -1,9 +1,9 @@
 /** The frame's status surfaces: connection banner (UI-003), the toasts of failed actions, actions that worked, the
  * running login and opened URLs, and the live region (UI-092). */
 
-import type { ConnectionStatus } from "@omfp/client";
 import { Button, Disclosure, LiveRegion, Toast, ToastRegion } from "@omfp/kit";
-import { type ReactNode, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { type DoorState, useDoor } from "../sdk/door.tsx";
 import {
   ERRORS,
   requestLogin,
@@ -24,19 +24,34 @@ import type { Door } from "./door.ts";
 import { IndexLoginUrlToast, LOGIN_RUN, LoginProgressToast } from "./login.tsx";
 import { OPENED_URLS, OpenedUrlToast } from "./opened-urls.tsx";
 
-/** Whether a server before the daemon wants a sign-in, asked at each failed attempt to reconnect (UI-1851). */
-function useSignInNeeded(connection: ConnectionStatus, door: Door | undefined): boolean {
+/**
+ * Shared sign-in state for `door` (UI-1851, UI-1982): asked on each failed reconnect attempt, and also reportable
+ * when a live module import fails against an expired proxy session while an older WebSocket stays open. Concurrent
+ * probes share one request, and returning to the foreground re-checks an expired sign-in.
+ */
+export function useDoorState(door: Door | undefined): DoorState | undefined {
+  const connection = useConnection();
   const [needed, setNeeded] = useState(false);
   const announce = useAnnounce();
+  const inFlight = useRef<Promise<boolean> | undefined>(undefined);
+  const check = useCallback(() => {
+    if (door === undefined) return Promise.resolve(false);
+    inFlight.current ??= door.signInNeeded().finally(() => {
+      inFlight.current = undefined;
+    });
+    return inFlight.current;
+  }, [door]);
+
   useEffect(() => {
     if (connection.kind === "connected") {
       setNeeded(false);
+      return;
     }
     if (connection.kind !== "reconnecting" || door === undefined) {
       return;
     }
     let current = true;
-    void door.signInNeeded().then((answer) => {
+    void check().then((answer) => {
       if (current) {
         setNeeded(answer);
       }
@@ -44,23 +59,48 @@ function useSignInNeeded(connection: ConnectionStatus, door: Door | undefined): 
     return () => {
       current = false;
     };
-  }, [connection, door]);
+  }, [connection, door, check]);
+
+  useEffect(() => {
+    if (!needed || connection.kind !== "connected" || door === undefined) {
+      return;
+    }
+    let live = true;
+    const recheck = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void check().then((answer) => {
+        if (live) setNeeded(answer);
+      });
+    };
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", recheck);
+    if (typeof window !== "undefined") window.addEventListener("online", recheck);
+    return () => {
+      live = false;
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", recheck);
+      if (typeof window !== "undefined") window.removeEventListener("online", recheck);
+    };
+  }, [needed, connection.kind, door, check]);
+
   useEffect(() => {
     if (needed) {
       announce(strings.shell.connection.signInExpired);
     }
   }, [needed, announce]);
-  return needed && connection.kind !== "connected";
+
+  const reportSignInNeeded = useCallback(() => setNeeded(true), []);
+  return useMemo(
+    () => (door === undefined ? undefined : { signInNeeded: check, expired: needed, reportSignInNeeded }),
+    [door, check, needed, reportSignInNeeded],
+  );
 }
 
 /** Non-blocking: the window stays usable (and keeps its drafts) while the client reconnects. */
 export function ConnectionBanner({ door }: { readonly door?: Door | undefined }): ReactNode {
   const connection = useConnection();
-  const signInNeeded = useSignInNeeded(connection, door);
+  const shared = useDoor();
+  const own = useDoorState(shared === undefined ? door : undefined);
+  const signInNeeded = (shared ?? own)?.expired === true;
   const shown = banner(connection);
-  if (shown === undefined) {
-    return null;
-  }
   if (signInNeeded && door !== undefined) {
     return (
       <div className="omfp-banner" data-testid="connection-banner" data-tone="error">
@@ -70,6 +110,9 @@ export function ConnectionBanner({ door }: { readonly door?: Door | undefined })
         </Button>
       </div>
     );
+  }
+  if (shown === undefined) {
+    return null;
   }
   return (
     <div className="omfp-banner" data-testid="connection-banner" data-tone={shown.tone}>

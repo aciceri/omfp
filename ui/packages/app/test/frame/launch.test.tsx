@@ -319,6 +319,69 @@ describe("browser startup layout", () => {
     await waitFor(() => expect(urls).toEqual([`${alias}/w1/module/v1/index.tsx`, `${base}/w1/module/v2/index.tsx`]));
   });
 
+  // spec: UI-1981
+  test("a missing offline cached widget waits quietly without showing a widget error until the live widget loads", async () => {
+    const storage = localStorage();
+    const app = { workspace: "w1", view: "web" };
+    const base = "/widgets/test-capability-123456";
+    const alias = await offlineWidgetBase(base);
+    expect(alias).toBeDefined();
+    let failOffline = false;
+    const urls: string[] = [];
+    const importer = async (url: string) => {
+      urls.push(url);
+      if (failOffline && url.startsWith(alias as string)) {
+        throw new TypeError("Importing a module script failed.");
+      }
+      return { default: stub("module") };
+    };
+    const open = () => {
+      const test = testHost(undefined, { storage, browserStartup: { app }, importer });
+      openApp(test.host, app);
+      renderWithHost(<Frame registry={registry} />, test);
+      return test;
+    };
+    const connect = (test: ReturnType<typeof open>) => {
+      test.client.connected();
+      const status = test.client.model.connection;
+      if (status.kind !== "connected") throw new Error("Expected hello");
+      test.client.model.setConnection({ ...status, hello: { ...status.hello, widgetBase: base } });
+      test.flush();
+    };
+
+    const first = open();
+    connect(first);
+    first.client.index({ workspaces: [workspace("w1")] });
+    first.client.views("w1", {
+      manifest: { views: { web: { layout: "./widgets/module" } } },
+      widgets: [{ name: "module", source: "workspace", entry: "index.tsx", version: "v1" }],
+    });
+    first.flush();
+    await waitFor(() => expect([...storage.items.values()].join(" ")).toContain(alias as string));
+    cleanup();
+
+    urls.length = 0;
+    failOffline = true;
+    const next = open();
+    await waitFor(() => expect(urls).toEqual([`${alias}/w1/module/v1/index.tsx`]));
+    await act(async () => {});
+    // An offline alias miss is not a broken widget: keep loading quietly, never render a red alert.
+    expect(screen.queryAllByTestId("widget-error")).toHaveLength(0);
+    expect(screen.getByTestId("widget-loading")).toBeDefined();
+
+    // Once the live daemon confirms the workspace, the live module loads and renders with no error flash.
+    connect(next);
+    next.client.index({ workspaces: [workspace("w1")] });
+    next.client.views("w1", {
+      manifest: { views: { web: { layout: "./widgets/module" } } },
+      widgets: [{ name: "module", source: "workspace", entry: "index.tsx", version: "v1" }],
+    });
+    next.flush();
+    await screen.findByTestId("stub-module");
+    expect(screen.queryAllByTestId("widget-error")).toHaveLength(0);
+    expect(urls).toEqual([`${alias}/w1/module/v1/index.tsx`, `${base}/w1/module/v1/index.tsx`]);
+  });
+
   // spec: UI-1703
   test("a standalone app resolves a reused workspace name and remembers its new id on reload", () => {
     const storage = localStorage();

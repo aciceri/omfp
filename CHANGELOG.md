@@ -87,6 +87,9 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Fixed
 
+- Opening or returning to omfp on a phone no longer flashes widget or init load warnings when cached modules are
+  missing, the connection is still waking up, or a sign-in before the daemon has expired: only an expired sign-in
+  shows its banner, previously rendered widgets stay put, and deferred modules retry once recovered.
 - On phones, a pinch or a double tap no longer zooms the whole app. Images still zoom.
 - On phones, Enter always makes a new line. On an iPhone it sent the message at the start of a sentence.
 - On phones, short messages no longer cover the send button and the tab bar.

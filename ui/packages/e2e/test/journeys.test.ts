@@ -196,6 +196,7 @@ const WIDGET = `export default function Hello() {
 }
 `;
 
+// spec: UI-302
 test(
   "a workspace's init.ts adds a view with a widget; after an edit and a reload, the new view appears",
   async () => {
@@ -203,9 +204,9 @@ test(
       home: { "alpha/.omfp/init.ts": INIT("garden"), "alpha/.omfp/hello.tsx": WIDGET, "alpha/README.md": "x\n" },
     });
     const id = await journey.workspaceId("alpha");
-    const thread = await journey.call<{ id: string }>("threads.create", { workspace: { id }, prompt: "hi" });
-    await journey.click(`[data-testid=thread-row][data-thread-id="${thread.id}"]`);
-    await journey.element("[data-testid=view]");
+    await journey.openThread("alpha", "hi");
+    // The built-in view can render before the workspace commands have the declared views.
+    await journey.element("[data-testid=mode-view]", "garden");
     await journey.command("view garden");
     await journey.element("[data-testid=view][data-view=garden]");
     await journey.element("[data-testid=hello-widget]", "hello from the widget");
@@ -215,6 +216,7 @@ test(
     mkdirSync(join(init, ".."), { recursive: true });
     writeFileSync(init, INIT("orchard"));
     await journey.call("workspaces.reload_init", { workspaceId: id });
+    await journey.element("[data-testid=mode-view]", "orchard");
     await journey.command("view orchard");
     await journey.element("[data-testid=view][data-view=orchard]");
     await journey.element("[data-testid=hello-widget]", "hello from the widget");

@@ -1,5 +1,5 @@
 /**
- * Composer feedback (UI-1767, UI-1768, UI-1773, UI-1774). A prompt receipt only says the
+ * Composer feedback (UI-1767, UI-1768, UI-1773..1775). A prompt receipt only says the
  * daemon took the message. Agent activity has its own lifetime (UI-1274).
  */
 import { StateMark } from "omfp/kit";
@@ -8,6 +8,7 @@ import {
   draftKey,
   type OmfpHost,
   restoreFailedPrompts,
+  restorePromptDraft,
   SELECTED_THREAD,
   strings,
   useClock,
@@ -57,13 +58,14 @@ export function trackPrompt(window: OmfpHost["window"], threadId: string, sent: 
   const previous = window.get(key);
   const order = (previous?.last ?? 0) + 1;
   window.set(key, { last: order, pending: (previous?.pending ?? 0) + 1, restored: undefined });
-  return (accepted: boolean) => {
+  return (result: "accepted" | "refused" | "unknown") => {
     const active = window.get(key);
     if (!active) return;
     const field = draftKey(threadId);
-    const restored = accepted ? active.restored : restore(window.get(field), active.restored, { order, draft: sent });
+    const restored =
+      result === "accepted" ? active.restored : restore(window.get(field), active.restored, { order, draft: sent });
     window.set(key, active.pending === 1 ? undefined : { last: active.last, pending: active.pending - 1, restored });
-    if (!accepted && restored) window.set(field, restored.shown);
+    if (result !== "accepted" && restored) restorePromptDraft(window, field, restored.shown, result);
   };
 }
 
@@ -145,12 +147,14 @@ export function SendStatus({
   waiting,
   sent,
   notice,
+  reminder,
 }: {
   waiting: string | undefined;
   sent?: string | undefined;
   notice: string | undefined;
+  reminder?: string | undefined;
 }) {
-  const label = waiting ?? (notice ? undefined : sent);
+  const label = waiting ?? (notice || reminder ? undefined : sent);
   return (
     <div role="status" aria-atomic="true" className="omfp-composer__status" data-testid="send-status">
       {label && (
@@ -160,6 +164,7 @@ export function SendStatus({
         </>
       )}
       {notice && <span>{notice}</span>}
+      {reminder && <span>{reminder}</span>}
     </div>
   );
 }

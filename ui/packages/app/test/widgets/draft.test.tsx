@@ -494,19 +494,43 @@ describe("draft thread", () => {
     },
   );
 
-  // spec: UI-1769, UI-023
+  // spec: UI-1769, UI-023, UI-1775
   test("a lost first receipt warns that creation might have succeeded and never repeats it", async () => {
-    const { client, host, user } = setup();
+    const { client, host, user, clock } = setup();
     await user.type(screen.getByTestId("composer-input"), "is it there?");
     await user.click(screen.getByTestId("send"));
     await act(async () => client.callsTo("threads.create")[0]?.reject(new CallError({ kind: "connection_lost" })));
     expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual([
       expect.stringMatching(/may have been sent.*check.*threads.*before.*again/i),
     ]);
-    expect(screen.getByTestId("send-status").textContent).toBe("");
+    act(() => {
+      host.window.reset(ERRORS);
+      clock.advance(60_000);
+    });
+    expect(screen.getByTestId("send-status").textContent).toBe("This may have been sent. Check your threads.");
     expect(screen.getByTestId("composer-input")).toHaveProperty("value", "is it there?");
     expect(screen.getByTestId("draft-empty").textContent).toBe("");
+    act(() => threadActions(host).select("t1"));
+    act(() => threadActions(host).openDraft("w1"));
+    expect(screen.getByTestId("send-status").textContent).toBe("This may have been sent. Check your threads.");
+    await user.type(screen.getByTestId("composer-input"), " edited");
+    expect(screen.getByTestId("send-status").textContent).toBe("");
     expect(client.callsTo("threads.create")).toHaveLength(1);
+  });
+
+  // spec: UI-1769, UI-1775, UI-1770
+  test("a late first failure cannot leave its reminder on a replacement draft", async () => {
+    const { client, host, user } = setup();
+    await user.keyboard("original{Enter}");
+    act(() => {
+      threadActions(host).discardDraft();
+      threadActions(host).openDraft("w1");
+    });
+    await act(async () => client.callsTo("threads.create")[0]?.reject(new CallError({ kind: "connection_lost" })));
+    expect(screen.getByTestId("send-status").textContent).toBe("");
+    await user.type(screen.getByTestId("composer-input"), "new draft");
+    expect(screen.getByTestId("composer-input")).toHaveProperty("value", "new draft");
+    expect(screen.getByTestId("send-status").textContent).toBe("");
   });
 
   // spec: UI-023
@@ -881,7 +905,52 @@ describe("draft thread", () => {
       images: [PNG],
     });
   });
-  // spec: UI-023, UI-030, UI-064, UI-1771
+  // spec: UI-023, UI-1769, UI-1771, UI-1775
+  test("the reminder follows a verified surviving thread when its first prompt has an unknown outcome", async () => {
+    const { client, host, user, flush } = setup();
+    await user.keyboard("review{Enter}");
+    client.indexEvents({ kind: "thread_upserted", thread: thread("survivor", "", "w1") });
+    client.thread("survivor", []);
+    flush();
+    await act(async () =>
+      client.callsTo("threads.create")[0]?.reject(
+        new CallError({
+          kind: "daemon",
+          error: {
+            code: "thread_failed",
+            message: "lost reply",
+            details: { effect: "unknown", threadId: "survivor" },
+          },
+        }),
+      ),
+    );
+    expect(host.window.get(SELECTED_THREAD)).toBe("survivor");
+    expect(host.window.get(DRAFT_THREAD)).toBeUndefined();
+    expect(screen.getByTestId("composer-input")).toHaveProperty("value", "review");
+    expect(screen.getByTestId("send-status").textContent).toBe("This may have been sent. Check this thread.");
+    act(() => threadActions(host).openDraft("w1"));
+    expect(screen.getByTestId("send-status").textContent).toBe("");
+    expect(client.callsTo("threads.create")).toHaveLength(1);
+    expect(client.callsTo("thread.prompt")).toHaveLength(0);
+  });
+
+  // spec: UI-023, UI-1769, UI-1771, UI-1775
+  test("a reply naming an old thread keeps the reminder with the original first draft", async () => {
+    const { client, host, user } = setup();
+    await user.keyboard("review{Enter}");
+    await act(async () => client.callsTo("threads.create")[0]?.resolve(thread("t1", "", "w1")));
+    expect(host.window.get(SELECTED_THREAD)).toBeUndefined();
+    expect(screen.getByTestId("send-status").textContent).toBe("This may have been sent. Check your threads.");
+    expect(screen.getByTestId("composer-input")).toHaveProperty("value", "review");
+    expect(host.window.get(draftKey("t1")).text).toBe("");
+    act(() => {
+      threadActions(host).discardDraft();
+      threadActions(host).openDraft("w1");
+    });
+    expect(screen.getByTestId("send-status").textContent).toBe("");
+  });
+
+  // spec: UI-023, UI-030, UI-064, UI-1771, UI-1775
   test("a failed first prompt selects the surviving thread and retries its full draft without creating another", async () => {
     const { client, host, user, flush } = setup();
     const message = {
@@ -908,6 +977,7 @@ describe("draft thread", () => {
     expect(host.window.get(SELECTED_THREAD)).toBe("survivor");
     expect(host.window.get(DRAFT_THREAD)).toBeUndefined();
     expect(host.window.get(DRAFT_MESSAGE).text).toBe("");
+    expect(screen.getByTestId("send-status").textContent).toBe("");
     expect(host.window.get(draftKey("survivor"))).toEqual(message);
     expect(host.window.get(ERRORS).length).toBe(1);
     expect(client.callsTo("threads.create")[0]?.params).toEqual({

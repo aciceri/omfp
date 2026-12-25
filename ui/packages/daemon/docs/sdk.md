@@ -111,6 +111,11 @@ on success or `undefined` if setup failed, so a dependent operation such as star
 Pass the original messages in submission order. An empty list leaves the draft unchanged. Paste chips that
 would conflict expand to their own text. The function changes no window state and sends nothing.
 
+Use `restorePromptDraft(host.window, field, restored, result)` to put the result in `field`, either
+`DRAFT_MESSAGE` or `draftKey(threadId)`. Pass `"unknown"` if the message might already have been sent
+and `"refused"` for a known refusal. `usePromptReminder(field)` stays true while an uncertain message
+is in that restored draft. Editing or discarding the draft clears the reminder.
+
 ## Window keys
 
 Read with `useWindowState(KEY)`; the `set` writes a request.

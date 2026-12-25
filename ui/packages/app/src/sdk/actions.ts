@@ -1,5 +1,5 @@
 /**
- * Thread actions shared by widgets, commands and the frame (UI-023, UI-026, UI-030, UI-1769..1771, UI-1773).
+ * Thread actions shared by widgets, commands and the frame (UI-023, UI-026, UI-030, UI-1769..1771, UI-1773, UI-1775).
  * Keep a submitted draft with its destination. Failures land in the {@link ERRORS} slot the frame shows.
  */
 
@@ -29,6 +29,7 @@ import {
   DRAFT_MESSAGE,
   DRAFT_READS,
   DRAFT_THREAD,
+  type Draft,
   type DraftThread,
   draftKey,
   ERRORS,
@@ -42,6 +43,7 @@ import {
   WORKSPACE_APP,
 } from "./keys.ts";
 import { indexLive } from "./launch-cache.ts";
+import { type WindowKey, windowKey } from "./window-store.ts";
 
 export interface ThreadActions {
   /** Shows `threadId` in this window (`undefined`: none); leaving an empty draft thread discards it (UI-023). */
@@ -105,6 +107,33 @@ export function errorMessage(error: unknown): string {
 /** Whether what the failed call asked for may have been done all the same (UI-1727): never say "not sent" then. */
 export function mayHaveRun(error: unknown): boolean {
   return error instanceof CallError && effectUnknown(error.failure);
+}
+
+const reminderKey = (field: WindowKey<Draft>) => windowKey(`check-before-resending/${field.name}`, false);
+
+/** Whether this draft still contains a message whose reply was lost (UI-1775). */
+export function usePromptReminder(field: WindowKey<Draft>): boolean {
+  const key = useMemo(() => reminderKey(field), [field]);
+  return useWindowState(key)[0];
+}
+
+/** Publish a restoration with its warning. Another refusal can add to an uncertain draft.
+ * The first edit or discard retires the warning, even while the widget is unmounted. */
+export function restorePromptDraft(
+  window: OmfpHost["window"],
+  field: WindowKey<Draft>,
+  restored: Draft,
+  result: "refused" | "unknown",
+): void {
+  const key = reminderKey(field);
+  const warn = result === "unknown" || window.get(key);
+  window.set(field, restored);
+  if (!warn || window.get(field) !== restored || window.get(key)) return;
+  const stop = window.subscribe(field, () => {
+    stop();
+    window.reset(key);
+  });
+  window.set(key, true);
 }
 
 /** The daemon's own message of a failed call, without its code; any other error's message. */
@@ -493,6 +522,11 @@ async function submitDraft(
   if (action === "send" && prompt === "" && images.length === 0) return;
   const before = client.model.index.threads;
   const identify = (value: unknown) => createdThreadId(value, draft.workspaceId, draft.harness?.identity);
+  const warnAboutFirst = () => {
+    if ((prompt !== "" || images.length > 0) && current() && window.get(DRAFT_MESSAGE) === message) {
+      restorePromptDraft(window, DRAFT_MESSAGE, message, "unknown");
+    }
+  };
   const adopt = (id: string, retry: boolean) => {
     if (!current() || window.get(DRAFT_MESSAGE) !== message) return;
     window.set(TAB_CHOICES, (choices) => adoptDraft(choices, draft.workspaceId, id));
@@ -523,26 +557,32 @@ async function submitDraft(
           });
     const id = identify(thread);
     const indexed = id && client.model.index.threads.get(id);
-    if (!id || before.has(id) || (indexed && identify(indexed) !== id))
-      throw new Error(strings.shell.handoff.uncertain);
+    if (!id || before.has(id) || (indexed && identify(indexed) !== id)) {
+      warnAboutFirst();
+      reportError(host, strings.shell.handoff.uncertain);
+      return;
+    }
     accepted = id;
   } catch (error) {
+    const uncertain = (prompt !== "" || images.length > 0) && mayHaveRun(error);
     if (error instanceof CallError && error.failure.kind === "daemon") {
       const details = error.failure.error.details;
       const threadId = isObject(details) ? details.threadId : undefined;
       if (typeof threadId === "string" && threadId.trim() !== "") {
         // A failure only supplies an id. Use the independent index before attaching any unsent text or images.
         if (before.has(threadId) || identify(client.model.index.threads.get(threadId)) !== threadId) {
+          warnAboutFirst();
           reportError(host, `${strings.shell.handoff.uncertain} ${daemonMessage(error)}`);
           return;
         }
-        window.set(draftKey(threadId), (newer) =>
-          newer.text === "" && newer.images.length === 0 ? message : restoreFailedPrompt(newer, message),
-        );
+        const key = draftKey(threadId);
+        const newer = window.get(key);
+        const restored = newer.text === "" && newer.images.length === 0 ? message : restoreFailedPrompt(newer, message);
+        restorePromptDraft(window, key, restored, uncertain ? "unknown" : "refused");
         adopt(threadId, true);
       }
     }
-    const uncertain = (prompt !== "" || images.length > 0) && mayHaveRun(error);
+    if (uncertain) warnAboutFirst();
     reportError(host, uncertain ? strings.shell.draft.maybeSent(errorMessage(error)) : error);
     return undefined;
   }

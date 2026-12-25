@@ -1,4 +1,4 @@
-/** Thread and draft composers on desktop and phones (UI-1270, UI-1271, UI-1272, UI-1762, UI-1767, UI-1768, UI-1772, UI-1773). */
+/** Thread and draft composers on desktop and phones (UI-1270..1272, UI-1727, UI-1762, UI-1767..1769, UI-1772, UI-1773, UI-1775). */
 
 import { afterEach, expect, test } from "bun:test";
 import { copyFileSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -118,8 +118,9 @@ async function pickFile(journey: Journey): Promise<void> {
   await journey.element(`${REMOVE}[aria-label]:not(:disabled)`);
 }
 
-/** Hold precisely one real outgoing RPC until its pending UI has been inspected. */
-async function holdRequest(journey: Journey, method: string): Promise<() => Promise<void>> {
+/** Hold one outgoing RPC until the pending UI has been inspected. To lose its reply, close
+ * the test socket only when the matching success arrives, before the client can see it. */
+async function holdRequest(journey: Journey, method: "threads.create" | "thread.prompt" | "thread.set_model") {
   await journey.session.execute(
     `
     const method = arguments[0];
@@ -128,7 +129,22 @@ async function holdRequest(journey: Journey, method: string): Promise<() => Prom
       const frame = typeof data === 'string' ? JSON.parse(data) : null;
       if (frame?.type === 'request' && frame.method === method) {
         WebSocket.prototype.send = send;
-        window.releaseComposerRequest = () => send.call(this, data);
+        window.releaseComposerRequest = (dropReply) => {
+          if (dropReply) {
+            const receive = this.onmessage;
+            this.onmessage = (event) => {
+              const incoming = JSON.parse(event.data);
+              if (incoming.type === 'response' && incoming.id === frame.id && incoming.ok === true) {
+                this.onmessage = null;
+                document.documentElement.dataset.lostComposerReply = method;
+                this.close();
+                return;
+              }
+              receive.call(this, event);
+            };
+          }
+          send.call(this, data);
+        };
         document.documentElement.dataset.heldComposerRequest = method;
       } else {
         send.call(this, data);
@@ -137,10 +153,87 @@ async function holdRequest(journey: Journey, method: string): Promise<() => Prom
     `,
     [method],
   );
-  return async () => {
-    await journey.session.execute("window.releaseComposerRequest(); delete window.releaseComposerRequest;");
+  return async (mode?: "lose-reply") => {
+    await journey.session.execute(
+      "window.releaseComposerRequest(arguments[0]); delete window.releaseComposerRequest;",
+      [mode === "lose-reply"],
+    );
+    if (mode === "lose-reply") await journey.element(`html[data-lost-composer-reply='${method}']`);
   };
 }
+
+function modelsAt(baseUrl: string) {
+  const models = [
+    { id: "one", name: "First model" },
+    { id: "two", name: "Second model" },
+  ];
+  const init = `import flavor from "@omfp/flavor";
+export default (ctx) => {
+  ctx.plugin(flavor);
+  ctx.models.defineProvider("local-test", ${JSON.stringify({ baseUrl, models })});
+};
+`;
+  return { folders: ["alpha"], flavor: { init } };
+}
+
+// spec: UI-064, UI-1727, UI-1768, UI-1769, UI-1775
+test(
+  "when a success reply is lost the window warns before retry and reconnects without sending again",
+  async () => {
+    await using server = FakeLlm.start({
+      model: "one",
+      steps: [
+        { when: { lastUserContains: "Missing first receipt" }, reply: { text: "First arrived." } },
+        { when: { lastUserContains: "Missing second receipt" }, reply: { text: "Second arrived." } },
+      ],
+    });
+    const j = await start("lost-receipt", modelsAt(server.baseUrl));
+    await j.click("[data-testid=add-thread]");
+    await j.element(`${COMPOSER}[data-draft=true]`);
+    await j.click("[data-testid=model-select] button:enabled");
+    await j.click("[role=option]", "First model");
+    await j.gone("[role=listbox]");
+    const value = () => j.session.execute("return document.querySelector(arguments[0]).value", [FIELD]);
+    const first = await holdRequest(j, "threads.create");
+    await j.type(FIELD, "Missing first receipt");
+    await j.click(`${SEND}:enabled`);
+    await j.element(STATUS, "Starting thread…");
+    await first("lose-reply");
+    await j.element("[data-testid=toasts]", "Your first message may have been sent. Check your threads");
+    await j.click("[data-testid=error] [data-testid=toast-dismiss]");
+    await j.gone("[data-testid=error]");
+    await j.connected();
+    await j.element(`${SEND}:enabled`);
+    expect(await value()).toBe("Missing first receipt");
+    await j.element(STATUS, "This may have been sent. Check your threads.");
+    await j.element("[data-testid=thread-row]", "Missing first receipt");
+    await j.screenshot("first");
+    await j.click("[data-testid=thread-row]", "Missing first receipt");
+    await j.element("[data-testid=message]", "First arrived.");
+    await j.element(`${COMPOSER}[data-busy=false]`);
+    const second = await holdRequest(j, "thread.prompt");
+    await j.type(FIELD, "Missing second receipt");
+    await j.keys(Keys.enter);
+    await j.element(STATUS, "Sending…");
+    await second("lose-reply");
+    await j.element("[data-testid=toasts]", "Message may have been sent");
+    await j.click("[data-testid=error] [data-testid=toast-dismiss]");
+    await j.gone("[data-testid=error]");
+    await j.connected();
+    await j.element("[data-testid=message]", "Second arrived.");
+    await j.element(`${COMPOSER}[data-busy=false]`);
+    await j.element(`${SEND}:enabled`);
+    expect(await value()).toBe("Missing second receipt");
+    await j.element(STATUS, "This may have been sent. Check this thread.");
+    await j.screenshot("second");
+    await j.type(FIELD, " edited");
+    expect(await j.texts(STATUS)).toEqual([""]);
+    expect(await j.texts("[data-testid=thread-row]")).toHaveLength(1);
+    expect(server.requests().map(({ model }) => model)).toEqual(["one", "one"]);
+    expect(server.isExhaustedCleanly()).toBe(true);
+  },
+  JOURNEY_MS,
+);
 
 // spec: UI-023, UI-030, UI-060, UI-1767, UI-1768, UI-1772, UI-1773
 test(
@@ -153,17 +246,7 @@ test(
         { when: { lastUserContains: "Second message" }, reply: { text: "Second reply." } },
       ],
     });
-    const models = [
-      { id: "one", name: "First model" },
-      { id: "two", name: "Second model" },
-    ];
-    const init = `import flavor from "@omfp/flavor";
-export default (ctx) => {
-  ctx.plugin(flavor);
-  ctx.models.defineProvider("local-test", ${JSON.stringify({ baseUrl: server.baseUrl, models })});
-};
-`;
-    const j = await start("send", { folders: ["alpha"], flavor: { init } });
+    const j = await start("send", modelsAt(server.baseUrl));
     await j.click("[data-testid=add-thread]");
     await j.element(`${COMPOSER}[data-draft=true]`);
     const appearance = async (enabled: boolean) => {

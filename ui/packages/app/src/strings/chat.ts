@@ -1,4 +1,4 @@
-/** Texts of the conversation widgets (`omfp:chat`, transcript, interactions, composer). */
+/** Texts of the conversation widgets, including composer receipts (UI-1768, UI-1727, UI-1775). */
 
 /** What a bounded body or list counts, singular and plural (UI-935). */
 export type Noun = readonly [one: string, many: string];
@@ -213,6 +213,8 @@ export const chat = {
     stopReadOnly: "Stop",
     switching: "Switching model…",
     reading: "Reading images…",
+    checkThreads: "This may have been sent. Check your threads.",
+    checkThread: "This may have been sent. Check this thread.",
     unavailable: "Send unavailable. Your draft is here.",
     sending: (count: number) => (count === 1 ? "Sending…" : `Sending ${count} messages…`),
     sent: (count: number) => (count === 1 ? "Sent" : `${count} messages sent`),

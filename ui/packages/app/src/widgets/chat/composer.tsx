@@ -8,7 +8,7 @@
  * button, `Ctrl-C` in normal mode, UI-368), and drafts per thread. With no thread selected, the composer of the draft
  * thread (UI-023): its first message creates the thread. Send readiness and receipts stay visible while the daemon
  * answers and attachments load. The first receipt can carry typing focus into the new chat. Failures restore in
- * submission order (UI-1767, UI-1768, UI-1770, UI-1773, UI-1774).
+ * submission order, keeping a reminder on an uncertain draft (UI-1767, UI-1768, UI-1770, UI-1773..1775).
  */
 
 import type { AvailableSlashCommand } from "@omfp/core";
@@ -85,6 +85,7 @@ import {
   useComposerHeld,
   useComposerParts,
   useHost,
+  usePromptReminder,
   useReportError,
   useSupports,
   useThread,
@@ -293,6 +294,7 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
   const swarms = useSupports("swarms.start");
   const actions = useThreadActions();
   const [message, setMessage] = useWindowState(DRAFT_MESSAGE);
+  const checkFirst = usePromptReminder(DRAFT_MESSAGE);
   const [reads, setReads] = useWindowState(DRAFT_READS);
   const reportError = useReportError();
   const host = useHost();
@@ -398,6 +400,7 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
       )}
       <SendStatus
         waiting={creating ? (reading ? labels.preparing : labels.starting) : reading ? text.reading : undefined}
+        reminder={checkFirst && !creating ? text.checkThreads : undefined}
         notice={blank || canSend ? undefined : connected && !draft.harness ? labels.needAccount : text.unavailable}
       />
       <KitComposer mode={insert ? "insert" : "normal"}>
@@ -993,6 +996,7 @@ export const Composer = memo(function Composer({
   const announce = useAnnounce();
   const clock = useClock();
   const [draft, setDraft] = useWindowState(draftKey(threadId));
+  const checkThread = usePromptReminder(draftKey(threadId));
   const [cleared, setCleared] = useWindowState(clearedDraftKey(threadId));
   /** When `Ctrl-C` last cleared the draft: a second press within {@link INTERRUPT_WINDOW_MS}, with no typing in
    * between, aborts (UI-063). */
@@ -1122,9 +1126,9 @@ export const Composer = memo(function Composer({
     } else {
       delivery.begin();
     }
-    const ended = (accepted: boolean) => {
-      settle(accepted);
-      if (ran === undefined) delivery.finish(accepted);
+    const ended = (result: "accepted" | "refused" | "unknown") => {
+      settle(result);
+      if (ran === undefined) delivery.finish(result === "accepted");
       else setShell((current) => (current === ran ? undefined : current));
     };
     call("thread.prompt", {
@@ -1134,17 +1138,18 @@ export const Composer = memo(function Composer({
       ...(queued === undefined ? {} : { behavior: queued }),
     }).then(
       () => {
-        ended(true);
+        ended("accepted");
         if (queued !== undefined) {
           announce(strings.chat.announce.queued);
         }
       },
       (error: unknown) => {
-        ended(false);
+        const unknown = mayHaveRun(error);
+        ended(unknown ? "unknown" : "refused");
         // Why it failed, back in the draft (UI-1080); a command omp refused says which. An answer that was lost or
         // never came is no refusal: the message may have been sent (UI-1727).
         const why = errorMessage(error);
-        if (mayHaveRun(error)) {
+        if (unknown) {
           reportError(text.maybeSent(why));
         } else {
           reportError(slash.command === undefined ? text.notSent(why) : text.slash.failed(slash.command, why));
@@ -1258,6 +1263,7 @@ export const Composer = memo(function Composer({
       )}
       <SendStatus
         waiting={delivery.pending}
+        reminder={checkThread ? text.checkThread : undefined}
         notice={
           switching ? text.switching : imageReads > 0 ? text.reading : !canSend && !blank ? text.unavailable : undefined
         }

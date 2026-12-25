@@ -1143,8 +1143,11 @@ export const Composer = memo(function Composer({
         // Why it failed, back in the draft (UI-1080); a command omp refused says which. An answer that was lost or
         // never came is no refusal: the message may have been sent (UI-1727).
         const why = errorMessage(error);
-        const said = mayHaveRun(error) ? text.maybeSent(why) : text.notSent(why);
-        reportError(slash.command === undefined ? said : text.slash.failed(slash.command, why));
+        if (mayHaveRun(error)) {
+          reportError(text.maybeSent(why));
+        } else {
+          reportError(slash.command === undefined ? text.notSent(why) : text.slash.failed(slash.command, why));
+        }
       },
     );
   };

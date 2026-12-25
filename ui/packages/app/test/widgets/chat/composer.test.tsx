@@ -437,27 +437,34 @@ describe("composer", () => {
     ]);
   });
 
-  // spec: UI-1727
-  test("a message whose answer was lost, or never came, says it may have been sent, and the draft comes back", async () => {
-    const { client, host } = renderThread(<ComposerWidget />, withCommands());
-    const unknown = {
-      code: "thread_failed",
-      message: "thread.prompt did not answer",
-      details: { effect: "unknown" },
-    } as const;
-    const failures = [new CallError({ kind: "connection_lost" }), new CallError({ kind: "daemon", error: unknown })];
-    for (const [index, failure] of failures.entries()) {
-      await userEvent.clear(input());
-      await userEvent.click(input());
-      await userEvent.keyboard("hello{Enter}");
-      await act(async () => client.callsTo("thread.prompt")[index]?.reject(failure));
-      expect(input().value).toBe("hello");
-    }
-    expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual([
-      "Message may have been sent: the connection was lost before the response arrived. Look at the thread before you send it again.",
-      "Message may have been sent: thread.prompt did not answer (thread_failed). Look at the thread before you send it again.",
-    ]);
-  });
+  // spec: UI-064, UI-1727, UI-1768
+  test.each(["hello", "/dirs"])(
+    "a lost reply for %s warns that it may have been sent and keeps both drafts",
+    async (message) => {
+      const { client, host } = renderThread(<ComposerWidget />, withCommands());
+      const unknown = {
+        code: "thread_failed",
+        message: "thread.prompt did not answer",
+        details: { effect: "unknown" },
+      } as const;
+      const failures = [new CallError({ kind: "connection_lost" }), new CallError({ kind: "daemon", error: unknown })];
+      for (const [index, failure] of failures.entries()) {
+        await userEvent.clear(input());
+        await userEvent.click(input());
+        await userEvent.keyboard(message === "/dirs" ? "/dirs{Tab}{Enter}" : "hello{Enter}");
+        expect(screen.getByTestId("send-status").textContent).toBe("Sending…");
+        await userEvent.keyboard("new text");
+        await act(async () => client.callsTo("thread.prompt")[index]?.reject(failure));
+        expect(input().value).toBe(`${message}\n\nnew text`);
+        expect(screen.getByTestId("send-status").textContent).toBe("");
+        expect(client.callsTo("thread.prompt")).toHaveLength(index + 1);
+      }
+      expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual([
+        "Message may have been sent: the connection was lost before the response arrived. Look at the thread before you send it again.",
+        "Message may have been sent: thread.prompt did not answer (thread_failed). Look at the thread before you send it again.",
+      ]);
+    },
+  );
 
   // spec: UI-732, UI-1711
   test("`@` asks find_file fuzzily once typing pauses; Tab inserts the workspace-relative path", async () => {

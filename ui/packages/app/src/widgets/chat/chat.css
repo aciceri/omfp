@@ -417,12 +417,13 @@
     color: var(--omfp-on-surface-variant);
   }
 
-  /* Status-only calls (UI-1860..UI-1862): a line of ink, its marks touching, that wraps when full. The strip's target
+  /* Status-only calls (UI-1989..UI-1991): a line of ink, its marks touching, that wraps when full. The strip's target
      reaches into the gap between messages (the item's own padding) instead of taking a row's height. */
   .omfp-tool-strip {
     --reach: max(calc(var(--omfp-msg-gap) / 2), 10px);
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     row-gap: calc(var(--omfp-activity-cell) / 2);
     box-sizing: border-box;
     max-inline-size: 100%;
@@ -440,6 +441,29 @@
     inline-size: calc(var(--omfp-activity-seconds) * var(--omfp-activity-cell));
     max-inline-size: 100%;
     background: currentColor;
+  }
+
+  .omfp-tool-strip__mark[data-outcome="failed"] {
+    display: inline-flex;
+    align-items: center;
+    inline-size: auto;
+    block-size: calc(var(--omfp-activity-cell) * 2);
+    background: transparent;
+  }
+
+  .omfp-tool-strip__bar {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+    inline-size: calc((var(--omfp-activity-seconds) - 1) * var(--omfp-activity-cell));
+    block-size: var(--omfp-activity-cell);
+    background: currentColor;
+  }
+
+  .omfp-tool-strip__cross {
+    flex: none;
+    display: block;
+    inline-size: calc(var(--omfp-activity-cell) * 2);
+    block-size: calc(var(--omfp-activity-cell) * 2);
   }
 
   .omfp-tool-strip__mark[data-ink="0"] {
@@ -479,8 +503,18 @@
       background: CanvasText;
     }
 
+    .omfp-tool-strip__mark[data-outcome="failed"] {
+      background: transparent;
+      color: CanvasText;
+    }
+
     .omfp-tool-strip__mark[aria-selected="true"] {
       background: Highlight;
+    }
+
+    .omfp-tool-strip__mark[data-outcome="failed"][aria-selected="true"] {
+      background: transparent;
+      color: Highlight;
     }
   }
 

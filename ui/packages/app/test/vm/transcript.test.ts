@@ -781,7 +781,7 @@ describe("native activity", () => {
     content: [{ type: "text" as const, text: "completed" }],
   });
 
-  // spec: UI-1860, UI-191
+  // spec: UI-1989, UI-191
   test("a strip spans separate messages, mixed tools and out-of-order completions without losing call order", () => {
     const state = transcriptOf(
       [call("a")],
@@ -801,7 +801,7 @@ describe("native activity", () => {
     expect(block && block.type === "activity" && block.cards.map((c) => c.toolCallId)).toEqual(["a", "b", "c", "d"]);
   });
 
-  // spec: UI-1860
+  // spec: UI-1989
   test("messages with nothing to show take no row and never part a strip, on any day", () => {
     const state = transcriptOf(
       { role: "user", content: "Go", timestamp: local(12, 21) },
@@ -829,8 +829,8 @@ describe("native activity", () => {
     ]);
   });
 
-  // spec: UI-1860, UI-1782, UI-052
-  test("compact only a matching native success with no arguments, intent, details or useful output", () => {
+  // spec: UI-1989, UI-1782, UI-052
+  test("compact only matching native completions or bare failures with no arguments, intent, details or useful output", () => {
     const state = transcriptOf(
       [
         call("a"),
@@ -841,6 +841,12 @@ describe("native activity", () => {
         call("l", "local.read"),
         call("m", "codex.command"),
         call("n", "claude.Bash"),
+        call("o", "antigravity.execute"),
+        call("p", "codex.command"),
+        call("q", "antigravity.execute"),
+        call("r", "antigravity.execute"),
+        call("s", "antigravity.execute"),
+        { ...call("t", "antigravity.execute"), arguments: { command: "ls" } },
       ],
       done("a"),
       done("b"),
@@ -855,6 +861,17 @@ describe("native activity", () => {
       done("l", "local.read"),
       { ...done("m", "codex.command"), content: [] },
       done("n", "claude.Bash"),
+      { ...done("o", "antigravity.execute"), isError: true, content: [{ type: "text", text: "failed" }] },
+      { ...done("p", "codex.command"), isError: true, content: [] },
+      { ...done("q", "antigravity.execute"), isError: true, content: [{ type: "text", text: "permission denied" }] },
+      { ...done("r", "antigravity.execute"), isError: true, content: [{ type: "text", text: "interrupted" }] },
+      {
+        ...done("s", "antigravity.execute"),
+        isError: true,
+        details: { exit: 1 },
+        content: [{ type: "text", text: "failed" }],
+      },
+      { ...done("t", "antigravity.execute"), isError: true, content: [{ type: "text", text: "failed" }] },
     );
     expect(rowShapes(state)).toEqual([
       [
@@ -872,11 +889,22 @@ describe("native activity", () => {
         "tool k",
         "tool l",
         "activity",
+        "tool q",
+        "tool r",
+        "tool s",
+        "tool t",
       ],
+    ]);
+    const block = messageView(state, 0).blocks[12];
+    expect(block?.type === "activity" && block.cards.map((c) => [c.toolCallId, c.status])).toEqual([
+      ["m", "succeeded"],
+      ["n", "succeeded"],
+      ["o", "failed"],
+      ["p", "failed"],
     ]);
   });
 
-  // spec: UI-1860, UI-765
+  // spec: UI-1989, UI-765
   test("interruption leaves a native call visible and preserves regular groups of file reads", () => {
     const state = transcriptOf(
       {
@@ -892,7 +920,7 @@ describe("native activity", () => {
     expect(messageView(state, 0).interrupted).toBe(true);
   });
 
-  // spec: UI-1860, UI-043, UI-750
+  // spec: UI-1989, UI-043, UI-750
   test("text, notices, days, interruptions and prompts break strips", () => {
     const frame: NoticeFrame = { type: "unknown", data: { type: "example" } };
     const state = transcriptOf(

@@ -1,4 +1,4 @@
-/** Native tools with a success receipt but no payload. One tab stop per strip (UI-1860..UI-1862). */
+/** Native tools with only a completion or bare failure receipt. One tab stop per strip (UI-1989..UI-1991). */
 import { Tooltip, TooltipTrigger } from "omfp/kit";
 import { formatDuration, strings, type ToolCard } from "omfp/sdk";
 import { type CSSProperties, type KeyboardEvent, memo, type PointerEvent, useId, useRef, useState } from "react";
@@ -15,8 +15,9 @@ function ink(name: string): number {
 
 function describe(card: ToolCard, index: number, count: number) {
   const ms = card.durationMs;
-  return text.completedTool(
+  return text.activityTool(
     card.name,
+    card.status === "failed" ? "failed" : "completed",
     index + 1,
     count,
     ms !== undefined && Number.isFinite(ms) ? formatDuration(ms) : undefined,
@@ -25,11 +26,12 @@ function describe(card: ToolCard, index: number, count: number) {
 
 /**
  * The mark of `strip` nearest to a pointer: a mark is a few pixels wide, so the strip takes the pointer for all of them
- * and a tap beside one still names it (UI-1862).
+ * and a tap beside one still names it (UI-1991).
  */
 function nearestMark({ currentTarget: strip, target, clientX, clientY }: PointerEvent<HTMLDivElement>): number {
   const marks = Array.from(strip.children);
-  const hit = target instanceof Element ? marks.indexOf(target) : -1;
+  const option = target instanceof Element ? target.closest<HTMLElement>('[role="option"]') : null;
+  const hit = option ? marks.indexOf(option) : -1;
   if (hit >= 0) return hit;
   let nearest = 0;
   let line = Number.POSITIVE_INFINITY;
@@ -63,6 +65,7 @@ const Mark = memo(function Mark({
   readonly active: boolean;
 }) {
   const anchor = useRef<HTMLSpanElement>(null);
+  const failed = card.status === "failed";
   const label = describe(card, index, count);
   const ms = card.durationMs ?? 0;
   const seconds = Number.isFinite(ms) ? Math.max(1, Math.ceil(ms / 1000)) : 1;
@@ -78,8 +81,30 @@ const Mark = memo(function Mark({
         aria-selected={active}
         className="omfp-tool-strip__mark"
         data-ink={ink(card.name)}
+        data-outcome={failed ? "failed" : "completed"}
         style={style}
-      />
+      >
+        {failed && (
+          <>
+            <span className="omfp-tool-strip__bar" aria-hidden="true" />
+            <svg
+              className="omfp-tool-strip__cross"
+              viewBox="0 0 8 8"
+              width="8"
+              height="8"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M1.5 1.5L6.5 6.5M6.5 1.5L1.5 6.5"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+              />
+            </svg>
+          </>
+        )}
+      </span>
       {active && (
         <TooltipTrigger isOpen>
           <Tooltip triggerRef={anchor} placement="top" className="omfp-tool-strip__tip">
@@ -95,6 +120,7 @@ export function ActivityStrip({ cards }: { readonly cards: readonly ToolCard[] }
   const id = useId();
   const [selected, inspect] = useState<number | null>(null);
   const card = selected === null ? undefined : cards[selected];
+  const failed = cards.reduce((n, entry) => n + (entry.status === "failed" ? 1 : 0), 0);
   function navigate(event: KeyboardEvent<HTMLDivElement>) {
     const from = selected ?? 0;
     let next: number;
@@ -129,7 +155,7 @@ export function ActivityStrip({ cards }: { readonly cards: readonly ToolCard[] }
       className="omfp-tool-strip omfp-focus-ring"
       tabIndex={0}
       aria-orientation="horizontal"
-      aria-label={text.completedTools(cards.length)}
+      aria-label={text.activityTools(cards.length, failed)}
       aria-activedescendant={card ? `${id}-${selected}` : undefined}
       onKeyDown={navigate}
       onFocus={() => inspect((previous) => previous ?? 0)}

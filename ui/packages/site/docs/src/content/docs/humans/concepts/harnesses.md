@@ -354,15 +354,16 @@ It cannot roll back chat messages, program code, accounts or the effects of comm
 
 ## Read the activity strip
 
-When a native agent reports only that a tool succeeded, a small mark takes the place of its card.
-Each mark represents one call and grows by one square (4 × 4 pixels) per second, rounded up.
+When a native agent reports only that a tool succeeded or failed without details, a small mark takes the place of its card.
+Each succeeded mark represents one call and grows by one square (4 × 4 pixels) per second, rounded up.
 A call that took 1.2 seconds spans two squares. A call with no recorded duration gets one square.
+A bare failure without context or output draws a cross in the tool’s color (after any multi-second duration bar).
 The same tool name keeps its color across chats, though different tools can share a color.
 
-Hover over a mark or tap it to see the tool name, position in the strip and recorded duration.
+Hover over a mark or tap it to see the tool name, outcome, position in the strip and recorded duration.
 Use **Tab** to focus the strip, the left and right arrow keys to move between calls, **Home** or
-**End** to jump to either end and **Escape** to dismiss the details. Long strips scroll sideways.
-Failures, running tools and calls with recorded inputs or output stay visible separately.
+**End** to jump to either end and **Escape** to dismiss the details. Long strips wrap onto another line.
+Failures with details, running tools and calls with recorded inputs or output stay visible separately.
 
 ## Continue or hand off
 

@@ -34,8 +34,8 @@ const MESSAGES: AgentMessage[] = [
 ];
 
 describe("the conversation as Markdown", () => {
-  // spec: UI-1860, UI-792
-  test("a strip exports the original calls in order with their durations and results", () => {
+  // spec: UI-1989, UI-792
+  test("a strip exports the original calls in order with their durations, outcomes and results", () => {
     const state = conversation([
       {
         role: "assistant",
@@ -50,8 +50,8 @@ describe("the conversation as Markdown", () => {
         toolCallId: "b",
         toolName: "antigravity.execute",
         timestamp: 2000,
-        isError: false,
-        content: [{ type: "text", text: "completed" }],
+        isError: true,
+        content: [{ type: "text", text: "failed" }],
       },
       {
         role: "toolResult",
@@ -64,7 +64,7 @@ describe("the conversation as Markdown", () => {
     ]);
     expect(messageView(state, 0).blocks.map((b) => b.type)).toEqual(["activity"]);
     expect(conversationMarkdown(state, "Example")).toMatch(
-      /antigravity.read.*42 ms.*completed.*antigravity.execute.*1(?:\.0)? s.*completed/s,
+      /antigravity.read.*done, 42 ms.*completed.*antigravity.execute.*failed, 1(?:\.0)? s.*failed/s,
     );
   });
 

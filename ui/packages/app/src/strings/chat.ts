@@ -89,9 +89,23 @@ export const chat = {
     output: "Output",
     noOutput: "No output",
     argumentsUnavailable: "Arguments weren’t recorded for this native tool.",
-    completedTools: (n: number) => (n === 1 ? "1 completed tool" : `${n} completed tools`),
-    completedTool: (name: string, at: number, count: number, duration: string | undefined) =>
-      `${name} · completed · ${duration ?? "Duration unavailable"} · ${at} of ${count}`,
+    activityTools: (total: number, failed: number) =>
+      failed === 0
+        ? total === 1
+          ? "1 completed tool"
+          : `${total} completed tools`
+        : failed === total
+          ? total === 1
+            ? "1 failed tool"
+            : `${total} failed tools`
+          : `${total} tools, ${failed} failed`,
+    activityTool: (
+      name: string,
+      outcome: "completed" | "failed",
+      at: number,
+      count: number,
+      duration: string | undefined,
+    ) => `${name} · ${outcome} · ${duration ?? "Duration unavailable"} · ${at} of ${count}`,
     /** The calls a tool made itself (a `codemode` script's, UI-1162): the list's rule and its accessible name. */
     nestedCalls: (count: number) => (count === 1 ? "1 tool call" : `${count} tool calls`),
     error: "Error",

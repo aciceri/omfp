@@ -1,4 +1,4 @@
-/** Native receipt strips in the built client on desktop and a touch phone (UI-1860..UI-1862). */
+/** Native receipt strips in the built client on desktop and a touch phone (UI-1989..UI-1991). */
 import { afterEach, expect, test } from "bun:test";
 import { copyFileSync, mkdtempSync } from "node:fs";
 import { join } from "node:path";
@@ -10,9 +10,9 @@ import { JOURNEY_MS, start, stopJourneys } from "./support.ts";
 
 afterEach(stopJourneys);
 
-// spec: UI-1860, UI-1861, UI-1862, UI-052, UI-205
+// spec: UI-1989, UI-1990, UI-1991, UI-052, UI-205
 test(
-  "a run of native status marks survives reload and touch inspection beside a visible error",
+  "a run of native status marks including a bare failure cross survives reload and touch inspection",
   async () => {
     const j = await start("activity", {
       folders: ["Maple"],
@@ -41,39 +41,54 @@ test(
     const finished = "One check failed.";
     const inspect = async () => {
       await j.element("[data-testid=message]", finished);
-      await j.element("[data-testid=tool-card][data-status=failed] [data-testid=tool-result]", "failed");
-      expect(await j.texts("[data-testid=tool-card]")).toHaveLength(1);
+      expect(await j.texts("[data-testid=tool-card]")).toHaveLength(0);
       expect(await j.texts(strip)).toHaveLength(1);
-      expect(await j.texts(marks)).toHaveLength(24);
+      expect(await j.texts(marks)).toHaveLength(25);
       expect(
         await j.session.execute(
           `
         const strip = document.querySelector(arguments[0]);
-        const boxes = Array.from(strip.children, el => el.getBoundingClientRect());
-        const ink = Array.from(strip.children, el => getComputedStyle(el));
+        const children = Array.from(strip.children);
+        const boxes = children.map(el => el.getBoundingClientRect());
+        const styles = children.map(el => getComputedStyle(el));
+        const mid = (b) => (b.top + b.bottom) / 2;
+        const last = children.at(-1);
+        const cross = last.querySelector("svg.omfp-tool-strip__cross");
         return {
-          horizontal: boxes.every((box, i) => box.top === boxes[0].top && (i === 0 || Math.abs(box.left - boxes[i-1].right) < 0.1)),
+          horizontal: boxes.every((box, i) => Math.abs(mid(box) - mid(boxes[0])) < 1 && (i === 0 || Math.abs(box.left - boxes[i-1].right) < 0.5)),
           target: strip.clientHeight >= 24 && strip.clientHeight <= 32,
           overflow: strip.scrollWidth - strip.clientWidth,
-          height: ink.every(style => style.height === '4px'),
-          colors: new Set(ink.map(style => style.backgroundColor)).size
+          okHeight: styles.slice(0, -1).every(style => style.height === '4px'),
+          failedCross: last.dataset.outcome === 'failed' && Boolean(cross) && cross.getBoundingClientRect().width === 8,
+          sameToolColor: styles.at(-1).color === styles[0].color,
+          colors: new Set(styles.map(style => style.color)).size
         };
       `,
           [strip],
         ),
-      ).toEqual({ horizontal: true, target: true, overflow: 0, height: true, colors: 4 });
+      ).toEqual({
+        horizontal: true,
+        target: true,
+        overflow: 0,
+        okHeight: true,
+        failedCross: true,
+        sameToolColor: true,
+        colors: 4,
+      });
       return j.session.execute(
-        `return Array.from(document.querySelector(arguments[0]).children, el => getComputedStyle(el).backgroundColor);`,
+        `return Array.from(document.querySelector(arguments[0]).children, el => [el.dataset.outcome, getComputedStyle(el).color]);`,
         [strip],
       );
     };
     const initial = await inspect();
-    expect(initial).toHaveLength(24);
+    expect(initial).toHaveLength(25);
     await j.screenshot("overview");
     await j.click(`${marks}:first-child`);
     await j.element(tip, "antigravity.read");
     await j.keys("\uE014");
     await j.element(tip, "antigravity.execute");
+    await j.keys("\uE010");
+    await j.element(tip, "antigravity.read · failed");
     await j.screenshot("detail");
     await j.keys(Keys.escape);
     await j.gone(tip);
@@ -87,7 +102,10 @@ test(
         await j.session.execute(
           `
      const strip=document.querySelector(arguments[0]);
-     return strip.offsetHeight>=24 && strip.offsetHeight<=32 && strip.firstElementChild.offsetTop===strip.lastElementChild.offsetTop && strip.getBoundingClientRect().right<=innerWidth &&
+     const first=strip.firstElementChild.getBoundingClientRect();
+     const last=strip.lastElementChild.getBoundingClientRect();
+     const mid=(b)=>(b.top+b.bottom)/2;
+     return strip.offsetHeight>=24 && strip.offsetHeight<=32 && Math.abs(mid(first)-mid(last))<1 && strip.getBoundingClientRect().right<=innerWidth &&
        document.documentElement.scrollWidth<=innerWidth;`,
           [strip],
         ),
@@ -111,7 +129,7 @@ test(
         ),
       ).toEqual({ length: 1, wrapped: true, contained: true });
       await j.keys("\uE010");
-      await j.element(tip, "antigravity.other");
+      await j.element(tip, "antigravity.read · failed");
       expect(
         await j.session.execute(
           `

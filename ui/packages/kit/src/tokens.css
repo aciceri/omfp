@@ -125,7 +125,7 @@
     --omfp-on-warning: light-dark(#ffffff, #4a2800);
 
     /* Categorical tool marks only. Blue, orange, teal and purple carry the common calls, with a
-       separate light/dark contrast adjustment. Every mark has a text equivalent (UI-1861, UI-1800). */
+       separate light/dark contrast adjustment. Every mark has a text equivalent (UI-1990, UI-1800). */
     --omfp-activity-0: light-dark(#484e57, #a0a5b8);
     --omfp-activity-1: light-dark(#ad3f19, #ff946e);
     --omfp-activity-2: light-dark(#008462, #54dcb0);

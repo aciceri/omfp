@@ -1289,7 +1289,7 @@ function activityHistory(): ThreadEvent {
   };
 }
 
-// spec: UI-1860, UI-1861, UI-1862
+// spec: UI-1989, UI-1990, UI-1991
 test("one mark per status-only call, whole-second widths, stable colors and no tool cards after reopening", () => {
   const open = () => {
     renderThread(<TranscriptWidget />, [activityHistory()]);
@@ -1317,7 +1317,7 @@ test("one mark per status-only call, whole-second widths, stable colors and no t
   expect(open()).toEqual(inks);
 });
 
-// spec: UI-1861
+// spec: UI-1990
 test("stable colors separate common Codex and Claude tools, even when adjacent calls have unrelated IDs", () => {
   const names = [
     "codex.commandExecution",
@@ -1354,7 +1354,7 @@ test("stable colors separate common Codex and Claude tools, even when adjacent c
   expect(screen.getAllByRole("option").map((mark) => mark.dataset.ink)).toEqual(["4", "3", "2", "0", "7", "6", "5"]);
 });
 
-// spec: UI-1861, UI-1862, UI-1782
+// spec: UI-1990, UI-1991, UI-1782
 test("inspect the tiny marks by hover, one keyboard stop and touch without adding rows", async () => {
   renderThread(<TranscriptWidget />, [activityHistory()]);
   const strip = screen.getByRole("listbox", { name: "7 completed tools" });
@@ -1388,7 +1388,7 @@ test("inspect the tiny marks by hover, one keyboard stop and touch without addin
   expect(screen.queryAllByTestId("tool-card")).toHaveLength(0);
 });
 
-// spec: UI-1862
+// spec: UI-1991
 test("a tap beside the marks names the nearest one, and a finger moved along the strip names them in turn", () => {
   renderThread(<TranscriptWidget />, [activityHistory()]);
   const strip = screen.getByRole("listbox", { name: "7 completed tools" });
@@ -1407,8 +1407,80 @@ test("a tap beside the marks names the nearest one, and a finger moved along the
   expect(at("pointerDown", 40, 20)).toContain("7 of 7");
 });
 
-// spec: UI-1860, UI-052, UI-695
-test("retain a live command and its output, a failure, and a pending native tool beside a strip", () => {
+// spec: UI-1989, UI-1990, UI-1991
+test("bare failed native tools join the strip as a cross in the tool color and identify their failure", async () => {
+  renderThread(<TranscriptWidget />, [
+    {
+      kind: "history",
+      session: { session_id: "bare-failure", resumed: true },
+      messages: [
+        {
+          role: "assistant",
+          stopReason: "toolUse",
+          timestamp: 1000,
+          content: [{ type: "toolCall", id: "ok1", name: "antigravity.read" }],
+        },
+        {
+          role: "toolResult",
+          toolCallId: "ok1",
+          toolName: "antigravity.read",
+          timestamp: 1500,
+          isError: false,
+          content: [{ type: "text", text: "completed" }],
+        },
+        {
+          role: "assistant",
+          stopReason: "toolUse",
+          timestamp: 2000,
+          content: [{ type: "toolCall", id: "fail1", name: "antigravity.execute" }],
+        },
+        {
+          role: "toolResult",
+          toolCallId: "fail1",
+          toolName: "antigravity.execute",
+          timestamp: 17_600,
+          isError: true,
+          content: [{ type: "text", text: "failed" }],
+        },
+        {
+          role: "assistant",
+          stopReason: "toolUse",
+          timestamp: 18_000,
+          content: [{ type: "toolCall", id: "ok2", name: "antigravity.edit" }],
+        },
+        {
+          role: "toolResult",
+          toolCallId: "ok2",
+          toolName: "antigravity.edit",
+          timestamp: 18_200,
+          isError: false,
+          content: [{ type: "text", text: "completed" }],
+        },
+      ],
+    },
+  ]);
+  expect(screen.queryAllByTestId("tool-card")).toHaveLength(0);
+  const strip = screen.getByRole("listbox", { name: "3 tools, 1 failed" });
+  const marks = within(strip).getAllByRole("option");
+  expect(
+    marks.map((m) => [m.dataset.outcome, m.dataset.ink, m.style.getPropertyValue("--omfp-activity-seconds")]),
+  ).toEqual([
+    ["completed", "7", "1"],
+    ["failed", "6", "16"],
+    ["completed", "4", "1"],
+  ]);
+  const failedMark = marks[1];
+  if (!failedMark) throw new Error("Missing failed mark");
+  const cross = failedMark.querySelector("svg.omfp-tool-strip__cross");
+  expect(cross).not.toBeNull();
+  expect(failedMark.getAttribute("aria-label")).toBe("antigravity.execute · failed · 15.6 s · 2 of 3");
+  // Tapping directly on the cross SVG inside the mark still identifies that mark.
+  if (cross) fireEvent.pointerDown(cross, { pointerType: "touch" });
+  expect(screen.getByRole("tooltip").textContent).toBe("antigravity.execute · failed · 15.6 s · 2 of 3");
+});
+
+// spec: UI-1989, UI-052, UI-695
+test("retain a live command, live output, a failure with context, and a pending native tool beside a strip", () => {
   const name = "antigravity.execute";
   const begin = (id: string): ThreadEvent => ({
     kind: "pi",
@@ -1417,7 +1489,7 @@ test("retain a live command and its output, a failure, and a pending native tool
       message: { role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id, name }] },
     },
   });
-  const end = (id: string, isError = false): ThreadEvent => ({
+  const end = (id: string, isError = false, text?: string): ThreadEvent => ({
     kind: "pi",
     event: {
       type: "message_end",
@@ -1426,7 +1498,7 @@ test("retain a live command and its output, a failure, and a pending native tool
         toolCallId: id,
         toolName: name,
         isError,
-        content: [{ type: "text", text: isError ? "failed" : "completed" }],
+        content: [{ type: "text", text: text ?? (isError ? "failed" : "completed") }],
       },
     },
   });
@@ -1451,13 +1523,21 @@ test("retain a live command and its output, a failure, and a pending native tool
       },
     },
     end("text"),
-    begin("failed"),
-    end("failed", true),
+    begin("bare-failed"),
+    end("bare-failed", true),
+    begin("failed-info"),
+    end("failed-info", true, "permission denied"),
     begin("pending"),
   ]);
-  expect(screen.getAllByRole("option")).toHaveLength(1);
-  expect(screen.getAllByTestId("tool-card").map((c) => c.dataset.call)).toEqual(["cmd", "text", "failed", "pending"]);
-  expect(screen.getByTestId("tool-result").textContent).toBe("failed");
+  expect(screen.getAllByRole("option")).toHaveLength(2);
+  expect(screen.getByRole("listbox", { name: "1 failed tool" })).toBeTruthy();
+  expect(screen.getAllByTestId("tool-card").map((c) => c.dataset.call)).toEqual([
+    "cmd",
+    "text",
+    "failed-info",
+    "pending",
+  ]);
+  expect(screen.getByTestId("tool-result").textContent).toBe("permission denied");
 });
 
 // spec: UI-1796, UI-1782, UI-052

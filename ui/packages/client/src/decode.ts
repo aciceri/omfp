@@ -19,6 +19,7 @@ import {
   JobsEvent,
   JobsState,
   type LoginActivity,
+  PaletteSnapshot,
   type ParsedTopic,
   ProfileName,
   parseTopic,
@@ -280,11 +281,19 @@ const VIEWS_EVENTS: Record<ViewsEvent["kind"], (event: Record<string, unknown>) 
 const checked = (table: Record<string, (event: Record<string, unknown>) => boolean>) => (event: unknown) =>
   checkKind(table, event) ? (event as TopicEvent) : undefined;
 
+const viewEvent = checked(VIEWS_EVENTS);
+function decodeViewEvent(raw: unknown) {
+  const event = viewEvent(raw);
+  if (event?.kind !== "views_keymap" || event.palette === undefined) return event;
+  const palette = decode.decodeOrUndefined(PaletteSnapshot, event.palette);
+  return palette === undefined ? undefined : { ...event, palette };
+}
+
 /** The event of each kind of topic, or `undefined`; a job's, a workspace's jobs' and a terminal's by their shape. */
 const EVENTS: Record<ParsedTopic["kind"], (event: unknown) => TopicEvent | undefined> = {
   index: checked(INDEX_EVENTS),
   thread: checked(THREAD_EVENTS),
-  views: checked(VIEWS_EVENTS),
+  views: decodeViewEvent,
   job: (event) => decode.decodeOrUndefined(JobEvent, event),
   jobs: (event) => decode.decodeOrUndefined(JobsEvent, event),
   terminal: (event) => decode.decodeOrUndefined(TerminalEvent, event),
@@ -589,7 +598,12 @@ export function decodeViewsState(value: unknown): Decoded<ViewsState> {
   ) {
     return invalid("expected `{ manifest, widgets: { source, name, version, entry }[], stored, keymap? }`");
   }
+  const raw = value.palette;
+  const palette = raw === undefined ? undefined : decode.decodeOrUndefined(PaletteSnapshot, raw);
+  if (raw !== undefined && palette === undefined)
+    return invalid("The workspace palette is invalid. The client cannot restore these commands and shortcuts.");
   return valid({
+    ...(palette && { palette }),
     manifest: value.manifest ?? null,
     declared: value.declared ?? null,
     widgets: value.widgets,

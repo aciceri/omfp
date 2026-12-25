@@ -394,6 +394,37 @@ describe("model", () => {
     expect(decodeServerFrame(frame([{ mode: "normal", keys: "g t", command: "x", args: [1] }])).ok).toBe(false);
   });
 
+  // spec: PRT-655
+  test("a reconnect restores presets, keymap changes preserve them and malformed presets cannot install", () => {
+    const model = new Model();
+    const topic = viewsTopic("01W");
+    model.track(topic);
+    const preset = { id: "night", title: "Night", command: "window.theme", args: ["dark"] };
+    const palette = { revision: "initial", actions: [preset], canUndo: false };
+    const older = { widgets: [], stored: {} };
+    expect(model.applySubscribed(topic, snapshot("v1", 0, { ...older, palette })).ok).toBe(true);
+    preset.title = "Renamed";
+    preset.args[0] = "changed";
+    const saved = model.views.get("01W")?.palette;
+    expect(saved?.actions[0]?.title).toBe("Night");
+    expect(saved?.actions[0]?.args).toEqual(["dark"]);
+    const frame = { type: "event", topic, epoch: "v1", seq: 1, event: { kind: "views_keymap", keymap: [] } } as const;
+    expect(model.applyEvent({ ...frame, event: { kind: "views_keymap", keymap: [] } })).toBe("applied");
+    expect(model.views.get("01W")?.palette).toEqual(saved);
+    const update = (palette: unknown) => decodeServerFrame({ ...frame, seq: 2, event: { ...frame.event, palette } });
+    const parsed = update(palette);
+    if (!parsed.ok || parsed.value.type !== "event") throw new Error("expected valid preset update");
+    preset.title = "Changed after decoding";
+    expect(model.applyEvent(parsed.value)).toBe("applied");
+    expect(model.views.get("01W")?.palette?.actions[0]?.title).toBe("Renamed");
+    const invalid = { ...palette, actions: [{ ...preset, command: "quick.recursive" }] };
+    expect(update(invalid).ok).toBe(false);
+    expect(update(null).ok).toBe(false);
+    expect(model.applySubscribed(topic, snapshot("v2", 0, { ...older, palette: invalid })).ok).toBe(false);
+    expect(model.applySubscribed(topic, snapshot("v3", 0, older)).ok).toBe(true);
+    expect(model.views.get("01W")?.palette).toBeUndefined();
+  });
+
   // spec: PRT-095
   test("the init versions: the index and views topics follow them; snapshots without one have none", () => {
     const model = new Model();

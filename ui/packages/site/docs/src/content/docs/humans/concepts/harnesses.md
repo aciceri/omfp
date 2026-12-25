@@ -273,7 +273,8 @@ candidate. Existing files are live, and a change to one is visible even if the p
 the window can test the actual rendering.
 
 Explicit live evaluation requires full access and replaces the old plugin first. Neither form can undo
-arbitrary filesystem changes. Save lasting changes in `.omfp/init.ts`.
+arbitrary filesystem changes. Keep lasting plugin code in `.omfp/init.ts`. For saved shortcuts,
+command presets and text panels, use [Workspace changes](#review-workspace-changes).
 
 ## Put a command on a shortcut
 
@@ -291,7 +292,7 @@ You can use the current chat if it has OMFP tools. From a native-only chat, choo
 profile with those tools. Check the account, machine and access level before you send. OMFP keeps
 your existing drafts and never sends the request for you.
 
-You can also ask directly in Pi or a local Codex or Claude chat with **OMFP tools**.
+You can also ask directly in Pi or a local Codex, Claude Code or Antigravity chat with **OMFP tools**.
 
 > Pin “Review swarms” to this workspace. Give it the shortcut Space z s if those keys are free.
 > Check the saved action and the shortcut without starting a swarm.
@@ -300,6 +301,56 @@ The agent can use `palette_list` to find the command and `palette_edit` to save 
 also run a command that your dashboard registers. Each workspace keeps its own actions, shared by its windows.
 Open **Commands → Customize** or type `:shortcuts` to inspect them, find a conflict or undo the last change.
 Your original bindings return when you remove a preset. Keep passwords and other secrets out of presets.
+
+## Review workspace changes
+
+Try asking an agent to keep a small status panel beside your chat.
+
+> Add a Build panel with the last result from each machine. Keep one panel and update it in place.
+> Save both results together. Leave my current tab and draft where they are.
+
+Open **Commands → Workspace changes** or enter `:changes` to see the last ten edits. Choose **Older**
+for another page. Each entry shows who made the change and when. Select one to compare the previous
+and saved values. **Step back** shows a preview. **Apply change** records the reversal as a new edit.
+Later changes to other items stay in place. If someone has edited the same item again, review their
+change first. A later revision can also reverse a reversal.
+
+To make the change yourself, choose **Edit JSON**, paste a layer like this one, and choose **Preview**.
+
+```json
+{
+  "version": 1,
+  "panels": [
+    {
+      "id": "build",
+      "title": "Build",
+      "rows": [
+        { "label": "Mac", "value": "3 passed", "tone": "good" },
+        { "label": "Dune", "value": "Running" }
+      ]
+    }
+  ]
+}
+```
+
+Give each panel a stable ID. A later edit with the same ID replaces that panel. Other items remain.
+To remove just this panel, preview `{"version":1,"removePanels":["build"]}`. Panels display saved text
+in the side tabs of compatible views. They do not poll machines or run commands. Agents use
+`overlay_inspect`, `overlay_preview` and `overlay_edit` for the same changes.
+
+### Keep a local copy
+
+The first inspection or saved edit seeds the history with any existing palette. Each workspace on
+each machine has its own journal and a private Git copy. No files are added to the project. Open
+**Local Git copy** for the path under that daemon's data folder and the commit for the displayed head.
+You can use `git --git-dir=<path> log --oneline` or clone it into a separate directory for review.
+`overlay.json` holds the settings and `revision.json` identifies the edit. Keep secrets out of both.
+
+Use **Edit JSON** to apply entries from a reviewed copy. OMFP never loads edits directly from Git.
+If Git is unavailable, the journal retains the changes. Restore Git and **Refresh** to catch up.
+If another writer changed the Git branch, preserve that copy separately before moving it aside.
+Refreshing rebuilds the copy in batches. The history covers commands, bindings and saved text panels.
+It cannot roll back chat messages, program code, accounts or the effects of commands already run.
 
 ## Continue or hand off
 

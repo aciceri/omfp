@@ -1,11 +1,10 @@
-/** Thread and draft composers on desktop and phones (UI-1270, UI-1271, UI-1272, UI-1762, UI-1767, UI-1768). */
+/** Thread and draft composers on desktop and phones (UI-1270, UI-1271, UI-1272, UI-1762, UI-1767, UI-1768, UI-1772). */
 
 import { afterEach, expect, test } from "bun:test";
 import { copyFileSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { fauxProvider } from "@earendil-works/pi-ai";
 import type { HarnessCatalog, ThreadSummary } from "@omfp/protocol";
-import { extraProviders } from "../../daemon/src/pi/models.ts";
+import { FakeLlm } from "../../daemon/test/fake-llm/server.ts";
 import { installProfiles } from "../../daemon/test/kernel/profiles.ts";
 import type { Journey } from "../src/journey.ts";
 import { Keys } from "../src/webdriver.ts";
@@ -143,70 +142,101 @@ async function holdRequest(journey: Journey, method: string): Promise<() => Prom
   };
 }
 
-// spec: UI-023, UI-030, UI-060, UI-1767, UI-1768
+// spec: UI-023, UI-030, UI-060, UI-1767, UI-1768, UI-1772
 test(
   "the send button lights up and Enter shows progress before each reply",
   async () => {
-    // Offer the same keyless model in the kernel's picker as the worker's scripted provider.
-    const { provider } = fauxProvider({ provider: "faux", models: [{ id: "faux-1", name: "Faux 1" }] });
-    extraProviders.add(provider);
-    try {
-      const j = await start("send", { folders: ["alpha"] });
-      await j.click("[data-testid=add-thread]");
-      await j.element(`${COMPOSER}[data-draft=true]`);
-      const appearance = async (enabled: boolean) => {
-        await j.element(`${SEND}:${enabled ? "enabled" : "disabled"}`);
-        return j.session.execute(
-          `
+    await using server = FakeLlm.start({
+      model: "one",
+      steps: [
+        { when: { lastUserContains: "First message" }, reply: { text: "First reply." } },
+        { when: { lastUserContains: "Second message" }, reply: { text: "Second reply." } },
+      ],
+    });
+    const models = [
+      { id: "one", name: "First model" },
+      { id: "two", name: "Second model" },
+    ];
+    const init = `import flavor from "@omfp/flavor";
+export default (ctx) => {
+  ctx.plugin(flavor);
+  ctx.models.defineProvider("local-test", ${JSON.stringify({ baseUrl: server.baseUrl, models })});
+};
+`;
+    const j = await start("send", { folders: ["alpha"], flavor: { init } });
+    await j.click("[data-testid=add-thread]");
+    await j.element(`${COMPOSER}[data-draft=true]`);
+    const appearance = async (enabled: boolean) => {
+      await j.element(`${SEND}:${enabled ? "enabled" : "disabled"}`);
+      return j.session.execute(
+        `
           const style = getComputedStyle(document.querySelector(arguments[0]));
           return [style.backgroundImage, style.backgroundColor, style.opacity];
         `,
-          [SEND],
-        );
-      };
-      const blank = await appearance(false);
-      await j.screenshot("empty");
-      await j.type(FIELD, "First message");
-      const ready = await appearance(true);
-      expect(ready).not.toEqual(blank);
-      await j.click("[data-testid=model-select] button:enabled");
-      await j.click("[role=option]", "Faux 1");
-      await j.gone("[role=listbox]");
-      expect(await appearance(true)).toEqual(ready);
-      await j.screenshot("ready");
+        [SEND],
+      );
+    };
+    const blank = await appearance(false);
+    await j.screenshot("empty");
+    await j.type(FIELD, "First message");
+    const ready = await appearance(true);
+    expect(ready).not.toEqual(blank);
+    await j.click("[data-testid=model-select] button:enabled");
+    await j.click("[role=option]", "First model");
+    await j.gone("[role=listbox]");
+    expect(await appearance(true)).toEqual(ready);
+    await j.screenshot("ready");
 
-      const releaseFirst = await holdRequest(j, "threads.create");
-      await j.keys(Keys.enter);
-      await j.element("html[data-held-composer-request='threads.create']");
-      await j.element(STATUS, "Starting thread…");
-      expect(await j.texts("[data-testid=draft-empty]")).toEqual([""]);
-      await j.element(`${FIELD}[readonly]`);
-      await j.element(`${SEND}:disabled`);
-      await j.screenshot("starting");
-      await releaseFirst();
-      await j.element("[data-testid=message]", "you said First message");
-      await j.element(`${COMPOSER}[data-busy=false]`);
-      await j.element(`${SEND}:disabled`);
+    const releaseFirst = await holdRequest(j, "threads.create");
+    await j.keys(Keys.enter);
+    await j.element("html[data-held-composer-request='threads.create']");
+    await j.element(STATUS, "Starting thread…");
+    expect(await j.texts("[data-testid=draft-empty]")).toEqual([""]);
+    await j.element(`${FIELD}[readonly]`);
+    await j.element(`${SEND}:disabled`);
+    await j.screenshot("starting");
+    await releaseFirst();
+    await j.element("[data-testid=message]", "First reply.");
+    await j.element(`${COMPOSER}[data-busy=false]`);
+    await j.element(`${SEND}:disabled`);
 
-      const release = await holdRequest(j, "thread.prompt");
-      await j.type(FIELD, "Second message", { enter: true });
-      await j.element("html[data-held-composer-request='thread.prompt']");
-      await j.keys(Keys.enter);
-      await j.element(STATUS, "Sending…");
-      await j.element(`${SEND}:disabled`);
-      expect(
-        await j.session.execute("return document.activeElement === document.querySelector(arguments[0])", [FIELD]),
-      ).toBe(true);
-      await j.screenshot("sending");
-      await release();
-      await j.element(STATUS, "Sent");
-      await j.element("[data-testid=message]", "you said Second message");
-      await j.screenshot("accepted");
-      const transcript = await j.texts("[data-testid=message]");
-      expect(transcript.filter((line) => line.includes("you said Second message"))).toHaveLength(1);
-    } finally {
-      extraProviders.delete(provider);
-    }
+    await j.type(FIELD, "Second message");
+    const switchModel = await holdRequest(j, "thread.set_model");
+    await j.click("[data-testid=model-select] button:enabled");
+    await j.click("[role=option]", "Second model");
+    await j.element("html[data-held-composer-request='thread.set_model']");
+    await j.element(STATUS, "Switching model…");
+    await j.element(`${SEND}:disabled`);
+    await j.screenshot("switching");
+    expect(
+      await j.session.execute("return document.activeElement === document.querySelector(arguments[0])", [FIELD]),
+    ).toBe(true);
+    await j.keys(Keys.enter);
+    const value = () => j.session.execute("return document.querySelector(arguments[0]).value", [FIELD]);
+    expect(await value()).toBe("Second message");
+    await switchModel();
+    await j.element(`${SEND}:enabled`);
+    expect(await value()).toBe("Second message");
+    expect(server.requests().map(({ model }) => model)).toEqual(["one"]);
+
+    const release = await holdRequest(j, "thread.prompt");
+    await j.keys(Keys.enter);
+    await j.element("html[data-held-composer-request='thread.prompt']");
+    await j.keys(Keys.enter);
+    await j.element(STATUS, "Sending…");
+    await j.element(`${SEND}:disabled`);
+    expect(
+      await j.session.execute("return document.activeElement === document.querySelector(arguments[0])", [FIELD]),
+    ).toBe(true);
+    await j.screenshot("sending");
+    await release();
+    await j.element(STATUS, "Sent");
+    await j.element("[data-testid=message]", "Second reply.");
+    await j.screenshot("accepted");
+    const transcript = await j.texts("[data-testid=message]");
+    expect(transcript.filter((line) => line.includes("Second reply."))).toHaveLength(1);
+    expect(server.requests().map(({ model }) => model)).toEqual(["one", "two"]);
+    expect(server.isExhaustedCleanly()).toBe(true);
   },
   JOURNEY_MS,
 );

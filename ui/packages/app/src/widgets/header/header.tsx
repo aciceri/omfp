@@ -4,6 +4,7 @@
  * stop/restart, archive/unarchive/immediate delete (UI-026), the thinking level, context usage and session cost. For
  * the draft thread (UI-023, UI-1763, UI-1766): its placeholder title, Pi model and account with its sign-in source.
  * Saved access opens a linked chat for review, never a permission change in place (UI-1769, UI-1770).
+ * Return to a message in progress as soon as the user chooses the model (UI-1772).
  * When omp has no model it can use — its start failed saying so, or it lists no
  * model — it offers Log in (UI-388). A forked thread says where it comes from (UI-664). When a failed start's saved
  * model is not among the usable ones, it says so and offers them and Log in; only a pick changes it (UI-751).
@@ -40,10 +41,13 @@ import {
   decodeModels,
   decodeSession,
   decodeThinkingLevels,
+  draftKey,
+  FOCUS_COMPOSER,
   FRAME_LAYOUT,
   forkLineage,
   type HeaderView,
   headerView,
+  isBlank,
   MODEL_CHANGING,
   modelOption,
   NO_DETAILS,
@@ -907,14 +911,22 @@ function ModelSelect({
   const call = useCall();
   const report = useReportError();
   const [changing, setChanging] = useWindowState(MODEL_CHANGING);
+  const host = useHost();
   const list = useSupports("thread.models", threadId);
   const change = useSupports("thread.set_model", threadId);
   if (!list || !change) return null;
   const pending = changing.includes(threadId);
   const onModel = (key: Key | null) => {
     const model = splitModel(String(key ?? ""));
-    if (!pending && model !== undefined && String(key) !== view.model) {
+    if (!host.window.get(MODEL_CHANGING).includes(threadId) && model !== undefined && String(key) !== view.model) {
       setChanging((previous) => [...previous, threadId]);
+      if (
+        host.window.get(FRAME_LAYOUT) !== "mobile" &&
+        host.window.get(SELECTED_THREAD) === threadId &&
+        !isBlank(host.window.get(draftKey(threadId)))
+      ) {
+        host.window.set(FOCUS_COMPOSER, threadId);
+      }
       void call("thread.set_model", { threadId, ...model })
         .then(onChanged, report)
         .finally(() => setChanging((previous) => previous.filter((id) => id !== threadId)));

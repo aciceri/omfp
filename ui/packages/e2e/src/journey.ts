@@ -61,9 +61,9 @@ export interface JourneyOptions {
   size?: { width: number; height: number };
   /**
    * `false`: no user init file, so the window is omfp's core alone. Default: a user init file loading the default
-   * flavor (`@omfp/flavor`), as the starter one does.
+   * flavor (`@omfp/flavor`), as the starter one does. Supply `init` to configure the flavor before any host starts.
    */
-  flavor?: false;
+  flavor?: false | { readonly init: string };
 }
 
 /** The user init file of a journey with the default flavor. */
@@ -123,7 +123,7 @@ export class Journey {
     const configDir = join(dir, "config");
     mkdirSync(configDir);
     const userInit = options.flavor === false ? undefined : join(configDir, "init.ts");
-    if (userInit) writeFileSync(userInit, FLAVOR_INIT);
+    if (userInit) writeFileSync(userInit, options.flavor ? options.flavor.init : FLAVOR_INIT);
     if (options.model) installProfiles(configDir, join(home, options.model.native));
     const daemon = await startDaemon({
       dataDir: join(dir, "data"),

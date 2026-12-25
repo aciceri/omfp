@@ -407,7 +407,7 @@ describe("omfp:header", () => {
     expect(meter().parentElement?.title).toBe("42% of 200k");
   });
 
-  // spec: UI-030, UI-1767, UI-1768
+  // spec: UI-030, UI-1767, UI-1768, UI-1772
   test("sending waits for the selected model to be applied without losing the first message", async () => {
     const base = testHost();
     answer(base.client);
@@ -429,18 +429,24 @@ describe("omfp:header", () => {
     await choose(user, "model-select", "Haiku (anthropic)");
     expect(screen.getByTestId("send-status").textContent).toBe("Switching model…");
     expect(screen.getByTestId("send").hasAttribute("disabled")).toBe(true);
-    await user.type(screen.getByTestId("composer-input"), "{Enter}");
+    expect(document.activeElement === screen.getByTestId("composer-input")).toBe(true);
+    await user.keyboard("{Enter}");
     expect(client.callsTo("thread.prompt")).toHaveLength(0);
     expect(screen.getByTestId("composer-input")).toHaveProperty("value", "first message");
+    act(() => screen.getByTestId("composer-input").blur());
     await act(async () => client.callsTo("thread.set_model")[0]?.reject(new Error("Model unavailable")));
     expect(base.host.window.get(ERRORS).map(({ text }) => text)).toEqual(["Model unavailable"]);
+    expect(document.activeElement === screen.getByTestId("composer-input")).toBe(false);
     expect(screen.getByTestId("send-status").textContent).toBe("");
     expect(screen.getByTestId("send").hasAttribute("disabled")).toBe(false);
     expect(screen.getByTestId("composer-input")).toHaveProperty("value", "first message");
     await choose(user, "model-select", "Haiku (anthropic)");
     expect(screen.getByTestId("send-status").textContent).toBe("Switching model…");
+    expect(document.activeElement === screen.getByTestId("composer-input")).toBe(true);
+    act(() => screen.getByTestId("composer-input").blur());
     act(() => client.callsTo("thread.set_model")[1]?.resolve({}));
     await waitFor(() => expect(screen.getByTestId("send").hasAttribute("disabled")).toBe(false));
+    expect(document.activeElement === screen.getByTestId("composer-input")).toBe(false);
     expect(screen.getByTestId("send-status").textContent).toBe("");
     expect(client.callsTo("thread.prompt")).toHaveLength(0);
     await user.click(screen.getByTestId("send"));

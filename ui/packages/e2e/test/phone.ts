@@ -34,7 +34,7 @@ export async function phone(
     ]);
     return {
       close: () => cdp.close(),
-      async tap(css: string, label?: string) {
+      async tap(css: string, label?: string, gesture: "tap" | "swipe" = "tap") {
         const element = await journey.element(css, label);
         // A newly opened list can have its final bounds before Chromium routes touches to it.
         // Wait for a hit on the chosen element or a child. Dispatch the gesture only once.
@@ -60,6 +60,14 @@ export async function phone(
           throw new Error(`Chromium returned invalid coordinates for ${css}. No tap was sent.`);
         }
         await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] }, sessionId);
+        if (gesture === "swipe") {
+          for (const distance of [30, 60, 90])
+            await cdp.send(
+              "Input.dispatchTouchEvent",
+              { type: "touchMove", touchPoints: [{ x: x + distance, y }] },
+              sessionId,
+            );
+        }
         await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }, sessionId);
       },
     };

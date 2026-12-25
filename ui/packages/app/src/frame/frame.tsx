@@ -89,6 +89,7 @@ import { useMode, WindowModeLine } from "./mode-line.tsx";
 import type { NotificationPort } from "./notifications.ts";
 import { Notifier } from "./notifier.tsx";
 import { OpenedUrls } from "./opened-urls.tsx";
+import { usePaletteSwipe } from "./palette-swipe.ts";
 import { PaneCommands } from "./pane-commands.tsx";
 import type { PushBrowser } from "./push.ts";
 import { PushCommand } from "./push-command.tsx";
@@ -262,6 +263,7 @@ export function Frame({
   const asideRef = useRef<HTMLElement>(null);
   // The frame's own width picks the layout (UI-200); a short touch screen is a phone (UI-414).
   const breakpoint = useFrameBreakpoint(appRef);
+  usePaletteSwipe(appRef, breakpoint === "mobile");
   useLeftDrawer(breakpoint, asideRef);
   // Widgets read the layout (the chat header gives way on a phone, UI-419); set before paint, so no frame flashes.
   const [, setLayout] = useWindowState(FRAME_LAYOUT);

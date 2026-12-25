@@ -259,7 +259,9 @@ arbitrary filesystem changes. Save lasting changes in `.omfp/init.ts`.
 ## Put a command on a shortcut
 
 Open **Commands** in the bottom bar or press `Cmd-K` on a Mac. Elsewhere, use `Ctrl-K` outside
-a text field or `Ctrl-Shift-P` while writing. You can also enter `:palette`.
+a text field or `Ctrl-Shift-P` while writing. You can also enter `:palette`. On a phone, tap
+**Commands** or swipe sideways across the middle of a chat message. Tap the search field to type.
+Pull the handle down to close the palette.
 
 Search for `>swarm` to review recent runs or `>full yolo` to check the access options for a native chat.
 Use `@` to find conversations, `#` for views and quotes to keep words together. The arrow keys move the

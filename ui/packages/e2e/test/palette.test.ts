@@ -16,7 +16,7 @@ const pinned = '[data-command="quick.review"]';
 const swarm = "[data-testid=swarm-dialog]";
 const draft = "[data-testid=composer-input]";
 
-// spec: UI-1771, UI-1772, UI-1773, UI-1774, UI-1775, UI-1776, UI-1778, UI-1779, UI-1780, UI-1784
+// spec: UI-1771, UI-1772, UI-1773, UI-1774, UI-1775, UI-1776, UI-1778, UI-1779, UI-1780, UI-1784, UI-1785
 test(
   "a workspace edit reaches a native chat live and on reload, opens swarms without launching, and can be undone by touch",
   async () => {
@@ -114,6 +114,11 @@ test(
     await j.gone(swarm);
     const touch = await phone(j, 390, { mobile: true });
     try {
+      await touch.tap("[data-testid=transcript]", undefined, "swipe");
+      await j.element(pinned);
+      expect(await j.session.execute("return document.activeElement?.matches('input, textarea')")).toBe(false);
+      await touch.tap("[data-testid=sheet-close]");
+      await j.gone(sheet);
       await touch.tap("[data-testid=area-action]");
       await j.element(pinned);
       await j.screenshot("phone");

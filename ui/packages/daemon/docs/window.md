@@ -33,8 +33,9 @@ opens the thread and the job in `omfp:background`.
 ## Command palette
 
 Open **Commands**, press `Cmd-K` on Mac or `Ctrl-K` outside a text field, or enter `:palette`.
-Use `Ctrl-Shift-P` while drafting to leave `Ctrl-K` available for line editing. On a phone, tap the
-commands button and tap the search box when you want the keyboard.
+Use `Ctrl-Shift-P` while drafting to leave `Ctrl-K` available for line editing. On a phone, tap
+**Commands** or swipe sideways across the middle of a message. Tap the search box when you want the
+keyboard. Pull down on the handle to close.
 
 Try `>full yolo` to review access on a native chat, `>swarm` for workers and recent runs,
 `@release` for conversations or `#review` for views. Quotes keep words together. **Archive** includes

@@ -56,8 +56,11 @@ function Demo() {
     },
   });
   return (
-    <div {...{ [SCOPE_ATTRIBUTE]: "demo" }}>
+    <div className="omfp-transcript" {...{ [SCOPE_ATTRIBUTE]: "demo" }}>
       <textarea aria-label="Draft" defaultValue="unsent" />
+      <p>Swipe on this message</p>
+      <pre>Scrollable code</pre>
+      <div className="omfp-deck__card">Review card</div>
     </div>
   );
 }
@@ -358,6 +361,37 @@ test("closing the palette cancels a late profile check before any draft is writt
   );
   expect(host.window.get(DRAFT_THREAD)).toBeUndefined();
   expect(host.window.get(SELECTED_THREAD)).toBe("t1");
+});
+
+// spec: UI-1785
+test("only a deliberate single-finger swipe on phone chat text opens Commands", () => {
+  const { host } = setup();
+  const message = screen.getByText("Swipe on this message");
+  function swipe(target: HTMLElement, x = 140, y = 10, cancel?: "cancel" | "pinch" | "changed") {
+    const point = { clientX: x, clientY: 100, identifier: 1 };
+    fireEvent.touchStart(target, { touches: [point] });
+    if (cancel === "cancel") fireEvent.touchCancel(target);
+    if (cancel === "pinch") fireEvent.touchStart(target, { touches: [point, { ...point, identifier: 2 }] });
+    if (cancel === "changed") act(() => host.window.set(SELECTED_THREAD, "t2"));
+    fireEvent.touchEnd(target, { touches: [], changedTouches: [{ ...point, clientX: x + 90, clientY: 100 + y }] });
+  }
+  swipe(message);
+  expect(screen.queryByTestId("commands-sheet")).toBeNull();
+  resize(screen.getByTestId("app"), 390);
+  swipe(message, 12);
+  swipe(message, 125, 70);
+  swipe(message, 125, 10, "cancel");
+  swipe(message, 125, 10, "pinch");
+  swipe(screen.getByLabelText("Draft"));
+  swipe(screen.getByText("Review card"));
+  swipe(screen.getByText("Scrollable code"));
+  swipe(message, 125, 10, "changed");
+  expect(screen.queryByTestId("commands-sheet")).toBeNull();
+  act(() => host.window.set(SELECTED_THREAD, "t1"));
+  swipe(screen.getByText("Swipe on this message"));
+  expect(dialog()).toBeDefined();
+  expect(document.activeElement === input()).toBe(false);
+  expect(calls).toHaveLength(0);
 });
 
 // spec: UI-1779

@@ -45,14 +45,14 @@ async function omfp(args: string[], stdin = "", env: Record<string, string> = {}
   });
   let stdout = "";
   let stderr = "";
-  child.stdout.on("data", (chunk: Buffer) => {
-    stdout += chunk.toString();
+  child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+    stdout += chunk;
   });
-  child.stderr.on("data", (chunk: Buffer) => {
-    stderr += chunk.toString();
+  child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+    stderr += chunk;
   });
   child.stdin.end(stdin);
-  const status = await new Promise<number | null>((done) => child.once("exit", (code) => done(code)));
+  const status = await new Promise<number | null>((done) => child.once("close", (code) => done(code)));
   return { status, stdout, stderr };
 }
 
@@ -79,6 +79,109 @@ test("omfp call prints the method's result as one line of JSON, indented with --
   const pretty = await omfp(["call", "--pretty", "workspaces.list", "{}", ...target()]);
   expect(pretty.status).toBe(0);
   expect(pretty.stdout).toBe(`${JSON.stringify(expected, null, 2)}\n`);
+});
+
+// spec: DMN-1300
+test("omfp call drains a large Unicode JSON result to a pipe before exiting", async () => {
+  const css = `/*${"𐐷é✓".repeat(100_000)}*/`;
+  await direct("theme.set", { css });
+  try {
+    const expected = `${JSON.stringify(await direct("theme.get", {}))}\n`;
+    const result = await omfp(["call", "theme.get", ...target()]);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(result.stdout.length).toBe(expected.length);
+    expect(result.stdout).toBe(expected);
+  } finally {
+    await direct("theme.set", { css: null });
+  }
+});
+
+// spec: DMN-1812
+test("omfp call distinguishes lost output from a failed request, without retrying the mutation", async () => {
+  const { workspaces } = (await direct("workspaces.list", {})) as { workspaces: { id: string }[] };
+  const workspace = workspaces[0];
+  if (!workspace) throw new Error("the test daemon must offer a workspace to check a single creation");
+  const title = "single result, broken pipe";
+  let diagnostics = "";
+  const status = await call(
+    ["threads.create", JSON.stringify({ workspace: { id: workspace.id }, title }), ...target()],
+    {
+      stdin: async () => "",
+      stdout: () => {
+        throw Object.assign(new Error("private output"), { code: "EPIPE" });
+      },
+      stderr: async (text) => {
+        await Promise.resolve();
+        diagnostics += text;
+      },
+    },
+  );
+  expect(status).toBe(5);
+  expect(diagnostics).toContain("EPIPE");
+  expect(diagnostics).toContain("before retrying");
+  expect(diagnostics).not.toContain("private output");
+  expect(JSON.stringify(await direct("threads.list", {})).split(title)).toHaveLength(2);
+});
+
+// spec: DMN-1812
+test("omfp call waits on help output and keeps the original exit status if diagnostics fail", async () => {
+  const written = Promise.withResolvers<void>();
+  const writing = Promise.withResolvers<void>();
+  let finished = false;
+  const result = call(["--help"], {
+    stdin: async () => "",
+    stdout: () => {
+      writing.resolve();
+      return written.promise;
+    },
+    stderr: () => {
+      throw new Error("closed");
+    },
+  }).then((status) => {
+    finished = true;
+    return status;
+  });
+  await writing.promise;
+  expect(finished).toBe(false);
+  written.resolve();
+  expect(await result).toBe(0);
+  expect(
+    await call(["--help"], {
+      stdin: async () => "",
+      stdout: async () => {
+        throw new Error("failed");
+      },
+      stderr: () => {
+        throw new Error("closed");
+      },
+    }),
+  ).toBe(5);
+  expect(
+    await call([], {
+      stdin: async () => "",
+      stdout: () => {},
+      stderr: async () => {
+        throw new Error("closed");
+      },
+    }),
+  ).toBe(2);
+});
+
+// spec: DMN-1812
+test("omfp call reports a real broken output pipe, leaving stderr open for the operator", async () => {
+  const child = spawn(process.execPath, [CLI, "call", "workspaces.list", "-", ...target()], {
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  const status = new Promise<number | null>((done) => child.once("close", done));
+  child.stdout.destroy();
+  let diagnostics = "";
+  child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+    diagnostics += chunk;
+  });
+  child.stdin.end("{}");
+  expect(await status).toBe(5);
+  expect(diagnostics).toContain("before retrying");
 });
 
 // spec: DMN-1301
@@ -238,7 +341,13 @@ test("omfp call gives up with 4 after --timeout, and --help prints its usage", a
   let stderr = "";
   const stalled = await call(
     ["threads.list", "--timeout", "0.1"],
-    { stdout: () => {}, stderr: (text) => (stderr += text), stdin: async () => "" },
+    {
+      stdout: () => {},
+      stderr: (text) => {
+        stderr += text;
+      },
+      stdin: async () => "",
+    },
     () => new Promise<never>(() => {}),
   );
   expect(stalled).toBe(4);
@@ -248,7 +357,13 @@ test("omfp call gives up with 4 after --timeout, and --help prints its usage", a
   stderr = "";
   const waiting = await call(
     ["threads.list", "-", "--timeout", "0.1"],
-    { stdout: () => {}, stderr: (text) => (stderr += text), stdin: () => new Promise<never>(() => {}) },
+    {
+      stdout: () => {},
+      stderr: (text) => {
+        stderr += text;
+      },
+      stdin: () => new Promise<never>(() => {}),
+    },
     () => new Promise<never>(() => {}),
   );
   expect(waiting).toBe(4);

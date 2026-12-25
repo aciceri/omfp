@@ -20,6 +20,8 @@ export const EXIT = {
   connection: 3,
   /** `--timeout` passed before the answer. */
   timeout: 4,
+  /** The daemon answered or help was requested, but stdout failed. */
+  output: 5,
 } as const;
 
 export const CALL_USAGE = `usage: omfp call <method> [<params JSON> | -] [--connect <url>] [--token <token>]
@@ -43,7 +45,8 @@ The commands of omfp's jobs and terminals get OMFP_URL and OMFP_TOKEN, so \`omfp
   --timeout <seconds>  give up after this long (default: wait for the answer)
 
 Exit status: 0 the result printed, 1 the method answered an error (its message and code on stderr),
-2 bad arguments or params, 3 no daemon reached, the token refused or the connection lost, 4 timed out.
+2 bad arguments or params, 3 no daemon reached, the token refused or the connection lost, 4 timed out,
+5 stdout failed (the method may already have run).
 
 Examples:
   omfp call workspaces.list
@@ -52,8 +55,8 @@ Examples:
 
 /** What `omfp call` reads and writes, so tests can run it in process. */
 export interface CallIo {
-  stdout(text: string): void;
-  stderr(text: string): void;
+  stdout(text: string): void | Promise<void>;
+  stderr(text: string): void | Promise<void>;
   stdin(): Promise<string>;
   /** The environment: `OMFP_URL` and `OMFP_TOKEN` (DMN-1412); default none. */
   env?: Readonly<Record<string, string | undefined>>;
@@ -61,14 +64,59 @@ export interface CallIo {
 
 const processIo: CallIo = {
   env: process.env,
-  stdout: (text) => process.stdout.write(text),
-  stderr: (text) => process.stderr.write(text),
+  stdout: (text) => write(Bun.stdout, text),
+  stderr: (text) => write(Bun.stderr, text),
   stdin: async () => {
     const chunks: Buffer[] = [];
     for await (const chunk of process.stdin) chunks.push(Buffer.from(chunk as Uint8Array));
     return Buffer.concat(chunks).toString("utf8");
   },
 };
+
+class ShortWrite extends Error {
+  constructor(
+    readonly expected: number,
+    readonly written: number,
+  ) {
+    super(`The CLI needed to write all ${expected} bytes but the stream accepted ${written}.`);
+  }
+}
+
+// The CLI exits explicitly. A queued write alone can strand data in userspace when the pipe is full.
+async function write(stream: typeof Bun.stdout, text: string): Promise<void> {
+  const expected = Buffer.byteLength(text);
+  const written = await Bun.write(stream, text);
+  if (written !== expected) throw new ShortWrite(expected, written);
+}
+
+async function diagnose(io: CallIo, message: string): Promise<void> {
+  try {
+    await io.stderr(`omfp call: ${message}\n`);
+  } catch {
+    // A closed stderr leaves the exit status as the only channel.
+  }
+}
+
+async function print(io: CallIo, text: string, kind: "help" | "result"): Promise<number> {
+  try {
+    await io.stdout(text);
+    return EXIT.ok;
+  } catch (error) {
+    const code = error instanceof Error && "code" in error ? error.code : undefined;
+    const reason =
+      error instanceof ShortWrite
+        ? `${error.written} of ${error.expected} bytes`
+        : code === "EPIPE" || code === "ENOSPC" || code === "EIO" || code === "ECONNRESET" || code === "EBADF"
+          ? code
+          : "cause unavailable";
+    const recovery =
+      kind === "help"
+        ? "Reopen stdout and ask for help again."
+        : "The daemon answered. Check the workspace before retrying.";
+    await diagnose(io, `Could not write the complete ${kind} to stdout (${reason}). ${recovery}`);
+    return EXIT.output;
+  }
+}
 
 /** A failure of one kind, with its exit status. */
 class Failure extends Error {
@@ -207,10 +255,7 @@ export async function call(
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const parsed = parse(args);
-    if (parsed === "help") {
-      io.stdout(`${CALL_HELP}\n`);
-      return EXIT.ok;
-    }
+    if (parsed === "help") return print(io, `${CALL_HELP}\n`, "help");
     const limit = timeoutMs(parsed.values.get("timeout"));
     const { promise: deadline, reject } = Promise.withResolvers<never>();
     // Only raced below: without the race a timeout must not be an unhandled rejection.
@@ -224,11 +269,10 @@ export async function call(
     // The deadline runs from the start: params on a stdin that never ends count against it too.
     const params = await Promise.race([readParams(parsed.params, io), deadline]);
     const result = await callOnce(parsed, params, deadline, resolve, io.env ?? {});
-    io.stdout(`${JSON.stringify(result ?? null, null, parsed.pretty ? 2 : undefined)}\n`);
-    return EXIT.ok;
+    return print(io, `${JSON.stringify(result ?? null, null, parsed.pretty ? 2 : undefined)}\n`, "result");
   } catch (error) {
     const failure = error instanceof Failure ? error : new Failure(EXIT.method, String(error));
-    io.stderr(`omfp call: ${failure.message}\n`);
+    await diagnose(io, failure.message);
     return failure.status;
   } finally {
     clearTimeout(timer);

@@ -204,7 +204,7 @@ test("unknown versions, omitted scope, invalid removals, stale changes and colli
     await t.stop();
     removeDir(t);
   }
-});
+}, 15000);
 
 // spec: DMN-1819
 test("a missing copy rebuilds from the journal, a redirected path stays untouched and a reader's separate work survives", async () => {

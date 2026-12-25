@@ -34,6 +34,35 @@ const MESSAGES: AgentMessage[] = [
 ];
 
 describe("the conversation as Markdown", () => {
+  // spec: UI-1795, UI-792
+  test("a collapsed OMFP run exports each result in call order", () => {
+    const state = conversation([
+      {
+        role: "assistant",
+        content: [
+          { type: "toolCall", id: "a", name: "overlay_inspect" },
+          { type: "toolCall", id: "b", name: "overlay_preview" },
+        ],
+      },
+      {
+        role: "toolResult",
+        toolCallId: "a",
+        toolName: "overlay_inspect",
+        content: [{ type: "text", text: "Before change" }],
+      },
+      {
+        role: "toolResult",
+        toolCallId: "b",
+        toolName: "overlay_preview",
+        content: [{ type: "text", text: "Preview only" }],
+      },
+    ]);
+    expect(messageView(state, 0).blocks.map((b) => b.type)).toEqual(["omfpGroup"]);
+    expect(conversationMarkdown(state, "Example")).toMatch(
+      /overlay_inspect.*Before change.*overlay_preview.*Preview only/s,
+    );
+  });
+
   // spec: UI-792
   test("messages go under their author; thinking is left out, images are placeholders, tool calls one line", () => {
     expect(conversationMarkdown(conversation(MESSAGES), "Plot\nquestions")).toBe(

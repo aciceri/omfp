@@ -770,6 +770,134 @@ function rowShapes(state: ThreadState): string[][] {
   });
 }
 
+describe("quiet OMFP calls", () => {
+  const tool = (id: string, name: string): AssistantContent => ({ type: "toolCall", id, name });
+  const result = (toolCallId: string, toolName: string): AgentMessage => ({
+    role: "toolResult",
+    toolCallId,
+    toolName,
+    content: [{ type: "text", text: "completed" }],
+  });
+  const pair = (id: string, name: string): [AssistantContent[], AgentMessage] => [[tool(id, name)], result(id, name)];
+
+  // spec: UI-1795, UI-191
+  test("native OMFP and Pi customization receipts join across calls only within one harness", () => {
+    const state = transcriptOf(
+      ...pair("a", "codex.omfp_catalog"),
+      ...pair("b", "codex.omfp_call"),
+      ...pair("c", "claude.mcp__omfp__omfp_catalog"),
+      ...pair("d", "claude.mcp__omfp__omfp_call"),
+      ...pair("e", "antigravity.omfp_catalog"),
+      ...pair("f", "antigravity.omfp_call"),
+      ...pair("g", "palette_list"),
+      ...pair("h", "palette_edit"),
+      ...pair("i", "overlay_inspect"),
+      ...pair("j", "overlay_preview"),
+      ...pair("k", "overlay_edit"),
+    );
+    expect(rowShapes(state)).toEqual([
+      ["m0", "omfpGroup"],
+      ["m4", "omfpGroup"],
+      ["m8", "omfpGroup"],
+      ["m12", "omfpGroup"],
+    ]);
+    const [item] = items(state);
+    if (!item) throw new Error("Missing OMFP group for Codex");
+    expect(items(state)).toBe(items(state));
+    expect(rowContent(state, item)).toBe(rowContent(state, item));
+  });
+
+  // spec: UI-1795, UI-050
+  test("even inside one reply, a result needs to name the matching tool to be folded", () => {
+    const name = "codex.omfp_call";
+    const state = transcriptOf(
+      ["a", "b", "c", "d", "e", "f"].map((id) => tool(id, name)),
+      result("a", name),
+      { role: "toolResult", toolCallId: "b" },
+      result("c", name),
+      result("d", "codex.omfp_eval"),
+      result("e", name),
+      result("f", name),
+    );
+    expect(rowShapes(state)).toEqual([["m0", "tool a", "tool b", "tool c", "tool d", "omfpGroup"]]);
+  });
+
+  // spec: UI-1795, UI-043, UI-750
+  test("notice and day boundaries remain visible between completed calls", () => {
+    const name = "overlay_edit";
+    const frame: NoticeFrame = { type: "unknown", data: { type: "mystery" } };
+    const state = transcriptOf(
+      { role: "assistant", content: [tool("a", name)], timestamp: local(12, 21) },
+      result("a", name),
+      { role: "assistant", content: [tool("b", name)], timestamp: local(12, 23) },
+      result("b", name),
+      { role: "assistant", content: [tool("c", name)], timestamp: local(13, 1) },
+      result("c", name),
+    );
+    expect(rowShapes(state)).toEqual([
+      ["m0", "omfpGroup"],
+      ["m4", "tool c"],
+    ]);
+    expect(rowShapes({ ...state, notices: [{ position: 1, frame }] })).toEqual([
+      ["m0", "tool a"],
+      ["n0", "notice"],
+      ["m2", "tool b"],
+      ["m4", "tool c"],
+    ]);
+  });
+
+  // spec: UI-1795, UI-765
+  test("live work, evaluations, other tools, images and messages break a run of completed calls", () => {
+    const name = "codex.omfp_call";
+    const state = transcriptOf(
+      ...pair("a", name),
+      [tool("b", name)],
+      ...pair("c", name),
+      ...pair("d", "codex.omfp_eval"),
+      ...pair("e", name),
+      ...pair("f", "unknown.codex.omfp_call"),
+      ...pair("g", name),
+      { role: "user", content: "Next" },
+      ...pair("h", name),
+      [{ type: "text", text: "I need a decision." }],
+      ...pair("i", name),
+      [tool("image", name)],
+      {
+        role: "toolResult",
+        toolCallId: "image",
+        toolName: name,
+        content: [{ type: "image", mimeType: "image/png", data: "AQID" }],
+      },
+      ...pair("j", name),
+      [readCall("r", "one.txt")],
+      readResult("r", "1"),
+      ...pair("k", name),
+      { role: "assistant", errorMessage: "stopped", content: [tool("n", name)] },
+      result("n", name),
+      ...pair("m", name),
+    );
+    expect(rowShapes(state).flatMap((row) => row.slice(1))).toEqual([
+      "tool a",
+      "tool b",
+      "tool c",
+      "tool d",
+      "tool e",
+      "tool f",
+      "tool g",
+      "text",
+      "tool h",
+      "text",
+      "tool i",
+      "tool image",
+      "tool j",
+      "tool r",
+      "tool k",
+      "tool n",
+      "tool m",
+    ]);
+  });
+});
+
 describe("read groups across messages", () => {
   const ask: AgentMessage = { role: "user", content: "read them" };
 

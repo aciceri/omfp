@@ -54,6 +54,8 @@ export const chat = {
     /** A run of consecutive reads shown as one card (UI-765): its label and the count in its head. */
     readGroup: (count: number) => `Read ${count} files`,
     readGroupFiles: (count: number) => `${count} files`,
+    channels: { codex: "Codex", claude: "Claude Code", antigravity: "Antigravity", pi: "Pi" },
+    calls: (count: number, source: string) => `${count} calls · ${source}`,
     result: "Result",
     status: {
       composing: "writing arguments",

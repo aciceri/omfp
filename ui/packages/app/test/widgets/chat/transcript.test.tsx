@@ -1232,6 +1232,57 @@ describe("transcript", () => {
   });
 });
 
+// spec: UI-1795, UI-1782, UI-052
+test("one row for five successful OMFP calls opens the original cards and never hides the next failure", async () => {
+  const names = ["codex.omfp_catalog", ...Array<string>(5).fill("codex.omfp_call")];
+  renderThread(<TranscriptWidget />, [
+    {
+      kind: "history",
+      session: { session_id: "s", resumed: true },
+      messages: [
+        { role: "user", content: "Update my panel" },
+        ...names.flatMap((name, i) => [
+          {
+            role: "assistant" as const,
+            stopReason: "toolUse" as const,
+            content: [{ type: "toolCall" as const, id: `c${i}`, name }],
+          },
+          {
+            role: "toolResult" as const,
+            toolCallId: `c${i}`,
+            toolName: name,
+            isError: i === 5,
+            content: [{ type: "text" as const, text: i === 5 ? "Failed to confirm" : `Saved result ${i}` }],
+          },
+        ]),
+        { role: "assistant", content: [{ type: "text", text: "Review the result." }] },
+      ],
+    },
+  ]);
+  const toggle = screen.getByTestId("omfp-calls-toggle");
+  expect(toggle.textContent).toContain("5 calls");
+  expect(toggle.textContent).toContain("Codex");
+  expect(toggle.querySelector("[data-icon=chevron-right]")).not.toBeNull();
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.getAllByTestId("tool-card")).toHaveLength(1);
+  const failure = screen.getByTestId("tool-card");
+  expect(failure.dataset.status).toBe("failed");
+  expect(within(failure).getByTestId("tool-result").textContent).toBe("Failed to confirm");
+  await userEvent.click(toggle);
+  expect(toggle.querySelector("[data-icon=chevron-down]")).not.toBeNull();
+  const cards = screen.getAllByTestId("tool-card");
+  expect(cards.map((c) => c.dataset.call)).toEqual(["c0", "c1", "c2", "c3", "c4", "c5"]);
+  const second = cards[1];
+  if (!second) throw new Error("Missing first OMFP call after the catalog");
+  await userEvent.click(within(second).getByTestId("toggle"));
+  expect(within(second).getByTestId("tool-result").textContent).toBe("Saved result 1");
+  await userEvent.click(toggle);
+  expect(screen.queryByText("Saved result 1")).toBeNull();
+  await userEvent.click(toggle);
+  expect(screen.getByText("Saved result 1")).toBeDefined();
+  expect(screen.getByText("Failed to confirm").closest("[data-testid=tool-card]")).toBe(failure);
+});
+
 describe("read groups", () => {
   /** Each rendered read group: its state, how many reads it has and the index of its transcript item. */
   const groups = () =>

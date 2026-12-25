@@ -400,7 +400,8 @@
     gap: var(--omfp-s1);
   }
 
-  .omfp-read-group__reads {
+  .omfp-read-group__reads,
+  .omfp-calls__list {
     display: flex;
     flex-direction: column;
     gap: var(--omfp-s1);

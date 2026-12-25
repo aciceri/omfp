@@ -4,18 +4,21 @@ import { strings } from "../strings/index.ts";
 import type { Choice, parsePaletteQuery, Shelf } from "./palette-model.ts";
 
 const text = strings.shell.palette;
-const phoneOrder = ["pinned", "recent", ...KEY_GROUPS, "view", "chats"];
+const phoneOrder = ["pinned", "recent", "suggested", ...KEY_GROUPS, "view", "chats"];
 function groupOf(item: Choice, phone: boolean, shelf: Shelf) {
   if (item.kind === "thread")
     return { key: "chats", title: item.archived ? text.pastChats : shelf === "all" ? text.chats : text.activeChats };
   if (item.kind === "view") return { key: "view", title: text.shelves.views };
-  if (item.pinned) return { key: "pinned", title: text.pinned };
-  if (item.rank < 30) return { key: "recent", title: text.recent };
+  if (
+    item.section === "pinned" ||
+    item.section === "recent" ||
+    (item.section === "suggested" && (!phone || shelf === "all"))
+  )
+    return { key: item.section, title: text[item.section] };
   if (phone) {
     const key = commandGroup(item.id);
     return { key, title: strings.shell.commandsSheet.groups[key] };
   }
-  if (item.rank < 50) return { key: "suggested", title: text.suggested };
   return { key: "commands", title: text.shelves.commands };
 }
 interface Group {
@@ -40,7 +43,8 @@ export function grouped(
   if (phone && !query.search) {
     result.sort((a, b) => phoneOrder.indexOf(a.key) - phoneOrder.indexOf(b.key));
     for (const g of result)
-      if (g.key !== "recent" && g.key !== "chats") g.rows.sort((a, b) => a.title.localeCompare(b.title));
+      if (g.key !== "recent" && g.key !== "chats" && g.key !== "suggested")
+        g.rows.sort((a, b) => a.title.localeCompare(b.title));
   }
   return Object.freeze(result.map((group) => Object.freeze({ ...group, rows: Object.freeze(group.rows) })));
 }

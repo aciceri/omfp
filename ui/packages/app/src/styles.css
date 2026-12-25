@@ -335,6 +335,14 @@
     padding-inline: var(--omfp-s1);
   }
 
+  .omfp-palette__body[data-phone] .omfp-sheet__label {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
   .omfp-palette__body[data-phone] .omfp-palette__workspace {
     display: none;
   }

@@ -16,7 +16,7 @@ const pinned = '[data-command="quick.review"]';
 const swarm = "[data-testid=swarm-dialog]";
 const draft = "[data-testid=composer-input]";
 
-// spec: UI-1771, UI-1772, UI-1773, UI-1774, UI-1775, UI-1776, UI-1778, UI-1779, UI-1780, UI-1784, UI-1785
+// spec: UI-1771, UI-1772, UI-1773, UI-1774, UI-1775, UI-1776, UI-1778, UI-1779, UI-1780, UI-1784, UI-1785, UI-1787
 test(
   "a workspace edit reaches a native chat live and on reload, opens swarms without launching, and can be undone by touch",
   async () => {
@@ -121,6 +121,14 @@ test(
       await j.gone(sheet);
       await touch.tap("[data-testid=area-action]");
       await j.element(pinned);
+      await j.element('[data-group="suggested"] [data-command="thread.access"]', "Full YOLO");
+      expect(
+        await j.session.execute(`
+        const label = document.querySelector('[data-command="thread.access"] .omfp-sheet__label');
+        return label.scrollHeight <= label.clientHeight + 1 && label.scrollWidth <= label.clientWidth + 1 &&
+          label.getBoundingClientRect().bottom <= document.querySelector(".omfp-palette__list").getBoundingClientRect().bottom;
+      `),
+      ).toBe(true);
       await j.screenshot("phone");
       await touch.tap(".omfp-palette__foot button", "Customize");
       await j.element(".omfp-palette__action", "Review swarms");

@@ -1211,6 +1211,7 @@ export const shell = {
   },
   palette: {
     title: "Command palette",
+    access: "Review access · Full YOLO or Supervised",
     theme: "Change colour scheme or theme",
     activeChats: "Threads",
     pastChats: "Archived threads",

@@ -37,6 +37,10 @@ Use `Ctrl-Shift-P` while drafting to leave `Ctrl-K` available for line editing. 
 **Commands** or swipe sideways across the middle of a message. Tap the search box when you want the
 keyboard. Pull down on the handle to close.
 
+On the **All** tab, look below pins and recent commands for **Quick actions**. Choose **Review access**
+on a native chat to compare Full YOLO and Supervised profiles, or open swarms to see recent runs.
+An exact pin takes the place of its quick action. Search still finds the original command.
+
 Try `>full yolo` to review access on a native chat, `>swarm` for workers and recent runs,
 `@release` for conversations or `#review` for views. Quotes keep words together. **Archive** includes
 archived threads. Arrow keys move the selection, Enter opens it and Escape goes back.

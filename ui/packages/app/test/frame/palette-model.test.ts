@@ -1,5 +1,6 @@
 /** UI-1775, UI-1777. Ranking and narrowing the actual command, thread and view menu. */
 import { expect, test } from "bun:test";
+import { grouped } from "../../src/frame/commands-sheet.ts";
 import { buildChoices, filterChoices, parsePaletteQuery } from "../../src/frame/palette-model.ts";
 import { CommandRegistry } from "../../src/sdk/commands.ts";
 import { thread, workspace } from "../support/fixtures.ts";
@@ -76,6 +77,45 @@ test("search prioritizes canonical names, supports phrases, scopes, keys, topics
   expect(find("@archive")).toEqual([]);
   expect(find("dev")).toContain("work");
   expect(filterChoices(items, parsePaletteQuery("", "archive"), new Map()).map((c) => c.id)).toEqual(["c"]);
+});
+
+// spec: UI-1787
+test("quick actions prioritize swarms and access without duplicating exact pins or hiding parameterized commands", () => {
+  const registry = new CommandRegistry();
+  for (const id of ["thread.archive", "thread.access", "swarm.open", "window.theme"])
+    registry.register({ id, title: id, run: () => {} });
+  const home = (phone: boolean) => {
+    const items = buildChoices({
+      commands: registry.list(),
+      scopes: [],
+      bindings: [],
+      threads: [],
+      workspaces: new Map(),
+      views: [],
+      recent: [],
+      phone,
+    });
+    const q = parsePaletteQuery("", "all");
+    return grouped(filterChoices(items, q, new Map()), phone, q);
+  };
+  for (const phone of [true, false]) {
+    const [first] = home(phone);
+    expect(first?.key).toBe("suggested");
+    expect(first?.rows.map((r) => r.id)).toEqual(["swarm.open", "thread.access", "window.theme"]);
+    expect(first?.rows[1]?.title).toContain("Full YOLO");
+    expect(first?.rows[1]?.title).toContain("Supervised");
+  }
+  registry.installPalette([
+    { id: "crew", title: "Review swarms", command: "swarm.open", pinned: true },
+    { id: "night", title: "Dark", command: "window.theme", args: ["dark"], pinned: true },
+  ]);
+  for (const phone of [true, false]) {
+    const groups = home(phone);
+    expect(groups[0]?.key).toBe("pinned");
+    expect(groups[1]?.key).toBe("suggested");
+    expect(groups[1]?.rows.map((r) => r.id)).toEqual(["thread.access", "window.theme"]);
+    expect(groups.flatMap((g) => g.rows).map((r) => r.id)).toContain("swarm.open");
+  }
 });
 
 // spec: UI-1775

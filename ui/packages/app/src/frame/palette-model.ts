@@ -12,7 +12,7 @@ type Intent =
   | {
       readonly kind: "command";
       readonly name: string;
-      readonly pinned: boolean;
+      readonly section: "pinned" | "recent" | "suggested" | "commands";
       readonly custom: boolean;
       readonly takesArgs: boolean;
     }
@@ -45,6 +45,21 @@ const topics = new Map([
   ["window.theme", "appearance colors color scheme light dark"],
 ]);
 const suggestions = ["swarm.open", "thread.access", "thread.new", "window.theme", "palette.customize"];
+function placement(id: string, pinned: boolean, pinnedTargets: ReadonlySet<string>, recent: readonly string[]) {
+  if (pinned) return Object.freeze({ section: "pinned", rank: 0 });
+  if (!pinnedTargets.has(id)) {
+    const previous = recent.indexOf(id);
+    if (previous !== -1) return Object.freeze({ section: "recent", rank: 10 + previous });
+    const suggested = suggestions.indexOf(id);
+    if (suggested !== -1) return Object.freeze({ section: "suggested", rank: 30 + suggested });
+  }
+  return Object.freeze({ section: "commands", rank: 80 });
+}
+function commandTitle(c: Command) {
+  if (c.id === "window.theme") return strings.shell.palette.theme;
+  if (c.id === "thread.access") return strings.shell.palette.access;
+  return c.title.replace(/\s*\([^()]*(?::\w|<)[^()]*\)/g, "");
+}
 function normal(s: string) {
   return s
     .normalize("NFKD")
@@ -79,14 +94,18 @@ export function buildChoices(index: Index): readonly Choice[] {
     const other = visible.get(c.id);
     if (!other || priority(other) > order) visible.set(c.id, c);
   }
+  // An exact pin already offers this action. Keep the underlying command searchable and in its ordinary group.
+  const pinnedTargets = new Set<string>();
+  for (const c of visible.values()) {
+    const action = presetOf(c);
+    if (action?.pinned && !action.args?.length) pinnedTargets.add(action.command);
+  }
   for (const c of visible.values()) {
     const { id, aliases = [] } = c;
     const name = aliases[0] ?? id;
     const action = presetOf(c);
     const pinned = action?.pinned === true;
-    const title =
-      action?.title ??
-      (id === "window.theme" ? strings.shell.palette.theme : c.title.replace(/\s*\([^()]*(?::\w|<)[^()]*\)/g, ""));
+    const title = action?.title ?? commandTitle(c);
     const detail = action
       ? [action.command, ...(action.args ?? []).map((a) => JSON.stringify(a))].join(" ")
       : `:${name}`;
@@ -95,9 +114,6 @@ export function buildChoices(index: Index): readonly Choice[] {
         (a, b) => Number(b.includes(MAC ? "Meta-" : "Ctrl-")) - Number(a.includes(MAC ? "Meta-" : "Ctrl-")),
       ),
     );
-    const previous = recent.indexOf(id);
-    const suggested = suggestions.indexOf(id);
-    const rank = pinned ? 0 : previous !== -1 ? 10 + previous : suggested !== -1 ? 30 + suggested : 80;
     const names = words([
       id,
       ...aliases,
@@ -123,11 +139,10 @@ export function buildChoices(index: Index): readonly Choice[] {
         title,
         detail,
         keys: chords,
-        rank,
+        ...placement(id, pinned, pinnedTargets, recent),
         names,
         search,
         name,
-        pinned,
         custom: !!action,
       }),
     );

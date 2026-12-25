@@ -113,7 +113,9 @@ describe("draft thread", () => {
       checksLogin: true,
     } as const;
     const offer = "b".repeat(64);
-    act(() => client.callsTo("harnesses.list")[0]?.resolve({ profiles: [{ identity, offer }] }));
+    const loading = within(screen.getByTestId("harness-select")).getByRole("button");
+    expect(loading.hasAttribute("disabled")).toBe(true);
+    await act(async () => client.callsTo("harnesses.list")[0]?.resolve({ profiles: [{ identity, offer }] }));
     const input = screen.getByTestId("composer-input");
     await user.type(input, "draft{Enter}");
     expect(screen.queryByTestId("model-select") === null).toBe(true);
@@ -123,6 +125,7 @@ describe("draft thread", () => {
     expect(await threadActions(host).sendDraft()).toBe(false);
     expect((screen.getByTestId("send") as HTMLButtonElement).disabled).toBe(true);
     const picker = within(await screen.findByTestId("harness-select")).getByRole("button");
+    expect(picker.hasAttribute("disabled")).toBe(false);
     expect(picker.textContent).toContain("Select account");
     expect(screen.queryByTestId("draft-account")).toBeNull();
     await user.click(picker);

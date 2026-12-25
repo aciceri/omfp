@@ -32,7 +32,8 @@ test(
   async () => {
     const j = await start("native", { folders: ["alpha"], model: { native: "alpha" } });
     await j.click("[data-testid=add-thread]");
-    await j.click("[data-testid=harness-select] button");
+    // Without Pi the picker is disabled until the first account list has arrived.
+    await j.click("[data-testid=harness-select] button:not([disabled])");
     await j.element("[role=option]", "Work · Claude Code");
     expect(await j.texts("[role=option]")).toHaveLength(2);
     await j.screenshot("accounts");

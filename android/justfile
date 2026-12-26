@@ -29,9 +29,11 @@ install: debug
 signer:
     @test -n "${OMFP_ANDROID_KEYSTORE:-}" || { echo "Set OMFP_ANDROID_KEYSTORE to the keystore that signs releases, and OMFP_ANDROID_KEYSTORE_PASSWORD and OMFP_ANDROID_KEY_PASSWORD to its passwords (README.md)."; exit 1; }
 
-# A release with build number `build`: an APK to install and a bundle for Google Play, both signed.
-release build: signer check
-    {{gradle}} -Pomfp.build={{build}} :app:assembleRelease :app:bundleRelease
+# A release with build number `build`, checked first: an APK to install and a bundle for Google Play, both signed.
+# Gradle would keep what it read while setting up a build for the next one, the keystore's passwords among it. So the
+# checks and the build run as one, which keeps nothing.
+release build: signer
+    {{gradle}} --no-configuration-cache -Pomfp.build={{build}} :core:test :app:lintDebug :app:assembleRelease :app:bundleRelease
 
 # Stops unless every sign-in service of gradle.properties names this app with the key that signed `file`: without that
 # the pages of the app are refused every passkey, and nothing says why.

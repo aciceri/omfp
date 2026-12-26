@@ -89,6 +89,11 @@ function words(lines: readonly string[]) {
 }
 const none: readonly string[] = Object.freeze([]);
 
+/** Whether choosing `command` opens the `:` line on its name, for the arguments it needs (UI-2083). */
+export function asksForArgs(command: Command): boolean {
+  return command.optionalArgs !== true && !!command.args?.([]).length;
+}
+
 export function buildChoices(index: Index): readonly Choice[] {
   const result: Choice[] = [];
   const { commands, scopes, bindings, recent, phone } = index;
@@ -148,7 +153,7 @@ export function buildChoices(index: Index): readonly Choice[] {
     result.push(
       Object.freeze({
         kind: "command",
-        takesArgs: !!c.args?.([]).length,
+        takesArgs: asksForArgs(c),
         id,
         title,
         detail,

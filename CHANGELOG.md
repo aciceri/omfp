@@ -109,6 +109,8 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Fixed
 
+- **Exit Zen mode** and **Enter Zen mode** in the command palette work with one tap. On a phone, leaving Zen that way
+  seemed to do nothing. Commands and pickers that open the `:` line now show it in Zen mode.
 - Opening or returning to omfp on a phone no longer flashes widget or init load warnings when cached modules are
   missing, the connection is still waking up, or a sign-in before the daemon has expired: only an expired sign-in
   shows its banner, previously rendered widgets stay put, and deferred modules retry once recovered.

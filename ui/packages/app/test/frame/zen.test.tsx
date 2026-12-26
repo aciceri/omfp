@@ -96,6 +96,30 @@ describe("Zen mode", () => {
       stop();
     }
   });
+
+  // spec: UI-2083
+  test("choosing Zen in the command palette turns it on and off at once, without the `:` line", async () => {
+    const { host, user, stop } = setup(390);
+    const pick = async (title: string) => {
+      act(() => {
+        expect(host.commands.run("palette.open", ["touch"])).toBe(true);
+      });
+      const row = within(screen.getByTestId("commands-sheet")).getByText(title).closest("[role=option]");
+      expect(row?.getAttribute("data-more")).toBeNull();
+      await user.click(row as Element);
+      expect(screen.queryAllByTestId("commands-sheet").length).toBe(0);
+      expect(screen.queryAllByTestId("command-line").length).toBe(0);
+    };
+    try {
+      await pick("Enter Zen mode");
+      expect(host.window.get(ZEN_MODE)).toBe(true);
+      await pick("Exit Zen mode");
+      expect(host.window.get(ZEN_MODE)).toBe(false);
+      expect(document.documentElement.getAttribute("data-zen")).toBeNull();
+    } finally {
+      stop();
+    }
+  });
 });
 
 describe("compact mobile draft chrome", () => {

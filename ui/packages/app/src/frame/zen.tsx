@@ -85,6 +85,7 @@ export function useZenMode(
     description: text.description,
     aliases: ["zen"],
     args: (before) => (before.length === 0 ? ["on", "off"] : []),
+    optionalArgs: true,
     run: ([arg]) => {
       if (arg === "on") apply(true);
       else if (arg === "off") apply(false);

@@ -34,7 +34,14 @@ import type { ShellViews } from "../sdk/shell-controls.ts";
 import { strings } from "../strings/index.ts";
 import { SEARCH_DELAY_MS } from "../vm/threads.ts";
 import { grouped } from "./commands-sheet.ts";
-import { buildChoices, type Choice, filterChoices, parsePaletteQuery, type Shelf } from "./palette-model.ts";
+import {
+  asksForArgs,
+  buildChoices,
+  type Choice,
+  filterChoices,
+  parsePaletteQuery,
+  type Shelf,
+} from "./palette-model.ts";
 import { PaletteSettings } from "./palette-settings.tsx";
 import { WorkspaceChanges } from "./workspace-changes.tsx";
 
@@ -283,7 +290,7 @@ function CommandsSheet({
         return;
       }
       remember(row.id);
-      if (cmd.args?.([]).length) commands.run("cmdline.open", [row.name]);
+      if (asksForArgs(cmd)) commands.run("cmdline.open", [row.name]);
       else if (!commands.run(row.id, [], origin.scopes)) report(new Error(text.missing));
     };
     onClose();

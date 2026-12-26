@@ -36,6 +36,8 @@ export interface Command {
   readonly args?: (before: readonly string[]) => readonly string[];
   /** Its arguments may be new words: Enter in the `:` line runs what is typed, never a completion of it (UI-2080). */
   readonly freeArgs?: boolean;
+  /** Complete without its arguments: the command palette runs it at once instead of opening the `:` line (UI-2083). */
+  readonly optionalArgs?: boolean;
   /**
    * Hidden from the command line and not run when `false`. `args` are those it would run with when known (a context
    * menu item passes its target, UI-315), so a command can offer itself for some targets only.

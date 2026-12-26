@@ -242,7 +242,7 @@ export function useCommand(command: Command): void {
   const widget = useSlotReport()?.identity.reference;
   const latest = useRef(command);
   latest.current = command;
-  const { id, scope, title, description, freeArgs } = command;
+  const { id, scope, title, description, freeArgs, optionalArgs } = command;
   useEffect(() => {
     const { aliases } = latest.current;
     return commands.register({
@@ -253,12 +253,13 @@ export function useCommand(command: Command): void {
       ...(aliases === undefined ? {} : { aliases }),
       ...(widget === undefined ? {} : { widget }),
       ...(freeArgs === undefined ? {} : { freeArgs }),
+      ...(optionalArgs === undefined ? {} : { optionalArgs }),
       args: (before) => latest.current.args?.(before) ?? [],
       enabled: (args) => latest.current.enabled?.(args) ?? true,
       preview: (args) => latest.current.preview?.(args),
       run: (args, element) => latest.current.run(args, element),
     });
-  }, [commands, id, scope, title, description, freeArgs, widget]);
+  }, [commands, id, scope, title, description, freeArgs, optionalArgs, widget]);
 }
 
 /** Registers `command` in `host`'s registry until the returned function is called: {@link useCommand} outside React,

@@ -542,7 +542,9 @@
    * mode line and the thread's header too (UI-1868): the composer then stays whole, even under the browser's own bars.
    * A bar one types in stays. Where iOS's bar of field arrows would hide the app's end, the app ends above it. */
   :root[data-keyboard] .omfp-app .omfp-frame__slot[data-slot="phoneBar"],
-  :root[data-keyboard~="tight"] .omfp-app[data-layout="mobile"] .omfp-frame__mode:not(:focus-within),
+  :root[data-keyboard~="tight"]
+    .omfp-app[data-layout="mobile"]
+    .omfp-frame__mode:not(:focus-within, :has(.omfp-cmdline)),
   :root[data-keyboard~="tight"] .omfp-app[data-layout="mobile"] .omfp-thread-header:not(:focus-within) {
     display: none;
   }
@@ -2854,7 +2856,8 @@
   }
 
   /* Zen mode (UI-1986): hide peripheral chrome so meaningful I/O fills the window; keep banners, approvals,
-   * command palette, and active `:cmdline` reachable. */
+   * command palette, and active `:cmdline` reachable. An open line shows its bar before it has the focus: a hidden
+   * input cannot take it (UI-2084). */
   :root[data-zen="true"]
     .omfp-app
     :is(
@@ -2862,7 +2865,7 @@
       .omfp-strip,
       .omfp-splitter,
       .omfp-frame__slot[data-slot="phoneBar"],
-      .omfp-frame__mode:not(:focus-within),
+      .omfp-frame__mode:not(:focus-within, :has(.omfp-cmdline)),
       .omfp-thread-header:not(:focus-within),
       .omfp-tabs__list:not(:focus-within),
       .omfp-view__cell[data-side],

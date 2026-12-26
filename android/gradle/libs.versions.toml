@@ -1,0 +1,26 @@
+# Every version the Android app builds with. After changing one, run `just lock` (android/justfile).
+[versions]
+agp = "9.5.3"
+kotlin = "2.5.0"
+serialization = "1.13.0"
+webkit = "1.18.0"
+browser = "1.10.0"
+activity = "1.13.1"
+core = "1.20.0"
+# What the app compiles against and says it was tested on, and the oldest Android it installs on. nix/android.nix
+# provides the same platform.
+compileSdk = "37"
+targetSdk = "36"
+minSdk = "29"
+
+[libraries]
+kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
+kotlin-test-junit = { module = "org.jetbrains.kotlin:kotlin-test-junit", version.ref = "kotlin" }
+androidx-webkit = { module = "androidx.webkit:webkit", version.ref = "webkit" }
+androidx-browser = { module = "androidx.browser:browser", version.ref = "browser" }
+androidx-activity = { module = "androidx.activity:activity", version.ref = "activity" }
+androidx-core = { module = "androidx.core:core", version.ref = "core" }
+
+[plugins]
+android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }

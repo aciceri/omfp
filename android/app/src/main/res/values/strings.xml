@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">OMFP</string>
+
+    <string name="address_title">Address of your omfp</string>
+    <string name="address_hint" translatable="false">omfp.example.com</string>
+    <string name="address_note">Your server asks you to sign in. To change the address later, touch and hold the app\'s icon.</string>
+    <string name="address_connect">Connect</string>
+    <string name="address_empty">Enter the address first.</string>
+    <string name="address_not_an_address">That is not a web address. It looks like omfp.example.com.</string>
+    <string name="address_not_secure">This app only connects over https, so nobody on the way can read your chats.</string>
+    <string name="address_holds_credentials">Leave the name and password out of the address.</string>
+
+    <string name="change_address">Change address</string>
+    <string name="unreachable_title">Cannot reach your omfp</string>
+    <string name="unreachable_detail">%1$s did not answer: %2$s</string>
+    <string name="unreachable_untrusted">%1$s did not prove that it is that server, so nothing was sent to it.</string>
+    <string name="unreachable_action">Try again</string>
+    <string name="signed_out_title">Not signed in</string>
+    <string name="signed_out_cancelled">You closed the sign-in window. Your chats are still on your server.</string>
+    <string name="signed_out_unfinished">Your server did not finish the sign-in. Try once more.</string>
+    <string name="signed_out_no_browser">This device has no web browser to sign in with. Install one, then sign in.</string>
+    <string name="signed_out_action">Sign in</string>
+    <string name="outdated_title">Update Android System WebView</string>
+    <string name="outdated_detail">This device draws web pages with a version that cannot tell omfp which window it is in. Update Android System WebView in the Play Store, then try again. Nothing on your server changed.</string>
+    <string name="outdated_action">Try again</string>
+
+    <string name="shortcuts_group">OMFP</string>
+    <string name="shortcut_new_window">New window</string>
+    <string name="shortcut_reload">Reload</string>
+
+    <string name="microphone_question">%1$s wants to use the microphone.</string>
+    <string name="allow">Allow</string>
+    <string name="deny">Don\'t allow</string>
+</resources>

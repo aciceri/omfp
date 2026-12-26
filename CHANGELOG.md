@@ -16,6 +16,11 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Added
 
+- An Android app for phones and tablets (`android/`), which does what the iOS app does: it asks for the address of
+  your omfp, signs in through the browser's sign-in window, and on a tablet opens chats in windows of their own that
+  come back to their chat. It draws `omfp:web`, the built-in browser and every widget's `WebView` as real web views,
+  where sites that refuse to be framed show too, and lets their pages use a passkey of a sign-in service that names
+  the app. `android/README.md` says how to build it and what such a service publishes.
 - The iOS app on an iPad: open chats in windows of their own, side by side, with **Open in a new window** in a chat's
   menu or `:openwindow` (also in a browser and on the desktop). Every window comes back to its own chat after a restart.
   With a hardware keyboard Enter sends and the key hints show; ⌘N opens another window, ⌘R reloads.

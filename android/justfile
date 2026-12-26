@@ -1,0 +1,71 @@
+# The Android app. Run every recipe in the flake's Android shell, from this folder:
+#     nix develop ..#android -c just test
+# `just emulator` needs the shell that has one: nix develop ..#android-emulator -c just emulator
+
+gradle := "gradle --console=plain"
+apk := "app/build/outputs/apk"
+# The emulator's own files, kept here and nowhere in your home.
+avd := justfile_directory() / "build/avd"
+
+# The rules of the app: addresses, sign-in, windows and embedded pages.
+test:
+    {{gradle}} :core:test
+
+# Android's own checks of the app, where a warning counts as an error.
+lint:
+    {{gradle}} :app:lintDebug
+
+check: test lint
+
+# A debug build, signed with the key Android keeps on this machine for that.
+debug:
+    {{gradle}} :app:assembleDebug
+
+# Puts the debug build on the device or emulator that `adb devices` shows.
+install: debug
+    adb install -r {{apk}}/debug/app-debug.apk
+
+[private]
+signer:
+    @test -n "${OMFP_ANDROID_KEYSTORE:-}" || { echo "Set OMFP_ANDROID_KEYSTORE to the keystore that signs releases, and OMFP_ANDROID_KEYSTORE_PASSWORD and OMFP_ANDROID_KEY_PASSWORD to its passwords (README.md)."; exit 1; }
+
+# A release with build number `build`: an APK to install and a bundle for Google Play, both signed.
+release build: signer check
+    {{gradle}} -Pomfp.build={{build}} :app:assembleRelease :app:bundleRelease
+
+# Stops unless every sign-in service of gradle.properties names this app with the key that signed `file`: without that
+# the pages of the app are refused every passkey, and nothing says why.
+passkeys file=(apk / "release/app-release.apk"):
+    #!/bin/sh
+    set -eu
+    signed=$("$ANDROID_HOME"/build-tools/*/apksigner verify --print-certs "{{file}}" \
+        | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr 'a-f' 'A-F' | sed 's/../&:/g; s/:$//')
+    test -n "$signed" || { echo "{{file}} is not signed, so no sign-in service can name it." >&2; exit 1; }
+    services=$(sed -n 's/^omfp\.passkeyServices=//p' gradle.properties | tr ',' ' ')
+    for service in $services; do
+        named=$(curl -fsS --max-redirs 0 "https://$service/.well-known/assetlinks.json" | jq -r '
+            .[] | select(.target.namespace == "android_app" and .target.package_name == "tech.okashi.omfp")
+                | select(.relation | index("delegate_permission/common.get_login_creds"))
+                | .target.sha256_cert_fingerprints[]' | tr 'a-f' 'A-F') || named=""
+        echo "$named" | grep -qx "$signed" && { echo "$service names this app with the key of {{file}}."; continue; }
+        echo "$service does not name this app with the key that signed {{file}}, so its passkeys would be refused in" \
+            "the app. The key's fingerprint is $signed; https://$service/.well-known/assetlinks.json names:" \
+            "${named:-none}. Publish the fingerprint there (README.md), then run this again." >&2
+        exit 1
+    done
+
+# After a version in gradle/libs.versions.toml changed: writes down again what every dependency must hash to.
+lock:
+    {{gradle}} --write-verification-metadata sha256 :core:test :app:lintDebug :app:assembleDebug :app:assembleRelease :app:bundleRelease
+
+# Starts an emulator with a tablet's screen and waits until it is up. Its files stay in build/avd.
+emulator device="pixel_tablet":
+    #!/bin/sh
+    set -eu
+    export ANDROID_AVD_HOME="{{avd}}"
+    mkdir -p "$ANDROID_AVD_HOME"
+    avdmanager list avd -c | grep -qx omfp \
+        || echo no | avdmanager create avd --name omfp --device "{{device}}" --package "${OMFP_ANDROID_IMAGE:?This shell has no emulator: use nix develop ..#android-emulator}"
+    emulator -avd omfp -no-snapshot -no-boot-anim -gpu swiftshader_indirect ${OMFP_EMULATOR_FLAGS:-} >"$ANDROID_AVD_HOME/emulator.log" 2>&1 &
+    adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'
+    echo "The emulator is up. An omfp on this machine is reached from it with: adb reverse tcp:7420 tcp:7420"

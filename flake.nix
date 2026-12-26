@@ -38,7 +38,11 @@
   outputs =
     inputs@{ flake-parts, ... }:
     flake-parts.lib.mkFlake { inherit inputs; } {
-      imports = [ inputs.git-hooks.flakeModule ];
+      imports = [
+        inputs.git-hooks.flakeModule
+        # The shells that build the Android app (android/), kept out of the regular one.
+        ./nix/android.nix
+      ];
 
       # ENV-066: `omfp daemon` as a systemd user service of home-manager.
       flake.homeManagerModules.default = import ./nix/home-manager.nix { inherit (inputs) self; };

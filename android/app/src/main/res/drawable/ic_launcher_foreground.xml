@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The logo's π (docs/brand/icon.svg, `just brand`), set into the middle two thirds that every icon shape keeps. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="1280"
+    android:viewportHeight="1280">
+    <group android:translateX="335" android:translateY="908">
+        <path android:pathData="M110 0H230V-430H360V-165C360 -53 416 5 524 5C548 5 569 2 585 -3V-103C573 -99 559 -97 546 -97C502 -97 480 -122 480 -172V-430H575V-540H25V-430H110Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="25" android:startY="0" android:endX="585" android:endY="0">
+                    <item android:offset="0" android:color="#16B3CC" />
+                    <item android:offset="0.62" android:color="#6A5CF0" />
+                    <item android:offset="1" android:color="#8A6CF0" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+</vector>

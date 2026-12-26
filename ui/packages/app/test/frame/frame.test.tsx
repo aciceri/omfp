@@ -381,6 +381,20 @@ describe("frame", () => {
     expect(document.activeElement?.getAttribute("data-testid")).toBe("command-line-input");
   });
 
+  // spec: UI-2115
+  test("the `:` line keeps an on-screen keyboard from capitalising or correcting a command", () => {
+    const { client, flush } = setup({}, false);
+    client.connected();
+    flush();
+    press(":");
+    const input = screen.getByTestId("command-line-input");
+    expect(["autocapitalize", "autocorrect", "spellcheck"].map((name) => input.getAttribute(name))).toEqual([
+      "none",
+      "off",
+      "false",
+    ]);
+  });
+
   // spec: UI-095, UI-091, UI-094, UI-097
   test("`:` opens the command line; `:theme dark` is window-local, `:density normal` goes to the daemon", async () => {
     const { client, flush, user } = setup();

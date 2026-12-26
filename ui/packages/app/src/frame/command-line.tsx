@@ -213,6 +213,9 @@ function CommandLineInput({
           aria-autocomplete="list"
           aria-activedescendant={highlighted === undefined ? undefined : `${listId}-${active}`}
           autoComplete="off"
+          // Commands are lower case and no prose (UI-2115).
+          autoCapitalize="none"
+          autoCorrect="off"
           spellCheck={false}
           // biome-ignore lint/a11y/noAutofocus: the line opens on `:` and takes the focus
           autoFocus

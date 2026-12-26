@@ -112,6 +112,7 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Fixed
 
+- On an iPad, no empty strip is left above the on-screen keyboard.
 - A message you sent no longer stays behind in the message box. When the connection dropped before omfp's answer, the
   text came back and stayed even though the message had arrived: it now leaves the box as soon as the chat shows it. On
   a touch screen, a sent message that the keyboard or dictation puts back into the empty box is dropped.

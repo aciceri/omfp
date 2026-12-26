@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { followVisualViewport, keyboardState, scrollsFor } from "../../src/frame/visual-viewport.ts";
+import { followVisualViewport, iphoneScreen, keyboardState, scrollsFor } from "../../src/frame/visual-viewport.ts";
 
 /** iOS's visual viewport: the test opens a keyboard, zooms and pans it. */
 class Viewport extends EventTarget {
@@ -175,6 +175,16 @@ describe("the keyboard's state", () => {
     expect(keyboardState({ ...reading, height: 409, full: 778 })).toEqual(["open"]);
     expect(keyboardState({ ...reading, height: 483, full: 812 })).toEqual(["open", "covered"]);
     expect(keyboardState({ ...reading, height: 483, full: 812, ios: undefined })).toEqual(["open"]);
+  });
+
+  // spec: UI-1867, UI-2113
+  test("the bar of field arrows is an iPhone's: an iPad has none, whichever way it is held", () => {
+    expect(iphoneScreen({ width: 402, height: 874 }, true)).toEqual({ screen: 874, held: "portrait" });
+    expect(iphoneScreen({ width: 402, height: 874 }, false)).toEqual({ screen: 402, held: "landscape" });
+    // An iPad mini, then an 11-inch iPad Pro whose keyboard leaves 838 px.
+    expect(iphoneScreen({ width: 744, height: 1133 }, true)).toBeUndefined();
+    const ios = iphoneScreen({ width: 834, height: 1210 }, true);
+    expect(keyboardState({ ...reading, height: 838, full: 1158, ios })).toEqual(["open"]);
   });
 
   // spec: UI-1868

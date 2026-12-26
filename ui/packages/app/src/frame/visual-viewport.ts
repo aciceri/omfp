@@ -18,6 +18,8 @@ const ZOOMED = 1.01;
  * px of the screen, held upright and sideways; less means that the bar is not counted.
  */
 const COUNTED_OVER = { portrait: 408, landscape: 230 } as const;
+/** A screen whose shorter side is at least this long (px) is an iPad's; the longest of an iPhone's is 440. */
+const IPAD_FROM = 700;
 /** iOS closes the keyboard this long (ms) after the field lost the focus, at the latest. */
 const KEYBOARD_CLOSES = 500;
 /** A drag on a text field that begins this long (ms) after the press moves the caret. */
@@ -30,8 +32,25 @@ export interface ViewportReading {
   readonly full: number;
   /** Whether a field of the app has the focus. */
   readonly editing: boolean;
-  /** The screen's height as it is held (px) on iOS, and how it is held. */
-  readonly ios: { readonly screen: number; readonly held: keyof typeof COUNTED_OVER } | undefined;
+  /** An iPhone's screen, see {@link iphoneScreen}. */
+  readonly ios: IphoneScreen | undefined;
+}
+
+/** The screen's height as an iPhone is held (px), and how it is held. */
+export interface IphoneScreen {
+  readonly screen: number;
+  readonly held: keyof typeof COUNTED_OVER;
+}
+
+/**
+ * The iPhone's screen, from the size iOS gives as if held upright. `undefined` for an iPad (UI-2113): the bar of field
+ * arrows is part of its keyboard, and its windows need not fill the screen.
+ */
+export function iphoneScreen(upright: Pick<Screen, "width" | "height">, portrait: boolean): IphoneScreen | undefined {
+  if (Math.min(upright.width, upright.height) >= IPAD_FROM) {
+    return undefined;
+  }
+  return portrait ? { screen: upright.height, held: "portrait" } : { screen: upright.width, held: "landscape" };
 }
 
 /**
@@ -120,15 +139,11 @@ export function followVisualViewport(viewport: VisualViewport): () => void {
     const height = Math.round(viewport.height * (viewport.scale || 1));
     const full = Math.max(height, root.clientHeight, tallest.get(root.clientWidth) ?? 0);
     tallest.set(root.clientWidth, full);
-    // iOS gives the screen's size as held upright.
-    const portrait = matchMedia("(orientation: portrait)").matches;
     const keyboard = keyboardState({
       height,
       full,
       editing: isField(document.activeElement) && document.activeElement?.closest(".omfp-app") !== null,
-      ios: ios
-        ? { screen: portrait ? screen.height : screen.width, held: portrait ? "portrait" : "landscape" }
-        : undefined,
+      ios: ios ? iphoneScreen(screen, matchMedia("(orientation: portrait)").matches) : undefined,
     });
     root.style.setProperty("--vvh", `${height}px`);
     if (keyboard.length > 0) {

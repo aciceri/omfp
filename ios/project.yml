@@ -11,6 +11,11 @@ targets:
     platform: iOS
     sources: [Sources, Assets.xcassets, PrivacyInfo.xcprivacy, Settings.bundle]
     dependencies: [{ package: OmfpAddress }]
+    # iOS gives a page inside an app a passkey only of a sign-in service that names the app (README.md).
+    entitlements:
+      path: OMFP.entitlements
+      properties:
+        com.apple.developer.associated-domains: ["webcredentials:login.okashi.tech"]
     info:
       path: Info.plist
       properties:

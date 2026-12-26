@@ -45,6 +45,29 @@ cookie named `state`:
 redir @app omfp://{uri} 303
 ```
 
+## Passkeys in embedded pages
+
+*AI-assisted update (this section and the signing notes under Build): model Claude Fable 5.2 (claude-fable-5-2);
+reasoning effort 80.*
+
+iOS gives a page inside an app a passkey only of a sign-in service that names that app. Every other site is refused at
+once, without a prompt, and its page then usually says that the passkey window was closed. Only a web browser that
+Apple has approved as one is spared this, and this app is not one.
+
+`project.yml` lists the services this app asks for (`com.apple.developer.associated-domains`), each by the host that
+its passkeys are made for. Each of them must answer `https://<that host>/.well-known/apple-app-site-association` with
+the team and the bundle identifier of this app, as JSON, to anybody and without a redirect:
+
+```json
+{ "webcredentials": { "apps": ["TEAMID.tech.okashi.omfp"] } }
+```
+
+iOS does not ask the service for that file. It asks Apple's servers, when the app is installed and about once a week
+after that, and Apple's servers read the file from the service within a day. So publish the file a day before
+installing the build; otherwise the passkeys wait until iOS asks again, or until the app is installed anew. What
+Apple's servers hold for a host shows at `https://app-site-association.cdn-apple.com/a/v1/<that host>`. On any other
+site, sign in another way there, or open the page in Safari.
+
 ## Build
 
 ```sh
@@ -54,7 +77,11 @@ just archive 2  # a release archive with build number 2
 ```
 
 `just archive` and `just upload` take your Apple team ID from `OMFP_IOS_TEAM`. To publish under your own name, also
-change the bundle ID in `project.yml`.
+change the bundle ID in `project.yml`, and the sign-in services it lists.
 
-`just upload` signs and sends the archive to App Store Connect. The app's record must exist there first, and three
-variables name an App Store Connect API key: `ASC_KEY_PATH`, `ASC_KEY_ID` and `ASC_ISSUER`.
+`just upload` signs and sends the archive to App Store Connect. The app's record must exist there first. Three
+variables name an App Store Connect API key, for the archive too: `ASC_KEY_PATH`, `ASC_KEY_ID` and `ASC_ISSUER`.
+
+The archive is signed for development, for which the team needs one registered device. An App Store build is given
+what the archive's signature holds and nothing of `project.yml`, so an unsigned archive would lose the sign-in services
+above without a word. `just upload` therefore sends nothing while the two disagree.

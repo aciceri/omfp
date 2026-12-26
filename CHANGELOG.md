@@ -19,6 +19,8 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 - The iOS app on an iPad: open chats in windows of their own, side by side, with **Open in a new window** in a chat's
   menu or `:openwindow` (also in a browser and on the desktop). Every window comes back to its own chat after a restart.
   With a hardware keyboard Enter sends and the key hints show; ⌘N opens another window, ⌘R reloads.
+- In the iOS app, a page shown inside omfp can use a passkey of a sign-in service that names the app; iOS refused
+  every passkey there. `ios/README.md` says what such a service publishes. Other sites are still refused, by iOS.
 - Attach any file to a message, such as a zip, a PDF or a log: pick it with the plus button, paste it or drop it. omfp
   keeps a copy of up to 2 GiB on the daemon's machine, in `uploads` of its data directory, and tells the agent where it
   is. Only images could be attached before. Copies stay until you delete them.

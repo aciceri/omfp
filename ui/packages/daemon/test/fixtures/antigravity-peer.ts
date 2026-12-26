@@ -123,6 +123,10 @@ for await (const line of console) {
       if (!isObject(text) || typeof text.text !== "string") throw new Error("The first block should hold the prompt.");
       request = text.text;
       if (request === "no-receipt") break;
+      if (request === "wait") {
+        chunk("working");
+        break;
+      }
       if (request === "Run the project checks and report any failures.") {
         const kinds = ["read", "execute", "edit", "other"] as const;
         for (let i = 0; i < 25; i++) {
@@ -198,7 +202,7 @@ for await (const line of console) {
       } else if (request === "bad") done("unknown");
       else if (request === "moved") update({ sessionUpdate: "current_mode_update", currentModeId: "auto" });
       else if (request === "die") process.exit(1);
-      else if (request === "follow") {
+      else if (request === "follow" || request.startsWith("[omfp]")) {
         chunk(`${opened} reply`);
         done();
       } else if (request === "native-agent" || request === "report" || request === "image") {
@@ -262,7 +266,7 @@ for await (const line of console) {
       break;
     }
     case "session/cancel":
-      if (params.sessionId !== sessionId || frame.id !== undefined || !cancelled)
+      if (params.sessionId !== sessionId || frame.id !== undefined || (request !== "wait" && !cancelled))
         throw new Error("Cancel must first retire this session's approval.");
       done("cancelled");
       break;

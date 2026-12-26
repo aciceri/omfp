@@ -424,7 +424,7 @@ export async function openClaude(
             }
             if (value.type === "result") {
               if (value.session_id !== id) throw lost("Claude result identity");
-              if (value.subtype !== "success" || value.is_error === true)
+              if (!turn.signal.aborted && (value.subtype !== "success" || value.is_error === true))
                 turn.emit({
                   type: "message_end",
                   message: {

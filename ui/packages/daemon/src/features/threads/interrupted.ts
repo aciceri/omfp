@@ -12,10 +12,12 @@
  * erases them all. A run still written down at the next start was cut by the daemon's exit: its thread is marked with
  * that start's time, as a daemon stop marks it (same cause, same notice), unless it carries a mark already.
  *
- * With `threads.autoResume` (DMN-1228, DMN-1229) the daemon resumes marks itself, as `thread.resume` does: every
- * marked thread once the user host's settings are loaded at start, and a thread its host's crash marked once the
- * supervisor restarted that host, at most `autoResumeCrashLimit` times within the window (on `DaemonOptions.clock`);
- * past it the mark stays for the user.
+ * With `threads.autoResume` (DMN-1228, DMN-1229, DMN-2043) the daemon resumes marks itself, as `thread.resume` does:
+ * every marked independent thread (Pi when Pi is enabled, and native threads on Claude Code, Codex or Antigravity,
+ * including under `--no-pi`) once the user host's settings are loaded at start, and a thread its host's crash marked
+ * once the supervisor restarted that host, at most `autoResumeCrashLimit` times within the window (on
+ * `DaemonOptions.clock`); past it the mark stays for the user. Native threads with an unresolved pending journal
+ * receipt fail startup with `UnresolvedTurn` and keep their mark without replaying (DMN-1734).
  */
 
 import type { Taken } from "../../agent/conversation.ts";
@@ -38,6 +40,9 @@ export const CRASH_RESUME_NOTICE =
   "[omfp] Your previous turn was interrupted because your agent process exited unexpectedly (a crash, or a kill for " +
   "lack of memory) while you were working, so the tool calls running then (commands, waits, subagents) were cut off " +
   "and their results are lost. Check what was in progress and continue.";
+
+/** Maximum threads auto-resumed concurrently at daemon startup to avoid spawning a burst of native CLIs at once. */
+const MAX_CONCURRENT_AUTO_RESUMES = 4;
 
 type Cause = "daemon_stop" | "crash";
 
@@ -91,9 +96,9 @@ export function installInterruptions(k: KernelContext): void {
 
   const autoResume = async (thread: ThreadRuntime): Promise<void> => {
     if (
-      k.options.pi === false ||
-      thread.row.harness ||
+      (k.options.pi === false && !thread.row.harness) ||
       thread.row.swarmId ||
+      thread.row.archivedAt !== null ||
       stopping ||
       thread.row.interruptedAt === null ||
       k.threads.get(thread.id) !== thread
@@ -154,9 +159,24 @@ export function installInterruptions(k: KernelContext): void {
   startResumes.set(
     k,
     autoResumeSettings(k).then(async ({ enabled }) => {
-      if (enabled) await Promise.all(marked.map(autoResume));
+      if (enabled) await runBounded(marked, MAX_CONCURRENT_AUTO_RESUMES, autoResume);
     }),
   );
+}
+
+/** Runs `work` over `items` with at most `limit` concurrent invocations. */
+async function runBounded<T>(items: readonly T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {
+  if (items.length === 0) return;
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      const index = next++;
+      const item = items[index];
+      if (item === undefined) return;
+      await work(item);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
 }
 
 /**

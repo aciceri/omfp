@@ -49,6 +49,8 @@ export interface HostSpec {
   init: unknown | (() => unknown);
   /** Deadline of calls without their own, and of the heartbeat (ms). */
   deadlineMs: number;
+  /** Deadline of the initial `init` call (ms), `deadlineMs` if unset: native CLIs resuming a session may need more time. */
+  initDeadlineMs?: number;
   /**
    * How long a stopped host may drain (ms), `deadlineMs` if unset: a thread host's drain waits for an OAuth refresh in
    * progress, which pi-ai lets run 15 s (DMN-1710).
@@ -280,7 +282,7 @@ export class Host {
       this.leave = this.spec.telemetry?.join(endpoint, this.spec.name);
       const init = typeof this.spec.init === "function" ? await this.spec.init() : this.spec.init;
       if (generation !== this.generation) throw this.cancelled();
-      value = await endpoint.call("init", init, this.spec.deadlineMs);
+      value = await endpoint.call("init", init, this.spec.initDeadlineMs ?? this.spec.deadlineMs);
       if (generation === this.generation) this.hooks.accept?.(value);
     } catch (error) {
       endSpan(span, failureOf(error));

@@ -45,12 +45,15 @@ const SOCKET_BACKPRESSURE_BYTES = 2 ** 31 - 1;
 /** Connections that may wait for their `system.hello` at once; further upgrades get `503` (PRT-001). */
 const UNAUTHENTICATED_CONNECTIONS = 64;
 
+/** Longer than Antigravity's 30 s `session/resume` timeout, for cold native CLI startups across daemon restarts. */
+export const NATIVE_INIT_DEADLINE_MS = 35_000;
 /** Longer than pi-ai's 15 s for an OAuth refresh already started, which a thread host's drain waits for (DMN-1710). */
 export const DRAIN_MS = 20_000;
 /** How long a graceful stop may take before the process exits anyway: past a thread host's drain (DMN-1713). */
 export const STOP_GRACE_MS = 25_000;
 const DEFAULT_TIMING: HostTiming = {
   deadlineMs: 10_000,
+  nativeInitDeadlineMs: NATIVE_INIT_DEADLINE_MS,
   drainMs: DRAIN_MS,
   heartbeatMs: 2_000,
   maxRestarts: 3,
@@ -160,7 +163,9 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       timing: {
         ...DEFAULT_TIMING,
         ...options.timing,
-        // A caller's own deadline (a test's) bounds its drains too, unless it names a drain.
+        // A caller's own deadline (a test's) bounds its native init and drains too, unless it names them.
+        nativeInitDeadlineMs:
+          options.timing?.nativeInitDeadlineMs ?? options.timing?.deadlineMs ?? NATIVE_INIT_DEADLINE_MS,
         drainMs: options.timing?.drainMs ?? options.timing?.deadlineMs ?? DRAIN_MS,
       },
       log: options.log ?? (() => {}),

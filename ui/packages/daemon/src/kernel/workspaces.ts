@@ -34,7 +34,13 @@ import { hostFailure } from "./errors.ts";
 import type { WorkspaceRow } from "./store.ts";
 
 /** Deadlines and restart policy of a host (see `HostSpec`). */
-export type HostTiming = Pick<HostSpec, "deadlineMs" | "drainMs" | "heartbeatMs" | "maxRestarts" | "restartWindowMs">;
+export type HostTiming = Pick<
+  HostSpec,
+  "deadlineMs" | "drainMs" | "heartbeatMs" | "maxRestarts" | "restartWindowMs"
+> & {
+  /** Deadline of a native thread host's initial `init` call (ms), `deadlineMs` if unset. */
+  nativeInitDeadlineMs?: number;
+};
 
 /** How every workspace host of a daemon runs. */
 export interface WorkspaceHosting {

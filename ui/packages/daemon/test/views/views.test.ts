@@ -361,7 +361,7 @@ test("the user scope serves a user widget's whole graph, the files its relative 
   expect((await get(t, `${t.widgetBase}/user/panel/${panel.version}${t.dir}/elsewhere.ts`)).status).toBe(404);
 });
 
-// spec: DMN-972, DMN-974, DMN-1290, DMN-1818
+// spec: DMN-972, DMN-974, DMN-1290, DMN-1918
 test("an unchanged user widget stays fetchable while init reloads, then loses access when removed", async () => {
   const declare = 'ctx.widgets.define("panel", "../project/ui/panel.tsx");';
   const entered = Promise.withResolvers<void>();

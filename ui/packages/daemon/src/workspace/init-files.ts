@@ -7,7 +7,7 @@
  * Like Emacs' `load-file`, editing a file does nothing by itself: `load` (at start, then on `workspace.reload`)
  * disposes every init plugin (undoing all they declared), starts a new loader generation, so the files and the user's
  * modules they import are imported fresh, and applies them again in order. Jobs and window declarations are
- * published together after the load (DMN-1452, DMN-1818). Evals live beside the init plugins and stay.
+ * published together after the load (DMN-1452, DMN-1918). Evals live beside the init plugins and stay.
  */
 
 import { existsSync } from "node:fs";

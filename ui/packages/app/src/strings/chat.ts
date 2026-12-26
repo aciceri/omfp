@@ -1,4 +1,4 @@
-/** Texts of the conversation widgets, including composer receipts (UI-1768, UI-1727, UI-1775). */
+/** Texts of the conversation widgets, including composer receipts (UI-1968, UI-1727, UI-1975). */
 
 /** What a bounded body or list counts, singular and plural (UI-935). */
 export type Noun = readonly [one: string, many: string];

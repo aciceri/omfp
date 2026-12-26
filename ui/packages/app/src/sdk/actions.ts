@@ -1,5 +1,5 @@
 /**
- * Thread actions shared by widgets, commands and the frame (UI-023, UI-026, UI-030, UI-1769..1771, UI-1773, UI-1775).
+ * Thread actions shared by widgets, commands and the frame (UI-023, UI-026, UI-030, UI-1969..1971, UI-1973, UI-1975).
  * Keep a submitted draft with its destination. Failures land in the {@link ERRORS} slot the frame shows.
  */
 
@@ -49,14 +49,14 @@ export interface ThreadActions {
   /** Shows `threadId` in this window (`undefined`: none); leaving an empty draft thread discards it (UI-023). */
   select(threadId: string | undefined): void;
   /** Shows the draft thread of `workspaceId` (UI-023); a draft started in another workspace moves there with its
-   * text until submitted. A submitted draft keeps its destination (UI-1770). */
+   * text until submitted. A submitted draft keeps its destination (UI-1970). */
   openDraft(workspaceId: string): void;
   /** Drops the draft thread and its text. */
   discardDraft(): void;
   /** Creates the daemon thread with the draft's first message (text, images or both), then selects it. A failed
    * creation keeps the draft; a failed first prompt carrying a surviving thread ID transfers the unsent draft there
-   * for retry. Selecting another chat before the reply keeps it selected (UI-1771). The composer can record
-   * the receipt for the verified new thread before the draft unmounts (UI-1773). */
+   * for retry. Selecting another chat before the reply keeps it selected (UI-1971). The composer can record
+   * the receipt for the verified new thread before the draft unmounts (UI-1973). */
   sendDraft(accepted?: (threadId: string) => void): Promise<boolean>;
   /**
    * Creates the daemon thread as {@link ThreadActions.sendDraft} does — the draft's message, if any, its first one,
@@ -111,7 +111,7 @@ export function mayHaveRun(error: unknown): boolean {
 
 const reminderKey = (field: WindowKey<Draft>) => windowKey(`check-before-resending/${field.name}`, false);
 
-/** Whether this draft still contains a message whose reply was lost (UI-1775). */
+/** Whether this draft still contains a message whose reply was lost (UI-1975). */
 export function usePromptReminder(field: WindowKey<Draft>): boolean {
   const key = useMemo(() => reminderKey(field), [field]);
   return useWindowState(key)[0];
@@ -507,7 +507,7 @@ async function createFromDraft(
   }
 }
 
-/** Submit only the prepared draft. An index event can open the created thread before its reply (UI-1749, UI-1771). */
+/** Submit only the prepared draft. An index event can open the created thread before its reply (UI-1749, UI-1971). */
 async function submitDraft(
   host: OmfpHost,
   draft: DraftThread,

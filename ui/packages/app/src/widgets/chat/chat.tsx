@@ -1,7 +1,7 @@
 /**
  * `omfp:chat`: the conversation of the selected thread — the transcript with the notice of a turn a daemon restart
  * interrupted (UI-932) and the pending interactions inline at its bottom (UI-070), then the queue chips and the
- * composer; with no thread selected, the draft thread (UI-023, UI-1768).
+ * composer; with no thread selected, the draft thread (UI-023, UI-1968).
  */
 
 import { DRAFT_CREATING, DRAFT_MESSAGE, DRAFT_READS, DRAFT_THREAD, isBlank, strings, useWindowState } from "omfp/sdk";

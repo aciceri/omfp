@@ -1,4 +1,4 @@
-/** Texts of the frame and shell widgets, including first-message receipts and choices (UI-1769, UI-1773, UI-1776, UI-1777). */
+/** Texts of the frame and shell widgets, including first-message receipts and choices (UI-1969, UI-1973, UI-1976, UI-1977). */
 
 import type { HarnessIdentity } from "@omfp/protocol";
 

@@ -1,7 +1,7 @@
 /**
  * The composer (UI-060..064): send mode while busy, `/` command completion, `@` file completion (UI-732), key bindings,
  * omp's word completion as ghost text (UI-175..UI-177), image attachments, drafts restored after an abort or a failed
- * send (including overlapping failures, UI-1774), and `Ctrl-C` clearing the draft, then aborting (UI-063).
+ * send (including overlapping failures, UI-1974), and `Ctrl-C` clearing the draft, then aborting (UI-063).
  */
 
 import type { AvailableSlashCommand, ImageContent, ThreadState } from "@omfp/core";
@@ -472,7 +472,7 @@ export function restoreFailedPrompt(draft: Draft, failed: Draft): Draft {
   return restoreFailedPrompts(draft, [failed]);
 }
 
-/** Combine the submissions in their original order without rebuilding intermediate drafts (UI-1774).
+/** Combine the submissions in their original order without rebuilding intermediate drafts (UI-1974).
  * Keep the first set of chips unless an earlier literal token would steal one. Other pastes
  * expand in their own draft, where the numbers still identify the right text. */
 export function restoreFailedPrompts(draft: Draft, failed: readonly Draft[]): Draft {

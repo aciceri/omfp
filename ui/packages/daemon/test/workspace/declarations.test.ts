@@ -131,7 +131,7 @@ test("reloading twice leaves the same registry, without duplicates, and keeps ev
   expect(await ws.call("live")).toBe("still");
 });
 
-// spec: DMN-974, DMN-1280, DMN-1818
+// spec: DMN-974, DMN-1280, DMN-1918
 test("only complete sets of window declarations cross a workspace reload, even when apply fails", async () => {
   const ws = workspace();
   const declare = (name: string) => `

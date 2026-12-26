@@ -1,6 +1,6 @@
 // What a workspace's `.omfp/init.ts` declares, used from the window: a key binding running a window command, a
 // command job run from its row with its output, a file edited and saved (and a stale save shown as a conflict),
-// the canvas during an init reload (DMN-1818), and a thread renamed and archived from its header.
+// the canvas during an init reload (DMN-1918), and a thread renamed and archived from its header.
 
 import { afterEach, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -54,7 +54,7 @@ test(
   JOURNEY_MS,
 );
 
-// spec: DMN-974, DMN-1290, DMN-1818, UI-1000, UI-1120
+// spec: DMN-974, DMN-1290, DMN-1918, UI-1000, UI-1120
 test(
   "a window opened during a flavor reload can still load its canvas",
   async () => {

@@ -1256,7 +1256,7 @@
     color: var(--omfp-warning);
   }
 
-  /* Send feedback is separate from the running turn, which can start before or after a receipt (UI-1768). */
+  /* Send feedback is separate from the running turn, which can start before or after a receipt (UI-1968). */
   .omfp-composer__status:not(:empty) {
     display: flex;
     align-items: center;

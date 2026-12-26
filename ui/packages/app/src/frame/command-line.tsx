@@ -5,7 +5,7 @@
  * focus goes back there first. `cmdline.open` with arguments opens the line on them, followed by a space, so a
  * command with arguments can immediately offer its completions. A highlighted option whose command has a `preview`
  * shows it until the highlight moves or the line closes without running it (UI-1002). A live update can move
- * the highlighted command but cannot silently substitute the new occupant of its row (UI-1777).
+ * the highlighted command but cannot silently substitute the new occupant of its row (UI-1977).
  */
 
 import { CommandItem, CommandMenu, Kbd, KeyHint, ModeSegment, CommandLine as Prompt } from "@omfp/kit";

@@ -1,7 +1,7 @@
 /**
  * A tiny W3C WebDriver client over `fetch`, enough for the journeys: `chromedriver` started on a port it picks itself
  * (`--port=0`, read from its ready line), one headless Chromium session per journey, and the commands the journeys
- * use (navigate, find, click, type, run a script, screenshot), including command navigation (UI-1777).
+ * use (navigate, find, click, type, run a script, screenshot), including command navigation (UI-1977).
  */
 
 import type { Subprocess } from "bun";

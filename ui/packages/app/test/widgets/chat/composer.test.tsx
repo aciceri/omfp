@@ -89,7 +89,7 @@ function activeEditEvents(): ThreadEvent[] {
 }
 
 describe("composer", () => {
-  // spec: UI-1767, UI-060, UI-061
+  // spec: UI-1967, UI-060, UI-061
   test("both buttons light up for a real draft and go quiet after the keyboard takes it", async () => {
     const { client } = renderThread(<ComposerWidget />, busyEvents());
     const buttons = () => ["send", "send-alternative"].map((id) => screen.getByTestId<HTMLButtonElement>(id).disabled);
@@ -104,7 +104,7 @@ describe("composer", () => {
     expect(client.callsTo("thread.prompt")).toHaveLength(1);
   });
 
-  // spec: UI-1768, UI-060
+  // spec: UI-1968, UI-060
   test("Enter and a second submit in the same render send once, with feedback up to and after the receipt", async () => {
     const clock = new ManualClock(0);
     const { client } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"), clock);
@@ -127,7 +127,7 @@ describe("composer", () => {
     expect(status.textContent).toBe("");
   });
 
-  // spec: UI-1768, UI-064, UI-061
+  // spec: UI-1968, UI-064, UI-061
   test("two sends stay visible in their chat when the second reply comes first", async () => {
     const { client, flush, host } = renderThread(<ComposerWidget />, busyEvents());
     const status = () => screen.getByTestId("send-status").textContent;
@@ -151,7 +151,7 @@ describe("composer", () => {
     expect(screen.getByTestId<HTMLButtonElement>("send").disabled).toBe(false);
   });
 
-  // spec: UI-1768, UI-064, UI-1080, UI-1727, UI-1774, UI-1775
+  // spec: UI-1968, UI-064, UI-1080, UI-1727, UI-1974, UI-1975
   test("each pair of replies clears just its own wait and only two acceptances confirm both messages", async () => {
     const results = ["accepted", "refused", "lost"] as const;
     for (const first of results) {
@@ -204,7 +204,7 @@ describe("composer", () => {
     }
   });
 
-  // spec: UI-1775, UI-1727, UI-064
+  // spec: UI-1975, UI-1727, UI-064
   test("the reminder stays with the uncertain draft through another refusal and switching chats", async () => {
     const clock = new ManualClock(0);
     const { client, host, flush } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"), clock);
@@ -233,7 +233,7 @@ describe("composer", () => {
     expect(client.callsTo("thread.prompt")).toHaveLength(2);
   });
 
-  // spec: UI-1774, UI-064, UI-357, UI-060
+  // spec: UI-1974, UI-064, UI-357, UI-060
   test("three failures restore images and paste chips in send order before newer work in all six reply orders", async () => {
     const message = (name: string): Draft => ({
       text: `${name} [Paste #1, 1001 chars]`,
@@ -275,7 +275,7 @@ describe("composer", () => {
     }
   });
 
-  // spec: UI-1774, UI-064, UI-1768
+  // spec: UI-1974, UI-064, UI-1968
   test("two equal messages and a shell failure keep their places while another chat is open", async () => {
     const { client, host, flush } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
     const messages = ["same", "!pwd", "same"];
@@ -301,7 +301,7 @@ describe("composer", () => {
     expect(screen.getByTestId("send-status").textContent).toBe("");
   });
 
-  // spec: UI-1774, UI-357, UI-359
+  // spec: UI-1974, UI-357, UI-359
   test("a failed literal paste marker cannot capture the next draft's paste", async () => {
     const { client, host } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
     const key = draftKey(THREAD);
@@ -320,7 +320,7 @@ describe("composer", () => {
     });
   });
 
-  // spec: UI-1774, UI-064, UI-1727, UI-1775
+  // spec: UI-1974, UI-064, UI-1727, UI-1975
   test.each(["editing", "clearing", "resending"])("a late failure respects %s a restored message", async (action) => {
     const { client } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
     const submit = () => fireEvent.submit(screen.getByTestId("composer"));
@@ -586,7 +586,7 @@ describe("composer", () => {
     ]);
   });
 
-  // spec: UI-064, UI-1727, UI-1768, UI-1775
+  // spec: UI-064, UI-1727, UI-1968, UI-1975
   test.each(["hello", "/dirs"])(
     "a lost reply for %s warns that it may have been sent and keeps both drafts",
     async (message) => {
@@ -799,7 +799,7 @@ describe("composer", () => {
     });
   });
 
-  // spec: UI-060, UI-064, UI-1270, UI-1770
+  // spec: UI-060, UI-064, UI-1270, UI-1970
   test("a thread switch cannot bypass a running image read and send only the text", async () => {
     const { client, flush, host } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
     const bytes = Promise.withResolvers<ArrayBuffer>();

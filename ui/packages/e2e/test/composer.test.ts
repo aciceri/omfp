@@ -1,4 +1,4 @@
-/** Thread and draft composers on desktop and phones (UI-1270..1272, UI-1727, UI-1762, UI-1767..1769, UI-1772, UI-1773, UI-1775, UI-1776). */
+/** Thread and draft composers on desktop and phones (UI-1270..1272, UI-1727, UI-1762, UI-1967..1769, UI-1972, UI-1973, UI-1975, UI-1976). */
 
 import { afterEach, expect, test } from "bun:test";
 import { copyFileSync, mkdtempSync, writeFileSync } from "node:fs";
@@ -188,7 +188,7 @@ function deliverReceipt(journey: Journey, which: "oldest" | "newest") {
   );
 }
 
-// spec: UI-1737, UI-1767, UI-1776
+// spec: UI-1737, UI-1967, UI-1976
 test(
   "one click opens the native account picker before discovery returns",
   async () => {
@@ -236,7 +236,7 @@ export default (ctx) => {
   return { folders: ["alpha"], flavor: { init } };
 }
 
-// spec: UI-064, UI-1727, UI-1768, UI-1769, UI-1775
+// spec: UI-064, UI-1727, UI-1968, UI-1969, UI-1975
 test(
   "when a success reply is lost the window warns before retry and reconnects without sending again",
   async () => {
@@ -295,7 +295,7 @@ test(
   JOURNEY_MS,
 );
 
-// spec: UI-023, UI-030, UI-060, UI-1767, UI-1768, UI-1772, UI-1773
+// spec: UI-023, UI-030, UI-060, UI-1967, UI-1968, UI-1972, UI-1973
 test(
   "the send button lights up and Enter shows progress before each reply",
   async () => {
@@ -390,7 +390,7 @@ test(
   JOURNEY_MS,
 );
 
-/** Let both assistant messages arrive before either prompt response (UI-1768).
+/** Let both assistant messages arrive before either prompt response (UI-1968).
  * A transcript event does not settle a pending call, even when the agent is already idle. */
 async function lateReceipts(layout: "desktop" | "phone") {
   await using server = FakeLlm.start({
@@ -460,14 +460,14 @@ async function lateReceipts(layout: "desktop" | "phone") {
   }
 }
 
-// spec: UI-060, UI-1768
+// spec: UI-060, UI-1968
 test(
   "two late receipts on desktop arrive in reverse order across a chat switch",
   () => lateReceipts("desktop"),
   JOURNEY_MS,
 );
 
-// spec: UI-1768
+// spec: UI-1968
 test(
   "two late receipts on a short phone arrive in send order after both answers",
   () => lateReceipts("phone"),

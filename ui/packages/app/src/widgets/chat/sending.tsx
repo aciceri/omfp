@@ -1,5 +1,5 @@
 /**
- * Composer feedback (UI-1767, UI-1768, UI-1773..1775). A prompt receipt only says the
+ * Composer feedback (UI-1967, UI-1968, UI-1973..1975). A prompt receipt only says the
  * daemon took the message. Agent activity has its own lifetime (UI-1274).
  */
 import { StateMark } from "omfp/kit";

@@ -5,7 +5,7 @@
  * wins, and disposing it brings the previous one back (settings are each their own key, merged in declaration order).
  * Every change publishes the `Registry` once the current microtask settles, so the removals and additions of one load
  * reach the kernel as one notice when they run in one go, and an unchanged registry is never sent twice. Jobs and
- * window declarations change only at the end of an init load (DMN-1452, DMN-1818).
+ * window declarations change only at the end of an init load (DMN-1452, DMN-1918).
  */
 
 import type { JobDefinition, WorkspaceBinding } from "@omfp/protocol";

@@ -407,7 +407,7 @@ describe("omfp:header", () => {
     expect(meter().parentElement?.title).toBe("42% of 200k");
   });
 
-  // spec: UI-030, UI-1767, UI-1768, UI-1772
+  // spec: UI-030, UI-1967, UI-1968, UI-1972
   test("sending waits for the selected model to be applied without losing the first message", async () => {
     const base = testHost();
     answer(base.client);

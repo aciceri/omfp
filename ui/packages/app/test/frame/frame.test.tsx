@@ -1,4 +1,4 @@
-/** L4: the frame (banner, views, keymap, `:` line, theme, live region, notifications, dialogs) and live choice changes (UI-1777) over a fake client. */
+/** L4: the frame (banner, views, keymap, `:` line, theme, live region, notifications, dialogs) and live choice changes (UI-1977) over a fake client. */
 
 import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from "bun:test";
 import type { CallMethod } from "@omfp/client";
@@ -602,7 +602,7 @@ describe("frame", () => {
     expect(screen.getByTestId("command-line-error").textContent).toBe("Unknown command: nope");
   });
 
-  // spec: UI-095, UI-1777
+  // spec: UI-095, UI-1977
   test("a highlighted command cannot silently change owners before the next render", async () => {
     const { host, user } = setup();
     const ran: string[] = [];
@@ -633,7 +633,7 @@ describe("frame", () => {
     expect(ran).toEqual(["next.command"]);
   });
 
-  // spec: UI-095, UI-1777
+  // spec: UI-095, UI-1977
   test("returning focus cannot dispatch to a replacement command or an argument withdrawn during focus", async () => {
     for (const change of ["registration", "argument"] as const) {
       const { host, user } = setup();
@@ -676,7 +676,7 @@ describe("frame", () => {
     }
   });
 
-  // spec: UI-095, UI-1777
+  // spec: UI-095, UI-1977
   test("a removed argument is checked again for both Tab and Enter before a repaint", async () => {
     const { host, user } = setup();
     const ran: string[] = [];
@@ -1515,7 +1515,7 @@ describe("views of the current workspace", () => {
     }
   });
 
-  // spec: UI-431, UI-1110, UI-1777
+  // spec: UI-431, UI-1110, UI-1977
   test("a highlighted view follows its name when the view list changes order", async () => {
     const { client, flush, user } = inWorkspace({ manifest: MANIFEST });
     press(":");
@@ -1531,7 +1531,7 @@ describe("views of the current workspace", () => {
     expect(screen.getByTestId("view").dataset.view).toBe("lean");
   });
 
-  // spec: UI-431, UI-1110, UI-1777
+  // spec: UI-431, UI-1110, UI-1977
   test("removing a highlighted view leaves the typed line for a fresh choice on Enter or Tab", async () => {
     const { client, flush, user } = inWorkspace({ manifest: MANIFEST });
     press(":");

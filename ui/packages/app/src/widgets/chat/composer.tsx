@@ -8,7 +8,7 @@
  * button, `Ctrl-C` in normal mode, UI-368), and drafts per thread. With no thread selected, the composer of the draft
  * thread (UI-023): its first message creates the thread. Send readiness and receipts stay visible while the daemon
  * answers and attachments load. The first receipt can carry typing focus into the new chat. Failures restore in
- * submission order, keeping a reminder on an uncertain draft (UI-1767, UI-1768, UI-1770, UI-1773..1775).
+ * submission order, keeping a reminder on an uncertain draft (UI-1967, UI-1968, UI-1970, UI-1973..1975).
  */
 
 import type { AvailableSlashCommand } from "@omfp/core";
@@ -641,7 +641,7 @@ function watchDraft(host: OmfpHost): { gone: () => boolean; stop: () => void } {
 
 /**
  * Read and fit each image (UI-1081), keeping file order. A bad file is reported separately so the rest of the
- * selection can still be attached (UI-1270). Return false if a pending submit needs review (UI-1770).
+ * selection can still be attached (UI-1270). Return false if a pending submit needs review (UI-1970).
  */
 async function attachImages(
   files: readonly File[],

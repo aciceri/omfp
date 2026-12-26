@@ -1,7 +1,7 @@
 /**
  * `omfp:transcript`: the selected thread's transcript, virtualized with `@tanstack/react-virtual` (UI-042): only the
  * items around the viewport are in the DOM, heights are measured as they render, and the view follows the bottom
- * while pinned. Receipts stay visible while loading (UI-1773).
+ * while pinned. Receipts stay visible while loading (UI-1973).
  * The transcript handles PageUp/PageDown/Home/End itself (WebKitGTK does not scroll a focused
  * container, S-11) and the transcript-scope `nav.*` commands (UI-095): `j`/`k` page through an item taller than the
  * viewport before moving on (UI-370), `Ctrl-d`/`Ctrl-u` and PageDown/PageUp scroll and keep the focus while the
@@ -139,7 +139,7 @@ export function ThreadPlaceholder({ threadId }: { threadId: string | undefined }
   );
 }
 
-/** The creation receipt can precede the first transcript snapshot (UI-1773). */
+/** The creation receipt can precede the first transcript snapshot (UI-1973). */
 function LoadingThread({ threadId }: { threadId: string }) {
   const delivery = useDelivery(threadId, true);
   const status = delivery.pending ?? delivery.sent;

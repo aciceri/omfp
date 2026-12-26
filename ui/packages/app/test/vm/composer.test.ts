@@ -1,4 +1,4 @@
-/** Composer decisions and recovery of pending work (UI-060..064, UI-1774). */
+/** Composer decisions and recovery of pending work (UI-060..064, UI-1974). */
 import { describe, expect, test } from "bun:test";
 import { type AvailableSlashCommand, replay } from "@omfp/core";
 import {
@@ -402,7 +402,7 @@ describe("composer", () => {
     expect(restoredTexts(null)).toEqual({ steering: [], followUp: [] });
   });
 
-  // spec: UI-1774, UI-064
+  // spec: UI-1974, UI-064
   test("restoring a batch leaves the snapshots intact, including an empty batch and an image-only message", () => {
     const later = Object.freeze({ text: "new\n  ", images: Object.freeze([]), pastes: Object.freeze([]) });
     const image = Object.freeze({ type: "image" as const, data: "AA==", mimeType: "image/png" });

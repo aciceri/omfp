@@ -36,5 +36,8 @@ just simulator  # a debug build for the simulator
 just archive 2  # a release archive with build number 2
 ```
 
+`just archive` and `just upload` take your Apple team ID from `OMFP_IOS_TEAM`. To publish under your own name, also
+change the bundle ID in `project.yml`.
+
 `just upload` signs and sends the archive to App Store Connect. The app's record must exist there first, and three
 variables name an App Store Connect API key: `ASC_KEY_PATH`, `ASC_KEY_ID` and `ASC_ISSUER`.

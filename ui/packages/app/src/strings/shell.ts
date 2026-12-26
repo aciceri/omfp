@@ -142,6 +142,8 @@ export const shell = {
     versionMismatch: (message: string) =>
       `The daemon speaks another protocol version: ${message}. Reload this window: the daemon serves the app that fits it.`,
     closed: "Disconnected from the daemon.",
+    signInExpired: "Your sign-in has expired.",
+    signIn: "Sign in",
     awaitingOne: "1 thread awaits input",
     awaitingMany: (count: number) => `${count} threads await input`,
     threadState: (title: string, state: string) => `${title}: ${state}`,

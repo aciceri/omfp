@@ -26,7 +26,8 @@ export const APP_ICONS: readonly { source: string; name: string; size: number }[
 /** Where the bundle serves {@link webManifest}. */
 export const MANIFEST_NAME = "manifest.webmanifest";
 
-const MANIFEST_LINK = `<link rel="manifest" href="/${MANIFEST_NAME}">`;
+// With the page's cookies, or a server before the daemon that wants a sign-in refuses the manifest (UI-425).
+const MANIFEST_LINK = `<link rel="manifest" href="/${MANIFEST_NAME}" crossorigin="use-credentials">`;
 export const USER_THEME_LINK = '<link rel="stylesheet" href="/theme.css" data-omfp-theme>';
 
 /** The daemon's installed view navigation and manifest paths (UI-1008, UI-1600). */
@@ -58,7 +59,7 @@ export function withViewAppManifest(html: string, appPath: string, search: strin
     .replaceAll('"', "&quot;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
-  return html.replace(MANIFEST_LINK, () => `<link rel="manifest" href="${href}">`);
+  return html.replace(MANIFEST_LINK, () => `<link rel="manifest" href="${href}" crossorigin="use-credentials">`);
 }
 
 /** A web app manifest, as far as the bundle writes one. */

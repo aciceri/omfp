@@ -44,7 +44,7 @@ describe("index.html", () => {
 
   // spec: UI-1008
   test("links the manifest with the very tag the daemon points at a view's app's own", () => {
-    expect(html).toContain('<link rel="manifest" href="/manifest.webmanifest">');
+    expect(html).toContain('<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">');
   });
 
   // spec: UI-091

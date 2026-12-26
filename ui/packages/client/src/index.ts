@@ -65,6 +65,8 @@ export {
   connect,
   DEFAULT_BACKOFF,
   effectUnknown,
+  type Liveness,
+  MOBILE_LIVENESS,
   type SessionMethod,
 } from "./session.ts";
 export { systemTimer, type Timer } from "./timer.ts";

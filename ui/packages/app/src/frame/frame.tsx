@@ -75,6 +75,7 @@ import { PaletteWindow } from "./commands-sheet.tsx";
 import { ContextMenuLayer } from "./context-menu.tsx";
 import { Describe } from "./describe.tsx";
 import { CloseThreadDialog, DeleteWorkspaceDialog, ResetViewsDialog } from "./dialogs.tsx";
+import type { Door } from "./door.ts";
 import { FilePickerLine } from "./file-picker.tsx";
 import { FloatingFile } from "./floating-file.tsx";
 import { FloatingWidgets, RevealedWidget } from "./floating-widgets.tsx";
@@ -138,6 +139,8 @@ export interface FrameProps {
   readonly notifications?: NotificationPort;
   /** The browser's Web Push (UI-1015); none by default (main.tsx passes it in browsers). */
   readonly push?: PushBrowser;
+  /** What may stand before the daemon (UI-1851); none by default (main.tsx passes the browser's). */
+  readonly door?: Door;
   readonly hasFocus?: () => boolean;
   readonly focusWindow?: () => void;
   /** Timers of the out-of-sight widget checks agents ask for (UI-1210); the global timers by default. */
@@ -155,6 +158,7 @@ export function Frame({
   keyTimers = globalKeyTimers,
   notifications,
   push,
+  door,
   hasFocus = documentHasFocus,
   focusWindow = focusThisWindow,
   checkTimers,
@@ -323,7 +327,7 @@ export function Frame({
             data-views={state ? "daemon" : cached ? "cache" : "fallback"}
             data-launching={(launching && !launched) || undefined}
           >
-            <ConnectionBanner />
+            <ConnectionBanner door={door} />
             {standalone && (
               <nav className="omfp-banner" aria-label={strings.shell.standalone.navigation}>
                 <a href="/">{strings.shell.standalone.back}</a>

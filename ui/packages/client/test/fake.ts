@@ -9,6 +9,7 @@ import {
   type CallError,
   type CallMethod,
   type Client,
+  type ClientOptions,
   type ConnectionStatus,
   type Connector,
   connect,
@@ -209,8 +210,14 @@ export class Rig {
   readonly client: Client;
   #done = false;
 
-  constructor() {
-    this.client = connect({ connector: this.net.connector(), timer: this.timer, token: TOKEN, client: "test/l1" });
+  constructor(options: Pick<ClientOptions, "liveness"> = {}) {
+    this.client = connect({
+      connector: this.net.connector(),
+      timer: this.timer,
+      token: TOKEN,
+      client: "test/l1",
+      ...options,
+    });
     void this.client.done.then(() => {
       this.#done = true;
     });

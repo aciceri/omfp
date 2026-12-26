@@ -1,8 +1,9 @@
 /** The frame's status surfaces: connection banner (UI-003), the toasts of failed actions, actions that worked, the
  * running login and opened URLs, and the live region (UI-092). */
 
+import type { ConnectionStatus } from "@omfp/client";
 import { Button, Disclosure, LiveRegion, Toast, ToastRegion } from "@omfp/kit";
-import { type ReactNode, useEffect, useMemo, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
   ERRORS,
   requestLogin,
@@ -19,14 +20,56 @@ import {
 import { strings } from "../strings/index.ts";
 import { announcement, banner } from "../vm/connection.ts";
 import { loginProblem } from "../vm/login.ts";
+import type { Door } from "./door.ts";
 import { IndexLoginUrlToast, LOGIN_RUN, LoginProgressToast } from "./login.tsx";
 import { OPENED_URLS, OpenedUrlToast } from "./opened-urls.tsx";
 
+/** Whether a server before the daemon wants a sign-in, asked at each failed attempt to reconnect (UI-1851). */
+function useSignInNeeded(connection: ConnectionStatus, door: Door | undefined): boolean {
+  const [needed, setNeeded] = useState(false);
+  const announce = useAnnounce();
+  useEffect(() => {
+    if (connection.kind === "connected") {
+      setNeeded(false);
+    }
+    if (connection.kind !== "reconnecting" || door === undefined) {
+      return;
+    }
+    let current = true;
+    void door.signInNeeded().then((answer) => {
+      if (current) {
+        setNeeded(answer);
+      }
+    });
+    return () => {
+      current = false;
+    };
+  }, [connection, door]);
+  useEffect(() => {
+    if (needed) {
+      announce(strings.shell.connection.signInExpired);
+    }
+  }, [needed, announce]);
+  return needed && connection.kind !== "connected";
+}
+
 /** Non-blocking: the window stays usable (and keeps its drafts) while the client reconnects. */
-export function ConnectionBanner(): ReactNode {
-  const shown = banner(useConnection());
+export function ConnectionBanner({ door }: { readonly door?: Door | undefined }): ReactNode {
+  const connection = useConnection();
+  const signInNeeded = useSignInNeeded(connection, door);
+  const shown = banner(connection);
   if (shown === undefined) {
     return null;
+  }
+  if (signInNeeded && door !== undefined) {
+    return (
+      <div className="omfp-banner" data-testid="connection-banner" data-tone="error">
+        {strings.shell.connection.signInExpired}{" "}
+        <Button size="sm" variant="primary" onPress={door.signIn} data-testid="connection-sign-in">
+          {strings.shell.connection.signIn}
+        </Button>
+      </div>
+    );
   }
   return (
     <div className="omfp-banner" data-testid="connection-banner" data-tone={shown.tone}>

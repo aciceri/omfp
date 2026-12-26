@@ -57,6 +57,7 @@ export {
   interruptAction,
   isBlank,
   isBusy,
+  isSentEcho,
   isShellWithFiles,
   keyAction,
   type Modifiers,
@@ -248,7 +249,7 @@ export {
   rawPasteKeys,
   removePaste,
 } from "../vm/paste.ts";
-export { type PendingPrompt, pendingPrompt, settlePending, unlanded } from "../vm/pending.ts";
+export { landedIds, type PendingPrompt, pendingPrompt, settlePending, unlanded } from "../vm/pending.ts";
 export {
   DOUBLE_TAP_MS,
   DOUBLE_TAP_SLOP_PX,

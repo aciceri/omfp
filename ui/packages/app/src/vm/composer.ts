@@ -41,6 +41,23 @@ export function promptText({ text, pastes, files = [] }: Draft): string {
   return [expandPastes(text, pastes).trim(), named.join("\n")].filter((part) => part !== "").join("\n\n");
 }
 
+/** Fewer words than this may well be typed again at one touch, from a keyboard's suggestions. */
+const ECHO_MIN_WORDS = 4;
+/** Input events that put in a whole text because the user asked for it. */
+const DELIBERATE_INPUT = new Set(["insertFromPaste", "insertFromDrop", "insertFromYank", "historyUndo", "historyRedo"]);
+
+/**
+ * Whether an input event that left `value` in an empty composer is the keyboard writing back the message just `sent`
+ * (UI-2095): iOS keeps its dictation and autocorrection of a field a script has cleared, and can put the whole text in
+ * again. Nobody types that many words in one event. Case, punctuation and spacing may differ: dictation revises them.
+ */
+export function isSentEcho(sent: string, value: string, inputType: string): boolean {
+  if (DELIBERATE_INPUT.has(inputType)) return false;
+  const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+  const before = words(sent);
+  return before.length >= ECHO_MIN_WORDS && before.join(" ") === words(value).join(" ");
+}
+
 /** Whether `draft` is a `!command` with files attached: the shell would run the lines naming them (UI-2092). */
 export function isShellWithFiles(draft: Draft): boolean {
   return draft.files !== undefined && draft.files.length > 0 && draft.text.trimStart().startsWith("!");

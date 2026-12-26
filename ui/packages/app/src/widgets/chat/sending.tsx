@@ -1,5 +1,5 @@
 /**
- * Composer feedback (UI-1967, UI-1968, UI-1973..1975). A prompt receipt only says the
+ * Composer feedback (UI-1967, UI-1968, UI-1973..1975, UI-2094). A prompt receipt only says the
  * daemon took the message. Agent activity has its own lifetime (UI-1274).
  */
 import { StateMark } from "omfp/kit";
@@ -29,7 +29,7 @@ type Field = RefObject<HTMLTextAreaElement | null>;
 
 const deliveryKey = (threadId: string) => windowKey<Delivery | undefined>(`chat/delivery/${threadId}`, undefined);
 
-type Submission = { readonly order: number; readonly draft: Draft };
+type Submission = { readonly id: string; readonly order: number; readonly draft: Draft; readonly unknown: boolean };
 type Restoration = {
   readonly base: Draft;
   readonly failures: readonly Submission[];
@@ -51,10 +51,13 @@ function restore(current: Draft, prior: Restoration | undefined, failure: Submis
   return { base, failures, shown };
 }
 
+const attemptsKey = (threadId: string) => windowKey<Attempts | undefined>(`chat/attempts/${threadId}`, undefined);
+
 /** Shell and chat sends have separate progress indicators but share one draft. Retain the
- * order of overlapping failures only until the last reply, even across widget remounts. */
-export function trackPrompt(window: OmfpHost["window"], threadId: string, sent: Draft) {
-  const key = windowKey<Attempts | undefined>(`chat/attempts/${threadId}`, undefined);
+ * order of overlapping failures until the next send, even across widget remounts: a message
+ * whose reply was lost can still arrive ({@link withdrawArrived}). */
+export function trackPrompt(window: OmfpHost["window"], threadId: string, id: string, sent: Draft) {
+  const key = attemptsKey(threadId);
   const previous = window.get(key);
   const order = (previous?.last ?? 0) + 1;
   window.set(key, { last: order, pending: (previous?.pending ?? 0) + 1, restored: undefined });
@@ -63,10 +66,33 @@ export function trackPrompt(window: OmfpHost["window"], threadId: string, sent: 
     if (!active) return;
     const field = draftKey(threadId);
     const restored =
-      result === "accepted" ? active.restored : restore(window.get(field), active.restored, { order, draft: sent });
-    window.set(key, active.pending === 1 ? undefined : { last: active.last, pending: active.pending - 1, restored });
+      result === "accepted"
+        ? active.restored
+        : restore(window.get(field), active.restored, { id, order, draft: sent, unknown: result === "unknown" });
+    const pending = active.pending - 1;
+    window.set(key, pending === 0 && restored === undefined ? undefined : { last: active.last, pending, restored });
     if (result !== "accepted" && restored) restorePromptDraft(window, field, restored.shown, result);
   };
+}
+
+/** The messages `ids` were sent after all: take them out of the restored draft, unless the user made it their own
+ * since. The reminder stays only while another message in it may have been sent (UI-2094). */
+export function withdrawArrived(window: OmfpHost["window"], threadId: string, ids: readonly string[]): void {
+  const key = attemptsKey(threadId);
+  const active = window.get(key);
+  const prior = active?.restored;
+  const field = draftKey(threadId);
+  if (!active || !prior || window.get(field) !== prior.shown) return;
+  const failures = prior.failures.filter(({ id }) => !ids.includes(id));
+  if (failures.length === prior.failures.length) return;
+  const shown = restoreFailedPrompts(
+    prior.base,
+    failures.map(({ draft }) => draft),
+  );
+  window.set(key, { ...active, restored: failures.length === 0 ? undefined : { base: prior.base, failures, shown } });
+  // The change itself retires the reminder.
+  window.set(field, shown);
+  if (failures.some(({ unknown }) => unknown)) restorePromptDraft(window, field, shown, "unknown");
 }
 
 // An accepted first message has one chance to continue typing. Navigation can happen before

@@ -112,6 +112,9 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Fixed
 
+- A message you sent no longer stays behind in the message box. When the connection dropped before omfp's answer, the
+  text came back and stayed even though the message had arrived: it now leaves the box as soon as the chat shows it. On
+  a touch screen, a sent message that the keyboard or dictation puts back into the empty box is dropped.
 - **Exit Zen mode** and **Enter Zen mode** in the command palette work with one tap. On a phone, leaving Zen that way
   seemed to do nothing. Commands and pickers that open the `:` line now show it in Zen mode.
 - Opening or returning to omfp on a phone no longer flashes widget or init load warnings when cached modules are

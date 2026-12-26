@@ -56,6 +56,7 @@ import {
   interruptAction,
   isBlank,
   isBusy,
+  isSentEcho,
   isShellWithFiles,
   KEYMAP_BINDINGS,
   keyAction,
@@ -617,6 +618,44 @@ function composerKey(
   } else if (action.type === "accept") {
     actions.accept(action.space);
   }
+}
+
+/** How long the keyboard may go on writing a sent message back; the same words after that are the user's. */
+const ECHO_MS = 2_000;
+
+/**
+ * Keeps a touch keyboard from writing the message just sent back into the emptied field (UI-2095): call the returned
+ * function with the text taken. Any other input ends the watch. The listener is the text area's own, so it runs before
+ * React sees the change, which then finds none.
+ */
+function useSentEcho(
+  inputRef: RefObject<HTMLTextAreaElement | null>,
+  threadId: string,
+  touch: boolean,
+): (sent: string) => void {
+  const { window } = useHost();
+  const clock = useClock();
+  const watch = useRef<{ readonly sent: string; readonly since?: number } | undefined>(undefined);
+  useEffect(() => {
+    const input = inputRef.current;
+    if (input === null || !touch) return;
+    const onInput = (event: Event) => {
+      const watched = watch.current;
+      if (watched === undefined) return;
+      const since = watched.since ?? clock.now();
+      const echo =
+        window.get(draftKey(threadId)).text === "" &&
+        clock.now() - since <= ECHO_MS &&
+        isSentEcho(watched.sent, input.value, (event as InputEvent).inputType ?? "");
+      watch.current = echo ? { sent: watched.sent, since } : undefined;
+      if (echo) input.value = "";
+    };
+    input.addEventListener("input", onInput);
+    return () => input.removeEventListener("input", onInput);
+  }, [inputRef, threadId, touch, window, clock]);
+  return useCallback((sent) => {
+    watch.current = { sent };
+  }, []);
 }
 
 /** `composer.focus`, and `focus.leave` while the focus is in the composer (UI-095). */
@@ -1342,6 +1381,7 @@ export const Composer = memo(function Composer({
   const blank = isBlank(draft);
   const disabled = !canSend || switching || reads > 0 || blank;
   const delivery = useDelivery(threadId, blank, inputRef);
+  const watchEcho = useSentEcho(inputRef, threadId, touch);
   const attach = useCallback(
     (files: readonly File[]) => {
       if (files.length === 0) return;
@@ -1389,13 +1429,15 @@ export const Composer = memo(function Composer({
     history.end();
     word.dismiss();
     setDraft(EMPTY_DRAFT);
+    watchEcho(draft.text);
     if (slash.type === "route") {
       routeSlash(slash.name, slash.route);
       return;
     }
     const images = draft.images;
     const queued = behavior(chosen);
-    const settle = trackPrompt(host.window, threadId, draft);
+    const id = crypto.randomUUID();
+    const settle = trackPrompt(host.window, threadId, id, draft);
     const ran = /^!!?\s*\S/.test(message) ? { key: `shell/${crypto.randomUUID()}`, command: message } : undefined;
     if (ran !== undefined) {
       setShell(ran);
@@ -1404,13 +1446,14 @@ export const Composer = memo(function Composer({
     }
     const landed =
       ran === undefined
-        ? trackPending(host, threadId, { text: message, images, queued: queued !== undefined })
+        ? trackPending(host, threadId, { id, text: message, images, queued: queued !== undefined })
         : undefined;
-    const ended = (result: "accepted" | "handled" | "refused" | "unknown") => {
+    const ended = (reply: "accepted" | "handled" | "refused" | "unknown") => {
+      const result = landed?.(reply) ?? reply;
       settle(result === "handled" ? "accepted" : result);
-      landed?.(result);
       if (ran === undefined) delivery.finish(result === "accepted" || result === "handled");
       else setShell((current) => (current === ran ? undefined : current));
+      return result;
     };
     call("thread.prompt", {
       threadId,
@@ -1426,7 +1469,8 @@ export const Composer = memo(function Composer({
       },
       (error: unknown) => {
         const unknown = mayHaveRun(error);
-        ended(unknown ? "unknown" : "refused");
+        // The conversation already has it: only the reply was lost (UI-2094).
+        if (ended(unknown ? "unknown" : "refused") === "accepted") return;
         // Why it failed, back in the draft (UI-1080); a command omp refused says which. An answer that was lost or
         // never came is no refusal: the message may have been sent (UI-1727).
         const why = errorMessage(error);

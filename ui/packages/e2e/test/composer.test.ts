@@ -242,7 +242,7 @@ export default (ctx) => {
   return { folders: ["alpha"], flavor: { init } };
 }
 
-// spec: UI-064, UI-1727, UI-1968, UI-1969, UI-1975
+// spec: UI-064, UI-1727, UI-1968, UI-1969, UI-1975, UI-2094
 test(
   "when a success reply is lost the window warns before retry and reconnects without sending again",
   async () => {
@@ -289,13 +289,10 @@ test(
     await j.connected();
     await j.element("[data-testid=message]", "Second arrived.");
     await j.element(`${COMPOSER}[data-busy=false]`);
-    await j.element(`${SEND}:enabled`);
-    expect(await value()).toBe("Missing second receipt");
     expect(await j.texts(PENDING)).toEqual([]);
-    await j.element(STATUS, "This may have been sent. Check this thread.");
-    await j.screenshot("second");
-    await j.type(FIELD, " edited");
+    expect(await value()).toBe("");
     expect(await j.texts(STATUS)).toEqual([""]);
+    await j.screenshot("second");
     expect(await j.texts("[data-testid=thread-row]")).toHaveLength(1);
     expect(server.requests().map(({ model }) => model)).toEqual(["one", "one"]);
     expect(server.isExhaustedCleanly()).toBe(true);

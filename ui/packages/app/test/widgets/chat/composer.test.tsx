@@ -2215,3 +2215,71 @@ describe("word completion", () => {
     ]);
   });
 });
+
+describe("the keyboard writing the sent message back", () => {
+  const MESSAGE = "Update everything so that we have the best models";
+  /** What the on-screen keyboard leaves in the field, in one event. */
+  const keyboard = (value: string, inputType = "insertText") =>
+    fireEvent(input(), withValue(value, new InputEvent("input", { bubbles: true, inputType })));
+  const withValue = (value: string, event: InputEvent) => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(input(), value);
+    return event;
+  };
+  const onTouch = (coarse: boolean, run: (draft: () => string, clock: ManualClock) => void) => {
+    const pointer = new PointerMedia(coarse);
+    try {
+      const clock = new ManualClock(0);
+      const { host } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"), clock);
+      keyboard(MESSAGE);
+      fireEvent.submit(screen.getByTestId("composer"));
+      run(() => {
+        const { text } = host.window.get(draftKey(THREAD));
+        expect(input().value).toBe(text);
+        return text;
+      }, clock);
+    } finally {
+      pointer.restore();
+    }
+  };
+
+  // spec: UI-2095
+  test("leaves the composer empty, dictation's own corrections included", () => {
+    onTouch(true, (draft, clock) => {
+      clock.advance(30_000);
+      for (const echo of [MESSAGE, `${MESSAGE}. `]) {
+        keyboard(echo);
+        expect(draft()).toBe("");
+      }
+      keyboard("N");
+      keyboard("New text");
+      expect(draft()).toBe("New text");
+    });
+  });
+
+  // spec: UI-2095
+  test("never drops a paste, an undo, other words or the same words said again", () => {
+    for (const inputType of ["insertFromPaste", "historyUndo"]) {
+      onTouch(true, (draft) => {
+        keyboard(MESSAGE, inputType);
+        expect(draft()).toBe(MESSAGE);
+      });
+      cleanup();
+    }
+    onTouch(true, (draft) => {
+      keyboard(`${MESSAGE} today`);
+      expect(draft()).toBe(`${MESSAGE} today`);
+    });
+    cleanup();
+    onTouch(true, (draft, clock) => {
+      keyboard(MESSAGE);
+      clock.advance(2_001);
+      keyboard(MESSAGE);
+      expect(draft()).toBe(MESSAGE);
+    });
+    cleanup();
+    onTouch(false, (draft) => {
+      keyboard(MESSAGE);
+      expect(draft()).toBe(MESSAGE);
+    });
+  });
+});

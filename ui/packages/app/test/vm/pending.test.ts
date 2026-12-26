@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { replay, type ThreadEvent, type ThreadState } from "@omfp/core";
-import { type PendingPrompt, pendingPrompt, settlePending, unlanded } from "../../src/vm/pending.ts";
+import { landedIds, type PendingPrompt, pendingPrompt, settlePending, unlanded } from "../../src/vm/pending.ts";
 
 const said = (role: "user" | "assistant", content: string): ThreadEvent =>
   ({ kind: "pi", event: { type: "message_end", message: { role, content, timestamp: 1 } } }) as ThreadEvent;
@@ -69,6 +69,18 @@ describe("pending messages", () => {
       const pending = settlePending([send(state, "a", "same"), send(state, "b", "same")], "a", result);
       expect(ids(state, pending)).toEqual(["b"]);
     }
+  });
+
+  // spec: UI-2094
+  test("only its own text shows that a lost message arrived, and an equal send waits for its own", () => {
+    const start = replay([said("user", "same")]);
+    const lost = settlePending([send(start, "a", "same"), send(start, "b", "same")], "a", "unknown");
+    const landed = (events: ThreadEvent[]) => [...landedIds(replay([said("user", "same"), ...events]), lost)];
+    expect(landed([])).toEqual([]);
+    expect(landed([said("user", "Rewritten")])).toEqual([]);
+    expect(landed([said("user", "same")])).toEqual(["a"]);
+    expect(landed([said("user", "same"), said("user", "same")])).toEqual(["a", "b"]);
+    expect(landed([chips(["same"])])).toEqual(["a"]);
   });
 
   // spec: UI-1979

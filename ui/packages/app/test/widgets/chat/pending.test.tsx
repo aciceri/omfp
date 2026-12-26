@@ -4,7 +4,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { CallError } from "@omfp/client";
 import type { ThreadEvent } from "@omfp/core";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
-import { draftKey, SELECTED_THREAD } from "../../../src/sdk/index.ts";
+import { draftKey, ERRORS, SELECTED_THREAD } from "../../../src/sdk/index.ts";
 import { ChatWidget } from "../../../src/widgets/chat/index.ts";
 import { fixtureEvents } from "./fixtures.ts";
 import { renderThread, THREAD } from "./harness.tsx";
@@ -100,5 +100,95 @@ describe("pending messages", () => {
     expect(pending()).toHaveLength(1);
     await act(async () => client.callsTo("thread.prompt")[1]?.resolve({ agentInvoked: false, promptId: "b" }));
     expect(pending()).toEqual([]);
+  });
+
+  const lost = new CallError({ kind: "connection_lost" });
+  const status = () => screen.getByTestId("send-status").textContent;
+  const CHECK = "This may have been sent. Check this thread.";
+
+  // spec: UI-2094, UI-1975
+  test("a message whose reply was lost leaves the composer once the conversation has it", async () => {
+    const { client, flush } = renderThread(<ChatWidget />, BASE);
+    submit("again");
+    await act(async () => client.callsTo("thread.prompt")[0]?.reject(lost));
+    expect([input().value, status()]).toEqual(["again", CHECK]);
+    client.thread(THREAD, [...BASE, user("again")]);
+    flush();
+    expect([input().value, status()]).toEqual(["", ""]);
+    expect(pending()).toEqual([]);
+    expect(client.callsTo("thread.prompt")).toHaveLength(1);
+  });
+
+  // spec: UI-2094
+  test("a reply lost after the message arrived restores nothing and warns of nothing", async () => {
+    const { client, host, flush } = renderThread(<ChatWidget />, BASE);
+    submit("again");
+    client.thread(THREAD, [...BASE, user("again")]);
+    flush();
+    await act(async () => client.callsTo("thread.prompt")[0]?.reject(lost));
+    expect(input().value).toBe("");
+    expect(status()).not.toContain(CHECK);
+    expect(host.window.get(ERRORS)).toEqual([]);
+  });
+
+  // spec: UI-2094, UI-1974, UI-1975
+  test("only the message that arrived leaves; other failed ones and newer text stay", async () => {
+    const { client, flush } = renderThread(<ChatWidget />, BASE);
+    submit("one");
+    submit("two");
+    submit("three");
+    fireEvent.change(input(), { target: { value: "new" } });
+    const calls = client.callsTo("thread.prompt");
+    await act(async () => calls[0]?.reject(lost));
+    await act(async () => calls[1]?.reject(lost));
+    await act(async () => calls[2]?.reject(new Error("refused")));
+    expect(input().value).toBe("one\n\ntwo\n\nthree\n\nnew");
+    client.thread(THREAD, [...BASE, user("two")]);
+    flush();
+    expect([input().value, status()]).toEqual(["one\n\nthree\n\nnew", CHECK]);
+    client.thread(THREAD, [...BASE, user("two"), user("one")]);
+    flush();
+    expect([input().value, status()]).toEqual(["three\n\nnew", ""]);
+  });
+
+  // spec: UI-2094, UI-1974
+  test("an edited draft stays as it is when the message arrives", async () => {
+    const { client, flush } = renderThread(<ChatWidget />, BASE);
+    submit("again");
+    await act(async () => client.callsTo("thread.prompt")[0]?.reject(lost));
+    fireEvent.change(input(), { target: { value: "again, but better" } });
+    client.thread(THREAD, [...BASE, user("again")]);
+    flush();
+    expect(input().value).toBe("again, but better");
+  });
+
+  // spec: UI-2094, UI-1979
+  test("a message sent again by hand is not taken for the lost one", async () => {
+    const { client, flush } = renderThread(<ChatWidget />, BASE);
+    submit("again");
+    await act(async () => client.callsTo("thread.prompt")[0]?.reject(lost));
+    fireEvent.submit(screen.getByTestId("composer"));
+    expect(pending()).toEqual([["sending", "again", "Sending…"]]);
+    await act(async () => client.callsTo("thread.prompt")[1]?.reject(new Error("refused")));
+    expect(input().value).toBe("again");
+    client.thread(THREAD, [...BASE, user("again")]);
+    flush();
+    // The refused one is known not to have been sent: the draft is the user's to keep.
+    expect(input().value).toBe("again");
+  });
+
+  // spec: UI-2094, UI-064
+  test("a message that arrives while another chat is open is gone on the way back", async () => {
+    const { client, host, flush } = renderThread(<ChatWidget />, BASE);
+    submit("again");
+    act(() => host.window.set(SELECTED_THREAD, "02T"));
+    client.thread("02T", BASE);
+    flush();
+    await act(async () => client.callsTo("thread.prompt")[0]?.reject(lost));
+    client.thread(THREAD, [...BASE, user("again")]);
+    flush();
+    act(() => host.window.set(SELECTED_THREAD, THREAD));
+    flush();
+    expect([input().value, status()]).toEqual(["", ""]);
   });
 });

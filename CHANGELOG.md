@@ -65,6 +65,8 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Changed
 
+- A new Pi chat starts with the default model saved in Pi's `settings.json`, else one of the providers you logged in to,
+  instead of always Claude Opus 5.6.
 - The most recently created or active chat now pops to the top of its workspace's thread list and brings its workspace
   to the top of the sidebar (with manual drag/keyboard reordering preserved); new drafts open at the top of their
   workspace, and the `Space /` thread picker lists most recently updated chats first.

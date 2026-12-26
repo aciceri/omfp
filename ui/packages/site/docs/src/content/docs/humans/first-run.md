@@ -20,7 +20,8 @@ daemon share logins in `<data>/pi-agent/auth.json`. Standalone Pi uses its own `
   [Google AI Studio](https://aistudio.google.com/apikey). The provider bills its use, apart from any plan you have.
 - An API key in the daemon's environment (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, …) works too.
 
-New Pi threads use Anthropic's Claude Opus 5.6 unless the daemon gets `--model <provider/id>`; each thread's header
+New Pi threads use the default model saved in `<data>/pi-agent/settings.json` (`defaultProvider` and `defaultModel`),
+else one of the providers you logged in to. `--model <provider/id>` on the daemon overrides both; each thread's header
 switches its model. Whether your provider's terms allow this use of a plan is between you and your provider.
 
 ## Local and compatible models

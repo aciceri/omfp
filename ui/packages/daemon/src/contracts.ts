@@ -14,8 +14,11 @@ import type { DeclaredSettings } from "./workspace/settings.ts";
 
 /** The model a thread host runs. */
 export type ModelChoice =
-  /** A provider and model of pi's catalog, with the credentials of `agentDir`. */
-  | { provider: string; id: string }
+  /**
+   * A provider and model of pi's catalog, with the credentials of `agentDir`. `fallback`: nobody asked for it, so pi's
+   * own configured default goes first (DMN-2040).
+   */
+  | { provider: string; id: string; fallback?: true }
   /**
    * A scripted model for tests (pi-ai's faux provider): `faux` is the path of a module whose default export is a
    * `FauxScript` (`pi/faux.ts`), loaded inside the host.

@@ -16,7 +16,7 @@
  * `agentDir` is passed; every host gets them, DMN-1274), starts the daemon, prints `ws://<host>:<port>/api/ws <token>`
  * on one line of stdout and the UI's URL with `#token=` on stderr, and
  * serves until SIGINT or SIGTERM. `--no-pi` runs native profiles alone (DMN-1764). Without `--model` or `--faux`,
- * new Pi threads use `anthropic/claude-opus-5-6`.
+ * new Pi threads use the default model configured in pi, else `anthropic/claude-opus-5-6` (DMN-2040).
  * `--allowed-origin` lets pages of that exact origin open a WebSocket besides the daemon's own; `--thread-host` and
  * `--workspace-host` replace the hosts' modules (tests run fakes); `--idle-timeout` is how long a thread's host that
  * nobody watches and has nothing to do keeps running (DMN-034; default 15, `0` never stops one).
@@ -131,7 +131,7 @@ if (values.model !== undefined) {
 } else if (values.faux !== undefined) {
   model = { faux: resolve(values.faux) };
 } else if (!values["no-pi"]) {
-  model = DEFAULT_MODEL;
+  model = { ...DEFAULT_MODEL, fallback: true };
 }
 
 const dataDir = resolve(values.data);

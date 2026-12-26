@@ -33,7 +33,7 @@ import { isBuiltinModelProvider } from "../workspace/model-providers.ts";
 import { loadFauxModel } from "./faux.ts";
 import type { ThreadFeature, ThreadHostContext } from "./feature.ts";
 import { restoreLegacyImages } from "./legacy-images.ts";
-import { createModelRuntime, UNAVAILABLE_MODEL } from "./models.ts";
+import { configuredDefault, createModelRuntime, UNAVAILABLE_MODEL } from "./models.ts";
 import { toolAllowlist } from "./tool-names.ts";
 
 /** A created session, not bound to its host UI yet (see `bindThreadSession`). */
@@ -67,7 +67,10 @@ export async function createThreadSession(
 ): Promise<ThreadSession> {
   const init = host.init;
   const modelRuntime = await createModelRuntime(init.agentDir, init.modelProviders);
-  const model = await resolveModel(modelRuntime, init.model);
+  const configured =
+    "fallback" in init.model && init.model.fallback ? await configuredDefault(modelRuntime, init.agentDir) : undefined;
+  // Without a model pi picks one of its configured providers.
+  const model = configured === "automatic" ? undefined : (configured ?? (await resolveModel(modelRuntime, init.model)));
   const { maxDelayMs, ...retry } = init.retry;
   const shellCommandPrefix = oomCommandPrefix();
   const settingsManager = SettingsManager.inMemory({
@@ -117,7 +120,7 @@ export async function createThreadSession(
     cwd: init.cwd,
     agentDir: init.agentDir,
     modelRuntime,
-    model,
+    ...(model === undefined ? {} : { model }),
     settingsManager,
     resourceLoader,
     sessionManager,

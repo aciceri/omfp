@@ -40,6 +40,8 @@ The version's section is also the source of the GitHub release notes.
 
 ### Fixed
 
+- Structural search and edit, GitHub reads, and JSON filters now pass the host's current environment to their tools,
+  including variables set after startup.
 - Desktop `WebView` pages report `userGesture: false` for windows a script opens without the user's input, and such
   a `window.open` no longer becomes a popup with its opener.
 - Stopping or restarting a thread while Pi refreshes an OAuth login no longer loses that login: the thread waits up

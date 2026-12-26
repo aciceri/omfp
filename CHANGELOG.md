@@ -112,6 +112,7 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Fixed
 
+- Reloading one of several windows or tabs opens its own chat again, not the one chosen last in another window.
 - On an iPad, no empty strip is left above the on-screen keyboard.
 - An iPhone's or iPad's keyboard no longer capitalises commands typed on the `:` line, which then named no command.
 - A message you sent no longer stays behind in the message box. When the connection dropped before omfp's answer, the

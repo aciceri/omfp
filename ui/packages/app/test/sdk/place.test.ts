@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { DRAFT_THREAD, SELECTED_THREAD } from "../../src/sdk/index.ts";
 import { VIEW_CHOICES } from "../../src/sdk/keys.ts";
 import { LAUNCHING } from "../../src/sdk/launch.ts";
-import { followPlace, LAST_PLACE, restorePlace } from "../../src/sdk/place.ts";
+import { followPlace, LAST_PLACE, OWN_PLACE, restorePlace } from "../../src/sdk/place.ts";
 import type { KeyValueStorage } from "../../src/sdk/window-store.ts";
 import { thread, workspace } from "../support/fixtures.ts";
 import { FakeClient, testHost } from "../support/host.tsx";
@@ -100,5 +100,27 @@ describe("the window's place", () => {
     // Something that is no place is no place.
     storage.setItem("omfp.lastPlace", '{"thread":""}');
     expect(window(storage).host.window.get(LAST_PLACE)).toBeUndefined();
+  });
+
+  // spec: UI-2111
+  test("two windows on one storage each reload on their own place; a third opens on the last one", () => {
+    const storage = memoryStorage();
+    const open = (own: KeyValueStorage) => {
+      const test = testHost(new FakeClient(), { storage });
+      restorePlace(test.host, own);
+      followPlace(test.host, own);
+      return test.host.window;
+    };
+    const [left, right] = [memoryStorage(), memoryStorage()];
+    open(left).set(SELECTED_THREAD, "t1");
+    open(right).set(SELECTED_THREAD, "t2");
+    expect(open(memoryStorage()).get(SELECTED_THREAD)).toBe("t2");
+    expect(open(left).get(SELECTED_THREAD)).toBe("t1");
+    expect(open(right).get(SELECTED_THREAD)).toBe("t2");
+    // What does not parse as a place is none.
+    for (const broken of ["{", '{"thread":""}', "null"]) {
+      left.setItem(OWN_PLACE, broken);
+      expect(open(left).get(SELECTED_THREAD)).toBe("t2");
+    }
   });
 });

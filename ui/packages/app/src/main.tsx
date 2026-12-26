@@ -171,12 +171,12 @@ function openHost(token: string): { host: OmfpHost; client: Client } {
     // Without a thread or workspace to launch on, the window opens where the last one was (UI-1102); a view's app
     // never moves it.
     if (launch?.thread === undefined && launch?.workspace === undefined) {
-      restorePlace(host);
+      restorePlace(host, window.sessionStorage);
     }
     if (launch !== undefined) {
       applyLaunch(host, launch);
     }
-    followPlace(host);
+    followPlace(host, window.sessionStorage);
   }
   restoreDrafts(host, window.sessionStorage);
   return { host, client };

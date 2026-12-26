@@ -231,7 +231,7 @@ function CommandsSheet({
   const listId = useId();
   const query = useMemo(() => parsePaletteQuery(value, shelf), [value, shelf]);
   const threaded = !standalone && query.shelf !== "views" && query.shelf !== "commands";
-  const { snippets, status } = useConversationSearch(threaded && !manage ? query.search : "");
+  const { snippets, status } = useConversationSearch(threaded && !manage ? query.words : "");
   const items = useMemo(
     () =>
       buildChoices({
@@ -443,7 +443,7 @@ function CommandsSheet({
                 <div data-testid="commands-empty" className="omfp-palette__empty">
                   <Icon name="search" />
                   <strong>{text.empty}</strong>
-                  <span>{text.try}</span>
+                  <span>{query.shelf === "tags" ? text.tryTag : text.try}</span>
                 </div>
               )}
               {groups.map((group) => {

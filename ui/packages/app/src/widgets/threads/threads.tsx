@@ -58,6 +58,7 @@ import {
 } from "../../sdk/index.ts";
 import { strings } from "../../strings/index.ts";
 import type { ReorderSource } from "../../vm/order.ts";
+import { parseTagQuery } from "../../vm/tags.ts";
 import {
   ConversationSearch,
   type DeclaredJobs,
@@ -117,7 +118,8 @@ export function ThreadsWidget({ reveal }: WidgetProps & { readonly reveal?: () =
       setSpawnedBy(undefined);
     }
   }, [loaded, spawnedBy, byId, setSpawnedBy]);
-  const conversation = useConversationMatches(query);
+  // UI-2082. The tags of a search are no words of a conversation.
+  const conversation = useConversationMatches(parseTagQuery(query)?.words ?? query);
   const filter = useMemo<ThreadFilter>(
     () => ({ query, conversation, ...(spawned !== undefined && { spawned }) }),
     [query, conversation, spawned],

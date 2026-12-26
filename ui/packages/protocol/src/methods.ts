@@ -58,6 +58,7 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<MethodName, string>> = {
   "threads.archive":
     "Archives a thread; `jobs` says what happens to the runs its agent started (DMN-1075). Your own thread's host ends once your turn does (DMN-1078).",
   "threads.unarchive": "Brings an archived thread back.",
+  "threads.tag": "Adds and removes the user's tags on a thread; the thread keeps its place and last use (DMN-2091).",
   "threads.delete":
     "Deletes a thread; its workspace is kept; `jobs` as for `threads.archive` (DMN-1075). Your own thread's host ends once your turn does (DMN-1078).",
   "threads.fork":

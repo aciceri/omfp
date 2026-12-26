@@ -1006,6 +1006,11 @@ export const shell = {
       `${file} failed to load: ${message}${more > 0 ? ` (and ${more} more)` : ""}`,
   },
   /** `:approvals [mode]` (UI-1050). */
+  /** `:tag` and `:untag` (UI-2080). */
+  tags: {
+    now: (tags: string) => `Thread tagged ${tags}`,
+    none: "The thread has no tags",
+  },
   approvals: {
     current: (mode: string) => `This thread's approval mode: ${mode}`,
     set: (mode: string) => `Approval mode set to ${mode}`,
@@ -1128,6 +1133,10 @@ export const shell = {
     deleteDescription:
       "Immediately removes the thread's history without confirmation; its workspace is kept. Use Archive to keep the conversation.",
     rename: "Rename the thread (:rename <title>, or in place without one)",
+    tag: "Tag thread (:tag <tag>…)",
+    tagDescription: "Adds tags to the selected thread. Find tagged threads with #tag in the search.",
+    untag: "Remove tags from thread (:untag <tag>…)",
+    untagDescription: "Removes tags from the selected thread.",
     approvals: "Show or set the thread's approval mode (:approvals [yolo|write|always-ask|always-ask-cached])",
     /** `:describe-command approvals` (UI-1050). */
     approvalsDescription:
@@ -1343,6 +1352,7 @@ export const shell = {
     theme: "Change colour scheme or theme",
     activeChats: "Threads",
     pastChats: "Archived threads",
+    taggedChats: "Tagged threads",
     changed: "Shortcuts changed. Select a result again.",
     button: "Commands",
     search: "Search commands, threads and views",
@@ -1386,6 +1396,7 @@ export const shell = {
     more: "Show more",
     empty: "No matches",
     try: "Try a command name, shortcut or phrase.",
+    tryTag: "No thread has this tag. Tag the open thread with the command Tag thread.",
     move: "Move",
     choose: "Open",
     close: "Close palette",
@@ -1394,7 +1405,7 @@ export const shell = {
     resultCount: (count: number) => (count === 1 ? "1 match" : `${count} matches`),
     standalone: "This view",
     displayKey: (key: string) => `Open command palette (${key})`,
-    hotkeys: "Use > for commands, @ for threads or # for views.",
+    hotkeys: "Use > for commands, @ for threads or #tag for tagged threads.",
     missing: "That command is no longer available here. Open the palette again to see what’s available.",
   },
   /** The phone's commands sheet (UI-460..UI-464). */

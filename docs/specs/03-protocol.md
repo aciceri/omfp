@@ -177,6 +177,7 @@ session events as the reducer of `@omfp/core` consumes them (D-26). Methods a wo
 | ID | Requirement |
 | --- | --- |
 | PRT-135 | The protocol MUST NOT have singular `terminal.*` methods (unknown method, `bad_request`), a terminal permission or a `terminal` thread process state. Daemon-owned PTYs use `terminals.*` and `terminal/<id>` (TRM-100..106); `terminals.screen` `waitMs` is at most 30,000. Binary WebSocket frames are `bad_request` (TRM-103). |
+| PRT-745 | `ThreadSummary.tags` MUST be the thread's tags (DMN-2091) without `#`, in alphabetical order, absent when it has none: published as `thread_upserted` whenever they change and present in the `index` snapshot after a restart. |
 | PRT-450 | `ThreadSummary.approvalMode` MUST be the thread's approval mode (DMN-952) when it is not `yolo`, absent otherwise: set from `threads.create` and `threads.update` (`approvalMode`), inherited by `threads.fork`, published as `thread_upserted` whenever it changes and present in the `index` snapshot after a restart. |
 | PRT-490 | `ThreadSummary.tools` MUST be the thread's tool list (AGT-500), `[]` included, set by `threads.create`'s `tools` or a prompt job's (DMN-1320) and inherited (AGT-504); absent for a thread with every tool. |
 | PRT-602 | `threads.create`'s `ephemeral` MUST be a boolean (default `false`); `ThreadSummary.ephemeral` MUST be `true` for a disposable thread (DMN-1400) and absent for any other. |

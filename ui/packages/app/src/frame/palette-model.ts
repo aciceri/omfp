@@ -4,6 +4,7 @@ import { type Binding, keyLabel, MAC } from "../keymap/keymap.ts";
 import { commandGroup } from "../keymap/which-key.ts";
 import { type Command, presetOf } from "../sdk/commands.ts";
 import { strings } from "../strings/index.ts";
+import { hasTags, parseTagQuery, tagLabel } from "../vm/tags.ts";
 import { displayTitle, isArchived } from "../vm/threads.ts";
 import { builtinDescription } from "./help.ts";
 
@@ -17,7 +18,7 @@ type Intent =
       readonly takesArgs: boolean;
     }
   | { readonly kind: "view" }
-  | { readonly kind: "thread"; readonly archived: boolean };
+  | { readonly kind: "thread"; readonly archived: boolean; readonly tags: readonly string[] };
 export type Choice = Intent & {
   readonly id: string;
   readonly title: string;
@@ -51,6 +52,8 @@ const topics = new Map([
   ["window.zen", "zen focus mode distraction free minimal reading fullscreen hide chrome"],
   ["side.toggle", "side panel canvas hide show toggle collapse split"],
   ["threads.collapse", "threads sidebar left column hide show toggle collapse"],
+  ["thread.tag", "tag label favourite favorite star bookmark mark chat"],
+  ["thread.untag", "untag remove tag label unfavourite unfavorite unstar"],
   ["help.messages", "messages notices log history alerts past"],
   ["view.pick", "switch view layout tabs default"],
 ]);
@@ -175,6 +178,7 @@ export function buildChoices(index: Index): readonly Choice[] {
         title,
         detail,
         archived: isArchived(t),
+        tags: t.tags ?? none,
         rank: i < 5 ? 50 + i : 90,
         keys: none,
         names,
@@ -189,24 +193,30 @@ const filters = new Map<string, Shelf>([
   [">", "commands"],
   [":", "commands"],
   ["@", "threads"],
-  ["#", "views"],
 ]);
 export function parsePaletteQuery(text: string, shelf: Shelf) {
   const trimmed = text.slice(0, 256).trim();
   const filter = filters.get(trimmed.charAt(0));
-  const query = filter ? trimmed.slice(1).trim() : trimmed;
+  // UI-2081. Only a search that starts with `#` looks at tags.
+  const byTag = parseTagQuery(trimmed);
+  const query = byTag ? byTag.words : filter ? trimmed.slice(1).trim() : trimmed;
   const tokens = Array.from(query.matchAll(/"([^"]*)"?|([^\s"]+)/g), (m) =>
     Object.freeze({ word: normal(m[1] ?? m[2] ?? ""), literal: m[1] !== undefined }),
   ).filter((t) => t.word);
   return Object.freeze({
-    shelf: filter ?? shelf,
+    shelf: byTag ? ("tags" as const) : (filter ?? shelf),
+    tags: byTag?.tags ?? none,
     terms: Object.freeze(tokens),
-    search: query.replaceAll('"', "").trim(),
+    /** What the conversations are searched for: the words without the tags. */
+    words: query.replaceAll('"', "").trim(),
+    /** Everything typed after the filter: empty while nothing narrows the list. */
+    search: (byTag ? trimmed.slice(1) : query).replaceAll('"', "").trim(),
   });
 }
 type Query = ReturnType<typeof parsePaletteQuery>;
 
-function accepts(item: Choice, shelf: Shelf) {
+function accepts(item: Choice, { shelf, tags }: Query) {
+  if (shelf === "tags") return item.kind === "thread" && hasTags(item, tags);
   switch (item.kind) {
     case "command":
       return shelf === "commands" || shelf === "all";
@@ -216,9 +226,16 @@ function accepts(item: Choice, shelf: Shelf) {
       return item.archived ? shelf === "archive" : shelf === "threads" || shelf === "all";
   }
 }
+/** A search by tag shows which tags each thread has. */
+function tagged(item: Choice): Choice {
+  if (item.kind !== "thread") return item;
+  return Object.freeze({ ...item, detail: [item.detail, tagLabel(item.tags)].filter(Boolean).join(" · ") });
+}
 /** Prefer contiguous matches. Short fuzzy matches only apply to names, never a long description. */
 function score(item: Choice, query: Query, fuzzy: boolean) {
-  let sum = 0;
+  // UI-2081. A whole tag goes before one that only starts so.
+  const own = item.kind === "thread" ? item.tags : none;
+  let sum = query.tags.filter((tag) => tag !== "" && !own.includes(tag)).length;
   for (const { word, literal } of query.terms) {
     if (item.names.includes(word)) continue;
     if (item.names.some((n) => n.startsWith(word))) sum += 1;
@@ -244,19 +261,20 @@ export function filterChoices(
   snippets: ReadonlyMap<string, string>,
 ): readonly Choice[] {
   const scored: { value: Choice; order: number }[] = [];
-  for (const item of index) {
-    if (!accepts(item, query.shelf)) continue;
+  const offered = index
+    .filter((item) => accepts(item, query))
+    .map((item) => (query.shelf === "tags" ? tagged(item) : item));
+  for (const item of offered) {
     if (item.kind === "thread" && query.shelf === "all" && !query.search && item.rank >= 90) continue;
     const order = score(item, query, false);
     if (order !== undefined) scored.push({ order, value: item });
-    else if (item.kind === "thread" && query.search) {
+    else if (item.kind === "thread" && query.words) {
       const snippet = snippets.get(item.id);
       if (snippet !== undefined) scored.push({ order: 6, value: Object.freeze({ ...item, detail: snippet }) });
     }
   }
   if (!scored.length && query.terms.length) {
-    for (const item of index) {
-      if (!accepts(item, query.shelf)) continue;
+    for (const item of offered) {
       const order = score(item, query, true);
       if (order !== undefined) scored.push({ order, value: item });
     }

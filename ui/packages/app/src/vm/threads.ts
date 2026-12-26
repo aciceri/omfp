@@ -8,6 +8,7 @@ import type { ThreadState as MarkState } from "@omfp/kit";
 import type { CreateWorkspaceParams, ThreadSummary, Workspace } from "@omfp/protocol";
 import { strings } from "../strings/index.ts";
 import type { AgentJobRow } from "./agent-jobs.ts";
+import { hasTags, parseTagQuery } from "./tags.ts";
 
 /** What a thread's badge says; also its `data-status` token. */
 export type ThreadStatus = "awaiting" | "failed" | "running" | "starting" | "idle" | "stopped";
@@ -87,10 +88,12 @@ function matchesFilter(thread: ThreadSummary, workspace: Workspace | undefined, 
   if (filter.spawned !== undefined && !filter.spawned.has(thread.id)) {
     return false;
   }
-  return (
-    matchesLocally(thread, workspace, filter.query) ||
-    (filter.query.trim() !== "" && filter.conversation.has(thread.id))
-  );
+  const tagged = parseTagQuery(filter.query);
+  if (tagged !== undefined && !hasTags(thread, tagged.tags)) {
+    return false;
+  }
+  const words = tagged?.words ?? filter.query;
+  return matchesLocally(thread, workspace, words) || (words.trim() !== "" && filter.conversation.has(thread.id));
 }
 
 /** The thread whose agent created `thread` (AGT-070), if an agent did. */

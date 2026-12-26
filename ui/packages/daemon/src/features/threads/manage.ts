@@ -24,11 +24,13 @@ import { messageEntry, newestSessionFile } from "../search.ts";
 import { deleteArchivedAfterMs } from "../settings.ts";
 import { localRootOf, runningChildren, sharesLocal } from "../subagents.ts";
 import { writeFork } from "./fork.ts";
+import { forgetTags, installTags } from "./tags.ts";
 
 /** How often archived threads are checked for deletion. */
 const CLEANUP_EVERY_MS = 60 * 60_000;
 
 export function installManagement(k: KernelContext): void {
+  installTags(k);
   k.methods.define("threads.list", (raw): ThreadList => {
     const params = new Params("threads.list", raw);
     const archived = params.optionalBoolean("includeArchived") ?? false;
@@ -183,6 +185,7 @@ export async function deleteThread(k: KernelContext, thread: ThreadRuntime): Pro
   const children = finishedChildren(k, thread);
   const root = localRootOf(k, thread.id);
   k.threads.remove(thread.id);
+  forgetTags(k, thread.id);
   await Promise.all(children.map((child) => deleteThread(k, child)));
   renumber(k, siblings(k, workspaceId));
   // `<data>/threads/<id>`: its session directory's parent, the thread's own folder.

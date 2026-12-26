@@ -34,6 +34,8 @@ export interface Command {
    * `:widget add ` → the widgets).
    */
   readonly args?: (before: readonly string[]) => readonly string[];
+  /** Its arguments may be new words: Enter in the `:` line runs what is typed, never a completion of it (UI-2080). */
+  readonly freeArgs?: boolean;
   /**
    * Hidden from the command line and not run when `false`. `args` are those it would run with when known (a context
    * menu item passes its target, UI-315), so a command can offer itself for some targets only.

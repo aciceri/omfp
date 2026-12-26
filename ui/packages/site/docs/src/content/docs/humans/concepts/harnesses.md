@@ -327,8 +327,13 @@ a text field or `Ctrl-Shift-P` while writing. You can also enter `:palette`. On 
 Pull the handle down to close the palette.
 
 Search for `>swarm` to review recent runs or `>full yolo` to check the access options for a native chat.
-Use `@` to find conversations, `#` for views and quotes to keep words together. The arrow keys move the
-selection. Enter opens it. Escape returns to your draft.
+Use `@` to find conversations, `#tag` for tagged conversations and quotes to keep words together. The arrow
+keys move the selection. Enter opens it. Escape returns to your draft.
+
+To tag the open conversation, choose **Tag thread** in the palette or enter `:tag favourite work`. `:untag work`
+takes a tag off again. Search for `#favourite` to list what you tagged, `#favourite budget` to narrow it down, or
+`#` alone for everything with a tag. A search without `#` ignores tags. The filter above the thread list works the
+same way.
 
 In **Commands → Customize**, type what you want to change. **Review in chat** prepares a draft.
 You can use the current chat if it has OMFP tools. From a native-only chat, choose a new local

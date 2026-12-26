@@ -50,6 +50,7 @@ export const WIRE_NAMES: Readonly<
       "threads.reorder",
       "threads.archive",
       "threads.unarchive",
+      "threads.tag",
       "threads.delete",
       "threads.fork",
       "threads.search",

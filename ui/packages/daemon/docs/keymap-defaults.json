@@ -1117,11 +1117,27 @@
       ]
     },
     {
+      "id": "thread.tag",
+      "title": "Tag thread (:tag <tag>…)",
+      "aliases": [
+        "tag"
+      ],
+      "description": "Adds tags to the selected thread. Find tagged threads with #tag in the search."
+    },
+    {
       "id": "thread.unarchive",
       "title": "Unarchive the thread",
       "aliases": [
         "unarchive"
       ]
+    },
+    {
+      "id": "thread.untag",
+      "title": "Remove tags from thread (:untag <tag>…)",
+      "aliases": [
+        "untag"
+      ],
+      "description": "Removes tags from the selected thread."
     },
     {
       "id": "threads.collapse",

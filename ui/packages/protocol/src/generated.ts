@@ -1897,6 +1897,14 @@ export type ThreadRef = {
   threadId: string;
 };
 
+/** `threads.tag` params (DMN-2091): single words, stored lowercase and without a leading `#`. */
+export type TagThreadParams = {
+  add?: readonly string[] | null;
+  /** Applied after `add`. */
+  remove?: readonly string[] | null;
+  threadId: string;
+};
+
 /** A thread whose conversation contains the query. */
 export type ThreadSearchResult = {
   /** A short excerpt around the first match. */
@@ -2000,6 +2008,8 @@ export type ThreadSummary = {
   readOnly?: boolean;
   /** Idle with nothing queued or pending (pi's `agent_settled`). */
   settled: boolean;
+  /** The user's tags (`threads.tag`, PRT-745): lowercase, without `#`, in alphabetical order; absent without any. */
+  tags?: readonly string[];
   /** `""` until the first message (DMN-1070). */
   title: string;
   titleSource: TitleSource;
@@ -2686,6 +2696,7 @@ export interface Methods {
   "threads.reorder": { params: ReorderThreadParams; result: Empty };
   "threads.archive": { params: ThreadCloseParams; result: Empty };
   "threads.unarchive": { params: ThreadRef; result: Empty };
+  "threads.tag": { params: TagThreadParams; result: ThreadSummary };
   "threads.delete": { params: ThreadCloseParams; result: Empty };
   "threads.fork": { params: ForkParams; result: ThreadSummary };
   "threads.search": { params: SearchThreadsParams; result: ThreadSearchResults };

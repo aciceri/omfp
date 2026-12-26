@@ -289,6 +289,7 @@ export {
   swarmStatus,
 } from "../vm/swarm.ts";
 export type { SystemRow } from "../vm/system.ts";
+export { hasTags, parseTagQuery, type TagQuery, tagLabel } from "../vm/tags.ts";
 export {
   type ForkLineage,
   forkLineage,

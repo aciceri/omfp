@@ -76,6 +76,14 @@ function CommandLineInput({
   // A registration or its arguments may also change before the next render.
   const stillOffered = (option: Completion) =>
     completions(value, commands.list(), scopes()).some((current) => sameChoice(current, option));
+  const takesNewWords = () => {
+    const parsed = parseCommandLine(value);
+    return (
+      parsed !== undefined &&
+      /\s/.test(value.trimStart()) &&
+      commands.resolve(parsed.name, scopes(), parsed.args)?.freeArgs === true
+    );
+  };
   // The arrows move the highlight past the menu's visible rows: keep the highlighted option in view (UI-336).
   useEffect(() => {
     if (active !== undefined) {
@@ -144,7 +152,7 @@ function CommandLineInput({
         close(true);
         return true;
       case "Enter":
-        if (selection !== "removed") run(highlighted?.value ?? lineToRun(value, options), highlighted);
+        if (selection !== "removed") run(highlighted?.value ?? lineToRun(value, options, takesNewWords()), highlighted);
         return true;
       case "Tab": {
         const choice = highlighted ?? options[0];
@@ -253,10 +261,11 @@ function sameChoice(a: Completion, b: Completion): boolean {
   return a.command === b.command && a.value === b.value;
 }
 
-/** The typed line when it is a completion itself, else the first completion it starts (`arch` → `archive`). */
-function lineToRun(value: string, options: readonly Completion[]): string {
+/** The typed line when it is a completion itself or its command takes new words (`literal`), else the first
+ * completion it starts (`arch` → `archive`). */
+function lineToRun(value: string, options: readonly Completion[], literal: boolean): string {
   const typed = value.trim();
-  if (options.some((option) => option.value === typed)) {
+  if (literal || options.some((option) => option.value === typed)) {
     return typed;
   }
   return options.find((option) => option.value.startsWith(typed))?.value ?? typed;

@@ -20,6 +20,9 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
   column, mode line, phone area bar, headers, side panes, tab strips and composer hints) so meaningful I/O fills the
   window, persisted per browser, with sideways palette swipe anywhere in the main area and a subtle floating `⋯`
   command trigger on touch screens.
+- Tag chats with **Tag thread** in the command palette or `:tag favourite work`, and take tags off with `:untag`. Search
+  for `#favourite` in the palette or the thread filter to find them; searches without `#` ignore tags. In the palette
+  `#` used to list views: use its **Views** filter for those.
 - Compact Winamp-style chrome across desktop and mobile: slimmer control, bar, tab and composer heights, folded
   single-bar draft header on phones, and rarely-clicked controls (view picker, messages button, side-panel toggle
   `side.toggle`/`:side`, draft swarm button, desktop header approval/tools chips) tucked into the universal command

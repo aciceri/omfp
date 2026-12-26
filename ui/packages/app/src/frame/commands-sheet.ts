@@ -1,11 +1,13 @@
 /** UI-462, UI-1775. Phones retain the same groups as which-key. Search on desktop uses relevance order. */
 import { commandGroup, KEY_GROUPS } from "../keymap/which-key.ts";
 import { strings } from "../strings/index.ts";
-import type { Choice, parsePaletteQuery, Shelf } from "./palette-model.ts";
+import type { Choice, parsePaletteQuery } from "./palette-model.ts";
 
 const text = strings.shell.palette;
+type Query = ReturnType<typeof parsePaletteQuery>;
 const phoneOrder = ["pinned", "recent", "suggested", ...KEY_GROUPS, "view", "chats"];
-function groupOf(item: Choice, phone: boolean, shelf: Shelf) {
+function groupOf(item: Choice, phone: boolean, shelf: Query["shelf"]) {
+  if (shelf === "tags") return { key: "chats", title: text.taggedChats };
   if (item.kind === "thread")
     return { key: "chats", title: item.archived ? text.pastChats : shelf === "all" ? text.chats : text.activeChats };
   if (item.kind === "view") return { key: "view", title: text.shelves.views };
@@ -26,11 +28,7 @@ interface Group {
   readonly title: string;
   readonly rows: readonly Choice[];
 }
-export function grouped(
-  rows: readonly Choice[],
-  phone: boolean,
-  query: ReturnType<typeof parsePaletteQuery>,
-): readonly Group[] {
+export function grouped(rows: readonly Choice[], phone: boolean, query: Query): readonly Group[] {
   if (query.search && !phone) return Object.freeze([Object.freeze({ key: "matches", title: text.matches, rows })]);
   const groups = new Map<string, { key: string; title: string; rows: Choice[] }>();
   for (const item of rows) {

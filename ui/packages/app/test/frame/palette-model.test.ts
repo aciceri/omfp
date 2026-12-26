@@ -70,13 +70,80 @@ test("search prioritizes canonical names, supports phrases, scopes, keys, topics
   expect(find("new")).toContain("a");
   expect(find(">new")).not.toContain("a");
   expect(find("@maple resume")).toEqual(["b"]);
-  expect(find("#dev")).toEqual(["work"]);
+  expect(find("#dev")).toEqual([]);
   expect(find(":theme")[0]).toBe("window.theme");
   expect(find('"new thread"')).toEqual(["thread.new"]);
   expect(find('"nw th"')).toEqual([]);
   expect(find("@archive")).toEqual([]);
   expect(find("dev")).toContain("work");
   expect(filterChoices(items, parsePaletteQuery("", "archive"), new Map()).map((c) => c.id)).toEqual(["c"]);
+});
+
+// spec: UI-2081
+test("only a search that starts with # finds threads by tag, archived ones included", () => {
+  const threads = [
+    thread("a", "Cart", "w", { tags: ["favourite", "work"] }),
+    thread("b", "Budget", "w", { tags: ["favourite"] }),
+    thread("c", "Old plan", "w", { tags: ["work"], archivedAt: 1 }),
+    thread("d", "Favourite recipes", "w"),
+  ];
+  const items = buildChoices({
+    commands: [],
+    scopes: [],
+    bindings: [],
+    threads,
+    workspaces: new Map([["w", { ...workspace("w"), name: "Maple" }]]),
+    views: [{ id: "favourite", title: "Favourite view" }],
+    recent: [],
+    phone: false,
+  });
+  const search = (text: string, snippets = new Map<string, string>()) =>
+    filterChoices(items, parsePaletteQuery(text, "all"), snippets);
+  const find = (text: string, snippets?: Map<string, string>) =>
+    search(text, snippets)
+      .map((item) => item.id)
+      .sort();
+  expect(find("favourite")).toEqual(["d", "favourite"]);
+  expect(find("work")).toEqual([]);
+  expect(find("@work")).toEqual([]);
+  expect(find("cart #work")).toEqual([]);
+  expect(find("#favourite")).toEqual(["a", "b"]);
+  expect(find("#FAV")).toEqual(["a", "b"]);
+  expect(find("#fav #work")).toEqual(["a"]);
+  expect(find("#fav budget")).toEqual(["b"]);
+  expect(find("#fav bdgt")).toEqual(["b"]);
+  expect(find("#work")).toEqual(["a", "c"]);
+  expect(find("#")).toEqual(["a", "b", "c"]);
+  expect(find("#none")).toEqual([]);
+  const similar = buildChoices({
+    commands: [],
+    scopes: [],
+    bindings: [],
+    threads: [
+      thread("newer", "Fair", "w", { tags: ["workshop"], updatedAt: 2 }),
+      thread("older", "Tax", "w", { tags: ["work"], updatedAt: 1 }),
+    ],
+    workspaces: new Map(),
+    views: [],
+    recent: [],
+    phone: false,
+  });
+  const ranked = (text: string) => filterChoices(similar, parsePaletteQuery(text, "all"), new Map()).map((i) => i.id);
+  expect(ranked("#work")).toEqual(["older", "newer"]);
+  expect(ranked("#wor")).toEqual(["newer", "older"]);
+  // The words beside the tags also search the conversations, and only those of tagged threads.
+  expect(parsePaletteQuery("#fav rounding error", "all").words).toBe("rounding error");
+  expect(parsePaletteQuery("#fav", "all").words).toBe("");
+  const said = new Map([
+    ["a", "a rounding error"],
+    ["d", "a rounding error"],
+  ]);
+  expect(find("#fav rounding", said)).toEqual(["a"]);
+  expect(search("#fav #work")[0]?.detail).toBe("Maple · #favourite #work");
+  const query = parsePaletteQuery("#", "all");
+  expect(grouped(filterChoices(items, query, new Map()), true, query).map((group) => group.title)).toEqual([
+    "Tagged threads",
+  ]);
 });
 
 // spec: UI-1787

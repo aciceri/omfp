@@ -6,10 +6,28 @@ import { expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { toolCard } from "../../../app/src/vm/tool.ts";
+import { runAstGrep } from "../../src/pi/features/ast-grep.ts";
 import { thread, useSandbox } from "./support.ts";
 
 const sandbox = useSandbox();
 const A = ["const x = 1;", "console.log(x);", "console.log(", "  x + 1,", ");", ""].join("\n");
+
+// spec: DMN-1825
+test("ast-grep gets the environment as it is when the command starts", async () => {
+  const { cwd } = sandbox.init();
+  const binary = join(cwd, "ast-grep");
+  writeFileSync(binary, '#!/bin/sh\nprintf \'{"file":"fixture.ts","text":"%s"}\\n\' "$OMFP_TEST_AST_ENV"\n', {
+    mode: 0o755,
+  });
+  const previous = process.env.OMFP_TEST_AST_ENV;
+  process.env.OMFP_TEST_AST_ENV = "current-value";
+  try {
+    expect(await runAstGrep(binary, cwd, [])).toMatchObject([{ file: "fixture.ts", text: "current-value" }]);
+  } finally {
+    if (previous === undefined) delete process.env.OMFP_TEST_AST_ENV;
+    else process.env.OMFP_TEST_AST_ENV = previous;
+  }
+});
 
 // spec: AGT-406
 // spec: AGT-407

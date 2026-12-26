@@ -5,6 +5,7 @@
  * under `# <path>` headers; `fileReplacements`, `totalReplacements`, `filesTouched`, `applied`, `displayContent`
  * `-N│before` / `+N│after` rows), which the app's search and edit cards read. Unlike omp's, `ast_edit` applies its
  * rewrites at once (pi has no `resolve` step): the replacements ast-grep reports are written into the files.
+ * Pass the host's current environment explicitly (DMN-1825): Bun's default can be the launch-time environment.
  */
 
 import { readFile, writeFile } from "node:fs/promises";
@@ -96,6 +97,7 @@ export async function runAstGrep(
 ): Promise<AstMatch[]> {
   const child = Bun.spawn([binary, "run", "--json=stream", ...args], {
     cwd,
+    env: { ...process.env },
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",

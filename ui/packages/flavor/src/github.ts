@@ -1,6 +1,7 @@
 /**
  * `pr://` and `issue://` for agents' `read` (`ctx.agents.uri`): GitHub pull requests and issues, read-only, through the
- * GitHub CLI (`gh`, with the user's own login) in the workspace host, answered as Markdown.
+ * GitHub CLI (`gh`, with the user's own login) in the workspace host, answered as Markdown. Pass the host's current
+ * environment explicitly to `gh` (DMN-1825); Git remote lookup keeps its repository-filtered environment.
  *
  * - `pr://<n>`, `issue://<n>`: number `n` in the tree containing the thread's working directory;
  *   add `?path=<encoded path>` to use the tree containing a file or directory instead (DMN-1445);
@@ -194,13 +195,13 @@ async function run(
   args: readonly string[],
   signal: AbortSignal | undefined,
   timeoutMs: number,
-  env?: Record<string, string>,
+  env: NodeJS.ProcessEnv = { ...process.env },
 ): Promise<string> {
   const timeout = AbortSignal.timeout(timeoutMs);
   let child: Bun.Subprocess<"ignore", "pipe", "pipe">;
   try {
     child = Bun.spawn([command, ...args], {
-      ...(env === undefined ? {} : { env }),
+      env,
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",

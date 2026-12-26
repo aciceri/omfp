@@ -14,7 +14,8 @@ by the harness).*
   beside the one you are in, and ⌘N opens another window on the same chat. Each window carries its chat's name and
   comes back to its own chat, also after iPadOS has ended the app.
 - **A hardware keyboard.** While you type on one, Enter sends, as on a desktop, and ⌥Enter makes a new line. On the
-  on-screen keyboard Return makes a new line. ⌘R reloads the page.
+  on-screen keyboard Return makes a new line. ⌘R reloads the page. The system's floating bar of field arrows and
+  microphone stays away, as it would take a strip off the page.
 - **Window controls.** In a window that does not fill the screen, the page starts below the system's three buttons.
 
 The page and the app tell each other what neither can see alone: the app sets `window.omfpIos`, the page posts its

@@ -36,8 +36,6 @@ final class ServerWindow: NSObject {
     @ObservationIgnored private let moved: (Place) -> Void
     private var place: Place?
     @ObservationIgnored private var loading = false
-    @ObservationIgnored
-    private var hiddenBars: [(UIView, (leading: [UIBarButtonItemGroup], trailing: [UIBarButtonItemGroup]))] = []
     @ObservationIgnored private var onScreenKeyboard = false
     @ObservationIgnored private var session: ASWebAuthenticationSession?
     @ObservationIgnored private var colour: NSKeyValueObservation?
@@ -53,7 +51,7 @@ final class ServerWindow: NSObject {
         let configuration = WKWebViewConfiguration()
         configuration.allowsInlineMediaPlayback = true
         configuration.mediaTypesRequiringUserActionForPlayback = []
-        view = WKWebView(frame: .zero, configuration: configuration)
+        view = BarlessWebView(frame: .zero, configuration: configuration)
         super.init()
         view.navigationDelegate = self
         view.uiDelegate = self
@@ -92,31 +90,11 @@ final class ServerWindow: NSObject {
         guard let url = view.url, server.holds(url) else { return }
         // Whoever has the on-screen keyboard up types on that one: some things that are no keyboard say they are.
         let keyboard = GCKeyboard.coalesced != nil && !onScreenKeyboard
-        showShortcutBar(!keyboard)
         view.evaluateJavaScript(
             """
             window.omfpIos = { keyboard: \(keyboard), windows: \(openWindow != nil) };
             window.dispatchEvent(new Event("omfp-ios-changed"));
             """)
-    }
-
-    /// With a hardware keyboard an iPad floats a bar of field arrows over every window that types, and the page loses
-    /// that strip. Over the on-screen keyboard the bar costs nothing, so it comes back when the keyboard is detached.
-    private func showShortcutBar(_ show: Bool) {
-        if show {
-            for (editor, bar) in hiddenBars {
-                editor.inputAssistantItem.leadingBarButtonGroups = bar.leading
-                editor.inputAssistantItem.trailingBarButtonGroups = bar.trailing
-            }
-            hiddenBars = []
-        } else if hiddenBars.isEmpty {
-            // The web view's editor is one of its scroll view's own views.
-            hiddenBars = ([view] + view.scrollView.subviews).map { editor in
-                let item = editor.inputAssistantItem
-                defer { (item.leadingBarButtonGroups, item.trailingBarButtonGroups) = ([], []) }
-                return (editor, (item.leadingBarButtonGroups, item.trailingBarButtonGroups))
-            }
-        }
     }
 
     fileprivate func heard(_ message: WKScriptMessage) {

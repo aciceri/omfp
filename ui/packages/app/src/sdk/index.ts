@@ -346,6 +346,7 @@ export {
 export type { ThreadViewChoice, ViewChoices } from "../vm/view-choices.ts";
 export {
   arrivalScroll,
+  atBottom,
   farFromBottom,
   halfPageScrollTop,
   INITIAL_PIN,
@@ -358,6 +359,7 @@ export {
   movedUpByUser,
   type NavCommand,
   navTarget,
+  nextScrollPosition,
   type PinEvent,
   type PinState,
   pagerScroll,

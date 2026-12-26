@@ -1196,8 +1196,25 @@ describe("read groups across messages", () => {
     expect(rowShapes(streamingWith([{ type: "thinking", thinking: "next" }]))).toEqual([
       ["m0", "text"],
       ["m1", "tool a"],
-      ["streaming", "thinking"],
+      ["m3", "thinking"],
     ]);
+  });
+
+  // spec: UI-042
+  test("the streaming row keeps the key its finished message will take, so settling preserves its measured height", () => {
+    const before = transcriptOf(ask);
+    const live: ThreadState = {
+      ...before,
+      streaming: { message_id: "m-live", message: { role: "assistant", content: [{ type: "text", text: "hi" }] } },
+    };
+    const settled = transcriptOf(ask, { role: "assistant", content: [{ type: "text", text: "hi" }] });
+    const nextLive: ThreadState = {
+      ...settled,
+      streaming: { message_id: "m-next", message: { role: "assistant", content: [{ type: "text", text: "again" }] } },
+    };
+    expect(items(live).at(-1)?.key).toBe("m1");
+    expect(items(settled).at(-1)?.key).toBe("m1");
+    expect(items(nextLive).at(-1)?.key).toBe("m2");
   });
 });
 

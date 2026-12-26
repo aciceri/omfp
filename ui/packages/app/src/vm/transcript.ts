@@ -382,7 +382,7 @@ export function items(state: ThreadState): readonly Item[] {
     result[result.length - 1] = { ...last, kind: { ...last.kind, live: true } };
   } else if (streaming) {
     result.push({
-      key: "streaming",
+      key: `m${state.transcript.length}`,
       kind: { type: "streaming", continues: answered },
     });
   }

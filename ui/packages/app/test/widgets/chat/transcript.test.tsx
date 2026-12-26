@@ -817,10 +817,12 @@ describe("transcript", () => {
     expect(element.dataset.pinned).toBe("true");
     fireEvent.wheel(element, { deltaY: -100 });
     expect(element.dataset.pinned).toBe("false");
+    scrollTo(element, 3000, 5000);
     scrollTo(element, 4400, 5000);
     expect(element.dataset.pinned).toBe("true");
     fireEvent.keyDown(element, { key: "ArrowUp" });
     expect(element.dataset.pinned).toBe("false");
+    scrollTo(element, 3000, 5000);
     scrollTo(element, 4400, 5000);
     expect(element.dataset.pinned).toBe("true");
     // A move up with no input event (WebKitGTK's scrollbar), however small: unpinned.
@@ -866,6 +868,131 @@ describe("transcript", () => {
     expect([element.scrollTop, element.dataset.pinned]).toEqual([4395, "false"]);
     fireEvent.scroll(element);
     expect([element.scrollTop, element.dataset.pinned]).toEqual([4395, "false"]);
+  });
+
+  // spec: UI-042
+  test("slow 1 px upward scrolls without wheel unpin instead of snapping back to the bottom", () => {
+    const restore = pagedLayout(() => 100);
+    try {
+      const { client, flush } = renderThread(<TranscriptWidget />, longHistory(50));
+      const element = transcript();
+      fireEvent.scroll(element);
+      const bottom = element.scrollTop;
+      expect(element.dataset.pinned).toBe("true");
+      element.scrollTop = bottom - 1;
+      fireEvent.scroll(element);
+      element.scrollTop = bottom - 2;
+      fireEvent.scroll(element);
+      expect([element.scrollTop, element.dataset.pinned]).toEqual([bottom - 2, "false"]);
+      client.thread(THREAD, longHistory(51));
+      flush();
+      expect([element.scrollTop, element.dataset.pinned]).toEqual([bottom - 2, "false"]);
+    } finally {
+      restore();
+    }
+  });
+
+  // spec: UI-042
+  test("dragging a touch down on the transcript unpins at once so streaming never pulls it back", () => {
+    const restore = pagedLayout(() => 100);
+    try {
+      const { client, flush } = renderThread(<TranscriptWidget />, longHistory(50));
+      const element = transcript();
+      fireEvent.scroll(element);
+      const bottom = element.scrollTop;
+      expect(element.dataset.pinned).toBe("true");
+      const row = within(element).getAllByTestId("transcript-item")[0] ?? element;
+      fireEvent.touchStart(row, { touches: [{ clientY: 300 }] });
+      fireEvent.touchMove(row, { touches: [{ clientY: 312 }] });
+      expect(element.dataset.pinned).toBe("false");
+      client.thread(THREAD, longHistory(51));
+      flush();
+      expect([element.scrollTop, element.dataset.pinned]).toEqual([bottom, "false"]);
+      fireEvent.touchEnd(row);
+    } finally {
+      restore();
+    }
+  });
+
+  // spec: UI-042
+  test("shrinking content clamping an unpinned transcript to the end keeps it unpinned when new content arrives", () => {
+    const { client, flush } = renderThread(<TranscriptWidget />, longHistory(50));
+    const element = transcript();
+    scrollTo(element, 4400, 5000);
+    fireEvent.wheel(element, { deltaY: -120 });
+    scrollTo(element, 4250, 5000);
+    expect(element.dataset.pinned).toBe("false");
+    // A live tool card collapses or folds below the viewport, clamping scrollTop to the shorter end.
+    scrollTo(element, 4100, 4700);
+    expect(element.dataset.pinned).toBe("false");
+    // The next message arrives: the view stays where the user was instead of jumping to the bottom.
+    Object.defineProperty(element, "scrollHeight", { configurable: true, value: 5300 });
+    client.thread(THREAD, longHistory(51));
+    flush();
+    expect([element.scrollTop, element.dataset.pinned]).toEqual([4100, "false"]);
+  });
+
+  // spec: UI-042
+  test("switching threads keeps only actually measured row sizes so unmeasured history stays uncached", () => {
+    const { client, flush, host } = renderThread(<TranscriptWidget />, longHistory(50));
+    // Switch away and back without having scrolled through the earlier rows.
+    act(() => host.window.set(SELECTED_THREAD, "02T"));
+    client.thread("02T", longHistory(3));
+    flush();
+    const saved = host.window.entries("chat/measurements/").find(([name]) => name.endsWith(THREAD))?.[1];
+    expect(Array.isArray(saved)).toBe(true);
+    expect((saved as readonly unknown[]).length).toBeLessThan(30);
+  });
+
+  // spec: UI-042
+  test("folding a row above an unpinned viewport keeps the visible message anchored at the same screen offset", () => {
+    const restore = pagedLayout(() => 100);
+    try {
+      const bareCall = (id: string) => ({
+        role: "assistant" as const,
+        content: [{ type: "toolCall" as const, id, name: "antigravity.read" }],
+      });
+      const bareResult = (id: string) => ({
+        role: "toolResult" as const,
+        toolCallId: id,
+        toolName: "antigravity.read",
+        content: [{ type: "text" as const, text: "completed" }],
+        isError: false,
+      });
+      const initial: ThreadEvent[] = [
+        {
+          kind: "history",
+          session: { session_id: "s", resumed: true },
+          messages: [
+            ...Array.from({ length: 8 }, (_, index) => ({ role: "user" as const, content: `early ${index}` })),
+            bareCall("c1"),
+            bareResult("c1"),
+            bareCall("c2"), // still running -> its own row until its result arrives
+            ...Array.from({ length: 12 }, (_, index) => ({ role: "user" as const, content: `later ${index}` })),
+          ],
+        },
+      ];
+      const { client, flush } = renderThread(<TranscriptWidget />, initial);
+      const element = transcript();
+      // Scroll up to look at `later 2` (below the two bare native calls).
+      fireEvent.wheel(element, { deltaY: -120 });
+      element.scrollTop = 1200;
+      fireEvent.scroll(element);
+      expect(element.dataset.pinned).toBe("false");
+      const targetBefore = screen.getByText("later 2").closest<HTMLElement>("[data-testid=transcript-item]");
+      if (targetBefore === null) throw new Error("expected later 2 to be rendered");
+      const key = targetBefore.dataset.key;
+      const topBefore = targetBefore.getBoundingClientRect().top;
+      // Now c2 finishes and folds into c1's activity strip, removing a row above `later 2`.
+      client.thread(THREAD, [...initial, { kind: "pi", event: { type: "message_end", message: bareResult("c2") } }]);
+      flush();
+      const targetAfter = element.querySelector<HTMLElement>(`[data-key="${key}"]`);
+      if (targetAfter === null) throw new Error("expected later 2 to stay rendered");
+      expect(targetAfter.getBoundingClientRect().top).toBe(topBefore);
+      expect(element.dataset.pinned).toBe("false");
+    } finally {
+      restore();
+    }
   });
 
   // spec: UI-1866

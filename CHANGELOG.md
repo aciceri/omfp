@@ -122,6 +122,10 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Fixed
 
+- Scrolling back up in an active chat no longer jumps or snaps back to the bottom as replies stream, settle, fold tool
+  calls, or resize: slow/touch upward scrolls unpin reliably, shrinking content or virtualizer height adjustments no
+  longer re-pin an unpinned chat, streaming rows keep their key and measured height when they finish, switching threads
+  keeps only measured row sizes, and folding rows above the viewport keeps the visible message in place.
 - Reloading one of several windows or tabs opens its own chat again, not the one chosen last in another window.
 - On an iPad, no empty strip is left above the on-screen keyboard.
 - In the iPad app, the system's window buttons no longer cover the chat's title.

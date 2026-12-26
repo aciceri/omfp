@@ -36,7 +36,9 @@ import {
   useThreadActions,
   useWindowState,
 } from "../sdk/index.ts";
+import { iosApp } from "../sdk/ios-app.ts";
 import { HIDDEN_TABS, SHOWN_VIEW, WORKSPACE_APP } from "../sdk/keys.ts";
+import { threadLaunchPath } from "../sdk/thread-link.tsx";
 import { strings } from "../strings/index.ts";
 import { applyUserTheme, effectiveTheme, THEME_ATTRIBUTE, userTheme } from "../theme/theme.ts";
 import { hiddenIn, hiddenKey, withShown } from "../vm/hidden-tabs.ts";
@@ -307,6 +309,17 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
       return thread !== undefined && isArchived(thread);
     },
     run: onTarget(actions.unarchive),
+  });
+  useCommand({
+    id: "thread.openWindow",
+    title: titles.openWindow,
+    description: titles.openWindowDescription,
+    aliases: ["openwindow"],
+    // An iPhone's app has one window.
+    enabled: (args) => targetSummary(args) !== undefined && iosApp(window)?.windows !== false,
+    run: onTarget((threadId) =>
+      window.open(new URL(threadLaunchPath(threadId), window.location.href), "_blank", "noopener"),
+    ),
   });
   useCommand({
     id: "thread.delete",

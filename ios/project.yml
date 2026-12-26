@@ -18,6 +18,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen: {}
+        UIApplicationSceneManifest: { UIApplicationSupportsMultipleScenes: true }
         ITSAppUsesNonExemptEncryption: false
         NSAppTransportSecurity: { NSAllowsLocalNetworking: true }
         NSMicrophoneUsageDescription: OMFP uses the microphone when you talk to an agent.

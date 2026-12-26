@@ -699,6 +699,7 @@ export const shell = {
     copyPath: "Copy path",
     archive: "Archive",
     unarchive: "Unarchive",
+    openWindow: "Open in a new window",
     copyConversation: "Copy conversation",
     export: "Export",
     /** The text menu of the desktop window (UI-1006). */
@@ -1160,6 +1161,10 @@ export const shell = {
     /** `:describe-command copy` (UI-790). */
     copyDescription:
       "Copies the selected thread's conversation to the clipboard as Markdown: messages under their author, tool calls as a line with their result, thinking left out, images as placeholders. With a message of the transcript focused (j and k move between them), only that message.",
+    openWindow: "Open the thread in a new window",
+    /** `:describe-command openwindow` (UI-2114). */
+    openWindowDescription:
+      "Opens the selected thread in a window of its own, beside this one: a browser tab, a desktop window, or on an iPad another window of the app.",
     export: "Export the conversation as a Markdown file",
     /** `:describe-command export` (UI-791). */
     exportDescription:

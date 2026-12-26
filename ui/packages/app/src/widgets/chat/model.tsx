@@ -55,7 +55,7 @@ import {
   withModel,
 } from "omfp/sdk";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { useCoarsePointer } from "./touch.ts";
+import { useTouchTyping } from "./touch.ts";
 
 const text = strings.shell.switcher;
 const header = strings.shell.header;
@@ -119,7 +119,7 @@ function Switcher({
 }: SwitcherProps) {
   const [, setShared] = useWindowState(SWITCHER_OPEN);
   const [layout] = useWindowState(FRAME_LAYOUT);
-  const touch = useCoarsePointer();
+  const touch = useTouchTyping();
   const effortsRef = useRef<HTMLDivElement>(null);
   const picked = useRef(false);
   useEffect(() => {
@@ -554,7 +554,7 @@ export function ThreadSwitcher({ summary }: { summary: ThreadSummary }): ReactNo
   const host = useHost();
   const call = useCall();
   const report = useReportError();
-  const touch = useCoarsePointer();
+  const touch = useTouchTyping();
   const canLogIn = usePiLogin(threadId);
   const [open, setOpen] = useState(false);
   const [changing, setChanging] = useWindowState(MODEL_CHANGING);

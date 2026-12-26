@@ -66,9 +66,10 @@ function samePlace(a: Place | undefined, b: Place): boolean {
 
 /**
  * Keeps {@link LAST_PLACE} following the window's selection, starting with the current one (a launch's thread is
- * selected before this runs); returns the function that stops it. `own` is the window's `sessionStorage`.
+ * selected before this runs); returns the function that stops it. `own` is the window's `sessionStorage` and `tell`
+ * hears each new place (the iOS app, UI-2112).
  */
-export function followPlace(host: OmfpHost, own?: KeyValueStorage): () => void {
+export function followPlace(host: OmfpHost, own?: KeyValueStorage, tell?: (place: Place) => void): () => void {
   let latest: Place | undefined;
   const record = () => {
     const place = placeOf(host);
@@ -78,6 +79,7 @@ export function followPlace(host: OmfpHost, own?: KeyValueStorage): () => void {
     latest = place;
     own?.setItem(OWN_PLACE, JSON.stringify(place));
     host.window.set(LAST_PLACE, place);
+    tell?.(place);
   };
   record();
   const stops = [host.window.subscribe(SELECTED_THREAD, record), host.window.subscribe(DRAFT_THREAD, record)];

@@ -502,6 +502,7 @@ export type {
   ViewsApi,
 } from "./init.ts";
 export { Layout, type ViewEntry, type ViewOrigin, type ViewSpec } from "./init-views.ts";
+export { IOS_CHANGED, type IosApp, iosApp } from "./ios-app.ts";
 export { type JobActions, type Jobs, jobActions, useJobs } from "./jobs.ts";
 export {
   type AttachedFile,

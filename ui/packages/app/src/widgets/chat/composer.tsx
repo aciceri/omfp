@@ -135,7 +135,7 @@ import { RunButton } from "./run.tsx";
 import { SendStatus, trackPrompt, useDelivery, useFirstReceipt } from "./sending.tsx";
 import { clearedDraftKey, useClock, useObservedElapsed, useSelectedThread } from "./state.ts";
 import { SwarmLaunch } from "./swarm.tsx";
-import { useCoarsePointer } from "./touch.ts";
+import { useCoarsePointer, useTouchTyping } from "./touch.ts";
 import { GhostText, useWordCompletion } from "./word-completion.tsx";
 
 const text = strings.chat.composer;
@@ -330,7 +330,7 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
   const reading = reads.length > 0;
   const blank = isBlank(message) && !reading;
   const disabled = !canSend || locked || blank;
-  const touch = useCoarsePointer();
+  const touch = useTouchTyping();
   // A phone's composer shows no keys, even with a keyboard (UI-1273); Enter still follows the pointer (UI-421).
   const [layout] = useWindowState(FRAME_LAYOUT);
   const keyless = touch || layout === "mobile";
@@ -1310,7 +1310,7 @@ export const Composer = memo(function Composer({
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const box = useRef<HTMLFormElement>(null);
   const tight = useWidthClass(box, (width, rem) => width > 0 && width < TIGHT_BELOW_REM * rem);
-  const touch = useCoarsePointer();
+  const touch = useTouchTyping();
   // A phone's composer shows no keys, even with a keyboard (UI-1273); Enter still follows the pointer (UI-421).
   const [layout] = useWindowState(FRAME_LAYOUT);
   const keyless = touch || layout === "mobile";
@@ -1381,7 +1381,7 @@ export const Composer = memo(function Composer({
   const blank = isBlank(draft);
   const disabled = !canSend || switching || reads > 0 || blank;
   const delivery = useDelivery(threadId, blank, inputRef);
-  const watchEcho = useSentEcho(inputRef, threadId, touch);
+  const watchEcho = useSentEcho(inputRef, threadId, useCoarsePointer());
   const attach = useCallback(
     (files: readonly File[]) => {
       if (files.length === 0) return;

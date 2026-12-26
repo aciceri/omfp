@@ -16,6 +16,9 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Added
 
+- The iOS app on an iPad: open chats in windows of their own, side by side, with **Open in a new window** in a chat's
+  menu or `:openwindow` (also in a browser and on the desktop). Every window comes back to its own chat after a restart.
+  With a hardware keyboard Enter sends and the key hints show; ⌘N opens another window, ⌘R reloads.
 - Attach any file to a message, such as a zip, a PDF or a log: pick it with the plus button, paste it or drop it. omfp
   keeps a copy of up to 2 GiB on the daemon's machine, in `uploads` of its data directory, and tells the agent where it
   is. Only images could be attached before. Copies stay until you delete them.
@@ -114,6 +117,7 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 - Reloading one of several windows or tabs opens its own chat again, not the one chosen last in another window.
 - On an iPad, no empty strip is left above the on-screen keyboard.
+- In the iPad app, the system's window buttons no longer cover the chat's title.
 - An iPhone's or iPad's keyboard no longer capitalises commands typed on the `:` line, which then named no command.
 - A message you sent no longer stays behind in the message box. When the connection dropped before omfp's answer, the
   text came back and stayed even though the message had arrived: it now leaves the box as soon as the chat shows it. On

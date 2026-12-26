@@ -1,4 +1,4 @@
-# The iPhone app. Apple's tools must not see the Nix toolchain.
+# The iPhone and iPad app. Apple's tools must not see the Nix toolchain.
 xcrun := "env -u SDKROOT -u DEVELOPER_DIR -u CC -u LD /usr/bin/xcrun"
 # The Apple team that signs, needed to archive and upload.
 team := env("OMFP_IOS_TEAM", "")

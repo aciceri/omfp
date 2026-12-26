@@ -16,6 +16,7 @@ import {
   type OmfpHost,
   SELECTED_THREAD,
 } from "../../../src/sdk/index.ts";
+import { IOS_CHANGED } from "../../../src/sdk/ios-app.ts";
 import { FILE_QUERY_DELAY_MS } from "../../../src/widgets/chat/completion.tsx";
 import { ChatWidget, ComposerWidget } from "../../../src/widgets/chat/index.ts";
 import { DEFAULT_BINDINGS } from "../../support/fixtures.ts";
@@ -1441,6 +1442,32 @@ describe("the composer's bar by pointer and width", () => {
     ]);
   });
 
+  // spec: UI-2110
+  test("Enter sends while the iOS app says a hardware keyboard is attached, and is a new line again without it", async () => {
+    pointer = new PointerMedia(true);
+    const app = window as { omfpIos?: unknown };
+    const attach = (keyboard: boolean) =>
+      act(() => {
+        app.omfpIos = { keyboard, windows: true };
+        window.dispatchEvent(new Event(IOS_CHANGED));
+      });
+    try {
+      const { client } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+      expect(input().getAttribute("enterkeyhint")).toBe("enter");
+      attach(true);
+      expect(input().getAttribute("enterkeyhint")).toBe("send");
+      await userEvent.click(input());
+      await userEvent.keyboard("hello{Enter}");
+      expect(client.callsTo("thread.prompt").map((call) => call.params)).toEqual([{ threadId: THREAD, text: "hello" }]);
+      attach(false);
+      await userEvent.keyboard("one{Enter}two");
+      expect(input().value).toBe("one\ntwo");
+      expect(client.callsTo("thread.prompt")).toHaveLength(1);
+    } finally {
+      delete app.omfpIos;
+    }
+  });
+
   // spec: UI-060, UI-421
   test("with a mouse Enter still sends, and the keyboard's Enter key reads send", async () => {
     pointer = new PointerMedia(false);
@@ -2254,6 +2281,20 @@ describe("the keyboard writing the sent message back", () => {
       keyboard("New text");
       expect(draft()).toBe("New text");
     });
+  });
+
+  // spec: UI-2095, UI-2110
+  test("leaves the composer empty on an iPad with a hardware keyboard, whose user may still dictate", () => {
+    const app = window as { omfpIos?: unknown };
+    app.omfpIos = { keyboard: true, windows: true };
+    try {
+      onTouch(true, (draft) => {
+        keyboard(MESSAGE);
+        expect(draft()).toBe("");
+      });
+    } finally {
+      delete app.omfpIos;
+    }
   });
 
   // spec: UI-2095

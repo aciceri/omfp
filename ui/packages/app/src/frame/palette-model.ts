@@ -53,6 +53,7 @@ const topics = new Map([
   ["side.toggle", "side panel canvas hide show toggle collapse split"],
   ["threads.collapse", "threads sidebar left column hide show toggle collapse"],
   ["thread.tag", "tag label favourite favorite star bookmark mark chat"],
+  ["thread.openWindow", "open chat new window tab side by side split second"],
   ["thread.untag", "untag remove tag label unfavourite unfavorite unstar"],
   ["help.messages", "messages notices log history alerts past"],
   ["view.pick", "switch view layout tabs default"],

@@ -106,6 +106,7 @@ const DESCRIPTIONS: Readonly<Record<string, string>> = {
   "thread.untag": commandTitles.untag,
   "thread.archive": commandTitles.archive,
   "thread.unarchive": commandTitles.unarchive,
+  "thread.openWindow": commandTitles.openWindow,
   "thread.delete": commandTitles.delete,
   "thread.stop": commandTitles.stop,
   "thread.stopSpawned": commandTitles.stopSpawned,

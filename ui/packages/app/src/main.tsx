@@ -31,6 +31,7 @@ import { onWake } from "./frame/wake.ts";
 import { Gallery } from "./gallery/gallery.tsx";
 import { isGalleryPath } from "./gallery/params.ts";
 import { createHost, type OmfpHost, OmfpProvider } from "./sdk/index.ts";
+import { tellPlace } from "./sdk/ios-app.ts";
 import { WORKSPACE_APP } from "./sdk/keys.ts";
 import { applyLaunch, openApp } from "./sdk/launch.ts";
 import { clearLaunchCache } from "./sdk/launch-cache.ts";
@@ -176,7 +177,7 @@ function openHost(token: string): { host: OmfpHost; client: Client } {
     if (launch !== undefined) {
       applyLaunch(host, launch);
     }
-    followPlace(host, window.sessionStorage);
+    followPlace(host, window.sessionStorage, (place) => tellPlace(window, place));
   }
   restoreDrafts(host, window.sessionStorage);
   return { host, client };

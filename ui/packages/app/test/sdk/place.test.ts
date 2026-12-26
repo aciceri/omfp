@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { DRAFT_THREAD, SELECTED_THREAD } from "../../src/sdk/index.ts";
 import { VIEW_CHOICES } from "../../src/sdk/keys.ts";
 import { LAUNCHING } from "../../src/sdk/launch.ts";
-import { followPlace, LAST_PLACE, OWN_PLACE, restorePlace } from "../../src/sdk/place.ts";
+import { followPlace, LAST_PLACE, OWN_PLACE, type Place, restorePlace } from "../../src/sdk/place.ts";
 import type { KeyValueStorage } from "../../src/sdk/window-store.ts";
 import { thread, workspace } from "../support/fixtures.ts";
 import { FakeClient, testHost } from "../support/host.tsx";
@@ -122,5 +122,19 @@ describe("the window's place", () => {
       left.setItem(OWN_PLACE, broken);
       expect(open(left).get(SELECTED_THREAD)).toBe("t2");
     }
+  });
+
+  // spec: UI-2112
+  test("each new place is told once, the one the window opens on first", () => {
+    const told: Place[] = [];
+    const { host } = testHost(new FakeClient(), { storage: memoryStorage() });
+    host.window.set(DRAFT_THREAD, { workspaceId: "w1" });
+    const stop = followPlace(host, undefined, (place) => told.push(place));
+    host.window.set(DRAFT_THREAD, { workspaceId: "w1" });
+    host.window.set(SELECTED_THREAD, "t1");
+    host.window.set(SELECTED_THREAD, "t2");
+    stop();
+    host.window.set(SELECTED_THREAD, "t3");
+    expect(told).toEqual([{ workspace: "w1" }, { thread: "t1" }, { thread: "t2" }]);
   });
 });

@@ -5,6 +5,22 @@
 A small app that asks for the address of your omfp and shows it. It knows no server: who may enter is the server's to
 say, and omfp then asks for its own token as in any browser.
 
+## On an iPad
+
+*AI-assisted update (this section): model Claude Opus 5.6 (claude-opus-5-6); reasoning effort unavailable (not exposed
+by the harness).*
+
+- **Windows.** Open as many as you like. **Open in a new window** in a chat's menu, or `:openwindow`, puts that chat
+  beside the one you are in, and ⌘N opens another window on the same chat. Each window carries its chat's name and
+  comes back to its own chat, also after iPadOS has ended the app.
+- **A hardware keyboard.** While you type on one, Enter sends, as on a desktop, and ⌥Enter makes a new line. On the
+  on-screen keyboard Return makes a new line. ⌘R reloads the page.
+- **Window controls.** In a window that does not fill the screen, the page starts below the system's three buttons.
+
+The page and the app tell each other what neither can see alone: the app sets `window.omfpIos`, the page posts its
+place to `omfpPlace` (`ui/packages/app/src/sdk/ios-app.ts`, UI-2110 and UI-2112 in `docs/specs/04-ui.md`). An older
+server ignores the first and never sends the second, so its windows then all open on the last chat.
+
 ## Signing in
 
 If something in front of omfp sends people elsewhere to sign in, the app opens that page in the system's sign-in window
@@ -31,7 +47,7 @@ redir @app omfp://{uri} 303
 ## Build
 
 ```sh
-just test       # the address and sign-in rules
+just test       # the address, sign-in and window rules
 just simulator  # a debug build for the simulator
 just archive 2  # a release archive with build number 2
 ```

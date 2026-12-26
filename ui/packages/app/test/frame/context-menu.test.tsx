@@ -280,13 +280,13 @@ describe("the context menu", () => {
     ]);
   });
 
-  // spec: UI-315, UI-316
+  // spec: UI-315, UI-316, UI-2114
   test("a thread's menu acts on the thread clicked, not the selected one", async () => {
     const test = column();
     expect(fireEvent.contextMenu(row("t1"), { clientX: 5, clientY: 5 })).toBe(false);
     expect(screen.getByTestId("context-menu").dataset.target).toBe("thread");
     // Unarchive is offered on archived threads only.
-    expect(titles()).toEqual(["Archive", "Copy conversation", "Export"]);
+    expect(titles()).toEqual(["Archive", "Open in a new window", "Copy conversation", "Export"]);
     await test.user.click(item("Archive"));
     await waitFor(() =>
       expect(test.client.callsTo("threads.archive").map((call) => call.params)).toEqual([{ threadId: "t1" }]),
@@ -297,6 +297,25 @@ describe("the context menu", () => {
     test.flush();
     expect(test.host.commands.resolve("thread.unarchive", [], ["t3"])?.id).toBe("thread.unarchive");
     expect(test.host.commands.resolve("thread.archive", [], ["t3"])).toBeUndefined();
+    // A window of its own (UI-2114), unless the iOS app has no further ones.
+    const opened: string[] = [];
+    const { open } = window;
+    const page = window as { omfpIos?: unknown };
+    window.open = (url) => {
+      opened.push(String(url));
+      return null;
+    };
+    try {
+      expect((await runRequested(test.host, "thread.openWindow", ["t3"])).kind).toBe("ran");
+      expect(opened.map((url) => new URL(url).pathname + new URL(url).hash)).toEqual(["/#thread=t3"]);
+      page.omfpIos = { keyboard: false, windows: true };
+      expect(test.host.commands.resolve("thread.openWindow", [], ["t3"])?.id).toBe("thread.openWindow");
+      page.omfpIos = { keyboard: false, windows: false };
+      expect(test.host.commands.resolve("thread.openWindow", [], ["t3"])).toBeUndefined();
+    } finally {
+      window.open = open;
+      delete page.omfpIos;
+    }
     // A thread the window does not know is no thread, never the selected one.
     expect(test.host.commands.resolve("thread.delete", [], ["gone"])).toBeUndefined();
     // The `:` line and agents pass the id along: the selected thread is live, the one named archived.

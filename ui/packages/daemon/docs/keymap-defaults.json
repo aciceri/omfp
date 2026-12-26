@@ -1066,6 +1066,14 @@
       ]
     },
     {
+      "id": "thread.openWindow",
+      "title": "Open the thread in a new window",
+      "aliases": [
+        "openwindow"
+      ],
+      "description": "Opens the selected thread in a window of its own, beside this one: a browser tab, a desktop window, or on an iPad another window of the app."
+    },
+    {
       "id": "thread.pickModel",
       "title": "Pick the thread's model (opens the header's model list)",
       "aliases": [

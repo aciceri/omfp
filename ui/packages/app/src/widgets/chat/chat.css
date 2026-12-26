@@ -1541,6 +1541,13 @@
     max-inline-size: 100%;
   }
 
+  .omfp-composer__file {
+    display: flex;
+    align-items: center;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+
   .omfp-composer__attachment img {
     display: block;
     box-sizing: border-box;

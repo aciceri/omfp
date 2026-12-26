@@ -95,6 +95,7 @@ which remain in git history; a row kept its old ID when the behavior stayed the 
   title inside `required CI`, rerun on every edit; a `PR title` check of its own replaces it. ENV-034 named the
   cache's own key alone as trusted; its replacement names the key of the cache's upstream too. The spec-trace fails on
   a retired ID defined or cited. UI-1065 called the child read-only without distinguishing prompts from file access.
+  UI-1270 attached image files only; its replacement takes any file.
   UI-1860..UI-1862 only folded status-only successes into the activity strip, leaving bare status-only failures as full
   cards.
 - One observable behavior per row: ideally ≤300 characters, never over 600. A row states what a user, window, agent,

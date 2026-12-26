@@ -18,6 +18,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { adapters } from "../adapters.ts";
 import type { ModelChoice } from "../contracts.ts";
+import { MAX_UPLOAD_BYTES, UPLOAD_IDLE_S } from "../features/files/upload.ts";
 import { FEATURES } from "../features/index.ts";
 import type { Clock } from "../features/jobs/clock.ts";
 import type { Launched } from "../releases/child.ts";
@@ -234,6 +235,7 @@ function serve(
   const server = Bun.serve<SocketData>({
     hostname: options.hostname ?? "127.0.0.1",
     port: options.port ?? 0,
+    maxRequestBodySize: MAX_UPLOAD_BYTES,
     fetch(request, server) {
       if (stopping !== undefined) return new Response("the daemon is shutting down", { status: 503 });
       // Only its own host names (DMN-935): a rebound name reaches nothing, not even a pre-login slot.
@@ -255,6 +257,7 @@ function serve(
         return undefined;
       }
       if (pathname !== "/api/ws") {
+        if (request.method === "PUT") server.timeout(request, UPLOAD_IDLE_S);
         const routed = kernel.http.serve(request);
         if (routed === undefined) return serveHttp(request, kernel.web);
         return routed.catch((error: unknown) => {

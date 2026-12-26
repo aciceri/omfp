@@ -226,7 +226,7 @@ export const chat = {
     startedBy: "Started by",
     stopReadOnly: "Stop",
     switching: "Switching model…",
-    reading: "Reading images…",
+    reading: "Attaching files…",
     checkThreads: "This may have been sent. Check your threads.",
     checkThread: "This may have been sent. Check this thread.",
     unavailable: "Send unavailable. Your draft is here.",
@@ -253,12 +253,23 @@ export const chat = {
     /** Composer bar hints after their key chips (UI-148, UI-172). */
     hint: { newline: "newline", leave: "view", interrupt: "interrupt", restore: "restore Ctrl-C draft" },
     attachFiles: "Attach files",
-    attachTypes: "Image files only.",
-    unsupportedAttachment: (name: string) => `Cannot attach “${name}”: only image files are supported.`,
+    attachTypes: "Images are shown to the agent. Other files are uploaded for it to open.",
     unreadableAttachment: (name: string) => `Could not read “${name}”.`,
-    attachments: "Attached images",
+    failedAttachment: (name: string, why: string) => `Could not attach “${name}”: ${why}`,
+    /** Why an upload failed, after {@link failedAttachment}'s colon (UI-2092). */
+    upload: {
+      offline: "omfp is not connected.",
+      interrupted: "the upload was interrupted. Folders cannot be attached; zip them first.",
+      outdated: "restart omfp to finish its update, then try again.",
+      refused: (status: number) => `the daemon refused it (${status}).`,
+    },
+    /** The line of a message naming an attached file, read by the agent (UI-2092). */
+    attachedFile: (path: string) => `Attached file: ${path}`,
+    shellFiles: "A !command takes no files. Remove them, or ask the agent instead.",
+    attachments: "Attachments",
     attachment: (index: number) => `Attached image ${index}`,
     removeAttachment: (index: number) => `Remove image ${index}`,
+    removeFile: (name: string) => `Remove ${name}`,
     /** Large pastes kept as chips (UI-357..UI-360). */
     pastes: "Pasted texts",
     /** A chip's label: `Pasted text #1 · 120 lines`, or the characters for a text of one line. */

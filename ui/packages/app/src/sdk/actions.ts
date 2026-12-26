@@ -16,10 +16,9 @@ import {
 import { useMemo } from "react";
 import { strings } from "../strings/index.ts";
 import { isSkippedCompaction, tokensBefore } from "../vm/compaction.ts";
-import { isBlank, restoreFailedPrompt } from "../vm/composer.ts";
+import { isBlank, isEmpty, isShellWithFiles, promptText, restoreFailedPrompt } from "../vm/composer.ts";
 import { canReceiveNote } from "../vm/handoffs.ts";
 import { createdThreadId, decodeHarnesses, defaultHarness, type ModelChoice, splitModel } from "../vm/header.ts";
-import { expandPastes } from "../vm/paste.ts";
 import { adoptDraft, dropDraft } from "../vm/tab-choices.ts";
 import { displayTitle, selectionAfterClosing } from "../vm/threads.ts";
 import { messageEntryId } from "../vm/tree.ts";
@@ -341,7 +340,7 @@ function putChatDraft(host: OmfpHost, selected: ThreadSummary, text: string, sou
     return "changed";
   const slot = draftKey(id);
   const draft = window.get(slot);
-  if (draft.text !== "" || draft.images.length || draft.pastes.length) return "occupied";
+  if (!isEmpty(draft) || draft.pastes.length) return "occupied";
   window.set(slot, Object.freeze({ text, images: Object.freeze([]), pastes: Object.freeze([]) }));
   window.set(FOCUS_COMPOSER, id);
   return "copied";
@@ -394,8 +393,7 @@ export function preparePaletteRequest(
   const message = window.get(DRAFT_MESSAGE);
   if (
     window.get(DRAFT_CREATING) ||
-    message.text !== "" ||
-    message.images.length ||
+    !isEmpty(message) ||
     message.pastes.length ||
     (existing &&
       (window.get(SELECTED_THREAD) !== undefined ||
@@ -592,7 +590,11 @@ async function submitDraft(
 ): Promise<string | undefined> {
   const { client, window } = host;
   const message = window.get(DRAFT_MESSAGE);
-  const prompt = expandPastes(message.text, message.pastes).trim();
+  if (isShellWithFiles(message)) {
+    reportError(host, strings.chat.composer.shellFiles);
+    return;
+  }
+  const prompt = promptText(message);
   const images = message.images;
   if (action === "send" && prompt === "" && images.length === 0) return;
   const before = client.model.index.threads;
@@ -657,7 +659,7 @@ async function submitDraft(
         }
         const key = draftKey(threadId);
         const newer = window.get(key);
-        const restored = newer.text === "" && newer.images.length === 0 ? message : restoreFailedPrompt(newer, message);
+        const restored = isEmpty(newer) ? message : restoreFailedPrompt(newer, message);
         restorePromptDraft(window, key, restored, uncertain ? "unknown" : "refused");
         adopt(threadId, true);
       }
@@ -781,12 +783,7 @@ export function threadActions(host: OmfpHost): ThreadActions {
     select: (threadId) => {
       if (window.get(WORKSPACE_APP) !== undefined) return;
       const draft = window.get(DRAFT_MESSAGE);
-      if (
-        threadId !== undefined &&
-        draft.text.trim() === "" &&
-        draft.images.length === 0 &&
-        window.get(DRAFT_READS).length === 0
-      ) {
+      if (threadId !== undefined && isBlank(draft) && window.get(DRAFT_READS).length === 0) {
         discardDraft(host);
       }
       window.set(SELECTED_THREAD, threadId);

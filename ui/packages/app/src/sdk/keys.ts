@@ -34,12 +34,21 @@ export interface Paste {
   readonly text: string;
 }
 
-/** A composer draft: text, pasted or dropped images (UI-060, UI-064) and large pastes, each standing in `text` as
- * its placeholder token (UI-357). */
+/** An attached file that is no image, uploaded to the daemon's machine (UI-2092): its name, size in bytes and the
+ * absolute path an agent reads it from. */
+export interface AttachedFile {
+  readonly name: string;
+  readonly path: string;
+  readonly size: number;
+}
+
+/** A composer draft: text, pasted or dropped images (UI-060, UI-064), large pastes, each standing in `text` as
+ * its placeholder token (UI-357), and the other files attached (UI-2092). */
 export interface Draft {
   readonly text: string;
   readonly images: readonly ImageContent[];
   readonly pastes: readonly Paste[];
+  readonly files?: readonly AttachedFile[];
 }
 
 export const EMPTY_DRAFT: Draft = { text: "", images: [], pastes: [] };

@@ -8,6 +8,7 @@ import { PREVIOUS_PAGE, pageMark } from "../../index-html.ts";
 import type { OmfpHost } from "../sdk/index.ts";
 import { DRAFT_THREAD, type Draft } from "../sdk/keys.ts";
 import { windowKey } from "../sdk/window-store.ts";
+import { isEmpty } from "../vm/composer.ts";
 
 /** A query parameter the service worker does not know, so it leaves the page to the network (UI-1600). */
 const UPDATED = "updated";
@@ -33,7 +34,7 @@ function drafts(host: OmfpHost): (readonly [string, Draft])[] {
   return host.window
     .entries(DRAFTS)
     .map(([name, value]) => [name, value as Draft] as const)
-    .filter(([, { text, images, pastes }]) => text !== "" || images.length > 0 || pastes.length > 0);
+    .filter(([, draft]) => !isEmpty(draft) || draft.pastes.length > 0);
 }
 
 /** Whether something typed here was not sent. */

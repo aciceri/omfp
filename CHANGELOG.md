@@ -16,6 +16,9 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Added
 
+- Attach any file to a message, such as a zip, a PDF or a log: pick it with the plus button, paste it or drop it. omfp
+  keeps a copy of up to 2 GiB on the daemon's machine, in `uploads` of its data directory, and tells the agent where it
+  is. Only images could be attached before. Copies stay until you delete them.
 - Zen mode (`window.zen`, `:zen`, `Space Z`, `Alt-z`, and in the command palette): hides peripheral chrome (left
   column, mode line, phone area bar, headers, side panes, tab strips and composer hints) so meaningful I/O fills the
   window, persisted per browser, with sideways palette swipe anywhere in the main area and a subtle floating `⋯`

@@ -41,6 +41,7 @@ export {
   type FoundFiles,
   fileUrl,
   type SaveResult,
+  uploadFile,
   useFile,
   useFileUrl,
   useFileViewer,

@@ -1,5 +1,6 @@
-/** The composer's native image picker and removable thumbnails (UI-060, UI-1270). */
-import { Icon, IconButton } from "omfp/kit";
+/** The composer's native file picker, and what is attached: thumbnails of images and chips of other files, each
+ * removable (UI-060, UI-2092). */
+import { Chip, Icon, IconButton } from "omfp/kit";
 import { type Draft, strings } from "omfp/sdk";
 import { useRef } from "react";
 
@@ -28,7 +29,6 @@ export function AttachmentPicker({
       <input
         ref={inputRef}
         type="file"
-        accept="image/*"
         multiple
         hidden
         disabled={disabled}
@@ -42,7 +42,7 @@ export function AttachmentPicker({
   );
 }
 
-/** Thumbnails of the attached images, each removable unless `locked` (the message on its way). */
+/** The attached images and files, each removable unless `locked` (the message on its way). */
 export function Attachments({
   draft,
   setDraft,
@@ -71,6 +71,26 @@ export function Attachments({
               }))
             }
           />
+        </li>
+      ))}
+      {draft.files?.map(({ name, path }) => (
+        <li key={path} className="omfp-composer__file" data-testid="attached-file">
+          <Chip
+            title={name}
+            {...(locked
+              ? {}
+              : {
+                  onRemove: () =>
+                    setDraft(({ files, ...previous }) => {
+                      const rest = files?.filter((file) => file.path !== path) ?? [];
+                      return rest.length === 0 ? previous : { ...previous, files: rest };
+                    }),
+                })}
+            removeLabel={text.removeFile(name)}
+            removeTestId="attached-file-remove"
+          >
+            {name}
+          </Chip>
         </li>
       ))}
     </ul>

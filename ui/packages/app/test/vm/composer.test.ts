@@ -20,12 +20,15 @@ import {
   INTERRUPT_WINDOW_MS,
   imageAttachment,
   interruptAction,
+  isBlank,
   isBusy,
+  isShellWithFiles,
   keyAction,
   type Modifiers,
   preferredNewlineKey,
   preferredQueueKey,
   preferredSendKey,
+  promptText,
   queueKeys,
   reasoningPreview,
   restoreCleared,
@@ -524,5 +527,28 @@ describe("composer", () => {
     expect(composerQueueModifier({ ...PLAIN, ctrl: true, shift: true }, queueKeyList)).toBe(true);
     expect(composerQueueModifier({ ...PLAIN, meta: true }, queueKeyList)).toBe(true);
     expect(composerQueueModifier(PLAIN, queueKeyList)).toBe(false);
+  });
+});
+
+// spec: UI-2092
+test("attached files count as content, are named after the text, and survive a merge of drafts", () => {
+  const zip = { name: "a.zip", path: "/up/1/a.zip", size: 4 };
+  const spaced = { name: "b c.zip", path: "/up/2/b c.zip", size: 4 };
+  const draft = { text: "", images: [], pastes: [], files: [zip] };
+  expect(isBlank(draft)).toBe(false);
+  expect(isBlank({ ...draft, files: [] })).toBe(true);
+  expect(interruptAction(draft, 0, undefined)).toBe("clear");
+  expect(promptText(draft)).toBe("Attached file: /up/1/a.zip");
+  expect(promptText({ ...draft, text: " look \n", files: [zip, spaced] })).toBe(
+    'look\n\nAttached file: /up/1/a.zip\nAttached file: "/up/2/b c.zip"',
+  );
+  expect(isShellWithFiles({ ...draft, text: " !ls" })).toBe(true);
+  expect(isShellWithFiles({ ...draft, text: "!ls", files: [] })).toBe(false);
+  expect(isShellWithFiles({ ...draft, text: "ls!" })).toBe(false);
+  expect(restoreFailedPrompt({ ...draft, text: "later" }, { ...draft, text: "first", files: [spaced] })).toEqual({
+    text: "first\n\nlater",
+    images: [],
+    pastes: [],
+    files: [spaced, zip],
   });
 });

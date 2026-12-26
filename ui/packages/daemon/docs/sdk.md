@@ -32,6 +32,7 @@ AI-assisted updates to draft state by OpenAI Codex (GPT-6). Reasoning effort una
 | `mcpText(result)` | The text blocks of an MCP result, joined with newlines. |
 | `useFile(path, { follow? })` | `{ status, file, error, refreshing, reload, save }`: a file of the workspace (`status`: `loading`, `ready`, `missing`, `error`), checked every 2 s unless `follow: false`. A path outside the folder is read-only. `save(content, expectedHash?)` resolves `{ ok: true, file }` or `{ ok: false, conflict, error }`. |
 | `useFileUrl(path)` | A URL of the file's raw bytes for `<img>`, `<video>`, `<audio>`, `fetch`: any size, byte ranges; `?v=<hash>` reloads it, `?rev=base` gives the provider's base version. Never print or send it out of the window. |
+| `uploadFile(host, workspaceId, file)` | Keeps a `File` of any kind on the daemon's machine for an agent and resolves `{ name, path, size }`; put `path` in a message. Rejects with a sentence for the user. |
 | `parseYaml(text)` | `Promise<{ ok: true, documents } \| { ok: false, message, line, column }>`. |
 
 ## Choosing and following a harness
@@ -126,7 +127,7 @@ Read with `useWindowState(KEY)`; the `set` writes a request.
 | `SELECTED_THREAD` | The thread id this window shows. |
 | `DRAFT_THREAD` | The draft workspace with its selected Pi model or native account, if any. The value is `undefined` when there is no draft. |
 | `DRAFT_MESSAGE` | The text, pasted text chips and images of the first message in this window. |
-| `DRAFT_READS` | The composer's outstanding image reads for the first message. Each resolves to whether all its files attached. Use `sendDraft()` to wait for them and send once. |
+| `DRAFT_READS` | The composer's outstanding image reads and uploads for the first message. Each resolves to whether all its files attached. Use `sendDraft()` to wait for them and send once. |
 | `DRAFT_CREATING` | True while the first message is being prepared or the thread is starting. Keep the message and destination read-only until it clears. A reply respects any later chat selection. |
 | `FRAME_LAYOUT` | `"wide"`, `"narrow"` or `"mobile"`: read it to give way on a phone; never set it. |
 | `REVEAL_WIDGET` | `{ reference, nonce, instance? }` (a new `nonce` per request): shows that widget; with `instance`, only the node whose `instance` prop is it (omfp://docs/views, Reveals). |

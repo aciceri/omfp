@@ -1,6 +1,6 @@
 /**
  * `omfp:composer`: queue chips (UI-062) and the composer (UI-060..064) of the selected thread. Multi-line input with
- * image picker, paste and drop (UI-1270), a phone layout with the saved account (UI-1271, UI-1272, UI-1762, UI-1770),
+ * file picker, paste and drop (UI-2092), a phone layout with the saved account (UI-1271, UI-1272, UI-1762, UI-1770),
  * large pastes as chips (UI-357..UI-360), `/` command and `@` file completion (React Aria `Autocomplete` +
  * `TextArea` + `Menu` in a non-modal `Popover`, S-11, UI-732), omp's word completion as ghost text
  * (UI-175..UI-179), the send mode on the send button, Esc leaving the composer (never aborting), `Ctrl-C` clearing the
@@ -48,7 +48,6 @@ import {
   draftKey,
   EMPTY_DRAFT,
   errorMessage,
-  expandPastes,
   FOCUS_COMPOSER,
   FRAME_LAYOUT,
   formatDuration,
@@ -57,6 +56,7 @@ import {
   interruptAction,
   isBlank,
   isBusy,
+  isShellWithFiles,
   KEYMAP_BINDINGS,
   keyAction,
   keyLabel,
@@ -69,6 +69,7 @@ import {
   preferredQueueKey,
   preferredSendKey,
   presetOf,
+  promptText,
   rawPasteKeys,
   restoreCleared,
   restoreDraft,
@@ -87,6 +88,7 @@ import {
   slashSuggestions,
   strings,
   type ThreadActivity,
+  uploadFile,
   useAnnounce,
   useCall,
   useCanSendPrompt,
@@ -300,7 +302,7 @@ function useThreadAbort(threadId: string, abortable: boolean): () => void {
 
 /**
  * The draft thread's composer (UI-023): Enter (or the button) creates the thread with the text and the pasted or
- * dropped images (UI-060) as first message; they stay when that fails. It takes the focus whenever the draft is
+ * dropped files (UI-060, UI-2092) as first message; they stay when that fails. It takes the focus whenever the draft is
  * opened; Esc leaves it, discarding an empty draft. `@` completes the draft workspace's files (UI-732); with no
  * thread yet there are no `/` commands. The composer parts' draft buttons (the flavor's mic, UI-180) may create the
  * thread themselves; nothing is sent while a part holds the draft.
@@ -320,7 +322,7 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
   const connected = useCanSendPrompt(draft.workspaceId);
   const canSend = connected && destination;
   /** The message is on its way: sent, taken by a part making the thread, or in a `threads.create` still pending
-   * after the part gave up. It is read-only and takes no images meanwhile. */
+   * after the part gave up. It is read-only and takes no files meanwhile. */
   const locked = creating || held;
   useSwarmCommand(swarms && !locked, launch);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -377,9 +379,11 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
   const attach = (files: readonly File[]) => {
     if (locked || host.window.get(DRAFT_CREATING) || files.length === 0) return;
     // A read belongs to the draft it started in: once that draft is gone (sent, discarded, its workspace removed),
-    // its images join no other draft, even one opened before the read ends (a sent draft waited for them).
+    // its files join no other draft, even one opened before the read ends (a sent draft waited for them).
     const watch = watchDraft(host);
-    const read = attachImages(
+    const read = attachFiles(
+      host,
+      draft.workspaceId,
       files,
       (update) => {
         if (!watch.gone()) setMessage(update);
@@ -394,7 +398,7 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
       setReads((previous) => Object.freeze(previous.filter((pending) => pending !== read)));
     });
   };
-  const images = imageInput(attach, (event) => {
+  const dropped = fileInput(attach, (event) => {
     // A read-only field takes no paste, a large one included (it would become a chip).
     if (!locked) {
       pastes.onPaste(event);
@@ -415,7 +419,7 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
         send();
       }}
       onDragOver={(event) => event.preventDefault()}
-      onDrop={images.onDrop}
+      onDrop={dropped.onDrop}
       onKeyDownCapture={(event) => keyDown(event, { busy: false, send, leave })}
     >
       {draft.harness && (
@@ -438,7 +442,7 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
         {field({
           keys: composerAriaKeys(composerBindings.sendKeys, undefined, composerBindings.newlineKeys, false),
           placeholder: labels.placeholder,
-          onPaste: images.onPaste,
+          onPaste: dropped.onPaste,
         })}
         <ComposerBar
           lead={<DraftSwitcher key={draft.workspaceId} draft={draft} />}
@@ -851,10 +855,13 @@ function watchDraft(host: OmfpHost): { gone: () => boolean; stop: () => void } {
 }
 
 /**
- * Read and fit each image (UI-1081), keeping file order. A bad file is reported separately so the rest of the
- * selection can still be attached (UI-1270). Return false if a pending submit needs review (UI-1970).
+ * Read and fit each image (UI-1081) and upload every other file for the agent (UI-2092), keeping file order. A bad file
+ * is reported separately so the rest of the selection can still be attached. Return false if a pending submit needs
+ * review (UI-1970).
  */
-async function attachImages(
+async function attachFiles(
+  host: OmfpHost,
+  workspaceId: string | undefined,
   files: readonly File[],
   setDraft: (update: (previous: Draft) => Draft) => void,
   reportError: (message: string) => void,
@@ -862,23 +869,34 @@ async function attachImages(
   const read = await Promise.all(
     files.map(async (file) => {
       if (!file.type.startsWith("image/")) {
-        reportError(text.unsupportedAttachment(file.name));
-        return undefined;
+        try {
+          if (workspaceId === undefined) throw new Error(text.upload.offline);
+          return { upload: await uploadFile(host, workspaceId, file) };
+        } catch (error) {
+          reportError(text.failedAttachment(file.name, errorMessage(error)));
+          return undefined;
+        }
       }
       try {
         const { mime, bytes } = await fitImage(file);
-        return imageAttachment(mime, bytes);
+        const image = imageAttachment(mime, bytes);
+        return image && { image };
       } catch {
         reportError(text.unreadableAttachment(file.name));
         return undefined;
       }
     }),
   );
-  const images = read.filter((image) => image !== undefined);
-  if (images.length > 0) {
-    setDraft((previous) => ({ ...previous, images: [...previous.images, ...images] }));
+  const images = read.flatMap((attached) => (attached && "image" in attached ? [attached.image] : []));
+  const uploads = read.flatMap((attached) => (attached && "upload" in attached ? [attached.upload] : []));
+  if (images.length + uploads.length > 0) {
+    setDraft((previous) => ({
+      ...previous,
+      images: [...previous.images, ...images],
+      ...(uploads.length === 0 ? {} : { files: [...(previous.files ?? []), ...uploads] }),
+    }));
   }
-  return images.length === files.length;
+  return images.length + uploads.length === files.length;
 }
 
 /** The most base64 an attached image keeps as it is: pi's own limit for a prompt's image (UI-1081). */
@@ -921,17 +939,17 @@ async function fitImage(file: File): Promise<{ mime: string; bytes: Uint8Array }
 }
 
 /**
- * Image paste and drop of a composer (UI-060): pasted or dropped files go to `attach`; any other paste goes to
+ * File paste and drop of a composer (UI-060, UI-2092): pasted or dropped files go to `attach`; any other paste goes to
  * `onTextPaste`. The thread's composer and the draft thread's (UI-023) share it.
  */
-function imageInput(
+function fileInput(
   attach: (files: readonly File[]) => void,
   onTextPaste: (event: ClipboardEvent<HTMLTextAreaElement>) => void,
 ) {
   return {
     onPaste: (event: ClipboardEvent<HTMLTextAreaElement>) => {
       const files = [...event.clipboardData.files];
-      if (files.some((file) => file.type.startsWith("image/"))) {
+      if (files.length > 0) {
         event.preventDefault();
         attach(files);
         return;
@@ -1087,7 +1105,7 @@ function useComposerInput({
     completions.onSelect(event);
     word.onSelect(event);
   };
-  /** The attached images, the paste chips and the text area with its suggestions. */
+  /** The attached images and files, the paste chips and the text area with its suggestions. */
   const field = ({
     keys,
     placeholder,
@@ -1100,7 +1118,9 @@ function useComposerInput({
     onBlur?: () => void;
   }) => (
     <>
-      {draft.images.length > 0 && <Attachments draft={draft} setDraft={setDraft} locked={locked} />}
+      {(draft.images.length > 0 || draft.files !== undefined) && (
+        <Attachments draft={draft} setDraft={setDraft} locked={locked} />
+      )}
       {draft.pastes.length > 0 && <PasteChips draft={draft} setDraft={setDraft} inputRef={inputRef} locked={locked} />}
       <Autocomplete inputValue={draft.text} onInputChange={typed}>
         <ComposerTextArea
@@ -1313,21 +1333,22 @@ export const Composer = memo(function Composer({
 
   const actions = useThreadActions();
   const reportError = useReportError();
-  const readKey = useMemo(() => windowKey(`chat/imageReads/${threadId}`, 0), [threadId]);
-  const [imageReads, setImageReads] = useWindowState(readKey);
+  const readKey = useMemo(() => windowKey(`chat/fileReads/${threadId}`, 0), [threadId]);
+  const [reads, setReads] = useWindowState(readKey);
+  const workspaceId = summary?.workspaceId;
   const [changing] = useWindowState(MODEL_CHANGING);
   const switching = changing.includes(threadId);
   const canSend = useCanSendPrompt();
   const blank = isBlank(draft);
-  const disabled = !canSend || switching || imageReads > 0 || blank;
+  const disabled = !canSend || switching || reads > 0 || blank;
   const delivery = useDelivery(threadId, blank, inputRef);
   const attach = useCallback(
     (files: readonly File[]) => {
       if (files.length === 0) return;
-      setImageReads((count) => count + 1);
-      void attachImages(files, setDraft, reportError).then(() => setImageReads((count) => count - 1));
+      setReads((count) => count + 1);
+      void attachFiles(host, workspaceId, files, setDraft, reportError).then(() => setReads((count) => count - 1));
     },
-    [setDraft, reportError, setImageReads],
+    [host, workspaceId, setDraft, reportError, setReads],
   );
   /** Runs the omfp equivalent of omp's `/name` (UI-976). */
   const routeSlash = (name: string, route: SlashRoute) => {
@@ -1354,7 +1375,11 @@ export const Composer = memo(function Composer({
     ) {
       return;
     }
-    const message = expandPastes(draft.text, draft.pastes).trim();
+    if (isShellWithFiles(draft)) {
+      reportError(text.shellFiles);
+      return;
+    }
+    const message = promptText(draft);
     // omp's TUI-only commands are routed to omfp's equivalents or refused, never sent (UI-976, UI-977).
     const slash = slashAction(routes ? message : "", commands);
     if (slash.type === "refuse") {
@@ -1479,7 +1504,7 @@ export const Composer = memo(function Composer({
     },
   });
 
-  const { onPaste, onDrop } = imageInput(attach, pastes.onPaste);
+  const { onPaste, onDrop } = fileInput(attach, pastes.onPaste);
   const placeholder =
     layout === "mobile"
       ? text.label
@@ -1522,7 +1547,7 @@ export const Composer = memo(function Composer({
         waiting={delivery.pending}
         reminder={checkThread ? text.checkThread : undefined}
         notice={
-          switching ? text.switching : imageReads > 0 ? text.reading : !canSend && !blank ? text.unavailable : undefined
+          switching ? text.switching : reads > 0 ? text.reading : !canSend && !blank ? text.unavailable : undefined
         }
         sent={delivery.sent}
       />

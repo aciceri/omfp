@@ -5,7 +5,7 @@ import {
   DRAFT_MESSAGE,
   decodeHarnesses,
   errorMessage,
-  expandPastes,
+  promptText,
   readPlan,
   readStartedSwarm,
   readSwarmAmount,
@@ -78,7 +78,7 @@ export function SwarmLaunch({
   close: () => void;
 }) {
   const [message] = useWindowState(DRAFT_MESSAGE);
-  const [goal, setGoal] = useState(() => (source === "draft" ? expandPastes(message.text, message.pastes) : ""));
+  const [goal, setGoal] = useState(() => (source === "draft" ? promptText(message) : ""));
   const catalog = useCall("harnesses.list", { workspaceId });
   const profiles = catalog.refreshing || catalog.error ? undefined : decodeHarnesses(catalog.data);
   const [selectedAccess, setAccess] = useState<SwarmPlan["access"]>();

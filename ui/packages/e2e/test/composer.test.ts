@@ -1,7 +1,7 @@
-/** Thread and draft composers on desktop and phones (UI-1270..1272, UI-1727, UI-1762, UI-1967..1769, UI-1972, UI-1973, UI-1975, UI-1976). */
+/** Thread and draft composers on desktop and phones (UI-2092, UI-1271, UI-1272, UI-1727, UI-1762, UI-1967..1769, UI-1972, UI-1973, UI-1975, UI-1976). */
 
 import { afterEach, expect, test } from "bun:test";
-import { copyFileSync, mkdtempSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HarnessCatalog, ThreadList, ThreadSummary } from "@omfp/protocol";
 import { FakeLlm } from "../../daemon/test/fake-llm/server.ts";
@@ -13,7 +13,7 @@ import { JOURNEY_MS, start, stopJourneys } from "./support.ts";
 
 const COMPOSER = "[data-testid=composer]";
 const FIELD = `${COMPOSER} [data-testid=composer-input]`;
-const PICKER = `${COMPOSER} input[type=file][accept]`;
+const PICKER = `${COMPOSER} input[type=file]`;
 const ATTACHMENT = `${COMPOSER} [data-testid=attachment]`;
 const REMOVE = `${COMPOSER} [data-testid=attachment-remove]`;
 const SEND = `${COMPOSER} [data-testid=send]`;
@@ -627,17 +627,78 @@ async function phoneComposers(width: number): Promise<void> {
   }
 }
 
-// spec: UI-1270, UI-1271, UI-1272
+// spec: UI-2092, UI-1271, UI-1272
 test(
   "320 CSS px: phone composers fit their previews, attachments, and one touch-sized action row",
   () => phoneComposers(320),
   JOURNEY_MS,
 );
 
-// spec: UI-1270, UI-1271, UI-1272
+// spec: UI-2092, UI-1271, UI-1272
 test(
   "360 CSS px: phone composers fit their previews, attachments, and one touch-sized action row",
   () => phoneComposers(360),
+  JOURNEY_MS,
+);
+
+// spec: UI-2092, DMN-2093
+test(
+  "a zip attached on a phone is kept on the daemon's machine and named to the agent, in a new chat and an open one",
+  async () => {
+    const j = await start("attach-zip", { folders: ["alpha"] });
+    const cdp = await phone(j, 320);
+    const name = `${"a-long-archive-name-".repeat(6)}.zip`;
+    const chip = `${COMPOSER} [data-testid=attached-file]`;
+    const zip = [0x50, 0x4b, 0x03, 0x04, 0x00, 0xff];
+    const attach = async () => {
+      await j.session.execute(
+        `
+        const [picker, name, bytes] = arguments;
+        const input = document.querySelector(picker);
+        const selection = new DataTransfer();
+        selection.items.add(new File([new Uint8Array(bytes)], name, { type: 'application/zip' }));
+        input.files = selection.files;
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        `,
+        [PICKER, name, zip],
+      );
+      await j.element(chip, name);
+    };
+    const uploads = join(j.dir, "data", "uploads");
+    const keptAt = () => readdirSync(uploads).map((folder) => join(uploads, folder, name));
+    try {
+      await j.click("[data-testid=area-button][data-area=threads]");
+      await j.click("[data-testid=add-thread]");
+      await j.element(`${COMPOSER}[data-draft=true]`);
+      await attach();
+      await expectLayout(j, 320);
+      await j.screenshot("attached");
+      expect(
+        await j.session.execute(
+          `
+          const chip = document.querySelector(arguments[0]);
+          const remove = chip.querySelector('[data-testid=attached-file-remove]').getBoundingClientRect();
+          const box = chip.closest('form').getBoundingClientRect();
+          return remove.width > 0 && remove.right <= box.right && remove.left >= box.left;
+          `,
+          [chip],
+        ),
+      ).toBe(true);
+      const [first = ""] = keptAt();
+      expect([...readFileSync(first)]).toEqual(zip);
+      await j.type(FIELD, "unpack it");
+      await j.click(SEND);
+      await j.element("[data-testid=message]", `Attached file: ${first}`);
+      await j.gone(chip);
+      await j.element(`${COMPOSER}[data-busy=false]:not([data-draft=true])`);
+      await attach();
+      const second = keptAt().find((path) => path !== first) ?? "";
+      await j.click(SEND);
+      await j.element("[data-testid=message]", `Attached file: ${second}`);
+    } finally {
+      cdp.close();
+    }
+  },
   JOURNEY_MS,
 );
 

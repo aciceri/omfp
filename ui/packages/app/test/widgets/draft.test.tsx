@@ -14,9 +14,13 @@ import { DEFAULT_BINDINGS, folder, thread, workspace } from "../support/fixtures
 import { renderWithHost } from "../support/host.tsx";
 import { PointerMedia } from "../support/pointer.ts";
 import { closeSwitcher, openSwitcher, pick, switcher } from "../support/switcher.ts";
+import { Uploads, zipFile } from "../support/uploads.ts";
 import { ManualClock } from "./chat/harness.tsx";
 
-afterEach(cleanup);
+afterEach(() => {
+  Uploads.restore();
+  cleanup();
+});
 
 /** A tiny PNG file, as pasted or dropped, and the attachment it becomes (UI-060). */
 function pngFile(): File {
@@ -780,7 +784,7 @@ describe("draft thread", () => {
     expect(host.window.get(DRAFT_MESSAGE).images.length).toBe(0);
   });
 
-  // spec: UI-1270
+  // spec: UI-2092
   test("the draft picker allows reselecting a removed image, then locks while the thread is being created", async () => {
     const { client, user } = setup();
     const picker = screen.getByTestId("composer").querySelector<HTMLInputElement>('input[type="file"]');
@@ -834,7 +838,7 @@ describe("draft thread", () => {
     const status = () => screen.getByTestId("send-status").textContent;
     fireEvent.paste(input, { clipboardData: { files: [slow.file], getData: () => "" } });
     expect(button.disabled).toBe(false);
-    expect(status()).toBe("Reading images…");
+    expect(status()).toBe("Attaching files…");
     await user.keyboard("{Enter}{Enter}");
     expect(status()).toBe("Preparing message…");
     expect(button.disabled).toBe(true);
@@ -893,7 +897,7 @@ describe("draft thread", () => {
     expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual([expect.stringMatching(/wait.*thread/i)]);
   });
 
-  // spec: UI-023, UI-1270, UI-1970
+  // spec: UI-023, UI-2092, UI-1970
   test("a failed attachment after Enter keeps the other images and text for review without sending a partial message", async () => {
     const { user, client, host } = setup();
     const bad = pngFile();
@@ -916,6 +920,41 @@ describe("draft thread", () => {
       prompt: "two photos",
       images: [PNG],
     });
+  });
+
+  // spec: UI-2092, UI-023, UI-1970
+  test("a zip attached to a new chat reaches its first message, which waits for the upload", async () => {
+    const uploads = new Uploads();
+    const { user, client } = setup();
+    await user.type(screen.getByTestId("composer-input"), "unpack it");
+    fireEvent.drop(screen.getByTestId("composer"), { dataTransfer: { files: [zipFile("a.zip")] } });
+    await user.keyboard("{Enter}");
+    expect(uploads.urls).toEqual(["PUT /files/test/w1?name=a.zip"]);
+    expect(client.callsTo("threads.create")).toHaveLength(0);
+    await act(async () => uploads.keep("/data/uploads/1/a.zip"));
+    expect(client.callsTo("threads.create").map(({ params }) => params)).toEqual([
+      { workspace: { id: "w1" }, prompt: "unpack it\n\nAttached file: /data/uploads/1/a.zip" },
+    ]);
+  });
+
+  // spec: UI-2092
+  test("a failed upload says why, and an empty chat with a file is not dropped when another is opened", async () => {
+    const uploads = new Uploads();
+    const { host } = setup();
+    const drop = (name: string) =>
+      fireEvent.drop(screen.getByTestId("composer"), { dataTransfer: { files: [zipFile(name)] } });
+    drop("old.zip");
+    await act(async () => uploads.answer(new Response(null, { status: 405 })));
+    drop("odd.zip");
+    await act(async () => uploads.answer(new Response("{}", { status: 201 })));
+    expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual([
+      "Could not attach “old.zip”: restart omfp to finish its update, then try again.",
+      "Could not attach “odd.zip”: the daemon refused it (201).",
+    ]);
+    drop("a.zip");
+    await act(async () => uploads.keep("/data/uploads/1/a.zip"));
+    act(() => threadActions(host).select("t1"));
+    expect(host.window.get(DRAFT_MESSAGE).files).toEqual([{ name: "a.zip", path: "/data/uploads/1/a.zip", size: 4 }]);
   });
 
   // spec: UI-023, UI-064, UI-1971, UI-1749

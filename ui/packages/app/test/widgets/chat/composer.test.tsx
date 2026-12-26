@@ -22,12 +22,14 @@ import { DEFAULT_BINDINGS } from "../../support/fixtures.ts";
 import type { FakeClient } from "../../support/host.tsx";
 import { PointerMedia } from "../../support/pointer.ts";
 import { installResizeObserver, resize } from "../../support/resize.ts";
+import { Uploads, zipFile } from "../../support/uploads.ts";
 import { candidates, eventsUntil, fixtureEvents, isEvent, summary } from "./fixtures.ts";
 import { ManualClock, renderThread, THREAD } from "./harness.tsx";
 
 let removeKeymap: (() => void) | undefined;
 
 afterEach(() => {
+  Uploads.restore();
   removeKeymap?.();
   removeKeymap = undefined;
   cleanup();
@@ -756,10 +758,9 @@ describe("composer", () => {
   test("pasted and dropped images become attachments sent with the prompt", async () => {
     const { client } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
     const png = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "a.png", { type: "image/png" });
-    const text = new File(["hi"], "a.txt", { type: "text/plain" });
     fireEvent.paste(input(), { clipboardData: { files: [png], getData: () => "" } });
     await waitFor(() => expect(screen.getAllByTestId("attachment").length).toBe(1));
-    fireEvent.drop(screen.getByTestId("composer"), { dataTransfer: { files: [png, text] } });
+    fireEvent.drop(screen.getByTestId("composer"), { dataTransfer: { files: [png] } });
     await waitFor(() => expect(screen.getAllByTestId("attachment").length).toBe(2));
     await userEvent.click(screen.getAllByTestId("attachment-remove")[1] as HTMLElement);
     expect(screen.getAllByTestId("attachment").length).toBe(1);
@@ -771,13 +772,14 @@ describe("composer", () => {
     });
   });
 
-  // spec: UI-1270
-  test("the picker opens from the labelled button, attaches images, and reports a mixed selection", async () => {
+  // spec: UI-2092
+  test("the picker opens from the labelled button and takes images and any other files together", async () => {
+    const uploads = new Uploads();
     const { client, host } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
     const picker = screen.getByTestId("composer").querySelector<HTMLInputElement>('input[type="file"]');
     if (!picker) throw new Error("Missing file picker");
     const attach = screen.getByRole("button", { name: "Attach files" });
-    expect(picker.accept).toBe("image/*");
+    expect(picker.accept).toBe("");
     expect(picker.multiple).toBe(true);
     let opens = 0;
     picker.addEventListener("click", () => opens++);
@@ -787,21 +789,69 @@ describe("composer", () => {
     expect(client.callsTo("thread.prompt")).toHaveLength(0);
 
     const png = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "a.png", { type: "image/png" });
-    const text = new File(["hi"], "a.txt", { type: "text/plain" });
-    fireEvent.change(picker, { target: { files: [png, text] } });
+    fireEvent.change(picker, { target: { files: [zipFile("my files.zip"), png, zipFile("gone.zip")] } });
+    expect(uploads.urls).toEqual(["PUT /files/test/01W?name=my%20files.zip", "PUT /files/test/01W?name=gone.zip"]);
+    await userEvent.type(input(), "unpack it");
+    expect(screen.getByTestId("send-status").textContent).toBe("Attaching files…");
+    expect(screen.getByTestId<HTMLButtonElement>("send").disabled).toBe(true);
+    await act(async () => {
+      uploads.keep("/data/uploads/1/my files.zip");
+      uploads.answer(new Response("the disk is full", { status: 507 }));
+    });
     await screen.findByTestId("attachment");
-    expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual([
-      "Cannot attach “a.txt”: only image files are supported.",
-    ]);
+    expect(screen.getAllByTestId("attached-file").map((chip) => chip.textContent)).toEqual(["my files.zip"]);
+    expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual(["Could not attach “gone.zip”: the disk is full"]);
     await userEvent.click(screen.getByTestId("send"));
     expect(client.callsTo("thread.prompt")[0]?.params).toEqual({
       threadId: THREAD,
-      text: "",
+      text: 'unpack it\n\nAttached file: "/data/uploads/1/my files.zip"',
       images: [{ type: "image", data: "iVBORw==", mimeType: "image/png" }],
     });
+    expect(screen.queryByTestId("attached-file")).toBeNull();
   });
 
-  // spec: UI-060, UI-064, UI-1270, UI-1970
+  // spec: UI-2092
+  test("a pasted or dropped zip can be removed, sent alone, and comes back when the send is refused", async () => {
+    const uploads = new Uploads();
+    const { client } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+    const files = () => screen.queryAllByTestId("attached-file").map((chip) => chip.textContent);
+    // The file manager also puts the name of a copied file on the clipboard as text.
+    fireEvent.paste(input(), { clipboardData: { files: [zipFile("a.zip")], getData: () => "a.zip" } });
+    await act(async () => uploads.keep("/data/uploads/1/a.zip"));
+    fireEvent.drop(screen.getByTestId("composer"), { dataTransfer: { files: [zipFile("b.zip")] } });
+    await act(async () => uploads.keep("/data/uploads/2/b.zip"));
+    expect(files()).toEqual(["a.zip", "b.zip"]);
+    expect(input().value).toBe("");
+    await userEvent.click(screen.getByRole("button", { name: "Remove a.zip" }));
+    expect(files()).toEqual(["b.zip"]);
+    await userEvent.click(screen.getByTestId("send"));
+    expect(client.callsTo("thread.prompt")[0]?.params).toEqual({
+      threadId: THREAD,
+      text: "Attached file: /data/uploads/2/b.zip",
+    });
+    await act(async () => client.callsTo("thread.prompt")[0]?.reject(new Error("refused")));
+    expect(files()).toEqual(["b.zip"]);
+    expect(input().value).toBe("");
+    await userEvent.click(screen.getByRole("button", { name: "Remove b.zip" }));
+    expect(screen.getByTestId<HTMLButtonElement>("send").disabled).toBe(true);
+  });
+
+  // spec: UI-2092
+  test("a !command with a file is refused and stays in the draft", async () => {
+    const uploads = new Uploads();
+    const { client, host } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+    fireEvent.drop(screen.getByTestId("composer"), { dataTransfer: { files: [zipFile("a.zip")] } });
+    await act(async () => uploads.keep("/data/uploads/1/a.zip"));
+    await userEvent.type(input(), "!ls{Enter}");
+    expect(client.callsTo("thread.prompt")).toHaveLength(0);
+    expect(input().value).toBe("!ls");
+    expect(screen.getAllByTestId("attached-file")).toHaveLength(1);
+    expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual([
+      "A !command takes no files. Remove them, or ask the agent instead.",
+    ]);
+  });
+
+  // spec: UI-060, UI-064, UI-2092, UI-1970
   test("a thread switch cannot bypass a running image read and send only the text", async () => {
     const { client, flush, host } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
     const bytes = Promise.withResolvers<ArrayBuffer>();
@@ -819,7 +869,7 @@ describe("composer", () => {
     fireEvent.submit(screen.getByTestId("composer"));
     expect(client.callsTo("thread.prompt")).toHaveLength(0);
     expect(screen.getByTestId<HTMLButtonElement>("send").disabled).toBe(true);
-    expect(screen.getByTestId("send-status").textContent).toBe("Reading images…");
+    expect(screen.getByTestId("send-status").textContent).toBe("Attaching files…");
     await act(async () => bytes.resolve(new Uint8Array([0x89, 0x50, 0x4e, 0x47]).buffer));
     await screen.findByTestId("attachment");
     expect(screen.getByTestId("send-status").textContent).toBe("");
@@ -831,7 +881,7 @@ describe("composer", () => {
     });
   });
 
-  // spec: UI-1270
+  // spec: UI-2092
   test("a slow file read does not send a partial prompt, and a failed read does not discard the other images", async () => {
     const { client, host } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
     const picker = screen.getByTestId("composer").querySelector<HTMLInputElement>('input[type="file"]');

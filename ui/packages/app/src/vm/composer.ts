@@ -1,6 +1,6 @@
 /**
  * The composer (UI-060..064): send mode while busy, `/` command completion, `@` file completion (UI-732), key bindings,
- * omp's word completion as ghost text (UI-175..UI-177), image attachments, drafts restored after an abort or a failed
+ * omp's word completion as ghost text (UI-175..UI-177), attachments (UI-2092), drafts restored after an abort or a failed
  * send (including overlapping failures, UI-1974), and `Ctrl-C` clearing the draft, then aborting (UI-063).
  */
 
@@ -9,15 +9,41 @@ import type { PromptBehavior } from "@omfp/protocol";
 import { MAC } from "../keymap/keymap.ts";
 import type { Draft } from "../sdk/index.ts";
 import { isObject } from "../sdk/json.ts";
-import { expandDraft, tokenSpans } from "./paste.ts";
+import { strings } from "../strings/index.ts";
+import { expandDraft, expandPastes, tokenSpans } from "./paste.ts";
 import { slashEntries } from "./slash.ts";
 
 /** Most suggestions shown at once. */
 const MAX_SUGGESTIONS = 8;
 
+/** Images or other files are attached. */
+function hasAttachments({ images, files }: Draft): boolean {
+  return images.length > 0 || (files !== undefined && files.length > 0);
+}
+
 /** Nothing to send. */
 export function isBlank(draft: Draft): boolean {
-  return draft.text.trim() === "" && draft.images.length === 0;
+  return draft.text.trim() === "" && !hasAttachments(draft);
+}
+
+/** Not even whitespace typed, and nothing attached. */
+export function isEmpty(draft: Draft): boolean {
+  return draft.text === "" && !hasAttachments(draft);
+}
+
+/**
+ * The text sent for `draft`: its pastes expanded, then a line naming each attached file by its path (UI-2092). The path
+ * is plain, as `@` completion inserts it (UI-1711), and quoted when it has whitespace; the words before it keep a
+ * message of files alone from reading as a `/` command.
+ */
+export function promptText({ text, pastes, files = [] }: Draft): string {
+  const named = files.map(({ path }) => strings.chat.composer.attachedFile(/\s/u.test(path) ? `"${path}"` : path));
+  return [expandPastes(text, pastes).trim(), named.join("\n")].filter((part) => part !== "").join("\n\n");
+}
+
+/** Whether `draft` is a `!command` with files attached: the shell would run the lines naming them (UI-2092). */
+export function isShellWithFiles(draft: Draft): boolean {
+  return draft.files !== undefined && draft.files.length > 0 && draft.text.trimStart().startsWith("!");
 }
 
 /** The agent is working: messages sent now are queued (UI-061). */
@@ -558,10 +584,12 @@ export function restoreFailedPrompts(draft: Draft, failed: readonly Draft[]): Dr
     // Drop trailing separators from submitted commands. Keep the unfinished draft exactly as typed.
     return i === failed.length ? text : text.trimEnd();
   });
+  const files = all.flatMap((part) => part.files ?? []);
   return {
     text: texts.filter((text) => text !== "").join("\n\n"),
     images: all.flatMap((part) => part.images),
     pastes: keep < 0 ? [] : [...chips],
+    ...(files.length === 0 ? {} : { files }),
   };
 }
 
@@ -579,7 +607,7 @@ export function interruptAction(draft: Draft, now: number, lastPress: number | u
   if (lastPress !== undefined && now - lastPress <= INTERRUPT_WINDOW_MS) {
     return "abort";
   }
-  return draft.text === "" && draft.images.length === 0 ? "abort" : "clear";
+  return isEmpty(draft) ? "abort" : "clear";
 }
 
 /** The draft after `u` restored the draft `Ctrl-C` cleared, put back as a failed prompt is (UI-063). */

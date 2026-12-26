@@ -130,10 +130,13 @@ export {
   decodeSession,
   decodeThinkingLevels,
   defaultHarness,
+  effortLevels,
   type HeaderView,
   handoffExcerpt,
   handoffThreadId,
   headerView,
+  type ModelChoice,
+  type ModelOption,
   modelOption,
   NO_DETAILS,
   savedModel,
@@ -142,6 +145,7 @@ export {
   type ThreadCost,
   type ThreadDetails,
   threadCost,
+  withModel,
 } from "../vm/header.ts";
 export {
   type HistoryStep,
@@ -365,8 +369,10 @@ export {
   copyToChat,
   currentWorkspaceId,
   daemonMessage,
+  draftOn,
   errorMessage,
   mayHaveRun,
+  rememberChoice,
   removeWorkspace,
   reportError,
   reportSuccess,
@@ -514,9 +520,11 @@ export {
   type FrameLayout,
   HANDOFF,
   KEYMAP_BINDINGS,
+  LAST_MODELS,
   LOGIN,
   type LoginRequest,
   MODEL_CHANGING,
+  MODEL_REVISION,
   NO_DEFAULT_ACCOUNT,
   OPEN_BACKGROUND_JOB,
   OPEN_JOB,
@@ -531,6 +539,7 @@ export {
   SELECTED_THREAD,
   SUCCESSES,
   type Success,
+  SWITCHER_OPEN,
   undecided,
   ZEN_MODE,
 } from "./keys.ts";
@@ -606,6 +615,7 @@ export {
   useTerminal,
   useToolRun,
 } from "./sources.ts";
+export { useHeaderView, usePiLogin, useThreadDetails } from "./thread-details.ts";
 export { ThreadLink, threadLaunchPath } from "./thread-link.tsx";
 export {
   type TranscriptScrollListener,

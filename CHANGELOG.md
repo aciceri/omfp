@@ -24,8 +24,10 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
   single-bar draft header on phones, and rarely-clicked controls (view picker, messages button, side-panel toggle
   `side.toggle`/`:side`, draft swarm button, desktop header approval/tools chips) tucked into the universal command
   palette and `⋯` popover.
-- Choose the reasoning effort of a Claude Code, Codex or Antigravity chat, before its first message or later. The level
-  is kept with the chat.
+- Choose the model and reasoning effort of any chat in the message box: one button shows both, on desktop and phone.
+  Claude Code, Codex and Antigravity accounts list the models their own CLI offers, each with its own efforts. Pick
+  before the first message or change them later; they are kept with the chat, and the next new chat on that account
+  starts with them. This replaces the pickers in the chat header and its `⋯`. `:model` opens it.
 - Offer a harness profile in every workspace with `workspacesIn` in `harnesses.json`, new workspaces included. `prefer`
   orders the account menu and picks the profile a new chat starts on. `overlays` changes that order per workspace.
 - Ways of working, such as DevOps and FinOps: `ctx.modi.define` in your `init.ts` gives each its own views and keys over

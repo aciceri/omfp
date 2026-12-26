@@ -1751,4 +1751,129 @@
     background: var(--omfp-pop-bg);
     padding-block: var(--omfp-s2);
   }
+
+  /* The model switcher (UI-2052): its button gives way to the send actions, the model's name first. */
+  .omfp-switcher__trigger {
+    flex: 0 1 auto;
+    min-inline-size: 0;
+    max-inline-size: 100%;
+  }
+  /* On a phone the model's name needs the room more than its icon does. */
+  .omfp-composer[data-phone] .omfp-switcher__trigger:not([data-unavailable]) > .omfp-ic:first-child {
+    display: none;
+  }
+  .omfp-switcher__name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .omfp-switcher__effort {
+    flex: none;
+    color: var(--omfp-on-surface-variant);
+  }
+  .omfp-switcher__trigger[data-unavailable] {
+    color: var(--omfp-warning);
+  }
+  .omfp-switcher__no-models {
+    display: inline-flex;
+    gap: var(--omfp-s2);
+    align-items: center;
+    white-space: nowrap;
+    color: var(--omfp-on-surface-variant);
+  }
+  .omfp-popover:has(> .omfp-switcher) {
+    max-block-size: 80vh;
+  }
+  .omfp-switcher.omfp-popdialog__dialog {
+    max-inline-size: calc(100vw - 24px - 2 * (var(--omfp-s1) + var(--omfp-bw) + var(--omfp-s2)));
+  }
+  .omfp-switcher__columns {
+    display: flex;
+    gap: var(--omfp-s3);
+    align-items: flex-start;
+  }
+  .omfp-switcher__columns > * {
+    min-inline-size: 0;
+  }
+  .omfp-switcher__columns > * + * {
+    padding-inline-start: var(--omfp-s3);
+    border-inline-start: var(--omfp-bw) solid var(--omfp-rule);
+  }
+  .omfp-switcher__accounts {
+    inline-size: 13rem;
+  }
+  .omfp-switcher__models {
+    display: flex;
+    flex-direction: column;
+    gap: var(--omfp-s2);
+    inline-size: 18rem;
+  }
+  .omfp-switcher__efforts {
+    inline-size: 10rem;
+  }
+  .omfp-switcher .omfp-listbox {
+    max-block-size: 20rem;
+  }
+  .omfp-switcher__accounts .omfp-listbox__item {
+    align-items: flex-start;
+    padding-block: var(--omfp-s1);
+  }
+  .omfp-switcher__account {
+    display: flex;
+    flex-direction: column;
+    font-size: var(--omfp-fs-2xs);
+    overflow-wrap: anywhere;
+  }
+  .omfp-switcher__account strong {
+    font-size: var(--omfp-fs-sm);
+    font-weight: 600;
+  }
+  .omfp-switcher__account [data-access="full"] {
+    color: var(--omfp-warning);
+  }
+  .omfp-switcher__heading,
+  .omfp-switcher__note {
+    margin: 0;
+    padding: var(--omfp-s1) var(--omfp-s2);
+    font-size: var(--omfp-fs-xs);
+    color: var(--omfp-on-surface-variant);
+  }
+  .omfp-switcher__bound {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--omfp-s2);
+    align-items: center;
+    justify-content: space-between;
+    padding-block-start: var(--omfp-s2);
+    border-block-start: var(--omfp-bw) solid var(--omfp-rule);
+    font-size: var(--omfp-fs-xs);
+    color: var(--omfp-on-surface-variant);
+  }
+  /* A phone stacks them: accounts in a row to swipe, the models, the efforts as chips. */
+  .omfp-switcher[data-phone] .omfp-switcher__columns {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--omfp-s2);
+  }
+  .omfp-switcher[data-phone] .omfp-switcher__columns > * {
+    inline-size: auto;
+  }
+  .omfp-switcher[data-phone] .omfp-switcher__columns > * + * {
+    padding: var(--omfp-s2) 0 0;
+    border-inline-start: 0;
+    border-block-start: var(--omfp-bw) solid var(--omfp-rule);
+  }
+  .omfp-switcher[data-phone] .omfp-switcher__accounts .omfp-listbox {
+    flex-direction: row;
+  }
+  .omfp-switcher[data-phone] .omfp-switcher__accounts .omfp-listbox__item {
+    flex: none;
+    max-inline-size: 13rem;
+  }
+  .omfp-switcher[data-phone] .omfp-switcher__models .omfp-listbox {
+    max-block-size: 14rem;
+  }
+  .omfp-switcher[data-phone] .omfp-switcher__efforts .omfp-listbox {
+    flex-flow: row wrap;
+  }
 }

@@ -3,6 +3,7 @@
 import type { ImageContent } from "@omfp/core";
 import type { HarnessOption, InboxEntry, RunInfo } from "@omfp/protocol";
 import type { Binding } from "../keymap/keymap.ts";
+import { decodeModelChoices, type ModelChoice } from "../vm/header.ts";
 import { decodeHiddenTabs, type HiddenTabs, NO_HIDDEN_TABS } from "../vm/hidden-tabs.ts";
 import { decodeTabChoices, NO_TAB_CHOICES, type TabChoices } from "../vm/tab-choices.ts";
 import { decodeViewChoices, NO_VIEW_CHOICES, type ViewChoices } from "../vm/view-choices.ts";
@@ -119,17 +120,31 @@ export const PENDING_TAB = windowKey<PendingTab | undefined>("pendingTab", undef
 
 /** A thread being started in a workspace (UI-023): shown while no thread is selected; the daemon thread is created
  * when its first message is sent. One per window. */
-/** A model belongs to the default Pi draft only. A native offer is scoped to one workspace and daemon. */
-export type DraftThread = { readonly workspaceId: string } & (
-  | { readonly model?: string; readonly pi?: true; readonly harness?: never }
-  | { readonly model?: never; readonly pi?: never; readonly harness: HarnessOption; readonly thinkingLevel?: string }
-);
+/** A model and an effort belong to the account they were chosen on. A native offer is scoped to one workspace and
+ * daemon. */
+export type DraftThread = { readonly workspaceId: string } & ModelChoice &
+  ({ readonly pi?: true; readonly harness?: never } | { readonly pi?: never; readonly harness: HarnessOption });
 
 /** Whether the user has yet to choose: only then may the configured default apply (UI-2050). `pi` records that Pi
- * was chosen by hand; a chosen Pi model says the same. */
+ * was chosen by hand; a chosen Pi model or effort says the same. */
 export function undecided(draft: DraftThread): boolean {
-  return draft.harness === undefined && draft.pi === undefined && draft.model === undefined;
+  return (
+    draft.harness === undefined &&
+    draft.pi === undefined &&
+    draft.model === undefined &&
+    draft.thinkingLevel === undefined
+  );
 }
+
+/** The model (`provider/id`) and effort chosen last on each account, by profile name (`pi` for Pi): what this
+ * browser's next chat on that account starts with (UI-2054). */
+export const LAST_MODELS = windowKey<Readonly<Record<string, ModelChoice>>>("lastModels", {}, decodeModelChoices);
+
+/** Whether the model switcher is open: the message box leaves the focus alone meanwhile (UI-2052). */
+export const SWITCHER_OPEN = windowKey<boolean>("modelSwitcher", false);
+
+/** Counts the model and effort changes made in this window: each reads the session again wherever it shows. */
+export const MODEL_REVISION = windowKey<number>("modelRevision", 0);
 
 /** Threads whose model change is awaiting acknowledgement; their composers cannot send yet (UI-030). */
 export const MODEL_CHANGING = windowKey<readonly string[]>("modelChanging", []);

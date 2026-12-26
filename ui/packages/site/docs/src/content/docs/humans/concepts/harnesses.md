@@ -50,7 +50,8 @@ Use `omfp daemon --help` to check the options without opening or migrating the s
    (`$XDG_CONFIG_HOME/omfp` or the explicit `--config` directory). Keep these settings outside
    the project. Use a regular UTF-8 file owned by the daemon user or root, with mode `0600`.
    Each settings file has a 256 KiB limit.
-4. Open the project as an omfp workspace. Create a thread. In its header, choose **Harness and account**.
+4. Open the project as an omfp workspace. Create a thread. In the message box, open the button that names the
+   model and choose the account.
    Check the account, node, access and tool policy before sending. With no native profiles, Pi stays
    the default. To run only native profiles, start `omfp daemon --no-pi`.
 
@@ -119,12 +120,26 @@ There is no intermediate Pi session for either native harness.
 }
 ```
 
+## Choose a model and effort
+
+The message box starts with a button naming the model and its effort. It opens the accounts, the models of the chosen
+account and the efforts of the chosen model. The models come from that account's own CLI, so the list is what its plan
+offers; earlier models are behind **Show more**.
+
+- In a new chat, choose any account, model and effort before the first message. The next new chat on that account starts
+  with the same model and effort, in this browser.
+- In an existing chat, change the model or effort at any time, also while it is stopped. The change applies from the
+  next turn and stays with the chat. An effort the new model does not take changes to that model's default.
+- A chat keeps its account. **Other account…** starts a linked chat on another one.
+
+`:model` opens the same list.
+
 ## Use a profile in every workspace
 
 List a folder in `workspacesIn` to offer a profile in every workspace directly inside it, including
 the ones you create later. Use the resolved path. `workspaces` still adds single projects.
 
-`prefer` sets the order of the account menu. A new chat starts on the first profile its workspace may
+`prefer` sets the order of the accounts. A new chat starts on the first profile its workspace may
 use. An entry in `overlays` puts other profiles first in one workspace. Neither gives a profile access
 to a workspace.
 

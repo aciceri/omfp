@@ -33,6 +33,7 @@ export function query({ prompt, options }: { prompt: AsyncIterable<unknown>; opt
   let logins = 0;
   let probes = 0;
   let currentEffort = options.effort ?? "high";
+  let currentModel = options.model;
   const interrupted = Promise.withResolvers<void>();
   async function* events() {
     for await (const input of prompt) {
@@ -69,16 +70,18 @@ export function query({ prompt, options }: { prompt: AsyncIterable<unknown>; opt
       }
       const reply =
         (typeof text === "string" ? patchResponse(options.cwd, text) : undefined) ??
-        (text === "effort?"
-          ? `effort=${currentEffort}`
-          : typeof text === "string" && text.startsWith("tool:") && tools
-            ? await tools.invoke(text.slice(5))
-            : text === "permission"
-              ? (await options.canUseTool("Bash", { command: "pwd" }, { signal: new AbortController().signal }))
-                  .behavior
-              : options.resume
-                ? "resumed"
-                : "started");
+        (text === "model?"
+          ? `model=${currentModel} effort=${currentEffort}`
+          : text === "effort?"
+            ? `effort=${currentEffort}`
+            : typeof text === "string" && text.startsWith("tool:") && tools
+              ? await tools.invoke(text.slice(5))
+              : text === "permission"
+                ? (await options.canUseTool("Bash", { command: "pwd" }, { signal: new AbortController().signal }))
+                    .behavior
+                : options.resume
+                  ? "resumed"
+                  : "started");
       const id = options.model === "wrong" ? "other" : session_id;
       yield {
         type: "assistant",
@@ -124,9 +127,22 @@ export function query({ prompt, options }: { prompt: AsyncIterable<unknown>; opt
                 supportsEffort: true,
                 supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"],
               },
+              {
+                value: "sonnet",
+                resolvedModel: "claude-sonnet-5-6",
+                displayName: "Sonnet 5.6",
+                description: "Most efficient for simpler tasks",
+                supportsEffort: true,
+                supportedEffortLevels: ["low", "medium", "high"],
+              },
+              { value: "claude-haiku-4-5", displayName: "Haiku 4.5", overflow: true },
             ],
     }),
     getSettings: async () => ({ applied: { effort: currentEffort } }),
+    setModel: async (model?: string) => {
+      if (options.model === "reject-model") throw new Error("private model error");
+      currentModel = model;
+    },
     applyFlagSettings:
       options.model === "no-effort"
         ? undefined

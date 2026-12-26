@@ -3849,6 +3849,15 @@
     padding: 0 var(--omfp-s2) var(--omfp-s1);
   }
 
+  /* It shortens long before the actions beside it wrap. */
+  .omfp-compose__lead {
+    display: flex;
+    flex: 0 100 auto;
+    align-items: center;
+    gap: var(--omfp-s1);
+    min-inline-size: 0;
+  }
+
   /* The hints give way to the actions: one row tall, they wrap onto rows below it, out of sight, so a hint shows whole
    * or not at all. The zero-width `::before` (its gap taken back) keeps the first row from taking a hint wider than
    * the room left. */

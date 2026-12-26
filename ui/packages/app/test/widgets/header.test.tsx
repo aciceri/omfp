@@ -6,27 +6,28 @@ import type { ThreadEvent } from "@omfp/core";
 import type { ThreadSummary } from "@omfp/protocol";
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import {
-  AUTH_REVISION,
   DRAFT_THREAD,
   draftKey,
   ERRORS,
   FRAME_LAYOUT,
   LOGIN,
-  OmfpProvider,
+  MODEL_REVISION,
   RENAMING_THREAD,
   REVEAL_WIDGET,
   SELECTED_THREAD,
   SUCCESSES,
 } from "../../src/sdk/index.ts";
-import { Composer } from "../../src/widgets/chat/composer.tsx";
+import { ComposerWidget } from "../../src/widgets/chat/index.ts";
 import { ClockContext } from "../../src/widgets/chat/state.ts";
-import { DraftModeControls, ThreadMoreButton, ThreadRename } from "../../src/widgets/header/header.tsx";
+import { ThreadRename } from "../../src/widgets/header/header.tsx";
 import { HeaderWidget } from "../../src/widgets/header/index.ts";
 import { captureDownloads } from "../support/downloads.ts";
 import { folder, thread, workspace } from "../support/fixtures.ts";
 import { type FakeClient, renderWithHost, testHost } from "../support/host.tsx";
 import { installResizeObserver, resize } from "../support/resize.ts";
+import { openSwitcher, pick, switcher } from "../support/switcher.ts";
 import { fixtureEvents, isEvent } from "./chat/fixtures.ts";
 import { ManualClock } from "./chat/harness.tsx";
 
@@ -58,22 +59,28 @@ function answer(client: FakeClient): void {
   }
 }
 
-function setup(summary: ThreadSummary = thread("t1", "checkout", "w1"), clock?: ManualClock, models?: unknown[]) {
+function setup(
+  summary: ThreadSummary = thread("t1", "checkout", "w1"),
+  clock?: ManualClock,
+  models?: unknown[],
+  beside?: ReactNode,
+) {
   const base = testHost();
   answer(base.client);
   if (models !== undefined) base.client.answers.set("thread.models", () => ({ models }));
   base.host.window.set(SELECTED_THREAD, summary.id);
-  const ui = <HeaderWidget />;
+  const ui = (
+    <>
+      <HeaderWidget />
+      {beside}
+    </>
+  );
   const test = renderWithHost(clock === undefined ? ui : <ClockContext value={clock}>{ui}</ClockContext>, base);
   test.client.connected();
   test.client.index({ workspaces: [workspace("w1", [folder("w1", "fe")])], threads: [summary] });
+  if (beside !== undefined) test.client.thread(summary.id, []);
   test.flush();
   return { ...test, user: userEvent.setup() };
-}
-
-async function choose(user: UserEvent, testid: string, option: string): Promise<void> {
-  await user.click(within(screen.getByTestId(testid)).getByRole("button"));
-  await user.click(await screen.findByRole("option", { name: option }));
 }
 
 /** Opens the header's `⋯` popover (UI-482) and returns it. */
@@ -196,7 +203,7 @@ describe("omfp:header", () => {
   });
 
   // spec: UI-030, UI-020
-  test("it shows the title, process state and the session's model, thinking and context; no tags, no workspace", async () => {
+  test("it shows the title, process state and the session's context; no tags, no workspace", async () => {
     const { user } = setup();
     expect(screen.getByTestId("thread-title").textContent).toBe("checkout");
     expect(screen.queryByTestId("edit-tags")).toBeNull();
@@ -205,86 +212,6 @@ describe("omfp:header", () => {
     await openMore(user);
     await waitFor(() => expect(screen.getByTestId("context-usage").textContent).toBe("84k/200k"));
     expect(screen.getByTestId("context-usage").getAttribute("aria-label")).toBe("Context window usage: 42% of 200k");
-    expect(within(screen.getByTestId("model-select")).getByRole("button").textContent).toContain("Opus (anthropic)");
-    expect(within(screen.getByTestId("thinking-select")).getByRole("button").textContent).toContain("high");
-  });
-
-  // spec: UI-030
-  test("the model is a brain button whose tooltip names it; its list ends with a login to another provider", async () => {
-    const { client, host, user } = setup();
-    const model = screen.getByTestId("model-select");
-    const button = within(model).getByRole("button");
-    // Only the brain shows: the value stays the button's accessible text, visually hidden, with no chevron.
-    await waitFor(() => expect(button.textContent).toContain("Opus (anthropic)"));
-    const value = button.querySelector(".omfp-select__value");
-    expect([
-      model.dataset.iconOnly,
-      button.querySelector('[data-icon="brain"]') !== null,
-      value?.classList.contains("omfp-visually-hidden"),
-      button.querySelector(".omfp-select__chevron"),
-    ]).toEqual(["true", true, true, null]);
-    await user.click(button);
-    const options = await screen.findAllByRole("option");
-    expect(options.map((option) => option.textContent)).toEqual([
-      "Opus (anthropic)",
-      "Haiku (anthropic)",
-      "Log in to a Pi provider…",
-    ]);
-    await user.click(screen.getByRole("option", { name: "Log in to a Pi provider…" }));
-    expect(host.window.get(LOGIN)).toEqual({ providerId: undefined });
-    expect(client.callsTo("thread.set_model")).toEqual([]);
-  });
-
-  // spec: UI-1605
-  test("the picker renders and searches Pi's labels, using rank only to break equally good matches", async () => {
-    const { client, user } = setup(undefined, undefined, [
-      opus,
-      { id: "org/copy", name: "Small", provider: "local", label: "hf cache", rank: 2 },
-      { id: "org/preset", name: "Small", provider: "local", label: "preset", rank: 0 },
-      { id: "default-rank", name: "Small", provider: "local" },
-      { id: "plain", name: "Small Other", provider: "local" },
-      { id: "unranked", name: "Small Lite", provider: "local" },
-      { id: "alternate", name: "Not So Small", provider: "local", rank: -1 },
-    ]);
-    const button = within(screen.getByTestId("model-select")).getByRole("button");
-    const keys = () => screen.getAllByRole("option").map((option) => option.dataset.key);
-    await waitFor(() => expect(button.textContent).toContain("Opus (anthropic)"));
-    await user.click(button);
-    const search = await screen.findByRole("searchbox", { name: "Search models" });
-    expect(keys()).toEqual([
-      "anthropic/opus",
-      "local/org/copy",
-      "local/org/preset",
-      "local/default-rank",
-      "local/plain",
-      "local/unranked",
-      "local/alternate",
-      "omfp:login",
-    ]);
-    await user.type(search, "small");
-    expect(keys()).toEqual([
-      "local/org/preset",
-      "local/default-rank",
-      "local/org/copy",
-      "local/plain",
-      "local/unranked",
-      "local/alternate",
-      "omfp:login",
-    ]);
-    await user.clear(search);
-    await user.type(search, "HF CACHE");
-    expect(keys()).toEqual(["local/org/copy", "omfp:login"]);
-    const cached = screen.getByRole("option", { name: /hf cache/i });
-    expect(cached.textContent).toContain("hf cache");
-    await user.clear(search);
-    await user.type(search, "local/org/copy");
-    expect(keys()).toEqual(["local/org/copy", "omfp:login"]);
-    await user.keyboard("{Enter}");
-    expect(client.callsTo("thread.set_model").map((call) => call.params)).toEqual([
-      { threadId: "t1", provider: "local", modelId: "org/copy" },
-    ]);
-    await user.click(button);
-    expect((await screen.findByRole<HTMLInputElement>("searchbox", { name: "Search models" })).value).toBe("");
   });
 
   // spec: UI-202
@@ -314,23 +241,6 @@ describe("omfp:header", () => {
     expect(screen.queryByTestId("title-input")).toBeNull();
     expect(document.activeElement?.getAttribute("data-testid")).toBe("thread-title");
     expect(client.callsTo("threads.update")).toHaveLength(1);
-  });
-
-  // spec: UI-030
-  test("choosing a model or thinking level sets it and refreshes the session", async () => {
-    const { client, user } = setup();
-    const model = within(screen.getByTestId("model-select")).getByRole("button");
-    await waitFor(() => expect(model.textContent).toContain("Opus (anthropic)"));
-    await choose(user, "model-select", "Haiku (anthropic)");
-    expect(client.callsTo("thread.set_model").map((call) => call.params)).toEqual([
-      { threadId: "t1", provider: "anthropic", modelId: "haiku" },
-    ]);
-    await openMore(user);
-    await choose(user, "thinking-select", "off");
-    expect(client.callsTo("thread.set_thinking").map((call) => call.params)).toEqual([
-      { threadId: "t1", level: "off" },
-    ]);
-    await waitFor(() => expect(client.callsTo("thread.state")).toHaveLength(3));
   });
 
   // spec: UI-030
@@ -390,7 +300,7 @@ describe("omfp:header", () => {
       }));
 
     contextAt(180_000);
-    await choose(test.user, "thinking-select", "off");
+    act(() => test.host.window.set(MODEL_REVISION, 1));
     await waitFor(() => expect(marker()?.style.insetInlineStart).toBe("90%"));
     const label = "42% of 200k; Auto-compaction threshold: 180,000 tokens";
     expect(meter().parentElement?.title).toBe(label);
@@ -405,55 +315,6 @@ describe("omfp:header", () => {
     test.flush();
     await waitFor(() => expect(marker() === null).toBe(true));
     expect(meter().parentElement?.title).toBe("42% of 200k");
-  });
-
-  // spec: UI-030, UI-1967, UI-1968, UI-1972
-  test("sending waits for the selected model to be applied without losing the first message", async () => {
-    const base = testHost();
-    answer(base.client);
-    base.client.answers.delete("thread.set_model");
-    base.host.window.set(SELECTED_THREAD, "t1");
-    const { client, flush } = renderWithHost(
-      <>
-        <HeaderWidget />
-        <Composer threadId="t1" busy={false} abortable={false} commands={[]} />
-      </>,
-      base,
-    );
-    client.connected();
-    client.index({ workspaces: [workspace("w1")], threads: [thread("t1", "", "w1")] });
-    flush();
-    const user = userEvent.setup();
-    await user.type(screen.getByTestId("composer-input"), "first message");
-    expect(screen.getByTestId("send").hasAttribute("disabled")).toBe(false);
-    await choose(user, "model-select", "Haiku (anthropic)");
-    expect(screen.getByTestId("send-status").textContent).toBe("Switching model…");
-    expect(screen.getByTestId("send").hasAttribute("disabled")).toBe(true);
-    expect(document.activeElement === screen.getByTestId("composer-input")).toBe(true);
-    await user.keyboard("{Enter}");
-    expect(client.callsTo("thread.prompt")).toHaveLength(0);
-    expect(screen.getByTestId("composer-input")).toHaveProperty("value", "first message");
-    act(() => screen.getByTestId("composer-input").blur());
-    await act(async () => client.callsTo("thread.set_model")[0]?.reject(new Error("Model unavailable")));
-    expect(base.host.window.get(ERRORS).map(({ text }) => text)).toEqual(["Model unavailable"]);
-    expect(document.activeElement === screen.getByTestId("composer-input")).toBe(false);
-    expect(screen.getByTestId("send-status").textContent).toBe("");
-    expect(screen.getByTestId("send").hasAttribute("disabled")).toBe(false);
-    expect(screen.getByTestId("composer-input")).toHaveProperty("value", "first message");
-    await choose(user, "model-select", "Haiku (anthropic)");
-    expect(screen.getByTestId("send-status").textContent).toBe("Switching model…");
-    expect(document.activeElement === screen.getByTestId("composer-input")).toBe(true);
-    act(() => screen.getByTestId("composer-input").blur());
-    act(() => client.callsTo("thread.set_model")[1]?.resolve({}));
-    await waitFor(() => expect(screen.getByTestId("send").hasAttribute("disabled")).toBe(false));
-    expect(document.activeElement === screen.getByTestId("composer-input")).toBe(false);
-    expect(screen.getByTestId("send-status").textContent).toBe("");
-    expect(client.callsTo("thread.prompt")).toHaveLength(0);
-    await user.click(screen.getByTestId("send"));
-    expect(screen.getByTestId("send-status").textContent).toBe("Sending…");
-    expect(client.callsTo("thread.prompt").map((call) => call.params)).toEqual([
-      { threadId: "t1", text: "first message" },
-    ]);
   });
 
   // spec: UI-030, UI-482, UI-524
@@ -545,18 +406,17 @@ describe("omfp:header", () => {
   });
 
   // spec: UI-482, UI-030
-  test("the title row: the title, the state, the model and ⋯; everything else only in the ⋯", async () => {
+  test("the title row: the title, the state and ⋯; everything else only in the ⋯, the model in the message box", async () => {
     const { user } = setup();
     const header = screen.getByTestId("thread-header");
     const ids = [...header.querySelectorAll("[data-testid]")].map((e) => e.getAttribute("data-testid"));
-    // `hidden-select-container` is React Aria's hidden native select inside the model's.
-    expect(ids).toEqual(["thread-title", "thread-state", "model-select", "hidden-select-container", "header-more"]);
+    expect(ids).toEqual(["thread-title", "thread-state", "header-more"]);
     const more = await openMore(user);
     expect(
-      ["rename-thread", "archive-thread", "delete-thread", "process-action", "thinking-select", "model-select"].map(
+      ["rename-thread", "archive-thread", "delete-thread", "process-action", "model-switcher"].map(
         (testid) => within(more).queryAllByTestId(testid).length,
       ),
-    ).toEqual([1, 1, 1, 1, 1, 0]);
+    ).toEqual([1, 1, 1, 1, 0]);
   });
 
   // spec: UI-483
@@ -578,18 +438,18 @@ describe("omfp:header", () => {
   });
 
   // spec: UI-202
-  test("the header is one row at any width: title, state, model and a ⋯ popover with the rest", async () => {
+  test("the header is one row at any width: title, state and a ⋯ popover with the rest", async () => {
     const restore = installResizeObserver();
     try {
       const { client, user } = setup();
       const header = screen.getByTestId("thread-header");
       const inHeader = (testid: string) => within(header).queryAllByTestId(testid).length;
-      const row = ["thread-title", "thread-state", "model-select", "header-more", "process-action", "archive-thread"];
+      const row = ["thread-title", "thread-state", "header-more", "process-action", "archive-thread"];
       for (const width of [600, 1000]) {
         resize(header, width);
         expect(header.dataset.compact).toBeUndefined();
-        expect(row.map(inHeader)).toEqual([1, 1, 1, 1, 0, 0]);
-        expect(["thinking-select", "rename-thread"].map(inHeader)).toEqual([0, 0]);
+        expect(row.map(inHeader)).toEqual([1, 1, 1, 0, 0]);
+        expect(["model-switcher", "rename-thread"].map(inHeader)).toEqual([0, 0]);
       }
       resize(header, 600);
       await fromMore(user, "rename-thread");
@@ -631,7 +491,13 @@ describe("omfp:header", () => {
     base.client.answers.set("auth.models", () => ({ models: [opus] }));
     base.client.answers.set("thread.session", () => ({ model: "anthropic/claude-opus-5-5" }));
     base.host.window.set(SELECTED_THREAD, "t1");
-    const { client, host, flush } = renderWithHost(<HeaderWidget />, base);
+    const { client, host, flush } = renderWithHost(
+      <>
+        <HeaderWidget />
+        <ComposerWidget />
+      </>,
+      base,
+    );
     client.connected();
     const failed = thread("t1", "x", "w1", {
       process: {
@@ -641,18 +507,17 @@ describe("omfp:header", () => {
       },
     });
     client.index({ workspaces: [workspace("w1")], threads: [failed] });
+    client.thread("t1", []);
     flush();
     const user = userEvent.setup();
 
-    const select = screen.getByTestId("model-select");
-    await waitFor(() => expect(select.dataset.unavailable).toBe("true"));
+    await waitFor(() => expect(switcher().dataset.unavailable).toBe("true"));
     const more = await openMore(user);
     const note = within(more).getByTestId("model-unavailable");
     expect(note.textContent).toBe(
       "The saved model anthropic/claude-opus-5-5 is unavailable. Choose another model or log in to resume this conversation.",
     );
-    expect(select.dataset.unavailable).toBe("true");
-    expect(within(select).getByRole("button").textContent).toContain("anthropic/claude-opus-5-5 (unavailable)");
+    expect(switcher().textContent).toContain("anthropic/claude-opus-5-5 (unavailable)");
     // Read without starting omp; nothing is switched by itself.
     expect(client.callsTo("thread.state").length).toBe(0);
     expect(client.callsTo("thread.set_model").length).toBe(0);
@@ -663,139 +528,17 @@ describe("omfp:header", () => {
     expect(host.window.get(LOGIN)).toEqual({ providerId: undefined });
 
     // The saved model cannot be picked again; a usable one is stored and resumes the conversation.
-    await user.click(within(select).getByRole("button"));
+    await openSwitcher(user);
     const saved = await screen.findByRole("option", { name: "anthropic/claude-opus-5-5 (unavailable)" });
     expect(saved.getAttribute("aria-disabled")).toBe("true");
-    await user.click(await screen.findByRole("option", { name: "Opus (anthropic)" }));
+    await pick(user, "Opus (anthropic)");
     expect(client.callsTo("thread.set_model").map((call) => call.params)).toEqual([
       { threadId: "t1", provider: "anthropic", modelId: "opus" },
     ]);
   });
-
-  // spec: UI-385, UI-388
-  test("with no model the model list offers Log in, and a login of the window reads the models again", async () => {
-    setup();
-    // The default answer lists models: the selector shows.
-    await waitFor(() => expect(screen.queryAllByTestId("model-select").length).toBe(1));
-    expect(screen.queryAllByTestId("models-login").length).toBe(0);
-    cleanup();
-
-    const base = testHost();
-    answer(base.client);
-    base.client.answers.set("thread.models", () => ({ models: [] }));
-    base.client.answers.set("thread.state", () => ({ sessionId: "s" }));
-    base.host.window.set(SELECTED_THREAD, "t1");
-    const { client, host, flush } = renderWithHost(<HeaderWidget />, base);
-    client.connected();
-    client.index({ workspaces: [workspace("w1")], threads: [thread("t1", "checkout", "w1")] });
-    flush();
-    const login = await screen.findByTestId("models-login");
-    expect(screen.getByTestId("no-models").textContent).toBe("No modelsPi login");
-    await userEvent.setup().click(login);
-    expect(host.window.get(LOGIN)).toEqual({ providerId: undefined });
-
-    // A login worked: the models are read again and the list shows.
-    expect(client.callsTo("thread.models").length).toBe(1);
-    client.answers.set("thread.models", () => ({ models: [opus] }));
-    act(() => host.window.set(AUTH_REVISION, (revision) => revision + 1));
-    await waitFor(() => expect(client.callsTo("thread.models").length).toBe(2));
-    await screen.findByTestId("model-select");
-    expect(screen.queryAllByTestId("models-login").length).toBe(0);
-  });
-
-  // spec: UI-998, UI-030
-  test("stopped threads shown one after the other read the usable models once, again after a login", async () => {
-    const base = testHost();
-    answer(base.client);
-    base.client.answers.set("auth.models", () => ({ models: [opus] }));
-    base.host.window.set(SELECTED_THREAD, "t1");
-    const { client, host, flush } = renderWithHost(<HeaderWidget />, base);
-    client.connected();
-    const stopped = { process: { state: "stopped" } } as const;
-    client.index({
-      workspaces: [workspace("w1")],
-      threads: [thread("t1", "one", "w1", stopped), thread("t2", "two", "w1", stopped)],
-    });
-    flush();
-    await screen.findByTestId("model-select");
-    act(() => host.window.set(SELECTED_THREAD, "t2"));
-    await waitFor(() => expect(screen.getByTestId("thread-header").dataset.threadId).toBe("t2"));
-    await screen.findByTestId("model-select");
-    // Each `auth.models` starts a short-lived omp; nothing asked would start a thread's.
-    expect(client.calls.map((call) => call.method)).toEqual(["auth.models"]);
-
-    act(() => host.window.set(AUTH_REVISION, (revision) => revision + 1));
-    await waitFor(() => expect(client.callsTo("auth.models").length).toBe(2));
-  });
-});
-
-describe("`:model`, omp's `/model` in omfp", () => {
-  // spec: UI-980
-  test("thread.pickModel opens the header's model list; without a model it logs in", async () => {
-    const { client, host, user } = setup();
-    await waitFor(() =>
-      expect(within(screen.getByTestId("model-select")).getByRole("button").textContent).toContain("Opus (anthropic)"),
-    );
-    expect(host.commands.resolve("model")?.id).toBe("thread.pickModel");
-    act(() => {
-      host.commands.run("thread.pickModel");
-    });
-    await user.click(await screen.findByRole("option", { name: "Haiku (anthropic)" }));
-    expect(client.callsTo("thread.set_model").map((call) => call.params)).toEqual([
-      { threadId: "t1", provider: "anthropic", modelId: "haiku" },
-    ]);
-    cleanup();
-
-    const base = testHost();
-    answer(base.client);
-    base.client.answers.set("thread.models", () => ({ models: [] }));
-    base.client.answers.set("thread.state", () => ({ sessionId: "s" }));
-    base.host.window.set(SELECTED_THREAD, "t1");
-    const empty = renderWithHost(<HeaderWidget />, base);
-    empty.client.connected();
-    empty.client.index({ workspaces: [workspace("w1")], threads: [thread("t1", "checkout", "w1")] });
-    empty.flush();
-    await screen.findByTestId("models-login");
-    act(() => {
-      empty.host.commands.run("model");
-    });
-    expect(empty.host.window.get(LOGIN)).toEqual({ providerId: undefined });
-  });
 });
 
 describe("the header on a phone", () => {
-  // spec: UI-419
-  test("a thread's header gives way to the mode line; its ⋯ there holds the model, which :model opens", async () => {
-    const base = testHost();
-    answer(base.client);
-    base.host.window.set(SELECTED_THREAD, "t1");
-    base.host.window.set(FRAME_LAYOUT, "mobile");
-    const summary = thread("t1", "checkout", "w1");
-    const test = renderWithHost(
-      <>
-        <HeaderWidget />
-        <ThreadMoreButton summary={summary} shown />
-      </>,
-      base,
-    );
-    test.client.connected();
-    test.client.index({ workspaces: [workspace("w1", [folder("w1", "fe")])], threads: [summary] });
-    test.flush();
-    const user = userEvent.setup();
-    expect(screen.queryAllByTestId("thread-header").length).toBe(0);
-    // The model is in the popover only: `:model` opens the popover with its list.
-    expect(screen.queryAllByTestId("model-select").length).toBe(0);
-    act(() => {
-      test.host.commands.run("model");
-    });
-    const more = await screen.findByTestId("header-more-dialog");
-    expect(within(more).queryAllByTestId("model-select").length).toBe(1);
-    await user.click(await screen.findByRole("option", { name: "Haiku (anthropic)" }));
-    expect(test.client.callsTo("thread.set_model").map((call) => call.params)).toEqual([
-      { threadId: "t1", provider: "anthropic", modelId: "haiku" },
-    ]);
-  });
-
   // spec: UI-419, UI-1984
   test("on a phone a draft folds its controls into the single top mode bar instead of stacking a second header", () => {
     const base = testHost();
@@ -807,31 +550,6 @@ describe("the header on a phone", () => {
     test.client.index({ workspaces: [workspace("w1")], threads: [] });
     test.flush();
     expect(screen.queryAllByTestId("thread-header").length).toBe(0);
-  });
-
-  // spec: UI-419, UI-980
-  test("while the : line hides the ⋯, :model stays registered and opens the popover with its list once it shows", async () => {
-    const base = testHost();
-    answer(base.client);
-    base.host.window.set(SELECTED_THREAD, "t1");
-    const summary = thread("t1", "checkout", "w1");
-    const more = (shown: boolean) => (
-      <OmfpProvider host={base.host}>
-        <ThreadMoreButton summary={summary} shown={shown} />
-      </OmfpProvider>
-    );
-    const test = renderWithHost(<ThreadMoreButton summary={summary} shown={false} />, base);
-    test.client.connected();
-    test.client.index({ workspaces: [workspace("w1")], threads: [summary] });
-    test.flush();
-    expect(screen.queryAllByTestId("header-more").length).toBe(0);
-    act(() => {
-      expect(test.host.commands.run("model")).toBe(true);
-    });
-    test.view.rerender(more(true));
-    const dialog = await screen.findByTestId("header-more-dialog");
-    expect(within(dialog).queryAllByTestId("model-select").length).toBe(1);
-    expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toContain("Haiku (anthropic)");
   });
 
   // spec: UI-419
@@ -906,11 +624,10 @@ test("a managed thread keeps conversation actions and leaves process controls wi
 // spec: UI-1730
 test("a conversation-only agent never opens a Pi model picker or requests Pi controls, and a new offer takes effect", async () => {
   const basic = thread("t1", "checkout", "w1", { process: { state: "running" }, agentMethods: [] });
-  const test = setup(basic);
+  const test = setup(basic, undefined, undefined, <ComposerWidget />);
   const dialog = await openMore(test.user);
   expect(within(dialog).queryByTestId("compact-context") === null).toBe(true);
-  for (const id of ["model-select", "thinking-select", "no-models"])
-    expect(screen.queryByTestId(id) === null, id).toBe(true);
+  for (const id of ["model-switcher", "no-models"]) expect(screen.queryByTestId(id) === null, id).toBe(true);
   for (const method of ["thread.models", "thread.thinking_levels", "auth.models"] as const)
     expect(test.client.callsTo(method)).toHaveLength(0);
   test.client.index({
@@ -919,7 +636,8 @@ test("a conversation-only agent never opens a Pi model picker or requests Pi con
   });
   test.flush();
   await screen.findByTestId("compact-context");
-  await screen.findByTestId("model-select");
+  await screen.findByTestId("model-switcher");
+  // The header and the message box ask together.
   expect(test.client.callsTo("thread.models")).toHaveLength(1);
   expect(test.client.callsTo("thread.thinking_levels")).toHaveLength(0);
 });
@@ -1383,86 +1101,4 @@ test("copy the running chat as a clean link without a login or the current view 
   } finally {
     history.replaceState(null, "", original);
   }
-});
-
-// spec: UI-2051
-test("native drafts and threads offer reasoning selection on desktop and phone", async () => {
-  const user = userEvent.setup();
-  const draftTest = testHost();
-  const profile = { identity: away, offer: grant };
-  draftTest.client.answers.set("harnesses.list", () => ({ profiles: [profile] }));
-  draftTest.client.answers.set("harnesses.create", () =>
-    thread("t-native", "New", "w1", {
-      harness: away,
-      agentMethods: ["thread.thinking_levels", "thread.set_thinking"],
-    }),
-  );
-  draftTest.client.index({ workspaces: [workspace("w1")], threads: [] });
-  draftTest.host.window.set(DRAFT_THREAD, { workspaceId: "w1", harness: profile });
-  renderWithHost(<HeaderWidget widgetId="header" instanceId="h1" />, draftTest);
-  await choose(user, "draft-thinking-select", "xhigh");
-  expect(draftTest.host.window.get(DRAFT_THREAD)).toEqual({
-    workspaceId: "w1",
-    harness: profile,
-    thinkingLevel: "xhigh",
-  });
-  cleanup();
-
-  // Desktop native thread: reasoning select sits directly in the header row (both running and stopped).
-  const stoppedNative = thread("t-stop", "Stopped native", "w1", {
-    harness: away,
-    process: { state: "stopped" },
-    agentMethods: ["thread.thinking_levels", "thread.set_thinking"],
-  });
-  const stoppedTest = setup(stoppedNative);
-  stoppedTest.client.answers.set("thread.state", () => ({ thinkingLevel: "high" }));
-  stoppedTest.flush();
-  await waitFor(() =>
-    expect(within(screen.getByTestId("thinking-select")).getByRole("button").textContent).toContain("high"),
-  );
-  expect(stoppedTest.client.callsTo("thread.thinking_levels")).toHaveLength(0);
-  await choose(stoppedTest.user, "thinking-select", "xhigh");
-  expect(stoppedTest.client.callsTo("thread.set_thinking").map((c) => c.params)).toEqual([
-    { threadId: "t-stop", level: "xhigh" },
-  ]);
-  cleanup();
-
-  // Phone draft: the mode bar holds the draft's controls, so the reasoning select sits there (UI-1984).
-  const barTest = testHost();
-  barTest.client.answers.set("harnesses.list", () => ({ profiles: [profile] }));
-  barTest.client.index({ workspaces: [workspace("w1")], threads: [] });
-  const draft = { workspaceId: "w1", harness: profile };
-  barTest.host.window.set(FRAME_LAYOUT, "mobile");
-  barTest.host.window.set(DRAFT_THREAD, draft);
-  renderWithHost(<DraftModeControls draft={draft} />, barTest);
-  await choose(user, "draft-thinking-select", "low");
-  expect(barTest.host.window.get(DRAFT_THREAD)).toEqual({ ...draft, thinkingLevel: "low" });
-  cleanup();
-
-  // Phone native thread: reasoning select is available inside the ⋯ popover.
-  const phoneTest = testHost();
-  const runningNative = thread("t-phone", "Phone native", "w1", {
-    harness: away,
-    process: { state: "running" },
-    agentMethods: ["thread.thinking_levels", "thread.set_thinking"],
-  });
-  phoneTest.client.answers.set("thread.state", () => ({ thinkingLevel: "medium" }));
-  phoneTest.client.answers.set("thread.thinking_levels", () => ({
-    levels: ["low", "medium", "high", "xhigh", "max"],
-  }));
-  phoneTest.client.answers.set("thread.set_thinking", () => ({}));
-  phoneTest.client.index({ workspaces: [workspace("w1")], threads: [runningNative] });
-  phoneTest.host.window.set(FRAME_LAYOUT, "mobile");
-  renderWithHost(<ThreadMoreButton summary={runningNative} shown />, phoneTest);
-  phoneTest.client.connected();
-  phoneTest.flush();
-  const phoneUser = userEvent.setup();
-  const more = await openMore(phoneUser);
-  await waitFor(() =>
-    expect(within(within(more).getByTestId("thinking-select")).getByRole("button").textContent).toContain("medium"),
-  );
-  await choose(phoneUser, "thinking-select", "xhigh");
-  expect(phoneTest.client.callsTo("thread.set_thinking").map((c) => c.params)).toEqual([
-    { threadId: "t-phone", level: "xhigh" },
-  ]);
 });

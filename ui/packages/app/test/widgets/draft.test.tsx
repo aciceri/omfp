@@ -13,6 +13,7 @@ import { HeaderWidget } from "../../src/widgets/header/index.ts";
 import { DEFAULT_BINDINGS, folder, thread, workspace } from "../support/fixtures.ts";
 import { renderWithHost } from "../support/host.tsx";
 import { PointerMedia } from "../support/pointer.ts";
+import { closeSwitcher, openSwitcher, pick, switcher } from "../support/switcher.ts";
 import { ManualClock } from "./chat/harness.tsx";
 
 afterEach(cleanup);
@@ -64,6 +65,10 @@ describe("the configured default account (UI-2050)", () => {
     checksLogin: false,
   } as const;
   const claude = { offer: "a".repeat(64), identity };
+  const models = [
+    { id: "big", name: "Big", provider: "claude", isDefault: true, thinkingLevels: ["low", "xhigh"] },
+    { id: "small", name: "Small", provider: "claude" },
+  ];
   const codex = { offer: "b".repeat(64), identity: { ...identity, id: "Codex", kind: "codex" } } as const;
   const catalog = { profiles: [claude, codex], defaultOffer: claude.offer };
 
@@ -73,8 +78,7 @@ describe("the configured default account (UI-2050)", () => {
     await act(async () => client.callsTo("harnesses.list")[0]?.resolve(catalog));
     expect(host.window.get(DRAFT_THREAD)).toEqual({ workspaceId: "w1", harness: claude });
     expect(screen.getByTestId("draft-account").textContent).toContain("Claude");
-    await user.click(within(screen.getByTestId("harness-select")).getByRole("button"));
-    await user.click(screen.getByRole("option", { name: /^Pi/ }));
+    await pick(user, /^Pi/);
     expect(host.window.get(DRAFT_THREAD)).toEqual({ workspaceId: "w1", pi: true });
     act(() => threadActions(host).openDraft("w1"));
     expect(host.window.get(DRAFT_THREAD)).toEqual({ workspaceId: "w1", pi: true });
@@ -100,8 +104,9 @@ describe("the configured default account (UI-2050)", () => {
   test("an effort chosen on the default account goes with the first message", async () => {
     const { client, user } = setup(undefined, { accounts: false });
     await act(async () => client.callsTo("harnesses.list")[0]?.resolve(catalog));
-    await user.click(within(screen.getByTestId("draft-thinking-select")).getByRole("button"));
-    await user.click(screen.getByRole("option", { name: "xhigh" }));
+    await act(async () => client.callsTo("harnesses.models")[0]?.resolve({ models }));
+    await pick(user, "xhigh");
+    await closeSwitcher(user);
     await user.type(screen.getByTestId("composer-input"), "hello{Enter}");
     expect(client.callsTo("harnesses.create").map((c) => c.params)).toEqual([
       { workspaceId: "w1", offer: claude.offer, access: "full", thinkingLevel: "xhigh", prompt: "hello" },
@@ -132,18 +137,21 @@ describe("draft thread", () => {
       { offer: "c".repeat(64), identity: { ...local, id: "Three", kind: "antigravity" } },
     ] as const;
     await act(async () => client.callsTo("harnesses.list")[0]?.resolve({ profiles }));
-    const picker = within(screen.getByTestId("harness-select")).getByRole("button");
-    await user.click(picker);
+    await openSwitcher(user);
     const option = (name: RegExp) => screen.getByRole("option", { name });
-    expect(option(/^Pi/).textContent).toMatch(/:login.*provider/);
-    expect(option(/One.*Claude Code/).textContent).toMatch(/Claude Agent SDK.*Claude Code CLI sign-in/);
-    expect(option(/Two.*Codex/).textContent).toMatch(/Codex app-server.*Codex CLI sign-in/);
-    const agy = option(/Three.*Antigravity/);
-    expect(agy.textContent).toMatch(/agy acp.*Antigravity CLI sign-in.*Login unchecked/);
-    await user.click(agy);
+    const info = (name: RegExp) => option(name).querySelector("[title]")?.getAttribute("title");
+    expect(option(/^Pi/).textContent).toMatch(/Provider logins/);
+    expect(info(/^Pi/)).toMatch(/:login.*provider/);
+    expect(option(/One.*Claude Code/).textContent).toMatch(/work on desk.*Supervised/);
+    expect(info(/One.*Claude Code/)).toMatch(/Claude Agent SDK.*Claude Code CLI sign-in/);
+    expect(info(/Two.*Codex/)).toMatch(/Codex app-server.*Codex CLI sign-in/);
+    expect(info(/Three.*Antigravity/)).toMatch(/agy acp.*Antigravity CLI sign-in.*Login unchecked/);
+    await user.click(option(/Three.*Antigravity/));
     expect(screen.getByTestId("draft-account").textContent).toContain("agy acp");
-    expect(screen.queryByTestId("model-select")).toBeNull();
-    await user.click(picker);
+    expect(client.callsTo("harnesses.models").map((call) => call.params)).toEqual([
+      { workspaceId: "w1", offer: "c".repeat(64) },
+    ]);
+    // The switcher stays open for the account's model.
     await user.click(option(/^Pi/));
     expect(screen.queryByTestId("draft-account")).toBeNull();
     expect(host.window.get(DRAFT_THREAD)).toEqual({ workspaceId: "w1", pi: true });
@@ -160,14 +168,13 @@ describe("draft thread", () => {
         ...(pi ? ["threads.create", "auth.login", "auth.models"] : []),
       ]);
       await act(async () => client.callsTo("harnesses.list")[0]?.resolve({ profiles: [] }));
-      await user.click(within(screen.getByTestId("harness-select")).getByRole("button"));
-      const help = screen.getByRole("option", { name: /No native profiles/ });
-      expect(help.getAttribute("aria-disabled")).toBe("true");
+      const dialog = await openSwitcher(user);
+      const help = screen.getByTestId("accounts-note");
       expect(help.textContent).toMatch(
-        /separate profile.*this machine.*Claude Code.*Codex.*Antigravity.*profile.s CLI.*harnesses\.json/,
+        /No native profiles.*separate profile.*this machine.*Claude Code.*Codex.*Antigravity.*profile.s CLI.*harnesses\.json/,
       );
       expect(screen.queryAllByRole("option", { name: /^Pi/ })).toHaveLength(pi ? 1 : 0);
-      if (!pi) expect(screen.getByRole("listbox").textContent).not.toContain(":login");
+      if (!pi) expect(dialog.textContent).not.toContain(":login");
       expect(client.callsTo("auth.login")).toHaveLength(0);
       expect(client.callsTo("harnesses.create")).toHaveLength(0);
       cleanup();
@@ -180,20 +187,19 @@ describe("draft thread", () => {
       const { client, user, host } = setup(["harnesses.create", "harnesses.list"]);
       const input = screen.getByTestId("composer-input");
       await user.type(input, "still writing{Enter}");
-      const picker = within(screen.getByTestId("harness-select")).getByRole("button");
-      await user.click(picker);
-      const waiting = () => screen.getByRole("option", { name: /Loading accounts/ });
-      expect(waiting().getAttribute("aria-disabled")).toBe("true");
+      await openSwitcher(user);
+      const note = () => screen.queryByTestId("accounts-note")?.textContent;
+      expect(note()).toMatch(/Loading accounts/);
       const requests = () => client.callsTo("harnesses.list");
       expect(requests()).toHaveLength(1);
-      if (outcome === "closed") await user.keyboard("{Escape}");
+      if (outcome === "closed") await closeSwitcher(user);
       if (outcome === "retry") {
         await act(async () => requests()[0]?.reject(new Error("Catalog unavailable.")));
-        expect(screen.getByRole("option", { name: /Cannot read/ }).getAttribute("aria-disabled")).toBe("true");
-        await user.keyboard("{Escape}");
-        await user.click(picker);
+        expect(note()).toMatch(/Cannot read/);
+        await closeSwitcher(user);
+        await openSwitcher(user);
         expect(requests()).toHaveLength(2);
-        expect(waiting().getAttribute("aria-disabled")).toBe("true");
+        expect(note()).toMatch(/Loading accounts/);
       }
       const identity = {
         id: "Work",
@@ -207,7 +213,7 @@ describe("draft thread", () => {
       const offer = "c".repeat(64);
       const profiles = outcome === "empty" ? [] : [{ identity, offer }];
       await act(async () => requests().at(-1)?.resolve({ profiles }));
-      expect(screen.queryAllByRole("option", { name: /Loading accounts/ })).toHaveLength(0);
+      expect(note() ?? "").not.toMatch(/Loading accounts/);
       expect(client.callsTo("harnesses.create")).toHaveLength(0);
       expect(host.window.get(DRAFT_THREAD)?.harness).toBeUndefined();
       expect(host.window.get(DRAFT_MESSAGE).text).toBe("still writing");
@@ -216,11 +222,13 @@ describe("draft thread", () => {
       if (outcome === "closed") {
         expect(screen.queryAllByRole("listbox")).toHaveLength(0);
       } else if (outcome === "empty") {
-        expect(screen.getByRole("option", { name: /No native profiles/ }).getAttribute("aria-disabled")).toBe("true");
+        expect(note()).toMatch(/No native profiles/);
       } else {
-        await user.click(screen.getByRole("option", { name: /Work.*office/ }));
+        await pick(user, /Work.*office/);
         expect(send.disabled).toBe(false);
         expect(client.callsTo("harnesses.create")).toHaveLength(0);
+        // Closing it leads back to the message.
+        await closeSwitcher(user);
         await user.keyboard("{Enter}");
         expect(client.callsTo("harnesses.create").map((call) => call.params)).toEqual([
           { workspaceId: "w1", offer, access: "full", prompt: "still writing" },
@@ -244,25 +252,23 @@ describe("draft thread", () => {
     } as const;
     const offer = "b".repeat(64);
     // The picker takes a click while the accounts load (UI-1976); nothing is sent until one is chosen.
-    const loading = within(screen.getByTestId("harness-select")).getByRole("button");
-    expect(loading.hasAttribute("disabled")).toBe(false);
+    expect(switcher().disabled).toBe(false);
     await act(async () => client.callsTo("harnesses.list")[0]?.resolve({ profiles: [{ identity, offer }] }));
     const input = screen.getByTestId("composer-input");
     await user.type(input, "draft{Enter}");
-    expect(screen.queryByTestId("model-select") === null).toBe(true);
     expect(client.callsTo("auth.models")).toHaveLength(0);
     expect(client.callsTo("threads.create")).toHaveLength(0);
     expect(client.callsTo("harnesses.create")).toHaveLength(0);
     expect(await threadActions(host).sendDraft()).toBe(false);
     expect((screen.getByTestId("send") as HTMLButtonElement).disabled).toBe(true);
-    const picker = within(await screen.findByTestId("harness-select")).getByRole("button");
-    expect(picker.hasAttribute("disabled")).toBe(false);
-    expect(picker.textContent).toContain("Select account");
+    expect(switcher().disabled).toBe(false);
+    expect(switcher().textContent).toContain("Select account");
     expect(screen.queryByTestId("draft-account")).toBeNull();
-    await user.click(picker);
+    await openSwitcher(user);
     await screen.findByRole("option", { name: /Work.*office/ });
-    expect(screen.queryByRole("option", { name: "Pi" })).toBeNull();
-    await user.click(screen.getByRole("option", { name: /Work.*office/ }));
+    expect(screen.queryByRole("option", { name: /^Pi/ })).toBeNull();
+    await pick(user, /Work.*office/);
+    await closeSwitcher(user);
     const destination = screen.getByTestId("draft-account");
     expect(destination.textContent).toContain("Work · Claude Code · office · desk · Full YOLO");
     expect(destination.textContent).toContain("Native tools only · Login check required");
@@ -289,10 +295,8 @@ describe("draft thread", () => {
     } as const;
     const offer = "a".repeat(64);
     act(() => client.callsTo("harnesses.list")[0]?.resolve({ profiles: [{ identity, offer }] }));
-    const label = await screen.findByTestId("harness-select");
-    await user.click(within(label).getByRole("button"));
-    await user.click(await screen.findByRole("option", { name: /Work.*office.*laptop.*Full YOLO/i }));
-    expect(screen.queryByTestId("model-select")).toBeNull();
+    await pick(user, /Work.*office.*laptop.*Full YOLO/i);
+    await closeSwitcher(user);
     expect(host.window.get(DRAFT_THREAD)?.harness?.identity).toEqual(identity);
     await user.type(screen.getByTestId("composer-input"), "work prompt{Enter}");
     expect(client.callsTo("harnesses.create").map((c) => c.params)).toEqual([
@@ -425,20 +429,20 @@ describe("draft thread", () => {
     const chip = await screen.findByTestId("harness-account");
     expect(chip.textContent).toMatch(/Desk.*Codex.*home.*mac.*Supervised/);
     expect(chip.title).toContain("unchecked");
-    expect(screen.queryByTestId("model-select")).toBeNull();
+    expect(screen.queryByTestId("model-switcher")).toBeNull();
     expect(client.callsTo("thread.models")).toHaveLength(0);
   });
   // spec: UI-023, UI-030
-  test("it shows an empty conversation, a placeholder title with the model beside it, and a focused composer", async () => {
+  test("it shows an empty conversation, a placeholder title, the model in the message box, and a focused composer", async () => {
     setup();
     expect(screen.getByTestId("draft-thread-view").dataset.workspaceId).toBe("w1");
     expect(screen.getByTestId("draft-empty").textContent).toContain("send the first message");
     const header = screen.getByTestId("thread-header");
     expect(header.dataset.draft).toBe("true");
     expect(within(header).getByTestId("thread-title").textContent).toBe("New thread");
-    // The model is in the title row; no bar, no workspace chip.
-    const top = header.querySelector(".omfp-chat-header__top");
-    expect(top?.querySelectorAll("[data-testid='model-select']").length).toBe(1);
+    // Account, model and effort are in the message box; the header has no bar and no workspace chip.
+    expect(within(header).queryAllByRole("button")).toHaveLength(0);
+    expect(within(screen.getByTestId("composer")).getAllByTestId("model-switcher")).toHaveLength(1);
     expect([
       header.querySelectorAll(".omfp-chat-header__bar").length,
       within(header).queryAllByTestId("workspace-chip").length,
@@ -461,8 +465,8 @@ describe("draft thread", () => {
     expect(button.disabled).toBe(true);
     await user.keyboard("hello");
     expect(button.disabled).toBe(false);
-    await user.click(within(screen.getByTestId("model-select")).getByRole("button"));
-    await user.click(await screen.findByRole("option", { name: "Chosen model (fake)" }));
+    await pick(user, "Chosen model (fake)");
+    await closeSwitcher(user);
     expect(button.disabled).toBe(false);
     expect(document.activeElement === field).toBe(true);
     await user.keyboard("{Enter}{Enter}");
@@ -685,16 +689,15 @@ describe("draft thread", () => {
         models: [{ id: "chosen", name: "Chosen model", provider: "fake" }],
       }),
     );
-    await user.click(within(screen.getByTestId("model-select")).getByRole("button"));
-    await user.click(await screen.findByRole("option", { name: "Chosen model (fake)" }));
+    await pick(user, "Chosen model (fake)");
+    await closeSwitcher(user);
     expect(client.callsTo("threads.create")).toHaveLength(0);
     await user.type(screen.getByTestId("composer-input"), "first prompt{Enter}");
-    const picker = () => within(screen.getByTestId("model-select")).getByRole("button");
     // The thread is created with the model chosen so far: no change while the creation is on its way.
-    expect(picker().hasAttribute("disabled")).toBe(true);
+    expect(switcher().disabled).toBe(true);
     act(() => client.callsTo("threads.create")[0]?.reject(new Error("try again")));
     await waitFor(() => expect(screen.getByTestId("send").hasAttribute("disabled")).toBe(false));
-    expect(picker().hasAttribute("disabled")).toBe(false);
+    expect(switcher().disabled).toBe(false);
     expect(host.window.get(DRAFT_THREAD)).toEqual({ workspaceId: "w1", model: "fake/chosen" });
     await user.click(screen.getByTestId("send"));
     expect(client.callsTo("threads.create").map((call) => call.params)).toEqual([
@@ -836,7 +839,7 @@ describe("draft thread", () => {
     expect(status()).toBe("Preparing message…");
     expect(button.disabled).toBe(true);
     expect(input.readOnly).toBe(true);
-    expect(within(screen.getByTestId("model-select")).getByRole<HTMLButtonElement>("button").disabled).toBe(true);
+    expect(switcher().disabled).toBe(true);
     expect(client.callsTo("threads.create")).toHaveLength(0);
     await act(async () => {
       slow.release();

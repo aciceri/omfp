@@ -196,7 +196,14 @@ test("the daemon stores what a thread was set with, for its own host only", asyn
       await socket.request("thread.set_model", { threadId, provider: "anthropic", modelId: "claude-opus-5-5" }),
     ).toMatchObject({ ok: false, error: { code: "omp_error" } });
     expect(resultOf(await socket.request("thread.models", { threadId }))).toEqual({
-      models: [{ id: "faux-1", name: "Faux 1", provider: "faux" }],
+      models: [
+        {
+          id: "faux-1",
+          name: "Faux 1",
+          provider: "faux",
+          thinkingLevels: ["off", "minimal", "low", "medium", "high"],
+        },
+      ],
     });
     expect(await socket.request(STORED_CHOICE_METHOD, { threadId })).toMatchObject({
       ok: false,

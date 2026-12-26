@@ -184,6 +184,50 @@ export interface ModelOption {
   readonly note?: string;
   readonly rank?: number;
   readonly unavailable?: true;
+  /** What the model is for. */
+  readonly description?: string;
+  /** The efforts it takes, weakest first; absent when there is none to choose or its harness does not say. */
+  readonly thinkingLevels?: readonly string[];
+  readonly defaultThinkingLevel?: string;
+  /** What the account runs when no model was chosen. */
+  readonly isDefault?: true;
+  /** Behind `Show more` (UI-2053). */
+  readonly older?: true;
+}
+
+/** A model (`provider/id`) and an effort as chosen; an absent one is the account's own default. */
+export interface ModelChoice {
+  readonly model?: string;
+  readonly thinkingLevel?: string;
+}
+
+/** The stored choices of {@link ModelChoice} by account; malformed ones are dropped. */
+export function decodeModelChoices(stored: unknown): Readonly<Record<string, ModelChoice>> | undefined {
+  const kept = record(stored);
+  if (kept === undefined || Array.isArray(stored)) return undefined;
+  return Object.fromEntries(
+    Object.entries(kept).flatMap(([account, value]) => {
+      const { model, thinkingLevel } = record(value) ?? {};
+      const choice: ModelChoice = {
+        ...(typeof model === "string" && splitModel(model) !== undefined ? { model } : {}),
+        ...(typeof thinkingLevel === "string" && thinkingLevel !== "" ? { thinkingLevel } : {}),
+      };
+      return Object.keys(choice).length === 0 ? [] : [[account, choice]];
+    }),
+  );
+}
+
+/** The efforts to offer beside `model`: its own, else those its session reported; with none, none (UI-2053). */
+export function effortLevels(model: ModelOption | undefined, reported: readonly string[]): readonly string[] {
+  return model?.thinkingLevels ?? reported;
+}
+
+/** `choice` with its model changed to `model`: the effort stays only if that model takes it (UI-2053). */
+export function withModel(choice: ModelChoice, model: ModelOption): ModelChoice {
+  const { thinkingLevel } = choice;
+  const kept =
+    thinkingLevel !== undefined && (model.thinkingLevels === undefined || model.thinkingLevels.includes(thinkingLevel));
+  return { model: model.value, ...(kept ? { thinkingLevel } : {}) };
 }
 
 /** What the process can do next: stop a running or starting one, restart a stopped or failed one. */
@@ -313,6 +357,11 @@ export function modelOption(model: ModelInfo): ModelOption {
     name: model.name,
     ...(model.label === undefined ? {} : { note: model.label }),
     ...(model.rank === undefined ? {} : { rank: model.rank }),
+    ...(model.description === undefined ? {} : { description: model.description }),
+    ...(model.thinkingLevels === undefined ? {} : { thinkingLevels: model.thinkingLevels }),
+    ...(model.defaultThinkingLevel === undefined ? {} : { defaultThinkingLevel: model.defaultThinkingLevel }),
+    ...(model.isDefault ? { isDefault: true as const } : {}),
+    ...(model.older ? { older: true as const } : {}),
   };
 }
 
@@ -499,7 +548,8 @@ export function decodeSession(result: unknown): SessionDetails {
 
 function decodeModel(value: unknown): ModelInfo | undefined {
   const model = record(value);
-  const { id, name, provider, label, rank } = model ?? {};
+  const { id, name, provider, label, rank, description, thinkingLevels, defaultThinkingLevel, isDefault, older } =
+    model ?? {};
   return typeof id === "string" && typeof name === "string" && typeof provider === "string"
     ? {
         id,
@@ -507,6 +557,13 @@ function decodeModel(value: unknown): ModelInfo | undefined {
         provider,
         ...(typeof label === "string" && label.trim() !== "" ? { label } : {}),
         ...(typeof rank === "number" && Number.isFinite(rank) ? { rank } : {}),
+        ...(typeof description === "string" && description.trim() !== "" ? { description } : {}),
+        ...(Array.isArray(thinkingLevels)
+          ? { thinkingLevels: thinkingLevels.filter((level): level is string => typeof level === "string") }
+          : {}),
+        ...(typeof defaultThinkingLevel === "string" ? { defaultThinkingLevel } : {}),
+        ...(isDefault === true ? { isDefault } : {}),
+        ...(older === true ? { older } : {}),
       }
     : undefined;
 }

@@ -54,7 +54,8 @@ serveHost<NativeInit>(async (endpoint, init) => {
       command: profile.command,
       env: profileEnvironment(kind, profile),
       authorize,
-      ...(profile.model && { model: profile.model }),
+      // The chat's own choice goes ahead of the profile's.
+      ...((init.model ?? profile.model) && { model: init.model ?? profile.model }),
       ...(init.thinkingLevel && { thinkingLevel: init.thinkingLevel }),
       ...(profile.login && { login: profile.login }),
       ...(profile.organization && { organization: profile.organization }),
@@ -96,17 +97,23 @@ serveHost<NativeInit>(async (endpoint, init) => {
     resources.defer("turn", () => conversation.stop(null));
     serve(endpoint, Conversation, conversation);
     serve(endpoint, Queue, conversation.queue);
-    if (session.thinking !== undefined) {
-      const thinking = session.thinking;
+    if (session.choices !== undefined) {
+      const { list, current, setModel, thinking } = session.choices;
       serve(
         endpoint,
-        { levels: Models.levels, setThinking: Models.setThinking, current: Models.current },
-        {
-          levels: async () => ({ levels: [...(await thinking.levels())] }),
-          setThinking: async ({ level }) => await thinking.set(level),
-          current: async () => await thinking.current(),
-        },
+        { list: Models.list, current: Models.current },
+        { list: () => ({ models: [...list()] }), current },
       );
+      if (setModel) serve(endpoint, { set: Models.set }, { set: async (choice) => await setModel(choice) });
+      if (thinking)
+        serve(
+          endpoint,
+          { levels: Models.levels, setThinking: Models.setThinking },
+          {
+            levels: () => ({ levels: [...thinking.levels()] }),
+            setThinking: async ({ level }) => await thinking.set(level),
+          },
+        );
     }
     const sessionFile = `omfp:thread/${threadId}`;
     publish(

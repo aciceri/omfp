@@ -26,6 +26,7 @@ function finish(text: string, status = "completed") {
 }
 let initialized = false;
 let currentEffort = "medium";
+let currentModel = "fixture";
 const supportedEfforts = ["low", "medium", "high", "xhigh", "max"];
 for await (const line of console) {
   const frame: unknown = JSON.parse(line);
@@ -65,6 +66,7 @@ for await (const line of console) {
       if (frame.method === "thread/resume" && (bridge ? "excludeTurns" in params : params.excludeTurns !== true))
         throw new Error("Resume options did not match the advertised app-server.");
       const full = params.sandbox === "danger-full-access";
+      if (typeof params.model === "string" && !process.argv.includes(params.model)) currentModel = params.model;
       if (isObject(params.config)) {
         if (isObject(params.config.mcp_servers)) tools = await connectTools(params.config.mcp_servers);
         if (typeof params.config.model_reasoning_effort === "string")
@@ -80,7 +82,7 @@ for await (const line of console) {
       result({
         thread: { id: wrong ? "other" : id, cwd: params.cwd, reasoningEffort: currentEffort },
         cwd: params.cwd,
-        model: "fixture",
+        model: currentModel,
         modelProvider: "fixture",
         reasoningEffort: currentEffort,
         approvalPolicy: params.approvalPolicy,
@@ -88,6 +90,9 @@ for await (const line of console) {
       });
       break;
     }
+    case "config/read":
+      result({ config: { model: null, model_reasoning_effort: null } });
+      break;
     case "model/list":
       result({
         data: process.argv.includes("no-effort")
@@ -104,6 +109,16 @@ for await (const line of console) {
                   description: reasoningEffort,
                 })),
               },
+              {
+                id: "fixture-mini",
+                model: "fixture-mini",
+                displayName: "Fixture Mini",
+                description: "Fast and small.",
+                isDefault: false,
+                defaultReasoningEffort: "low",
+                supportedReasoningEfforts: [{ reasoningEffort: "low" }, { reasoningEffort: "medium" }],
+              },
+              { id: "fixture-review", model: "fixture-review", displayName: "Review", hidden: true },
             ],
       });
       break;
@@ -144,6 +159,7 @@ for await (const line of console) {
       const text = Array.isArray(params.input) && isObject(params.input[0]) ? params.input[0].text : undefined;
       if (params.threadId !== id || typeof text !== "string") throw new Error("Wrong thread or inputs");
       if (typeof params.effort === "string") currentEffort = params.effort;
+      if (typeof params.model === "string") currentModel = params.model;
       if (text === "refuse") {
         send({ id: frame.id, error: { code: -32602, message: "sensitive diagnostic" } });
         break;
@@ -155,6 +171,10 @@ for await (const line of console) {
         item: { type: "agentMessage", id: "cross", text: "cross-thread" },
       });
       result({ turn: { id: turnId, status: "inProgress" } });
+      if (text === "model?") {
+        finish(`model=${currentModel} effort=${currentEffort}`);
+        break;
+      }
       if (text === "effort?") {
         finish(`effort=${currentEffort}`);
         break;

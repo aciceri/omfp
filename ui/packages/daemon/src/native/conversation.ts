@@ -3,7 +3,7 @@
  * and terminal condition. No waiting draft is replayed after an uncertain dispatch.
  */
 import { type AgentEvent, type ThreadEvent, wireEvent } from "@omfp/core";
-import { EFFECT_UNKNOWN } from "@omfp/protocol";
+import { type AvailableModel, EFFECT_UNKNOWN } from "@omfp/protocol";
 import type { Conversation, InteractionAnswer, Said, Taken, Withdrawn } from "../agent/conversation.ts";
 import type { ModelChoiceState, Queue, QueueEdit } from "../agent/operations.ts";
 import type { Does } from "../capability.ts";
@@ -20,17 +20,36 @@ export interface Turn {
   accept(): void;
   emit(event: Output): void;
 }
-export interface NativeThinking {
-  levels(): Promise<readonly string[]> | readonly string[];
-  set(level: string): Promise<ModelChoiceState> | ModelChoiceState;
-  current(): Promise<ModelChoiceState> | ModelChoiceState;
+/** What a chat can run with (DMN-2032, DMN-2051). A part is present only when the installed CLI supports it. */
+export interface NativeChoices {
+  readonly list: () => readonly AvailableModel[];
+  readonly current: () => ModelChoiceState;
+  /** Switches the model. The levels come from the account's catalog for a CLI that only describes the selected one. */
+  readonly setModel?: (choice: ModelPick) => Promise<ModelChoiceState> | ModelChoiceState;
+  readonly thinking?: {
+    readonly levels: () => readonly string[];
+    readonly set: (level: string) => Promise<ModelChoiceState> | ModelChoiceState;
+  };
+}
+export interface ModelPick {
+  readonly modelId: string;
+  readonly thinkingLevel?: string | undefined;
+  readonly thinkingLevels?: readonly string[] | undefined;
+}
+export function unknownLevel(level: string, levels: readonly string[]) {
+  return new RpcFailure(
+    "bad_request",
+    levels.length === 0
+      ? `This model has no reasoning levels. ${level} was not set.`
+      : `Unknown reasoning level ${level}. Choose one of: ${levels.join(", ")}.`,
+  );
 }
 export interface Session {
   /** Resolves on terminal evidence, including after cancellation. A lost receipt or terminal signal rejects. */
   run(input: Readonly<Waiting>, turn: Turn): Promise<void>;
   steer?(input: Readonly<Waiting>, signal: AbortSignal): Promise<void>;
   answer?(answer: InteractionAnswer): Promise<void>;
-  readonly thinking?: NativeThinking;
+  readonly choices?: NativeChoices;
 }
 
 const MAX_WAITING = 64;

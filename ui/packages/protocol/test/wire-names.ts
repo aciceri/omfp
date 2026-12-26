@@ -30,6 +30,7 @@ export const WIRE_NAMES: Readonly<
       "workspaces.write_file",
       "workspaces.reorder",
       "harnesses.list",
+      "harnesses.models",
       "harnesses.create",
       "harnesses.handoff",
       "handoffs.list",

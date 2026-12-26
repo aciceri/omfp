@@ -10,7 +10,7 @@
  */
 
 import { join } from "node:path";
-import type { AgentsSettings, AvailableModels, Empty } from "@omfp/protocol";
+import type { AgentsSettings, AvailableModel, AvailableModels, Empty } from "@omfp/protocol";
 import {
   MODEL_APPLIED_NOTICE,
   RECOVERED_CHOICE_METHOD,
@@ -21,6 +21,10 @@ import {
 import { isLevel } from "../../contracts.ts";
 import type { KernelContext, Principal } from "../../kernel/context.ts";
 import { Params } from "../../kernel/errors.ts";
+import type { ThreadRuntime } from "../../kernel/threads.ts";
+import { levelFor } from "../../native/catalog.ts";
+import type { NativeModels } from "../../native/models.ts";
+import { type LocalProfile, resolveProfile } from "../../native/profiles.ts";
 import { createModelRuntime } from "../../pi/models.ts";
 import { RpcFailure } from "../../rpc.ts";
 import { type DeclaredSettings, mergeSettings } from "../../workspace/settings.ts";
@@ -154,19 +158,100 @@ export function rememberThinking(k: KernelContext, threadId: string, level: stri
     .run(threadId, level);
 }
 
-/** The thread's stored thinking level, if any, without starting its host. */
-export function storedThinkingLevel(k: KernelContext, threadId: string): string | undefined {
-  const row = k.store.db
-    .query<{ thinkingLevel: string | null }, [string]>(
-      "SELECT thinking_level AS thinkingLevel FROM thread_models WHERE thread_id = ?",
-    )
-    .get(threadId);
-  return row?.thinkingLevel ?? undefined;
+const CHOICE =
+  "SELECT provider, model_id AS modelId, thinking_level AS thinkingLevel FROM thread_models WHERE thread_id = ?";
+
+/** The thread's stored model and thinking level, if any, without starting its host. */
+export function storedChoice(k: KernelContext, threadId: string): StoredModelChoice | null {
+  return k.store.db.query<StoredModelChoice, [string]>(CHOICE).get(threadId);
 }
 
-/** The thinking level of any thread. Native ones have it on a daemon without Pi too (DMN-2032). */
-export function installThinking(k: KernelContext): void {
+/** Stores a model with the level it runs with, over the choice the thread has. */
+function rememberModel(k: KernelContext, threadId: string, provider: string, modelId: string, level: string | null) {
+  k.store.db
+    .query(
+      `INSERT INTO thread_models (thread_id, provider, model_id, thinking_level) VALUES (?1, ?2, ?3, ?4)
+       ON CONFLICT (thread_id) DO UPDATE SET provider = ?2, model_id = ?3, thinking_level = ?4`,
+    )
+    .run(threadId, provider, modelId, level);
+}
+
+/** The account a native thread is bound to, as it is configured now. */
+function accountOf(k: KernelContext, thread: ThreadRuntime): LocalProfile | undefined {
+  const { harness } = thread.row;
+  return harness && resolveProfile(k.paths.configDir, thread.workspace.path, harness);
+}
+
+/**
+ * What a native thread shows of its choice while its worker does not run (DMN-2032): the model by the name its
+ * account's list gives it, when that was read before.
+ */
+export function savedChoice(k: KernelContext, native: NativeModels, thread: ThreadRuntime) {
+  const stored = storedChoice(k, thread.id);
+  if (!stored) return {};
+  const { provider, modelId, thinkingLevel } = stored;
+  let known: AvailableModel | undefined;
+  try {
+    const account = accountOf(k, thread);
+    known = account && native.peek(account, thread.workspace.path)?.find((model) => model.id === modelId);
+  } catch {
+    // The profile is gone. The history stays readable, and so does what it ran with.
+  }
+  return {
+    ...(provider !== null && modelId !== null && { model: { provider, id: modelId, name: known?.name ?? modelId } }),
+    ...(thinkingLevel !== null && { thinkingLevel }),
+  };
+}
+
+/**
+ * The model and thinking level of any thread (DMN-2032, DMN-2051), Pi's or a native one's, on a daemon without Pi
+ * too. A native thread's list is its account's, so it needs no worker; a choice for a thread that does not run is
+ * only stored, and its next start uses it. That also gets a thread out of a model its account no longer has.
+ */
+export function installChoices(k: KernelContext, native: NativeModels): void {
   k.store.migrate("models", MIGRATIONS);
+  /** A native thread's models, or `undefined` for one of Pi's. */
+  const nativeModels = async (thread: ThreadRuntime, key: "list" | "set") => {
+    if (!thread.row.harness) return undefined;
+    if (!thread.offers(key))
+      throw new RpcFailure("unsupported", "This thread's agent does not offer a choice of models. Nothing changed.");
+    const account = accountOf(k, thread);
+    return account && (await native.list(account, thread.workspace.path));
+  };
+  k.methods.define("thread.models", async (params): Promise<AvailableModels> => {
+    const thread = k.threads.require(new Params("thread.models", params).string("threadId"));
+    const models = await nativeModels(thread, "list");
+    // Listing Pi's checks every provider's login, which may refresh a token over the network.
+    return models ? { models: [...models] } : await thread.agent.list(null);
+  });
+  k.methods.define("thread.set_model", async (params): Promise<Empty> => {
+    const checked = new Params("thread.set_model", params);
+    const thread = k.threads.require(checked.string("threadId"));
+    const choice = { provider: checked.string("provider"), modelId: checked.string("modelId") };
+    const models = await nativeModels(thread, "set");
+    if (!models) {
+      const state = await thread.agent.set(choice);
+      // Switching models may clamp the thinking level: both are kept as the host applied them.
+      rememberModel(k, thread.id, choice.provider, choice.modelId, state.thinkingLevel);
+      thread.notify(MODEL_APPLIED_NOTICE, null);
+      return {};
+    }
+    const model = models.find((one) => one.provider === choice.provider && one.id === choice.modelId);
+    if (!model) throw checked.invalid(`this account does not offer the model \`${choice.provider}/${choice.modelId}\``);
+    const running = thread.hostState === "running";
+    const before = running
+      ? (await thread.agent.current(null)).thinkingLevel
+      : storedChoice(k, thread.id)?.thinkingLevel;
+    const level = levelFor(model, before || undefined);
+    if (running)
+      await thread.agent.set({
+        ...choice,
+        ...(level !== undefined && { thinkingLevel: level }),
+        ...(model.thinkingLevels && { thinkingLevels: model.thinkingLevels }),
+      });
+    rememberModel(k, thread.id, choice.provider, choice.modelId, level ?? null);
+    return {};
+  });
   k.methods.define("thread.thinking_levels", async (params) => {
     const thread = k.threads.require(new Params("thread.thinking_levels", params).string("threadId"));
     return thread.agent.levels(null);
@@ -184,32 +269,10 @@ export function installThinking(k: KernelContext): void {
 export function installThreadModels(k: KernelContext): void {
   k.store.migrate("models", MIGRATIONS);
   const db = k.store.db;
-  const select = db.query<StoredModelChoice, [string]>(
-    "SELECT provider, model_id AS modelId, thinking_level AS thinkingLevel FROM thread_models WHERE thread_id = ?",
-  );
-  const storeModel = db.query<unknown, [string, string, string, string]>(
-    `INSERT INTO thread_models (thread_id, provider, model_id, thinking_level) VALUES (?1, ?2, ?3, ?4)
-     ON CONFLICT (thread_id) DO UPDATE SET provider = ?2, model_id = ?3, thinking_level = ?4`,
-  );
 
-  k.methods.define("thread.models", async (params): Promise<AvailableModels> => {
-    const thread = k.threads.require(new Params("thread.models", params).string("threadId"));
-    // Listing checks every provider's login, which may refresh a token over the network.
-    return await thread.agent.list(null);
-  });
-  k.methods.define("thread.set_model", async (params): Promise<Empty> => {
-    const checked = new Params("thread.set_model", params);
-    const thread = k.threads.require(checked.string("threadId"));
-    const choice = { provider: checked.string("provider"), modelId: checked.string("modelId") };
-    const state = await thread.agent.set(choice);
-    // Switching models may clamp the thinking level: both are kept as the host applied them.
-    storeModel.run(thread.id, choice.provider, choice.modelId, state.thinkingLevel);
-    thread.notify(MODEL_APPLIED_NOTICE, null);
-    return {};
-  });
   k.methods.define(STORED_CHOICE_METHOD, (params, call): StoredModelChoice | null => {
     const threadId = ownThread(STORED_CHOICE_METHOD, params, call.principal).string("threadId");
-    return select.get(threadId);
+    return storedChoice(k, threadId);
   });
   // The host may have awaited credential refresh. Keep any intervening explicit model or thinking choice (DMN-1706).
   const commitSuccessor = db.transaction(
@@ -220,7 +283,7 @@ export function installThreadModels(k: KernelContext): void {
       modelId: string,
       thinkingLevel: string,
     ) => {
-      const current = select.get(threadId);
+      const current = storedChoice(k, threadId);
       if (
         (current === null) !== (expected === null) ||
         current?.provider !== expected?.provider ||
@@ -228,7 +291,7 @@ export function installThreadModels(k: KernelContext): void {
         current?.thinkingLevel !== expected?.thinkingLevel
       )
         return false;
-      storeModel.run(threadId, provider, modelId, thinkingLevel);
+      rememberModel(k, threadId, provider, modelId, thinkingLevel);
       return true;
     },
   );

@@ -3,6 +3,7 @@
 import type { Binding } from "../agent/binding.ts";
 import type { InvokeCustomization } from "../agent/customizations.ts";
 import type { Harness } from "../agent/harness.ts";
+import type { StoredModelChoice } from "../agent/model-choice.ts";
 import { offer } from "../agent/offer.ts";
 import { Models, Queue } from "../agent/operations.ts";
 import type { AgentScope } from "../contracts.ts";
@@ -18,6 +19,7 @@ export interface NativeInit extends AgentScope {
   readonly project: string;
   readonly worker?: WorkerLease;
   readonly configDir: string | undefined;
+  readonly model?: string;
   readonly thinkingLevel?: string;
 }
 
@@ -27,7 +29,7 @@ export function nativeHarness(
   configDir: string | undefined,
   localChatProject: string | undefined,
   invokeCustomization: InvokeCustomization,
-  storedThinkingLevel?: () => string | undefined,
+  storedChoice?: () => StoredModelChoice | null,
 ): Harness<NativeInit> {
   const connected = localChatProject === undefined ? undefined : connectedChat(configDir, localChatProject, saved);
   const binding = connected ?? saved;
@@ -39,9 +41,7 @@ export function nativeHarness(
     initial: offer(
       [
         ...Object.values(Queue).map((operation) => operation.name),
-        Models.levels.name,
-        Models.setThinking.name,
-        Models.current.name,
+        ...Object.values(Models).map((operation) => operation.name),
       ],
       installations[binding.identity.kind].steer,
     ),
@@ -57,7 +57,7 @@ export function nativeHarness(
       const project = thread.workspace.path;
       resolveProfile(configDir, project, binding, prior);
       const worker = thread.permit?.worker;
-      const thinkingLevel = storedThinkingLevel?.();
+      const { modelId: model, thinkingLevel } = storedChoice?.() ?? {};
       return {
         ...scope,
         configDir,
@@ -65,6 +65,7 @@ export function nativeHarness(
         project,
         ...(prior && { prior }),
         ...(worker && { worker }),
+        ...(model && { model }),
         ...(thinkingLevel && { thinkingLevel }),
       };
     },

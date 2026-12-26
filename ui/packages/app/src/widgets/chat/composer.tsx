@@ -79,6 +79,7 @@ import {
   type SendMode,
   type SlashRoute,
   type Suggestion,
+  SWITCHER_OPEN,
   scopesAt,
   sendMode,
   slashAction,
@@ -122,6 +123,7 @@ import { AttachmentPicker, Attachments } from "./attachments.tsx";
 import { useCompletions } from "./completion.tsx";
 import { usePromptHistory } from "./history.ts";
 import { useLineKeys } from "./line-keys.ts";
+import { DraftSwitcher, ThreadSwitcher } from "./model.tsx";
 import { PasteChips, usePastes } from "./pastes.tsx";
 import { trackPending } from "./pending.tsx";
 import { testId, type WidgetProps } from "./props.ts";
@@ -333,8 +335,16 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
   const accepted = useFirstReceipt(inputRef, !keyless);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `draft` is a new object each time the draft is opened
   useEffect(() => {
-    inputRef.current?.focus();
-  }, [draft]);
+    // The open switcher changes the draft too, and keeps the focus.
+    if (!host.window.get(SWITCHER_OPEN)) inputRef.current?.focus();
+  }, [draft, host]);
+  const [switching] = useWindowState(SWITCHER_OPEN);
+  const switched = useRef(false);
+  useEffect(() => {
+    // Closing it leads back to the message (UI-1972); a touch screen would raise its keyboard for that.
+    if (switched.current && !switching && !touch) inputRef.current?.focus();
+    switched.current = switching;
+  }, [switching, touch]);
   const send = () => {
     if (disabled || host.window.get(DRAFT_THREAD) !== draft || host.window.get(DRAFT_MESSAGE) !== message) {
       return;
@@ -431,6 +441,7 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
           onPaste: images.onPaste,
         })}
         <ComposerBar
+          lead={<DraftSwitcher key={draft.workspaceId} draft={draft} />}
           hints={
             keyless ? undefined : (
               <KeyHints
@@ -1684,9 +1695,11 @@ const ComposerActions = memo(function ComposerActions({
   const short = keyless || tight;
   const labels = short ? text.sendShort : text.send;
   const live = useSupports("thread.steer", threadId);
+  const summary = useThreadSummary(threadId);
   const label = (item: SendMode) => (item === "steer" && !live ? (short ? text.nextShort : text.next) : labels[item]);
   return (
     <ComposerBar
+      lead={summary && <ThreadSwitcher summary={summary} />}
       hints={
         keyless ? undefined : (
           <KeyHints

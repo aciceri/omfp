@@ -12,74 +12,10 @@ import { omfpTool, permission } from "./acp-permission.ts";
 import { Approvals, type Decision } from "./approvals.ts";
 import type { Bridge } from "./bridge.ts";
 import { Cards } from "./cards.ts";
-import type { NativeThinking, Session, Turn } from "./conversation.ts";
+import { type AcpSelect, acpChoices, antigravityModel } from "./catalog.ts";
+import { type ModelPick, type NativeChoices, type Session, type Turn, unknownLevel } from "./conversation.ts";
 import { type Incoming, lost, requests } from "./requests.ts";
 import { NativeResources } from "./resources.ts";
-
-interface ThoughtConfig {
-  readonly configId: string;
-  readonly levels: readonly string[];
-  readonly currentValue?: string;
-}
-
-function flattenAcpSelectOptions(raw: unknown): readonly { readonly value: string; readonly name: string }[] {
-  if (!Array.isArray(raw)) return [];
-  const entries: { readonly value: string; readonly name: string }[] = [];
-  const seen = new Set<string>();
-  const push = (candidate: unknown) => {
-    if (!isObject(candidate) || typeof candidate.value !== "string") return;
-    const value = candidate.value.trim();
-    if (!value || seen.has(value)) return;
-    seen.add(value);
-    const name = typeof candidate.name === "string" && candidate.name.trim() ? candidate.name.trim() : value;
-    entries.push({ value, name });
-  };
-  for (const item of raw) {
-    if (!isObject(item)) continue;
-    if (typeof item.value === "string") push(item);
-    else if (Array.isArray(item.options)) {
-      for (const nested of item.options) push(nested);
-    }
-  }
-  return entries;
-}
-
-function parseAcpConfigOptions(raw: unknown): {
-  readonly thought?: ThoughtConfig;
-  readonly model?: NonNullable<ModelChoiceState["model"]>;
-} {
-  if (!Array.isArray(raw)) return {};
-  let thought: ThoughtConfig | undefined;
-  let model: NonNullable<ModelChoiceState["model"]> | undefined;
-  for (const option of raw) {
-    if (!isObject(option) || typeof option.id !== "string" || !option.id.trim()) continue;
-    const isSelect = option.type === "select" || Array.isArray(option.options);
-    if (!isSelect) continue;
-    const choices = flattenAcpSelectOptions(option.options);
-    const currentValue =
-      typeof option.currentValue === "string" && option.currentValue.trim() ? option.currentValue.trim() : undefined;
-    if (
-      thought === undefined &&
-      (option.category === "thought_level" ||
-        (option.category === "thinking" && option.type === "select") ||
-        option.id === "thought_level") &&
-      choices.length > 0
-    ) {
-      thought = {
-        configId: option.id,
-        levels: choices.map((choice) => choice.value),
-        ...(currentValue === undefined ? {} : { currentValue }),
-      };
-    } else if (model === undefined && (option.category === "model" || option.id === "model") && currentValue) {
-      const matched = choices.find((choice) => choice.value === currentValue);
-      model = { provider: "antigravity", id: currentValue, name: matched?.name ?? currentValue };
-    }
-  }
-  return {
-    ...(thought === undefined ? {} : { thought }),
-    ...(model === undefined ? {} : { model }),
-  };
-}
 
 type Message = Parameters<Session["run"]>[0];
 type Peer = ReturnType<typeof requests>;
@@ -238,7 +174,7 @@ export async function openAntigravity(
   publish: (event: ThreadEvent) => void,
 ) {
   const { GEMINI_HOME: store } = options.env;
-  if (!store || options.login || options.organization || options.model || "bridge" in options)
+  if (!store || options.login || options.organization || "bridge" in options)
     throw new RpcFailure(
       "unsupported",
       "Antigravity needs its own local CLI profile. No prompt was sent. Check the home and remove unsupported settings.",
@@ -254,14 +190,20 @@ export async function openAntigravity(
   ];
   const check = admission("antigravity", options, async () => undefined);
   const questions = new Approvals(check, publish);
-  let thoughtConfig: ThoughtConfig | undefined;
-  let modelInfo: ModelChoiceState["model"] = null;
-  let desiredLevel: string | undefined = options.thinkingLevel;
+  let modelOption: AcpSelect | undefined;
+  let thoughtOption: AcpSelect | undefined;
+  let desiredModel = options.model;
+  let desiredLevel = options.thinkingLevel;
+  /** The levels of a model chosen while no idle session could describe them: its next connection does. */
+  let expectedLevels: readonly string[] | undefined;
   let inTurn = false;
   const applyConfigOptions = (raw: unknown) => {
-    const parsed = parseAcpConfigOptions(raw);
-    if (parsed.thought !== undefined) thoughtConfig = parsed.thought;
-    if (parsed.model !== undefined) modelInfo = parsed.model;
+    if (!Array.isArray(raw)) return;
+    const parsed = acpChoices(raw);
+    modelOption = parsed.model ?? modelOption;
+    // A model without levels has no such option. Keep none, so that no level of another model is offered.
+    thoughtOption = parsed.thought;
+    if (desiredModel === undefined || modelOption?.current === desiredModel) expectedLevels = undefined;
   };
   async function connect(previous: string | undefined, signal?: AbortSignal) {
     let reply: Reply | undefined;
@@ -339,17 +281,18 @@ export async function openAntigravity(
         );
       if (!isObject(session.modes) || session.modes.currentModeId !== "default") throw incompatible();
       applyConfigOptions(session.configOptions);
-      if (desiredLevel && thoughtConfig?.levels.includes(desiredLevel) && thoughtConfig.currentValue !== desiredLevel) {
-        const updated = await rpc.ask(
-          "session/set_config_option",
-          { sessionId: received, configId: thoughtConfig.configId, value: desiredLevel },
-          15_000,
-        );
+      const choose = async ({ configId }: AcpSelect, value: string) => {
+        const updated = await rpc.ask("session/set_config_option", { sessionId: received, configId, value }, 15_000);
         applyConfigOptions(updated.configOptions);
-        if (thoughtConfig.currentValue !== desiredLevel) {
-          thoughtConfig = { ...thoughtConfig, currentValue: desiredLevel };
-        }
-      }
+      };
+      if (desiredModel !== undefined && modelOption && modelOption.current !== desiredModel)
+        await choose(modelOption, desiredModel);
+      if (
+        desiredLevel !== undefined &&
+        thoughtOption?.options.some((option) => option.value === desiredLevel) &&
+        thoughtOption.current !== desiredLevel
+      )
+        await choose(thoughtOption, desiredLevel);
       // ACP 1 has no per-session tool inventory. Require a tools/list over this exact channel.
       await bridge?.ready();
       id = received;
@@ -403,47 +346,78 @@ export async function openAntigravity(
   }
   let live: Awaited<ReturnType<typeof connect>> | undefined = await connect(resume);
   const id = live.id;
-  const currentChoice = (): ModelChoiceState => {
-    const levels = thoughtConfig?.levels ?? [];
+  const selected = () => desiredModel ?? modelOption?.current;
+  const levels = () => expectedLevels ?? thoughtOption?.options.map((option) => option.value) ?? [];
+  const current = (): ModelChoiceState => {
+    const model = selected();
+    const offered = levels();
     const level =
-      desiredLevel !== undefined && levels.includes(desiredLevel)
-        ? desiredLevel
-        : thoughtConfig?.currentValue !== undefined && levels.includes(thoughtConfig.currentValue)
-          ? thoughtConfig.currentValue
-          : (levels[0] ?? "");
-    return { model: modelInfo, thinkingLevel: level };
+      desiredLevel !== undefined && offered.includes(desiredLevel) ? desiredLevel : (thoughtOption?.current ?? "");
+    return {
+      model:
+        model === undefined
+          ? null
+          : {
+              provider: "antigravity",
+              id: model,
+              name: modelOption?.options.find((option) => option.value === model)?.name ?? model,
+            },
+      thinkingLevel: offered.includes(level) ? level : "",
+    };
   };
-  const thinking: NativeThinking | undefined =
-    thoughtConfig !== undefined && thoughtConfig.levels.length > 0
-      ? {
-          levels: () => [...(thoughtConfig?.levels ?? [])],
-          current: () => currentChoice(),
-          async set(level: string) {
-            const current = thoughtConfig;
-            if (!current?.levels.includes(level))
-              throw new RpcFailure(
-                "bad_request",
-                `Unknown reasoning level ${level}. Choose one of: ${(current?.levels ?? []).join(", ")}.`,
+  /** A turn owns its connection, so a choice made meanwhile waits for the next one. */
+  const applyNow = async (option: AcpSelect | undefined, value: string, refused: string) => {
+    if (!live || inTurn || !option) return;
+    try {
+      await live.setConfigOption(option.configId, value);
+    } catch {
+      throw new RpcFailure("unsupported", refused);
+    }
+  };
+  const setLevel = async (level: string) => {
+    await applyNow(
+      thoughtOption,
+      level,
+      "Antigravity could not apply the requested reasoning level. The previous setting remains in force.",
+    );
+    desiredLevel = level;
+  };
+  const choices: NativeChoices | undefined =
+    modelOption === undefined && thoughtOption === undefined
+      ? undefined
+      : {
+          list: () =>
+            (modelOption?.options ?? []).map((option) =>
+              option.value === modelOption?.current
+                ? antigravityModel(option, thoughtOption, true)
+                : { provider: "antigravity", id: option.value, name: option.name },
+            ),
+          current,
+          ...(modelOption !== undefined && {
+            async setModel({ modelId, thinkingLevel, thinkingLevels }: ModelPick) {
+              await applyNow(
+                modelOption,
+                modelId,
+                "Antigravity could not switch to this model. The previous one remains in use.",
               );
-            if (live && !inTurn) {
-              try {
-                await live.setConfigOption(current.configId, level);
-              } catch {
-                throw new RpcFailure(
-                  "unsupported",
-                  "Antigravity could not apply the requested reasoning level. The previous setting remains in force.",
-                );
-              }
-            }
-            desiredLevel = level;
-            thoughtConfig = { ...(thoughtConfig ?? current), currentValue: level };
-            return currentChoice();
+              desiredModel = modelId;
+              if (!live || inTurn) expectedLevels = thinkingLevels;
+              if (thinkingLevel !== undefined && levels().includes(thinkingLevel)) await setLevel(thinkingLevel);
+              return current();
+            },
+          }),
+          thinking: {
+            levels,
+            async set(level: string) {
+              if (!levels().includes(level)) throw unknownLevel(level, levels());
+              await setLevel(level);
+              return current();
+            },
           },
-        }
-      : undefined;
+        };
   return {
     id,
-    ...(thinking === undefined ? {} : { thinking }),
+    ...(choices === undefined ? {} : { choices }),
     answer: questions.answer,
     close: async () => {
       await live?.close();

@@ -270,6 +270,16 @@ export type AvailableModel = {
   label?: string;
   /** Search tie-breaker from the catalog: lower comes first, and missing means 0 (PRT-628). */
   rank?: number;
+  /** What the model is for, in its harness's words (PRT-731). */
+  description?: string;
+  /** The reasoning levels this model takes, weakest first (PRT-731). Empty or absent: there is none to choose. */
+  thinkingLevels?: string[];
+  /** The level it runs with when none was chosen, one of `thinkingLevels` (PRT-731). */
+  defaultThinkingLevel?: string;
+  /** What the account runs when no model was chosen (PRT-731). */
+  isDefault?: boolean;
+  /** An earlier model its harness still offers but no longer puts first (PRT-731). */
+  older?: boolean;
 };
 
 /**
@@ -2652,9 +2662,12 @@ export interface Methods {
       workspaceId: string;
       offer: string;
       access: HarnessIdentity["access"];
+      /** The `id` of a model of the account's `harnesses.models` (PRT-732). */
+      model?: string;
     };
     result: ThreadSummary;
   };
+  "harnesses.models": { params: { workspaceId: string; offer: string }; result: AvailableModels };
   "harnesses.handoff": { params: Handoff; result: ThreadSummary };
   "handoffs.list": { params: ReturnType<typeof Chats.ChatSource>; result: ReturnType<typeof Chats.HandoffIndex> };
   "handoffs.send": { params: ReturnType<typeof Chats.SendDraft>; result: ReturnType<typeof Chats.HandoffRef> };

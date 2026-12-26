@@ -32,6 +32,8 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<MethodName, string>> = {
   "workspaces.write_file": "Writes a file of a workspace unless it changed since it was read (DMN-090).",
   "workspaces.reorder": "Puts a workspace just before another in the left column, or last (PRT-170, DMN-281).",
   "harnesses.list": "Lists local native harnesses eligible for this workspace. The current offer identifies one grant.",
+  "harnesses.models":
+    "Lists the models of an offered account with each one's reasoning levels, asking its installed CLI without a thread or a prompt.",
   "harnesses.create": "Creates a thread pinned to an offered profile, workspace and explicit access mode.",
   "harnesses.handoff":
     "Starts a fresh thread in the same workspace with only the supplied text and an explicit destination.",

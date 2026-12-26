@@ -5,13 +5,20 @@
 
 import { CallError, effectUnknown } from "@omfp/client";
 import { compactNumber } from "@omfp/kit";
-import { type CloseJobs, type HarnessOption, INDEX_TOPIC, type RunInfo, type ThreadSummary } from "@omfp/protocol";
+import {
+  type CloseJobs,
+  type HarnessIdentity,
+  type HarnessOption,
+  INDEX_TOPIC,
+  type RunInfo,
+  type ThreadSummary,
+} from "@omfp/protocol";
 import { useMemo } from "react";
 import { strings } from "../strings/index.ts";
 import { isSkippedCompaction, tokensBefore } from "../vm/compaction.ts";
 import { isBlank, restoreFailedPrompt } from "../vm/composer.ts";
 import { canReceiveNote } from "../vm/handoffs.ts";
-import { createdThreadId, decodeHarnesses, defaultHarness } from "../vm/header.ts";
+import { createdThreadId, decodeHarnesses, defaultHarness, type ModelChoice, splitModel } from "../vm/header.ts";
 import { expandPastes } from "../vm/paste.ts";
 import { adoptDraft, dropDraft } from "../vm/tab-choices.ts";
 import { displayTitle, selectionAfterClosing } from "../vm/threads.ts";
@@ -34,6 +41,7 @@ import {
   draftKey,
   ERRORS,
   FOCUS_COMPOSER,
+  LAST_MODELS,
   LOGIN,
   NO_DEFAULT_ACCOUNT,
   RENAMING_THREAD,
@@ -392,7 +400,7 @@ export function preparePaletteRequest(
     (existing &&
       (window.get(SELECTED_THREAD) !== undefined ||
         existing.workspaceId !== workspaceId ||
-        (existing.model !== undefined && profile !== "pi") ||
+        (existing.model !== undefined && !existing.harness && profile !== "pi") ||
         (existing.harness && existing.harness.offer !== (profile === "pi" ? undefined : profile.offer))))
   )
     return "occupied";
@@ -401,8 +409,11 @@ export function preparePaletteRequest(
     DRAFT_THREAD,
     Object.freeze(
       profile === "pi"
-        ? { workspaceId, pi: true, ...(existing?.model !== undefined && { model: existing.model }) }
-        : { workspaceId, harness: profile },
+        ? {
+            ...draftOn(window, workspaceId, undefined),
+            ...(existing?.model !== undefined && !existing.harness && { model: existing.model }),
+          }
+        : draftOn(window, workspaceId, profile),
     ),
   );
   window.set(DRAFT_MESSAGE, Object.freeze({ text, images: Object.freeze([]), pastes: Object.freeze([]) }));
@@ -431,6 +442,38 @@ function discardDraft(host: OmfpHost): void {
   if (draft !== undefined) {
     host.window.set(TAB_CHOICES, (choices) => dropDraft(choices, draft.workspaceId));
   }
+}
+
+/** A new chat on an account chosen by hand or by default (`undefined`: Pi), with the model and effort last used on it
+ * (UI-2054). */
+export function draftOn(
+  window: OmfpHost["window"],
+  workspaceId: string,
+  harness: HarnessOption | undefined,
+): DraftThread {
+  const last = window.get(LAST_MODELS)[accountKey(harness?.identity)];
+  return harness === undefined ? { ...last, workspaceId, pi: true } : { ...last, workspaceId, harness };
+}
+
+/** Keeps what was chosen on an account for its next new chat (UI-2054). */
+export function rememberChoice(
+  window: OmfpHost["window"],
+  account: Pick<HarnessIdentity, "id"> | undefined,
+  choice: ModelChoice,
+): void {
+  const { model, thinkingLevel } = choice;
+  window.set(LAST_MODELS, (kept) => ({
+    ...kept,
+    [accountKey(account)]: {
+      ...(model === undefined ? {} : { model }),
+      ...(thinkingLevel === undefined ? {} : { thinkingLevel }),
+    },
+  }));
+}
+
+/** Profile names cannot hold a `:`, so Pi's slot is never a profile's. */
+function accountKey(account: Pick<HarnessIdentity, "id"> | undefined): string {
+  return account === undefined ? "omfp:pi" : account.id;
 }
 
 /** {@link ThreadActions.openDraft}. */
@@ -485,7 +528,12 @@ async function createFromDraft(
   let current = true;
   const stop = window.subscribe(DRAFT_THREAD, () => {
     const next = window.get(DRAFT_THREAD);
-    if (next?.workspaceId !== draft.workspaceId || next.model !== draft.model || next.harness !== draft.harness) {
+    if (
+      next?.workspaceId !== draft.workspaceId ||
+      next.model !== draft.model ||
+      next.thinkingLevel !== draft.thinkingLevel ||
+      next.harness !== draft.harness
+    ) {
       current = false;
       discarded.resolve(undefined);
     }
@@ -509,7 +557,7 @@ async function createFromDraft(
         return;
       }
       const harness = defaultHarness(catalog);
-      if (harness) chosen = { workspaceId: draft.workspaceId, harness };
+      if (harness) chosen = draftOn(window, draft.workspaceId, harness);
       if (!available()) return;
     }
     if (reads.length > 0) {
@@ -569,17 +617,21 @@ async function submitDraft(
       ...(prompt === "" ? {} : { prompt }),
       ...(images.length === 0 ? {} : { images: [...images] }),
     };
+    // A native account names its models without a provider.
+    const nativeModel = draft.model === undefined ? undefined : splitModel(draft.model)?.modelId;
     const thread =
       draft.harness === undefined
         ? await client.call("threads.create", {
             workspace: { id: draft.workspaceId },
             ...input,
             ...(draft.model === undefined ? {} : { model: draft.model }),
+            ...(draft.thinkingLevel === undefined ? {} : { thinkingLevel: draft.thinkingLevel }),
           })
         : await client.call("harnesses.create", {
             workspaceId: draft.workspaceId,
             offer: draft.harness.offer,
             access: draft.harness.identity.access,
+            ...(nativeModel === undefined ? {} : { model: nativeModel }),
             ...(draft.thinkingLevel === undefined ? {} : { thinkingLevel: draft.thinkingLevel }),
             ...input,
           });

@@ -65,6 +65,7 @@ AI-assisted section by OpenAI Codex (GPT-6). Reasoning effort unavailable.
 | `useThreads()`, `useThreadSummary(threadId)` | Thread summaries by id; one thread's (title, process state, workspace). |
 | `useThread(threadId)` | `{ state, closed }`: a thread's full state (transcript, tools, queue, pending interactions). Its image blocks carry `url` (an HTTP path of the daemon to load the image from) instead of base64 `data`. |
 | `useThreadCost(threadId)` | `{ session, subagents }` in US dollars, as the header shows. |
+| `useHeaderView(summary)` | What a thread runs on: title, `model`, `models`, `thinking`, `thinkingLevels`, context usage and process state. Every widget asking about one thread shares the calls. |
 | `useBackground(threadId)` | What `omfp:background` shows: `{ rows, sections, running, stop(jobId), clearFinished(), opened(row) }`. |
 | `useRunningInBackground(threadId)` | How many of the thread's background commands run. |
 | `useBackgroundBadge(threadId)` | The header badge's `{ count, label, progress, details }`: the running command count and label, inline progress for a single command and per-command details for the tooltip. |

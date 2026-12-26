@@ -1,7 +1,7 @@
 /** L4: `omfp:composer` (queue chips and composer) over recorded fixtures. */
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { CallError } from "@omfp/client";
+import { CallError, type CallMethod } from "@omfp/client";
 import type { JsonObject, ThreadEvent } from "@omfp/core";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -425,8 +425,10 @@ describe("composer", () => {
     const { client } = renderThread(<ComposerWidget />, []);
     await userEvent.click(input());
     await userEvent.keyboard("hi");
-    // Only the word completion asks while plain words are typed (UI-175).
-    expect(client.calls.filter((call) => call.method !== "workspace.call").map((call) => call.method)).toEqual([]);
+    // Only the word completion (UI-175) and the model switcher (UI-2052) ask while plain words are typed.
+    expect(new Set(client.calls.map((call) => call.method))).toEqual(
+      new Set<CallMethod>(["workspace.call", "thread.models", "thread.thinking_levels", "thread.state"]),
+    );
 
     await userEvent.clear(input());
     await userEvent.keyboard("/");
@@ -498,9 +500,9 @@ describe("composer", () => {
     await userEvent.keyboard("/fork{Tab}{Enter}");
     expect(client.callsTo("threads.fork").map((call) => call.params)).toEqual([{ threadId: THREAD }]);
     expect(client.callsTo("thread.prompt")).toEqual([]);
-    // `/model` opens the header's model list: without a header nothing runs it, and the error says so.
-    await userEvent.keyboard("/model{Tab}{Enter}");
-    expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual(["/model: nothing in this window runs it now"]);
+    // `/hotkeys` opens the frame's help: without a frame nothing runs it, and the error says so.
+    await userEvent.keyboard("/hotkeys{Tab}{Enter}");
+    expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual(["/hotkeys: nothing in this window runs it now"]);
     await userEvent.keyboard("/compact soft{Enter}");
     expect(ran.at(-1)).toEqual(["compact", "soft"]);
     expect(client.callsTo("thread.prompt")).toEqual([]);

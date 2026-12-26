@@ -36,20 +36,39 @@ let request = "";
 let opened = "";
 let cancelled = false;
 let thoughtLevel = "high";
+let model = "neon";
+/** The levels depend on the model, and an orchestrator has none, as the installed CLI reports it. */
+const levelsOf: Record<string, readonly string[]> = {
+  neon: ["low", "medium", "high", "xhigh"],
+  carbon: ["low", "medium", "high"],
+  orchestrator: [],
+};
+const levels = () => levelsOf[model] ?? [];
 const configOptions = () => [
   {
-    id: "thought_level",
-    name: "Thinking Level",
-    category: "thought_level",
+    id: "model",
+    name: "Model",
+    category: "model",
     type: "select",
-    currentValue: thoughtLevel,
+    currentValue: model,
     options: [
-      { value: "low", name: "Low" },
-      { value: "medium", name: "Medium" },
-      { value: "high", name: "High" },
-      { value: "xhigh", name: "Extra High" },
+      { value: "neon", name: "Gemini Neon" },
+      { value: "carbon", name: "Gemini Carbon" },
+      { value: "orchestrator", name: "Orchestrator" },
     ],
   },
+  ...(levels().length > 0
+    ? [
+        {
+          id: "thought_level",
+          name: "Thinking Level",
+          category: "thought_level",
+          type: "select",
+          currentValue: thoughtLevel,
+          options: levels().map((value) => ({ value, name: value })),
+        },
+      ]
+    : []),
 ];
 const done = (stopReason = "end_turn") => send({ id: prompt, result: { stopReason } });
 for await (const line of console) {
@@ -107,7 +126,19 @@ for await (const line of console) {
         });
       break;
     case "session/set_config_option":
-      if (params.sessionId !== sessionId || params.configId !== "thought_level" || typeof params.value !== "string")
+      if (params.sessionId !== sessionId || typeof params.value !== "string")
+        throw new Error("Unexpected config option.");
+      if (params.configId === "model") {
+        if (variant === "reject-model" || !levelsOf[params.value]) {
+          fail(-32602);
+          break;
+        }
+        model = params.value;
+        if (!levels().includes(thoughtLevel)) thoughtLevel = "high";
+        result({ configOptions: configOptions() });
+        break;
+      }
+      if (params.configId !== "thought_level" || !levels().includes(params.value))
         throw new Error("Unexpected config option.");
       if (variant === "reject-effort") fail(-32602);
       else {
@@ -138,6 +169,11 @@ for await (const line of console) {
           });
         }
         chunk("One check failed. The remaining checks passed.");
+        done();
+        break;
+      }
+      if (request === "model?") {
+        chunk(`model=${model} effort=${levels().length > 0 ? thoughtLevel : "none"}`);
         done();
         break;
       }

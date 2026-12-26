@@ -33,12 +33,13 @@ test(
   async () => {
     const j = await start("native", { folders: ["alpha"], model: { native: "alpha" } });
     await j.click("[data-testid=add-thread]");
-    // Without Pi the picker is disabled until the first account list has arrived.
-    await j.click("[data-testid=harness-select] button:not([disabled])");
+    await j.click("[data-testid=model-switcher]:enabled");
     await j.element("[role=option]", "Work · Claude Code");
-    expect(await j.texts("[role=option]")).toHaveLength(2);
+    expect(await j.texts("[data-testid=model-accounts] [role=option]")).toHaveLength(2);
     await j.screenshot("accounts");
     await j.click("[role=option]", "Work · Claude Code");
+    await j.keys(Keys.escape);
+    await j.gone("[data-testid=model-switcher-dialog]");
     await j.type("[data-testid=composer-input]", "Original request", { enter: true });
     await j.element("[data-testid=message]", "started");
     await j.element("[data-testid=harness-account]", "business");

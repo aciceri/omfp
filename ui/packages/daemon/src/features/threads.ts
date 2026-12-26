@@ -37,6 +37,7 @@ import type { CallContext, KernelContext } from "../kernel/context.ts";
 import { Params, ProtocolError, toErrorBody } from "../kernel/errors.ts";
 import type { ThreadRuntime } from "../kernel/threads.ts";
 import type { WorkspaceRuntime } from "../kernel/workspaces.ts";
+import { NativeModels } from "../native/models.ts";
 import { checkToolList } from "../pi/tool-names.ts";
 import { RpcFailure } from "../rpc.ts";
 import { DEFAULT_MAX_DEPTH } from "../workspace/settings.ts";
@@ -44,11 +45,10 @@ import { approvalMode, rememberApprovalMode } from "./approvals.ts";
 import {
   createdChoice,
   creationAgents,
-  installThinking,
+  installChoices,
   rememberCreatedChoice,
-  rememberThinking,
   rememberWorkspaceChoice,
-  storedThinkingLevel,
+  savedChoice,
 } from "./auth/models.ts";
 import { installHarnesses } from "./harnesses.ts";
 import { recordPrompt } from "./history.ts";
@@ -146,7 +146,8 @@ export async function promptThread(
 }
 
 export function install(k: KernelContext): void {
-  installThinking(k);
+  const native = new NativeModels();
+  installChoices(k, native);
   k.topics.define("thread", async (id) => {
     if (id === undefined) throw new RpcFailure("bad_request", "unknown topic `thread`");
     const thread = k.threads.require(id);
@@ -154,7 +155,7 @@ export function install(k: KernelContext): void {
     return thread.log;
   });
   k.http.route(k.http.imageBase, (request, rest) => serveImage(k, request, rest));
-  installHarnesses(k, async (spec, params, call, admit) => {
+  installHarnesses(k, native, async (spec, params, call, admit) => {
     const text = params.optionalString("prompt") ?? "";
     const images = promptImages(params);
     const defaults = spec.harness ? undefined : await creationAgents(k, spec.workspaceId, call.principal);
@@ -180,8 +181,12 @@ export function install(k: KernelContext): void {
       rememberApprovalMode(k, thread.id, params.string("access") === "full" ? "yolo" : "always-ask");
       rememberWorkspaceChoice(k, thread.id, defaults);
     } else {
+      const modelId = params.optionalString("model");
       const thinkingLevel = params.optionalString("thinkingLevel");
-      if (thinkingLevel !== undefined) rememberThinking(k, thread.id, thinkingLevel);
+      rememberCreatedChoice(k, thread.id, {
+        ...(modelId !== undefined && { provider: spec.harness.identity.kind, modelId }),
+        ...(thinkingLevel !== undefined && { thinkingLevel }),
+      });
     }
     return firstPrompt(
       k,
@@ -194,7 +199,7 @@ export function install(k: KernelContext): void {
   });
   if (k.options.pi !== false) k.methods.define("threads.create", (params, call) => createThread(k, params, call));
   k.methods.define("thread.prompt", (params, call) => prompt(k, params, call));
-  k.methods.define("thread.state", (params) => threadState(k, params));
+  k.methods.define("thread.state", (params) => threadState(k, native, params));
   k.methods.define("thread.stop", (params, call): ThreadsStopped => {
     const checked = new Params("thread.stop", params);
     const cascade = checked.optionalBoolean("cascade") ?? false;
@@ -501,15 +506,13 @@ async function prompt(k: KernelContext, raw: unknown, call: CallContext): Promis
 }
 
 /** The thread's state with live model, thinking level and context usage for the header (DMN-1449). */
-async function threadState(k: KernelContext, raw: unknown): Promise<ThreadState> {
+async function threadState(k: KernelContext, native: NativeModels, raw: unknown): Promise<ThreadState> {
   const thread = k.threads.require(new Params("thread.state", raw).string("threadId"));
   await thread.hydrate();
   if (thread.row.swarmId) return thread.state;
   if (thread.row.harness) {
     if (thread.hostState !== "running" || !thread.offers("current")) {
-      const thinkingLevel = storedThinkingLevel(k, thread.id);
-      const saved = thinkingLevel === undefined ? undefined : { thinkingLevel };
-      return saved === undefined ? thread.state : { ...thread.state, ...saved };
+      return { ...thread.state, ...savedChoice(k, native, thread) };
     }
     const choice = await thread.agent.current(null).catch((error: unknown) => {
       k.log(`thread ${thread.id}: cannot read its model: ${String(error)}`);

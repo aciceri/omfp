@@ -3,62 +3,17 @@
  * with the turn that accepted the input. A successful interrupt request is not a terminal event.
  */
 import { isObject, type ThreadEvent } from "@omfp/core";
+import type { AvailableModel } from "@omfp/protocol";
 import type { ModelChoiceState } from "../agent/operations.ts";
 import { RpcFailure } from "../rpc.ts";
 import { admission, type NativeOptions } from "./account.ts";
 import { Approvals, type Decision } from "./approvals.ts";
 import { Cards } from "./cards.ts";
-import type { NativeThinking, Session, Turn } from "./conversation.ts";
+import { codexModels, inUse, levelFor } from "./catalog.ts";
+import { type NativeChoices, type Session, type Turn, unknownLevel } from "./conversation.ts";
 import { requireTools } from "./readiness.ts";
 import { type Incoming, lost, requests } from "./requests.ts";
 import { NativeResources } from "./resources.ts";
-
-interface CodexModelEntry {
-  readonly id: string;
-  readonly model: string;
-  readonly displayName: string;
-  readonly isDefault: boolean;
-  readonly defaultReasoningEffort?: string;
-  readonly supportedReasoningEfforts: readonly string[];
-}
-
-function parseCodexModels(raw: unknown): readonly CodexModelEntry[] {
-  if (!Array.isArray(raw)) return [];
-  const entries: CodexModelEntry[] = [];
-  for (const item of raw) {
-    if (!isObject(item)) continue;
-    const model = typeof item.model === "string" && item.model.trim() ? item.model.trim() : undefined;
-    const id = typeof item.id === "string" && item.id.trim() ? item.id.trim() : model;
-    const resolved = model ?? id;
-    if (!resolved) continue;
-    const seen = new Set<string>();
-    const efforts: string[] = [];
-    if (Array.isArray(item.supportedReasoningEfforts)) {
-      for (const option of item.supportedReasoningEfforts) {
-        if (!isObject(option) || typeof option.reasoningEffort !== "string") continue;
-        const level = option.reasoningEffort.trim();
-        if (!level || seen.has(level)) continue;
-        seen.add(level);
-        efforts.push(level);
-      }
-    }
-    const defaultReasoningEffort =
-      typeof item.defaultReasoningEffort === "string" && item.defaultReasoningEffort.trim()
-        ? item.defaultReasoningEffort.trim()
-        : undefined;
-    const displayName =
-      typeof item.displayName === "string" && item.displayName.trim() ? item.displayName.trim() : resolved;
-    entries.push({
-      id: id ?? resolved,
-      model: model ?? resolved,
-      displayName,
-      isDefault: item.isDefault === true,
-      ...(defaultReasoningEffort === undefined ? {} : { defaultReasoningEffort }),
-      supportedReasoningEfforts: efforts,
-    });
-  }
-  return entries;
-}
 
 type Message = Parameters<Session["run"]>[0];
 type Publish = (event: ThreadEvent) => void;
@@ -268,11 +223,8 @@ export async function openCodex(options: NativeOptions, resume: string | undefin
   let id: string;
   let compact: boolean;
   let activeModel: string | undefined = options.model;
-  let activeModelProvider = "codex";
   let activeEffort: string | undefined;
-  let levels: readonly string[] = [];
-  let displayName: string | undefined;
-  let defaultEffort: string | undefined;
+  let models: readonly AvailableModel[] = [];
   try {
     const hello = await rpc.ask("initialize", {
       clientInfo: { name: "omfp", title: "OMFP", version: "1" },
@@ -323,59 +275,65 @@ export async function openCodex(options: NativeOptions, resume: string | undefin
     id = thread.id;
     if (typeof info.model === "string" && info.model.trim()) activeModel = info.model.trim();
     else if (typeof thread.model === "string" && thread.model.trim()) activeModel = thread.model.trim();
-    if (typeof info.modelProvider === "string" && info.modelProvider.trim())
-      activeModelProvider = info.modelProvider.trim();
     if (typeof info.reasoningEffort === "string" && info.reasoningEffort.trim())
       activeEffort = info.reasoningEffort.trim();
     else if (typeof thread.reasoningEffort === "string" && thread.reasoningEffort.trim())
       activeEffort = thread.reasoningEffort.trim();
     const listed = await rpc.ask("model/list", {}).catch(() => undefined);
-    const catalog = parseCodexModels(listed?.data);
-    const matched =
-      (activeModel ? catalog.find((entry) => entry.model === activeModel || entry.id === activeModel) : undefined) ??
-      catalog.find((entry) => entry.isDefault) ??
-      catalog[0];
-    if (matched) {
-      levels = matched.supportedReasoningEfforts;
-      displayName = matched.displayName;
-      defaultEffort = matched.defaultReasoningEffort;
-      if (activeModel === undefined) activeModel = matched.model;
-    }
+    models = codexModels(listed?.data, activeModel === undefined ? {} : { model: activeModel });
+    activeModel ??= models.find((model) => model.isDefault)?.id;
   } catch (error) {
     const resources = new NativeResources();
     resources.defer("Codex", rpc.close);
     return resources.failed(error);
   }
-  let currentLevel: string | undefined =
-    (activeEffort !== undefined && levels.includes(activeEffort) ? activeEffort : undefined) ??
-    (options.thinkingLevel !== undefined && levels.includes(options.thinkingLevel)
-      ? options.thinkingLevel
-      : undefined) ??
-    (defaultEffort !== undefined && levels.includes(defaultEffort) ? defaultEffort : undefined) ??
-    levels[0];
-  let overrideEffort: string | undefined =
-    options.thinkingLevel !== undefined && levels.includes(options.thinkingLevel) ? options.thinkingLevel : undefined;
-  const currentChoice = (): ModelChoiceState => ({
-    model: activeModel ? { provider: activeModelProvider, id: activeModel, name: displayName ?? activeModel } : null,
+  const levels = () => inUse(models, activeModel)?.thinkingLevels ?? [];
+  const running = inUse(models, activeModel);
+  let currentLevel =
+    running &&
+    levelFor(
+      running,
+      [activeEffort, options.thinkingLevel].find((level) => level !== undefined && levels().includes(level)),
+    );
+  // Sent with every turn once chosen: a turn's override also holds for the ones after it.
+  let overrideEffort =
+    options.thinkingLevel !== undefined && levels().includes(options.thinkingLevel) ? options.thinkingLevel : undefined;
+  let overrideModel: string | undefined;
+  const current = (): ModelChoiceState => ({
+    model: activeModel
+      ? {
+          provider: "codex",
+          id: activeModel,
+          name: models.find((model) => model.id === activeModel)?.name ?? activeModel,
+        }
+      : null,
     thinkingLevel: currentLevel ?? "",
   });
-  const thinking: NativeThinking | undefined =
-    levels.length > 0 && currentLevel !== undefined
-      ? {
-          levels: () => [...levels],
-          current: () => currentChoice(),
-          set(level: string) {
-            if (!levels.includes(level))
-              throw new RpcFailure(
-                "bad_request",
-                `Unknown reasoning level ${level}. Choose one of: ${levels.join(", ")}.`,
-              );
-            currentLevel = level;
-            overrideEffort = level;
-            return currentChoice();
+  const choices: NativeChoices | undefined =
+    models.length === 0
+      ? undefined
+      : {
+          list: () => models,
+          current,
+          setModel({ modelId, thinkingLevel }) {
+            activeModel = modelId;
+            overrideModel = modelId;
+            currentLevel = thinkingLevel;
+            overrideEffort = thinkingLevel;
+            return current();
           },
-        }
-      : undefined;
+          ...(models.some((model) => model.thinkingLevels?.length) && {
+            thinking: {
+              levels,
+              set(level: string) {
+                if (!levels().includes(level)) throw unknownLevel(level, levels());
+                currentLevel = level;
+                overrideEffort = level;
+                return current();
+              },
+            },
+          }),
+        };
 
   async function send<T>(signal: AbortSignal, dispatch: () => T) {
     if (!options.bridge) return check(dispatch, signal);
@@ -408,7 +366,7 @@ export async function openCodex(options: NativeOptions, resume: string | undefin
 
   return {
     id,
-    ...(thinking === undefined ? {} : { thinking }),
+    ...(choices === undefined ? {} : { choices }),
     close: rpc.close,
     async run(input: Message, turn: Turn) {
       const running = new Running(rpc, id, full, turn, questions);
@@ -419,6 +377,7 @@ export async function openCodex(options: NativeOptions, resume: string | undefin
           return rpc.ask("turn/start", {
             threadId: id,
             input: inputs(input),
+            ...(overrideModel !== undefined ? { model: overrideModel } : {}),
             ...(overrideEffort !== undefined ? { effort: overrideEffort } : {}),
           });
         });

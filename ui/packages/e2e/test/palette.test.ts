@@ -159,7 +159,7 @@ test(
       await j.screenshot("request");
       await touch.tap(".omfp-palette__settings button", "Review in chat");
       await j.gone(sheet);
-      await j.element("[data-testid=harness-select] button", "Home · Codex");
+      await j.element("[data-testid=draft-account]", "Home · Codex");
       const prepared = await j.session.execute("return document.querySelector(arguments[0]).value", [draft]);
       expect(prepared).toContain("Pin recent swarms");
       expect(prepared).toContain("palette_edit");

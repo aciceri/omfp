@@ -119,11 +119,18 @@ export function modelInfo(model: Model<Api>): AvailableModel {
  * so one failing authentication check does not hide available models from other providers.
  */
 export async function usableModels(runtime: ModelRuntime): Promise<AvailableModel[]> {
+  // Loaded with a runtime only: a daemon without Pi has neither package.
+  const { getSupportedThinkingLevels } = await import("@earendil-works/pi-ai/compat");
   const providers = runtime.getProviders();
   const available = await Promise.all(providers.map((provider) => runtime.getAvailable(provider.id).catch(() => [])));
-  return available.flat().map((model) => ({
-    ...modelInfo(model),
-    ...(model.label === undefined ? {} : { label: model.label }),
-    ...(model.rank === undefined ? {} : { rank: model.rank }),
-  }));
+  return available.flat().map((model) => {
+    const levels = getSupportedThinkingLevels(model);
+    return {
+      ...modelInfo(model),
+      ...(model.label === undefined ? {} : { label: model.label }),
+      ...(model.rank === undefined ? {} : { rank: model.rank }),
+      // A model that cannot reason has the one level `off`: there is nothing to choose.
+      ...(levels.length > 1 && { thinkingLevels: levels }),
+    };
+  });
 }

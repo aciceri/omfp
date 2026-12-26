@@ -28,7 +28,7 @@ import { WORKSPACE_APP } from "../sdk/keys.ts";
 import { threadLaunchPath } from "../sdk/thread-link.tsx";
 import { strings } from "../strings/index.ts";
 import { displayTitle, statusLabel, threadMark, threadStatus } from "../vm/threads.ts";
-import { DraftModeControls, ThreadMoreButton, ThreadRename } from "../widgets/header/header.tsx";
+import { ThreadMoreButton, ThreadRename } from "../widgets/header/header.tsx";
 import { PaletteButton } from "./commands-sheet.tsx";
 
 const text = strings.shell.mode;
@@ -238,17 +238,13 @@ function ThreadSegments({ phone }: { phone: boolean }): ReactNode {
   );
 }
 
-/** The selected thread's `⋯` (UI-419) or draft pickers (UI-1984), keyed by the thread so its popover and session follow
+/** The selected thread's `⋯` (UI-419), keyed by the thread so its popover and session follow
  * the selection; mounted in command mode too, its button hidden (`shown`), so `:model` stays registered. */
 function ThreadMore({ shown }: { shown: boolean }): ReactNode {
   const [selected] = useWindowState(SELECTED_THREAD);
-  const [draft] = useWindowState(DRAFT_THREAD);
   const summary = useThreadSummary(selected);
   if (summary !== undefined) {
     return <ThreadMoreButton key={summary.id} summary={summary} shown={shown} />;
-  }
-  if (shown && draft !== undefined) {
-    return <DraftModeControls draft={draft} />;
   }
   return null;
 }

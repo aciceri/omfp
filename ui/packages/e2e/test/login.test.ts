@@ -91,7 +91,7 @@ test(
     try {
       await j.click("[data-testid=area-button][data-area=threads]");
       // Capture the first layout in the browser. A WebDriver round trip can miss the pending state.
-      const picker = "[data-testid=harness-select] button";
+      const picker = "[data-testid=model-switcher]";
       await j.session.execute(
         `
         const selector = arguments[0];
@@ -118,7 +118,7 @@ test(
         ),
       ).toBe(true);
       await screen.tap(picker);
-      await j.element("[role=option]", "Use :login in omfp");
+      await j.element("[data-testid=model-accounts] [role=option]", "Provider logins in omfp");
       expect(await j.texts("[data-testid=login-picker]")).toEqual([]);
     } finally {
       screen.close();

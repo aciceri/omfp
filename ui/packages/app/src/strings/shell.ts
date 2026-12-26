@@ -276,6 +276,7 @@ export const shell = {
     profileTitle,
     profileLocation: (p: HarnessIdentity) => `${p.account} on ${p.node}`,
     profileAccess,
+    accessName: modeName,
     profileIdentity,
     profileName: (p: HarnessIdentity) => [profileIdentity(p), profileAccess(p)].join(" · "),
     profileScope,
@@ -322,6 +323,22 @@ export const shell = {
     unavailableOption: (model: string) => `${model} (unavailable)`,
     modelUnavailable: (model: string) =>
       `The saved model ${model} is unavailable. Choose another model or log in to resume this conversation.`,
+  },
+  /** The model switcher in the message box (UI-2052..UI-2054). */
+  switcher: {
+    label: "Model and effort",
+    effort: "Effort",
+    isDefault: "Default",
+    noEffort: "This model has no effort setting.",
+    older: (count: number) => `Show ${count} more`,
+    loading: "Loading models…",
+    noMatch: "No model matches",
+    noList: "This account lists no models; it uses its own default.",
+    listFailed: "Cannot read this account’s models; it uses its own default.",
+    piDefault: "Pi default",
+    piDetail: "Provider logins in omfp",
+    bound: (account: string) => `This chat stays on ${account}.`,
+    otherAccount: "Other account…",
   },
   deleteWorkspace: {
     title: (name: string) => `Delete workspace \u201c${name}\u201d?`,

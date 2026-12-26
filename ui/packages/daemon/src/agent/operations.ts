@@ -34,13 +34,24 @@ const available = record<AvailableModels>({
       provider: str,
       label: optional(str),
       rank: optional(num),
+      description: optional(str),
+      thinkingLevels: optional(arrayOf(str)),
+      defaultThinkingLevel: optional(str),
+      isDefault: optional(bool),
+      older: optional(bool),
     }),
   ),
 });
 
 export const Models = {
   list: request("models.list", nothing, available, long),
-  set: request("models.set", struct({ provider: str, modelId: str }), selected, long),
+  /** The level and the levels the new model takes come from the account's catalog, for a harness that needs them. */
+  set: request(
+    "models.set",
+    struct({ provider: str, modelId: str, thinkingLevel: optional(str), thinkingLevels: optional(arrayOf(str)) }),
+    selected,
+    long,
+  ),
   levels: request("models.levels", nothing, struct({ levels: arrayOf(str) })),
   setThinking: request("models.set_thinking", struct({ level: str }), selected),
   current: request("models.current", nothing, struct({ ...choice, contextUsage: optional(context) })),

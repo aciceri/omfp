@@ -35,7 +35,7 @@ async function expectLayout(journey: Journey, width: number, busy = false): Prom
     const box = form.getBoundingClientRect();
     const issues = [];
     const check = (ok, message) => { if (!ok) issues.push(message); };
-    const ids = ['attach-files', 'live-mic', ...(busy ? ['send-alternative'] : []), 'send'];
+    const ids = ['model-switcher', 'attach-files', 'live-mic', ...(busy ? ['send-alternative'] : []), 'send'];
     const field = form.querySelector('textarea');
     const fieldBox = field.getBoundingClientRect();
     const fits = (rect, container) => rect.left >= container.left - 1 && rect.right <= container.right + 1;
@@ -200,16 +200,15 @@ test(
     await j.type(FIELD, "First native message", { enter: true });
     await j.element(STATUS, "Choose an account to send");
     await j.element(`${SEND}:disabled`);
-    const picker = "[data-testid=harness-select] button";
-    await j.click(picker);
+    await j.click("[data-testid=model-switcher]");
     await j.screenshot("pending");
-    await j.element("[role=option][aria-disabled=true]", "Loading accounts");
+    await j.element("[data-testid=accounts-note]", "Loading accounts");
     await release();
     await j.element("[role=option]", "Work · Claude Code");
-    expect(await j.texts("[role=option]")).toHaveLength(2);
+    expect(await j.texts("[data-testid=model-accounts] [role=option]")).toHaveLength(2);
     await j.screenshot("ready");
     await j.click("[role=option]", "Work · Claude Code");
-    await j.gone("[role=listbox]");
+    await closeSwitcher(j);
     await j.element(`${SEND}:enabled`);
     expect(
       await j.session.execute("return document.activeElement === document.querySelector(arguments[0])", [FIELD]),
@@ -222,6 +221,12 @@ test(
   },
   JOURNEY_MS,
 );
+
+/** The switcher stays open after a pick (UI-2052); closing it leads back to the message. */
+async function closeSwitcher(j: Journey): Promise<void> {
+  await j.keys(Keys.escape);
+  await j.gone("[data-testid=model-switcher-dialog]");
+}
 
 function modelsAt(baseUrl: string) {
   const models = [
@@ -251,9 +256,9 @@ test(
     const j = await start("lost-receipt", modelsAt(server.baseUrl));
     await j.click("[data-testid=add-thread]");
     await j.element(`${COMPOSER}[data-draft=true]`);
-    await j.click("[data-testid=model-select] button:enabled");
+    await j.click("[data-testid=model-switcher]:enabled");
     await j.click("[role=option]", "First model");
-    await j.gone("[role=listbox]");
+    await closeSwitcher(j);
     const value = () => j.session.execute("return document.querySelector(arguments[0]).value", [FIELD]);
     const first = await holdRequest(j, "threads.create");
     await j.type(FIELD, "Missing first receipt");
@@ -327,9 +332,9 @@ test(
     await j.type(FIELD, "First message");
     const ready = await appearance(true);
     expect(ready).not.toEqual(blank);
-    await j.click("[data-testid=model-select] button:enabled");
+    await j.click("[data-testid=model-switcher]:enabled");
     await j.click("[role=option]", "First model");
-    await j.gone("[role=listbox]");
+    await closeSwitcher(j);
     expect(await appearance(true)).toEqual(ready);
     await j.screenshot("ready");
 
@@ -353,13 +358,13 @@ test(
     await j.keys("Second message");
     await j.element(`${SEND}:enabled`);
     const switchModel = await holdRequest(j, "thread.set_model");
-    await j.click("[data-testid=model-select] button:enabled");
+    await j.click("[data-testid=model-switcher]:enabled");
     await j.click("[role=option]", "Second model");
     await j.element("html[data-held-composer-request='thread.set_model']");
     await j.element(STATUS, "Switching model…");
     await j.element(`${SEND}:disabled`);
-    await j.gone("[role=listbox]");
     await j.screenshot("switching");
+    await closeSwitcher(j);
     expect(
       await j.session.execute("return document.activeElement === document.querySelector(arguments[0])", [FIELD]),
     ).toBe(true);
@@ -416,9 +421,9 @@ async function lateReceipts(layout: "desktop" | "phone") {
   const j = await start(`receipts-${layout}`, modelsAt(server.baseUrl));
   await j.click("[data-testid=add-thread]");
   await j.element(`${COMPOSER}[data-draft=true]`);
-  await j.click("[data-testid=model-select] button:enabled");
+  await j.click("[data-testid=model-switcher]:enabled");
   await j.click("[role=option]", "First model");
-  await j.gone("[role=listbox]");
+  await closeSwitcher(j);
   await j.type(FIELD, "Plan the day", { enter: true });
   await j.element("[data-testid=message]", "Ready to plan.");
   await j.element(`${COMPOSER}[data-busy=false]`);
@@ -788,16 +793,18 @@ test(
     try {
       await j.click("[data-testid=area-button][data-area=threads]");
       await j.click("[data-testid=add-thread]");
-      await j.element("[data-testid=harness-select] button", "Select account");
-      await fits("[data-testid=harness-select] .omfp-select__value");
-      await cdp.tap("[data-testid=harness-select] button:not([disabled])");
-      await j.element("[role=option]", "Unattended access as the local user");
+      await j.element("[data-testid=model-switcher]", "Select account");
+      await fits(".omfp-switcher__name");
+      await cdp.tap("[data-testid=model-switcher]:enabled");
+      await j.element("[data-testid=model-accounts] [role=option]", "Full YOLO");
       await j.screenshot("choices");
-      await fits("[role=option] :is(.omfp-option__label,.omfp-option__meta)");
-      await j.click("[role=option]", "Work · Claude Code");
+      await cdp.tap("[data-testid=model-accounts] [role=option]", "Work · Claude Code");
+      await j.element("[data-testid=model-accounts] [aria-selected=true]", "business on local");
+      await j.screenshot("models");
+      await closeSwitcher(j);
       await j.element("[data-testid=draft-account]", "business · local · Full YOLO");
       await j.screenshot("selected");
-      await fits("[data-testid=draft-account], [data-testid=harness-select] button");
+      await fits("[data-testid=draft-account]");
       await expectLayout(j, 320);
       await j.type(FIELD, "First message");
       await j.click(SEND);

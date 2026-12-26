@@ -966,14 +966,6 @@
     font-size: var(--omfp-fs-xs);
   }
 
-  .omfp-thread-header__no-models {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--omfp-s2);
-    white-space: nowrap;
-    color: var(--omfp-on-surface-variant);
-  }
-
   /* The `:` line and the file picker (UI-168): the kit prompt in the mode line's segments, the completion menu a
    * popover above the mode line, positioned against it. */
   .omfp-cmdline {
@@ -1219,10 +1211,6 @@
     min-inline-size: 0;
   }
 
-  .omfp-thread-header[data-draft="true"] .omfp-thread-header__profile {
-    flex-shrink: 0;
-  }
-
   .omfp-thread-header__profile[data-access="full"] {
     color: var(--omfp-warning);
   }
@@ -1243,12 +1231,6 @@
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
-  }
-
-  /* The model's brain button (UI-030) stands at the title row's end, before `⋯`. */
-  .omfp-chat-header__top > .omfp-thread-header__model {
-    flex: none;
-    margin-inline-start: auto;
   }
 
   .omfp-thread-header__more .omfp-thread-header__actions,
@@ -2864,33 +2846,6 @@
 
   .omfp-app[data-layout="mobile"] .omfp-frame__mode {
     padding-inline-start: var(--omfp-s2);
-  }
-
-  /* Compact inline draft pickers inside the mobile top mode bar (UI-1984). */
-  .omfp-draft-controls {
-    display: inline-flex;
-    flex: 0 1 auto;
-    align-items: center;
-    gap: var(--omfp-s1);
-    min-inline-size: 0;
-    max-inline-size: 75%;
-  }
-
-  .omfp-draft-controls .omfp-thread-header__profile {
-    max-inline-size: 100%;
-  }
-
-  /* The account's name gives way first: the effort beside it is a single short word (UI-2051). */
-  .omfp-draft-controls .omfp-draft-thinking {
-    flex: none;
-  }
-
-  .omfp-draft-controls .omfp-select__button,
-  .omfp-draft-controls .omfp-button {
-    block-size: calc(var(--omfp-bar-h) - 2 * var(--omfp-bw));
-    min-block-size: 0;
-    padding-inline: var(--omfp-s2);
-    font-size: var(--omfp-fs-2xs);
   }
 
   .omfp-modeline__segment[data-draft="true"] {

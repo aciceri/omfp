@@ -1,11 +1,13 @@
 /** A workspace-scoped current offer is required to create a native thread (PRT-639, DMN-1735). */
 import { createHmac } from "node:crypto";
 import { decode, isObject } from "@omfp/core";
-import { Handoff, type HarnessCatalog, type ThreadSummary } from "@omfp/protocol";
+import { type AvailableModels, Handoff, type HarnessCatalog, type ThreadSummary } from "@omfp/protocol";
+import type { Binding } from "../agent/binding.ts";
 import type { CallContext, KernelContext, NewThread } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
 import { secret } from "../kernel/ids.ts";
-import { machine } from "../native/profiles.ts";
+import type { NativeModels } from "../native/models.ts";
+import { machine, resolveProfile } from "../native/profiles.ts";
 import { piUnavailable } from "../pi/launch.ts";
 import { RpcFailure } from "../rpc.ts";
 import { type Admission, installHandoffs } from "./handoffs.ts";
@@ -13,6 +15,7 @@ import { installSwarms } from "./swarms.ts";
 
 export function installHarnesses(
   k: KernelContext,
+  native: NativeModels,
   create: (thread: NewThread, params: Params, call: CallContext, admit?: Admission) => Promise<ThreadSummary>,
 ) {
   const epoch = secret();
@@ -34,9 +37,9 @@ export function installHarnesses(
     }));
     return { offers, defaultSwarmAccess, preferred };
   }
-  function selected(workspaceId: string, requested: string, access: string, call: CallContext) {
+  function selected(workspaceId: string, requested: string, access: string | undefined, call: CallContext) {
     const profile = eligible(workspaceId, call).offers.find((p) => p.offer === requested);
-    if (!profile || profile.binding.identity.access !== access)
+    if (!profile || (access !== undefined && profile.binding.identity.access !== access))
       throw new RpcFailure(
         "conflict",
         "This account or its access changed. No thread was created. Refresh the profiles and choose again.",
@@ -56,12 +59,23 @@ export function installHarnesses(
       ...(defaultSwarmAccess && { defaultSwarmAccess }),
     };
   });
+  function profileOf(workspaceId: string, binding: Binding) {
+    const { path } = k.workspaces.require(workspaceId);
+    return { path, profile: resolveProfile(k.paths.configDir, path, binding) };
+  }
+  k.methods.define("harnesses.models", async (raw, call): Promise<AvailableModels> => {
+    const params = new Params("harnesses.models", raw);
+    const workspaceId = params.string("workspaceId");
+    const { profile, path } = profileOf(workspaceId, selected(workspaceId, params.string("offer"), undefined, call));
+    return { models: [...(await native.list(profile, path))] };
+  });
   k.methods.define("harnesses.create", (raw, call) => {
     const params = new Params("harnesses.create", raw);
     if (
       !isObject(raw) ||
       Object.keys(raw).some(
-        (key) => !["workspaceId", "offer", "access", "prompt", "images", "title", "thinkingLevel"].includes(key),
+        (key) =>
+          !["workspaceId", "offer", "access", "prompt", "images", "title", "model", "thinkingLevel"].includes(key),
       )
     )
       throw params.invalid("Choose a current offer. Launch settings belong to the daemon.");
@@ -76,6 +90,16 @@ export function installHarnesses(
     )
       throw params.invalid("Choose a valid reasoning level.");
     const harness = selected(workspaceId, requested, access, call);
+    const model = params.raw("model");
+    if (model !== undefined && model !== null) {
+      if (typeof model !== "string" || !/^[A-Za-z0-9][\w.:/@[\]-]{0,127}$/.test(model))
+        throw params.invalid("Choose a valid model.");
+      // A list read before tells. Otherwise the first turn does: a chat never waits for the list.
+      const { profile, path } = profileOf(workspaceId, harness);
+      const known = native.peek(profile, path);
+      if (known && !known.some((one) => one.id === model))
+        throw params.invalid(`This account does not offer the model ${model}. Choose one of its list.`);
+    }
     const title = params.optionalString("title");
     return create(
       {

@@ -100,7 +100,7 @@ describe("Zen mode", () => {
 
 describe("compact mobile draft chrome", () => {
   // spec: UI-1984, UI-1985
-  test("a phone draft shows its title and pickers inside the single top mode bar with no second header or swarm button", () => {
+  test("a phone draft shows its title in the single top mode bar and its model in the message box, with no second header or swarm button", () => {
     const { host, stop } = setup(390);
     try {
       act(() => {
@@ -109,10 +109,11 @@ describe("compact mobile draft chrome", () => {
       });
       // No second DraftHeader stacked beneath the mode bar.
       expect(screen.queryAllByTestId("thread-header").length).toBe(0);
-      // Single top mode bar holds the draft title and compact draft controls.
+      // The single top mode bar holds the draft title only.
       const bar = screen.getByTestId("mode-bar");
       expect(within(bar).getByTestId("mode-thread-title").textContent).toBe("New thread");
-      expect(within(bar).getByTestId("draft-mode-controls")).toBeDefined();
+      expect(within(bar).queryAllByTestId("model-switcher").length).toBe(0);
+      expect(within(screen.getByTestId("composer")).getAllByTestId("model-switcher").length).toBe(1);
       // Peripheral buttons (view picker, messages, swarm) are tucked into the command palette.
       expect(screen.queryAllByTestId("mode-view-pick").length).toBe(0);
       expect(screen.queryAllByTestId("mode-messages").length).toBe(0);

@@ -4,7 +4,7 @@ import XCTest
 
 @MainActor
 final class ServerTabsUITests: XCTestCase {
-    // spec: UI-2118, UI-1850, UI-2112
+    // spec: UI-2119, UI-2118, UI-1850, UI-2112
     func testSwitchWhileOfflineAndAfterRelaunch() async throws {
         continueAfterFailure = false
         let cookie = "test-\(UUID().uuidString)"
@@ -21,50 +21,63 @@ final class ServerTabsUITests: XCTestCase {
         defer { app.terminate() }
         let first = app.buttons["server-first"]
         let other = app.buttons["server-second"]
-        XCTAssertTrue(first.waitForExistence(timeout: 10))
-        if other.exists {
-            other.tap()
-            removeCurrentServer(app)
-        }
         let page = app.webViews
         XCTAssertTrue(page.staticTexts["Mac ready"].waitForExistence(timeout: 10))
+        XCTAssertFalse(first.exists)
+        XCTAssertFalse(app.buttons["add-server"].exists)
+        page.staticTexts["Mac ready"].tap(withNumberOfTaps: 1, numberOfTouches: 2)
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        XCTAssertTrue(first.isSelected)
+        if other.exists {
+            other.tap()
+            XCTAssertTrue(app.buttons["recover"].waitForExistence(timeout: 15))
+            app.buttons["servers"].tap()
+            removeCurrentServer(app)
+            page.buttons["Mac servers"].tap()
+        }
+        first.tap()
+        XCTAssertTrue(first.waitForNonExistence(timeout: 5))
         page.buttons["Edit Mac"].tap()
         XCTAssertTrue(page.staticTexts["Mac draft"].waitForExistence(timeout: 5))
 
+        page.buttons["Mac servers"].tap()
         app.buttons["add-server"].tap()
         let field = app.textFields["address"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
         field.typeText("http://\(duneHost)/private?ignored=1")
         app.buttons["connect"].tap()
-        XCTAssertTrue(other.waitForExistence(timeout: 10))
         XCTAssertTrue(page.staticTexts["Dune ready"].waitForExistence(timeout: 10))
-        XCTAssertTrue(other.isSelected)
+        XCTAssertFalse(other.exists)
         page.buttons["Edit Dune"].tap()
         XCTAssertTrue(page.staticTexts["Dune draft"].waitForExistence(timeout: 5))
+        page.buttons["Dune servers"].tap()
+        XCTAssertTrue(other.waitForExistence(timeout: 5))
+        XCTAssertTrue(other.isSelected)
         first.tap()
-        XCTAssertTrue(first.isSelected)
         XCTAssertTrue(page.staticTexts["Mac draft"].waitForExistence(timeout: 5))
         XCTAssertTrue(page.staticTexts["Mac resumed"].waitForExistence(timeout: 5))
 
+        page.buttons["Mac servers"].tap()
         other.tap()
-        XCTAssertTrue(other.isSelected)
         XCTAssertTrue(page.staticTexts["Dune resumed"].waitForExistence(timeout: 5))
         XCTAssertTrue(page.staticTexts["Dune draft"].exists)
         app.terminate()
         dune.cancel()
         app.launch()
         XCTAssertTrue(app.buttons["recover"].waitForExistence(timeout: 15))
-        first.tap()
+        app.buttons["switch-server"].tap()
         XCTAssertTrue(page.staticTexts["Mac signed in"].waitForExistence(timeout: 10))
+        page.buttons["Mac servers"].tap()
         other.tap()
+        XCTAssertTrue(app.buttons["recover"].waitForExistence(timeout: 15))
+        app.buttons["servers"].tap()
         removeCurrentServer(app)
         XCTAssertTrue(page.staticTexts["Mac signed in"].waitForExistence(timeout: 5))
         XCTAssertFalse(other.exists)
     }
 
     private func removeCurrentServer(_ app: XCUIApplication) {
-        app.descendants(matching: .any)["server-options"].firstMatch.tap()
         app.buttons["Remove Server"].tap()
         app.buttons["Remove"].tap()
     }
@@ -82,6 +95,7 @@ final class ServerTabsUITests: XCTestCase {
             <meta name="viewport" content="width=device-width">
             <h1 id="page"></h1><p id="wake"></p>
             <button onclick="page.textContent='\(name) draft'">Edit \(name)</button>
+            <button onclick="webkit.messageHandlers.omfpServers.postMessage('show')">\(name) servers</button>
             <script>
             page.textContent = document.cookie.includes('\(cookie)=\(name)') ? '\(name) signed in' : '\(name) ready';
             document.cookie = '\(cookie)=\(name); max-age=600; path=/';

@@ -56,6 +56,7 @@ import {
   useWorkspaces,
   type WidgetProps,
 } from "../../sdk/index.ts";
+import { serverPicker } from "../../sdk/ios-app.ts";
 import { strings } from "../../strings/index.ts";
 import type { ReorderSource } from "../../vm/order.ts";
 import { laggingThreads } from "../../vm/queue.ts";
@@ -103,6 +104,7 @@ const NO_SNIPPETS: ReadonlyMap<string, string> = new Map();
 /** The frame's hook into its column: `reveal` showing a collapsed column before a command focuses inside it
  * (UI-987). */
 export function ThreadsWidget({ reveal }: WidgetProps & { readonly reveal?: () => void }): ReactNode {
+  const servers = serverPicker(window);
   const threads = useThreadList();
   const workspaces = useWorkspaceList();
   const [selected] = useWindowState(SELECTED_THREAD);
@@ -203,7 +205,14 @@ export function ThreadsWidget({ reveal }: WidgetProps & { readonly reveal?: () =
       data-omfp-scope="threads"
       data-reordering={drag?.source.kind}
     >
-      <Brand host={location.hostname} />
+      <Brand
+        host={location.hostname}
+        actions={
+          servers && (
+            <IconButton label={strings.shell.commands.servers} icon={<Icon name="globe" />} onPress={servers} />
+          )
+        }
+      />
       <ThreadFilterField />
       <InboxButton />
       {lagging.length > 0 && (

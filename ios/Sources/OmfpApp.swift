@@ -23,6 +23,9 @@ struct PageCommands: Commands {
                 .disabled(window?.openAnother == nil)
         }
         CommandGroup(after: .toolbar) {
+            Button("Switch server") { window?.requestServers() }
+                .keyboardShortcut("s", modifiers: [.command, .shift])
+                .disabled(window == nil)
             Button("Reload") { window?.reload() }
                 .keyboardShortcut("r")
                 .disabled(window == nil)
@@ -99,7 +102,8 @@ struct ServerScreen: View {
 
     var body: some View {
         ZStack {
-            WebView(view: window.view, interactive: active && window.problem == nil)
+            WebView(view: window.view, interactive: active && window.problem == nil, servers: window.requestServers)
+                .accessibilityAction(named: "Switch server", window.requestServers)
             if active, let problem = window.problem {
                 ContentUnavailableView {
                     Label(problem.title, systemImage: problem.icon)
@@ -110,12 +114,16 @@ struct ServerScreen: View {
                         .buttonStyle(.borderedProminent)
                         .accessibilityIdentifier("recover")
                     Button(alternative, action: switchServer)
+                        .accessibilityIdentifier("switch-server")
+                    Button("Servers", action: window.requestServers)
+                        .accessibilityIdentifier("servers")
                 }
                 .background(.background)
             } else if active, window.loading, window.connection == .connecting {
                 VStack(spacing: 20) {
                     ProgressView("Connecting…")
                     Button(alternative, action: switchServer)
+                        .accessibilityIdentifier("switch-server")
                 }
                 .padding(24)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
@@ -127,7 +135,8 @@ struct ServerScreen: View {
 struct WebView: UIViewRepresentable {
     let view: UIView
     let interactive: Bool
-    func makeUIView(context: Context) -> UIView { BelowWindowControls(view) }
+    let servers: () -> Void
+    func makeUIView(context: Context) -> UIView { BelowWindowControls(view, servers: servers) }
     func updateUIView(_ container: UIView, context: Context) {
         view.isHidden = !interactive
         container.isUserInteractionEnabled = interactive
@@ -136,9 +145,18 @@ struct WebView: UIViewRepresentable {
 }
 
 /// Keeps `content` below the buttons that iPadOS 26 lays over the top corner of a window that does not fill the screen.
-final class BelowWindowControls: UIView {
-    init(_ content: UIView) {
+final class BelowWindowControls: UIView, UIGestureRecognizerDelegate {
+    private let servers: () -> Void
+
+    init(_ content: UIView, servers: @escaping () -> Void) {
+        self.servers = servers
         super.init(frame: .zero)
+        // UI-2119. Also works on older pages and when the page cannot respond to its own commands.
+        let tap = UITapGestureRecognizer(target: self, action: #selector(switchServer))
+        tap.numberOfTouchesRequired = 2
+        tap.cancelsTouchesInView = false
+        tap.delegate = self
+        addGestureRecognizer(tap)
         content.translatesAutoresizingMaskIntoConstraints = false
         addSubview(content)
         let top = if #available(iOS 26, *) {
@@ -153,6 +171,11 @@ final class BelowWindowControls: UIView {
             content.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
     }
+
+    @objc private func switchServer() { servers() }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
     @available(*, unavailable) required init?(coder _: NSCoder) { nil }
 }

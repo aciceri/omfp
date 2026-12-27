@@ -1,4 +1,4 @@
-// UI-2118. Native controls live outside both server pages, including while a page is loading or unreachable.
+// UI-2118, UI-2119. Show the native picker on demand, even if a page is loading or unreachable.
 import OmfpAddress
 import SwiftUI
 
@@ -12,6 +12,8 @@ struct ServerSwitcher: View {
     @SceneStorage("firstPlace") private var firstPlace = ""
     @SceneStorage("secondPlace") private var secondPlace = ""
     @State private var windows: [ServerTab: ServerWindow] = [:]
+    @State private var managing = false
+    @State private var pending: ServerAddress?
     @State private var adding = false
     @State private var removing: ServerTab?
     @Environment(\.scenePhase) private var phase
@@ -30,30 +32,27 @@ struct ServerSwitcher: View {
         let active = current.flatMap { windows[$0] }
         Group {
             if let current {
-                VStack(spacing: 0) {
-                    bar(servers.tabs, current: current)
-                    Divider()
-                    ZStack {
-                        // Never conditionally unmount a tab on selection. A draft can exist only in the open page.
-                        ForEach(servers.tabs, id: \.self) { tab in
-                            if let window = windows[tab] {
-                                let other = servers.tabs.first { $0 != tab }
-                                ServerScreen(window: window, active: tab == current,
-                                             alternative: other.map { "Switch to \($0.label)" } ?? "Add Server") {
-                                    if let other { select(other) } else { adding = true }
-                                }
-                                .opacity(tab == current ? 1 : 0)
-                                .allowsHitTesting(tab == current)
-                                .accessibilityHidden(tab != current)
-                                .onChange(of: window.place) { _, value in
-                                    if let value { remember(value, on: tab) }
-                                }
+                ZStack {
+                    // Switching leaves each document mounted, including drafts that only exist in the page.
+                    ForEach(servers.tabs, id: \.self) { tab in
+                        if let window = windows[tab] {
+                            let other = servers.tabs.first { $0 != tab }
+                            ServerScreen(window: window, active: tab == current,
+                                         alternative: other.map { "Switch to \($0.label)" } ?? "Add Server") {
+                                if let other { select(other) }
+                                else { adding = true; managing = true }
+                            }
+                            .opacity(tab == current ? 1 : 0)
+                            .allowsHitTesting(tab == current)
+                            .accessibilityHidden(tab != current)
+                            .onChange(of: window.place) { _, value in
+                                if let value { remember(value, on: tab) }
                             }
                         }
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color(uiColor: active?.background ?? .systemBackground).ignoresSafeArea(edges: .bottom))
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(uiColor: active?.background ?? .systemBackground).ignoresSafeArea())
             } else {
                 AddressScreen(choose: connect)
             }
@@ -62,63 +61,83 @@ struct ServerSwitcher: View {
         .focusedSceneValue(\.serverWindow, active)
         .onChange(of: servers, initial: true) { _, now in reconcile(now) }
         .onChange(of: phase) { _, now in if now == .active { active?.shown() } }
-        .sheet(isPresented: $adding) {
-            AddressScreen(cancel: { adding = false }, choose: connect)
-        }
-        .alert("Remove Server?", isPresented: Binding(
-            get: { removing != nil }, set: { if !$0 { removing = nil } }
-        ), presenting: removing) { tab in
-            Button("Remove", role: .destructive) { remove(tab) }
-            Button("Cancel", role: .cancel) {}
-        } message: { tab in
-            Text("Close \(tab.label) in every window and remove its address? Chats stay on that server. This does not sign you out.")
+        .sheet(isPresented: $managing, onDismiss: {
+            adding = false
+            removing = nil
+            // A new server can immediately present system sign-in. Wait for this sheet to leave first.
+            if let pending {
+                self.pending = nil
+                connect(pending)
+            }
+        }) {
+            if adding {
+                AddressScreen(cancel: { adding = false }) { server in
+                    pending = server
+                    managing = false
+                }
+            } else if let current {
+                picker(servers.tabs, current: current)
+                    .presentationDetents([.medium, .large])
+            }
         }
     }
 
-    private func bar(_ tabs: [ServerTab], current: ServerTab) -> some View {
-        HStack(spacing: 4) {
-            ForEach(tabs, id: \.self) { tab in
-                let state = ServerIndicator(window: windows[tab])
-                let chosen = tab == current
-                Button { select(tab) } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: state.icon)
-                            .foregroundStyle(state.color)
-                            .font(.caption)
-                        Text(tab.label)
-                            .font(.subheadline.weight(chosen ? .semibold : .regular))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
+    private func picker(_ tabs: [ServerTab], current: ServerTab) -> some View {
+        NavigationStack {
+            List {
+                Section {
+                    ForEach(tabs, id: \.self) { tab in
+                        let state = ServerIndicator(window: windows[tab])
+                        Button {
+                            managing = false
+                            select(tab)
+                        } label: {
+                            HStack {
+                                Image(systemName: state.icon).foregroundStyle(state.color)
+                                VStack(alignment: .leading) {
+                                    Text(tab.label).foregroundStyle(.primary)
+                                    Text(state.description).font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                if tab == current { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(tab.label)
+                        .accessibilityValue(state.description)
+                        .accessibilityAddTraits(tab == current ? .isSelected : [])
+                        .accessibilityIdentifier(tab.slot == .first ? "server-first" : "server-second")
                     }
-                    .frame(maxWidth: .infinity, minHeight: 34)
-                    .padding(.horizontal, 6)
-                    .background(chosen ? Color(uiColor: .systemBackground) : .clear, in: RoundedRectangle(cornerRadius: 10))
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
+                    if tabs.count < 2 {
+                        Button("Add Server", systemImage: "plus") { adding = true }
+                            .accessibilityIdentifier("add-server")
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(tab.label)
-                .accessibilityValue(state.description)
-                .accessibilityAddTraits(chosen ? .isSelected : [])
-                .accessibilityIdentifier(tab.slot == .first ? "server-first" : "server-second")
-            }
-            if tabs.count < 2 {
-                Button { adding = true } label: {
-                    Label("Add Server", systemImage: "plus").frame(width: 44, height: 44)
+                Section {
+                    Button("Reload", systemImage: "arrow.clockwise") {
+                        managing = false
+                        windows[current]?.reload()
+                    }
+                    Button("Remove Server", systemImage: "minus.circle", role: .destructive) { removing = current }
+                } header: {
+                    Text(current.label).textCase(nil)
                 }
-                .accessibilityIdentifier("add-server")
             }
-            Menu {
-                Button("Reload", systemImage: "arrow.clockwise") { windows[current]?.reload() }
-                Button("Remove Server", systemImage: "minus.circle", role: .destructive) { removing = current }
-            } label: {
-                Label("Server Options", systemImage: "ellipsis.circle").frame(width: 44, height: 44)
+            .navigationTitle("Servers")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { managing = false } }
             }
-            .accessibilityIdentifier("server-options")
+            .alert("Remove Server?", isPresented: Binding(
+                get: { removing != nil }, set: { if !$0 { removing = nil } }
+            ), presenting: removing) { tab in
+                Button("Remove", role: .destructive) { managing = false; remove(tab) }
+                Button("Cancel", role: .cancel) {}
+            } message: { tab in
+                Text("Close \(tab.label) in every window and remove its address? Chats stay on that server. This does not sign you out.")
+            }
         }
-        .labelStyle(.iconOnly)
-        .padding(.horizontal, 8)
-        .background(Color(uiColor: .secondarySystemBackground).ignoresSafeArea(edges: .top))
     }
 
     /// Reconcile only the two addresses. The order of page callbacks and another iPad window's choices are irrelevant.
@@ -129,14 +148,16 @@ struct ServerSwitcher: View {
             windows[tab] = nil
         }
         let open = openWindow
+        let show = $managing
         for tab in servers.tabs where windows[tab] == nil {
             let kept = tab.restoring(place, saved: tab.slot == .first ? firstPlace : secondPlace)
             windows[tab] = ServerWindow(
                 tab: tab, place: kept, selected: tab == current,
+                showServers: { show.wrappedValue = true },
                 openWindow: manyWindows ? { open(value: tab.server.at($0)) } : nil)
         }
         if let current { select(current, rememberChoice: false) }
-        else { selected = ""; place = nil }
+        else { selected = ""; place = nil; managing = false }
         if servers.tabs.count != 1 { adding = false }
     }
 

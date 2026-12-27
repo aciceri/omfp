@@ -1178,6 +1178,8 @@ export const shell = {
     /** `:describe-command copy` (UI-790). */
     copyDescription:
       "Copies the selected thread's conversation to the clipboard as Markdown: messages under their author, tool calls as a line with their result, thinking left out, images as placeholders. With a message of the transcript focused (j and k move between them), only that message.",
+    servers: "Switch server",
+    serversDescription: "Switch between two open servers, add a server or manage the current connection.",
     openWindow: "Open the thread in a new window",
     /** `:describe-command openwindow` (UI-2114). */
     openWindowDescription:

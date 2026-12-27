@@ -10,16 +10,17 @@ say, and omfp then asks for its own token as in any browser.
 *AI-assisted update to server switching and its test instructions by OpenAI Codex (GPT-6). Reasoning effort unavailable.*
 
 Connect to the machine you want to keep available first. If you already use OMFP on your phone, that server and its
-sign-in stay in place when you upgrade. Tap **+**, enter the other server's address, tap **Connect** and sign in there.
-Tap either address at the top to switch. Each server keeps its own page, chat and sign-in. Switching leaves an unsent
-draft in the open page.
+sign-in stay in place when you upgrade. In **Threads**, tap the globe beside the server name, or run **Switch server**
+in the command palette (`:servers`). Choose **Add Server**, enter the second address, tap **Connect** and sign in.
+Open the same picker and tap either address to switch. Each server keeps its own page, chat, sign-in and unsent draft.
 
-The address buttons stay available even when a server fails to load. If the system sign-in sheet is open, cancel it
-first. A green dot means the page reports a connected socket. An older server that does not report its status shows a
+Tap the page once with two fingers or press ⇧⌘S to open the picker even on older servers. If the system sign-in
+sheet is open, close it first. While connecting or after an error you can switch directly to the other server.
+A green dot means the page reports a connected socket. An older server that does not report its status shows a
 server icon. iOS can suspend the app or reclaim a page under memory pressure. When you return, the app asks the page to
 check its connection or reopens the chat if the page was reclaimed. A draft held only in memory can be lost then.
 
-Use **… → Reload** to retry only the selected server. **… → Remove Server** closes it in all windows after confirmation
+Use **Reload** in the picker to retry only the selected server. **Remove Server** closes it in all windows after confirmation
 and frees that spot. Sign out before removing it if you want to end the sign-in. Removing an address keeps its WebKit
 data and leaves the chats on the server. An iPad can show a different server in each window.
 

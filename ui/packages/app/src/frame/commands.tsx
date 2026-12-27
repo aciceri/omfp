@@ -36,7 +36,7 @@ import {
   useThreadActions,
   useWindowState,
 } from "../sdk/index.ts";
-import { iosApp } from "../sdk/ios-app.ts";
+import { iosApp, serverPicker } from "../sdk/ios-app.ts";
 import { HIDDEN_TABS, SHOWN_VIEW, WORKSPACE_APP } from "../sdk/keys.ts";
 import { threadLaunchPath } from "../sdk/thread-link.tsx";
 import { strings } from "../strings/index.ts";
@@ -678,6 +678,19 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
         reportError(host, error);
       }
     },
+  });
+  return serverPicker(window) ? <ServerCommand /> : null;
+}
+
+/** UI-2119. Only a window with the native picker has this command in its palette. */
+function ServerCommand(): null {
+  useCommand({
+    id: "window.servers",
+    title: strings.shell.commands.servers,
+    description: strings.shell.commands.serversDescription,
+    aliases: ["servers", "server"],
+    enabled: () => serverPicker(window) !== undefined,
+    run: () => serverPicker(window)?.(),
   });
   return null;
 }

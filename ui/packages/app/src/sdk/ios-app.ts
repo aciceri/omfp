@@ -19,6 +19,15 @@ export interface IosApp {
 /** The event the app fires on the page once it changed `window.omfpIos`. */
 export const IOS_CHANGED = "omfp-ios-changed";
 
+/** UI-2119. A page may ask for the picker. Only a native button can select, add or remove a server. */
+export function serverPicker(page: object): (() => void) | undefined {
+  const { webkit } = page as {
+    webkit?: { messageHandlers?: { omfpServers?: { postMessage(request: "show"): void } } };
+  };
+  const handler = webkit?.messageHandlers?.omfpServers;
+  return typeof handler?.postMessage === "function" ? () => handler.postMessage("show") : undefined;
+}
+
 /** What the iOS app says about `page`'s window; `undefined` in a browser or the desktop app. */
 export function iosApp(page: object): IosApp | undefined {
   const { omfpIos } = page as { omfpIos?: unknown };

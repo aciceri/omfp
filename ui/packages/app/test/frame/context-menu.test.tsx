@@ -170,6 +170,36 @@ function select(element: Element) {
   window.getSelection()?.addRange(range);
 }
 
+// spec: UI-2119, UI-2118
+test("the phone's Threads header and :servers request the same native picker without naming a server", async () => {
+  const phone = window as { webkit?: unknown };
+  const previous = phone.webkit;
+  const requests: unknown[] = [];
+  try {
+    phone.webkit = { messageHandlers: { omfpServers: { postMessage: (body: unknown) => requests.push(body) } } };
+    const test = column();
+    await test.user.click(within(screen.getByTestId("sidebar")).getByRole("button", { name: "Switch server" }));
+    act(() => {
+      test.host.commands.run("cmdline.open");
+    });
+    await test.user.type(screen.getByTestId("command-line-input"), "servers{Enter}");
+    await waitFor(() => expect(requests).toEqual(["show", "show"]));
+    phone.webkit = { messageHandlers: {} };
+    expect(test.host.commands.resolve("window.servers", [])).toBeUndefined();
+  } finally {
+    if (previous === undefined) delete phone.webkit;
+    else phone.webkit = previous;
+  }
+});
+
+// spec: UI-2119
+test("older apps and ordinary browsers have no phone picker", () => {
+  const test = column();
+  expect(screen.queryByRole("button", { name: "Switch server" })).toBeNull();
+  expect([...test.host.commands.list()].some(({ id }) => id === "window.servers")).toBe(false);
+  expect(test.host.commands.resolve("window.servers", [])).toBeUndefined();
+});
+
 describe("the context menu", () => {
   // spec: UI-314, UI-315, UI-316
   test("a right click on a message shows omfp's menu at the pointer; Fork from here forks from that message", async () => {

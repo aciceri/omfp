@@ -36,6 +36,7 @@ final class ServerWindow: NSObject {
     private let server: ServerAddress
     /// Opens a place in a window of its own; none on an iPhone.
     @ObservationIgnored private let openWindow: ((Place) -> Void)?
+    @ObservationIgnored private let showServers: () -> Void
     private(set) var place: Place?
     @ObservationIgnored private var selected: Bool
     private(set) var loading = false
@@ -50,10 +51,12 @@ final class ServerWindow: NSObject {
         forIdentifier: UUID(uuid: (0x13, 0x44, 0x97, 0xae, 0xcb, 0x69, 0x41, 0x7d,
                                    0xb9, 0xfa, 0xc3, 0x73, 0x67, 0x42, 0x26, 0xf0)))
 
-    init(tab: ServerTab, place: WindowPlace?, selected: Bool, openWindow: ((Place) -> Void)?) {
+    init(tab: ServerTab, place: WindowPlace?, selected: Bool, showServers: @escaping () -> Void,
+         openWindow: ((Place) -> Void)?) {
         let server = tab.server
         self.server = server
         self.openWindow = openWindow
+        self.showServers = showServers
         self.selected = selected
         self.place = place.flatMap { $0.origin == server.origin ? $0.place : nil }
         let configuration = WKWebViewConfiguration()
@@ -68,6 +71,7 @@ final class ServerWindow: NSObject {
         let listener = PageListener(self)
         configuration.userContentController.add(listener, name: PageListener.place)
         configuration.userContentController.add(listener, name: PageListener.connection)
+        configuration.userContentController.add(listener, name: PageListener.servers)
         for change in [
             Notification.Name.GCKeyboardDidConnect, .GCKeyboardDidDisconnect, UIResponder.keyboardDidShowNotification,
             UIResponder.keyboardDidHideNotification,
@@ -110,6 +114,10 @@ final class ServerWindow: NSObject {
 
     fileprivate func heard(_ message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, holds(message.frameInfo.securityOrigin) else { return }
+        if message.name == PageListener.servers {
+            if message.body as? String == "show" { requestServers() }
+            return
+        }
         if message.name == PageListener.connection {
             if let state = TabConnection(message: message.body) { connection = state }
             return
@@ -120,6 +128,11 @@ final class ServerWindow: NSObject {
             return
         }
         self.place = place
+    }
+
+    func requestServers() {
+        guard selected, session == nil else { return }
+        showServers()
     }
 
     /// Opens another window on this one's chat; none on an iPhone, nor before omfp told where it is.
@@ -309,6 +322,7 @@ extension ServerWindow: WKUIDelegate {
 private final class PageListener: NSObject, WKScriptMessageHandler {
     static let place = "omfpPlace"
     static let connection = "omfpConnection"
+    static let servers = "omfpServers"
     private weak var window: ServerWindow?
     init(_ window: ServerWindow) { self.window = window }
     func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage) {

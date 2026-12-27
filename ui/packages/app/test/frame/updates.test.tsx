@@ -6,8 +6,16 @@ import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { indexHtml, pageMark, releaseMark } from "../../index-html.ts";
 import { UpdateNotice } from "../../src/frame/update-notice.tsx";
-import { browserUpdates, restoreDrafts, type Updates } from "../../src/frame/updates.ts";
-import { DRAFT_THREAD, draftKey, ERRORS, SUCCESSES } from "../../src/sdk/keys.ts";
+import { browserUpdates, hasDrafts, restoreDrafts, type Updates } from "../../src/frame/updates.ts";
+import {
+  DRAFT_MESSAGE,
+  DRAFT_READS,
+  DRAFT_THREAD,
+  draftKey,
+  ERRORS,
+  NO_DEFAULT_ACCOUNT,
+  SUCCESSES,
+} from "../../src/sdk/keys.ts";
 import { renderWithHost, testHost } from "../support/host.tsx";
 
 afterEach(cleanup);
@@ -35,7 +43,9 @@ function fakeUpdates(more: Partial<Updates> = {}) {
   };
   const hide = () => {
     hidden = true;
-    for (const listener of listeners) listener();
+    act(() => {
+      for (const listener of listeners) listener();
+    });
   };
   return { updates, page, hide };
 }
@@ -101,16 +111,47 @@ describe("an outdated window", () => {
     expect(page.reloads).toBe(1);
   });
 
-  // spec: UI-1872
-  test("stays and says so when what was typed does not fit", async () => {
+  // spec: UI-1870, UI-2122
+  test("one reload stays pending across more taps and visibility changes", async () => {
+    const saving = Promise.withResolvers<void>();
+    let attempts = 0;
+    const { updates, hide } = fakeUpdates({
+      reload: () => {
+        attempts++;
+        return saving.promise;
+      },
+    });
+    const { says } = open(updates, served("aa"));
+    await says(served("bb"));
+    const user = userEvent.setup();
+    const button = screen.getByTestId("update-reload");
+    await user.click(button);
+    expect(button.hasAttribute("data-pending")).toBe(true);
+    await user.click(button);
+    hide();
+    expect(attempts).toBe(1);
+    await act(async () => saving.reject(new Error("worker unavailable")));
+    expect(button.hasAttribute("data-pending")).toBe(false);
+  });
+
+  // spec: UI-2122
+  test("failed reloads share one retryable banner and never blame images for an unrelated error", async () => {
     const { updates, page } = fakeUpdates();
     page.fails = true;
     const { host } = open(updates, served("bb"));
-    await userEvent.setup().click(screen.getByTestId("update-reload"));
-    await waitFor(() => expect(host.window.get(ERRORS)[0]?.text).toContain("too large to keep"));
+    const user = userEvent.setup();
+    for (let i = 0; i < 5; i++) {
+      await user.click(screen.getByTestId("update-reload"));
+      await waitFor(() => expect(screen.getByTestId("update-notice").textContent).toContain("Couldn’t reload"));
+    }
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(screen.getByTestId("update-notice").textContent).not.toContain("image");
+    expect(host.window.get(ERRORS)).toHaveLength(0);
+    expect(page.reloads).toBe(0);
     page.fails = false;
-    await userEvent.setup().click(screen.getByTestId("update-reload"));
+    await user.click(screen.getByTestId("update-reload"));
     expect(page.reloads).toBe(1);
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   // spec: UI-1874
@@ -167,6 +208,21 @@ describe("the page's reload", () => {
     return { updates, steps, shown, storage };
   }
 
+  // spec: UI-1870, UI-1872
+  test("visiting a new chat leaves bookkeeping, not a phantom image draft", async () => {
+    const { updates, steps, storage } = browser("https://omfp.example/");
+    const { host } = testHost();
+    host.window.get(DRAFT_MESSAGE);
+    host.window.get(DRAFT_READS);
+    host.window.get(NO_DEFAULT_ACCOUNT);
+    expect(hasDrafts(host)).toBe(false);
+    host.window.set(NO_DEFAULT_ACCOUNT, "w1");
+    expect(hasDrafts(host)).toBe(false);
+    await updates.reload(host);
+    expect(steps).toEqual(["take over", "https://omfp.example/?updated=1"]);
+    expect(storage.getItem("omfp.stash")).toBeNull();
+  });
+
   // spec: UI-1871, UI-1872
   test("lets the new worker in, opens the same place past the cache, and brings the drafts along once", async () => {
     const { updates, steps, storage } = browser("https://omfp.example/app/w/v?full=1&previous=#thread=t1");
@@ -174,6 +230,8 @@ describe("the page's reload", () => {
     const before = testHost().host;
     before.window.set(draftKey("t1"), DRAFT);
     before.window.set(draftKey("t2"), { text: "", images: [], pastes: [] });
+    before.window.get(DRAFT_READS);
+    before.window.set(NO_DEFAULT_ACCOUNT, "w1");
     before.window.set(DRAFT_THREAD, { workspaceId: "w1" });
     await updates.reload(before);
     expect(steps).toEqual(["take over", "https://omfp.example/app/w/v?full=1&updated=1#thread=t1"]);
@@ -182,9 +240,32 @@ describe("the page's reload", () => {
     restoreDrafts(after, storage);
     expect(after.window.get(draftKey("t1"))).toEqual(DRAFT);
     expect(after.window.get(DRAFT_THREAD)).toEqual({ workspaceId: "w1" });
+    expect(after.window.get(NO_DEFAULT_ACCOUNT)).toBeUndefined();
     const later = testHost().host;
     restoreDrafts(later, storage);
     expect(later.window.get(draftKey("t1")).text).toBe("");
+  });
+
+  // spec: UI-1871
+  // spec: UI-1872
+  test("a background chat survives a second update before its composer opens", async () => {
+    const { updates, storage } = browser("https://omfp.example/");
+    const first = testHost().host;
+    const saved = JSON.stringify({
+      drafts: [
+        ["draft/unopened", DRAFT],
+        ["draft/imageReads", []],
+        ["draft/noDefaultAccount", "w1"],
+        ["selectedThread", "wrong"],
+      ],
+    });
+    restoreDrafts(first, { getItem: () => saved, removeItem: () => {} });
+    expect(first.window.get(NO_DEFAULT_ACCOUNT)).toBeUndefined();
+    expect(first.window.entries("selectedThread")).toHaveLength(0);
+    await updates.reload(first);
+    const second = testHost().host;
+    restoreDrafts(second, storage);
+    expect(second.window.get(draftKey("unopened"))).toEqual(DRAFT);
   });
 
   // spec: UI-1871

@@ -1,11 +1,11 @@
 /**
- * What a window says about updates (UI-1870, UI-1871, UI-1873, UI-1874). Outdated, it reloads by itself while nobody
+ * What a window says about updates (UI-1870, UI-1871, UI-1873, UI-1874, UI-2122). Outdated, it reloads by itself while nobody
  * looks at it or when it only just opened, and otherwise offers to. It says when an update waits for a restart, and
  * after its own reload offers the way back.
  */
 
 import { Button } from "@omfp/kit";
-import { type ReactNode, useCallback, useEffect, useRef } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { reportError, reportSuccess, useCommand, useHost, useIndex, useSupports } from "../sdk/index.ts";
 import { strings } from "../strings/index.ts";
 import { hasDrafts, type Updates } from "./updates.ts";
@@ -22,6 +22,7 @@ export function UpdateNotice({ updates }: { readonly updates: Updates }): ReactN
   /** The user asked for the change that comes: its page needs no second question. */
   const asked = useRef(false);
   const leaving = useRef(false);
+  const [status, setStatus] = useState<"ready" | "leaving" | "failed">("ready");
 
   const served = release?.web ?? null;
   const outdated = updates.mark !== null && served !== null && served !== updates.mark;
@@ -29,11 +30,12 @@ export function UpdateNotice({ updates }: { readonly updates: Updates }): ReactN
   const reload = useCallback(() => {
     if (leaving.current) return;
     leaving.current = true;
+    setStatus("leaving");
     updates.reload(host).catch(() => {
       leaving.current = false;
-      reportError(host, text.tooMuchDraft);
+      setStatus("failed");
     });
-  }, [updates, host, text]);
+  }, [updates, host]);
 
   const undo = useCallback(() => {
     asked.current = true;
@@ -74,9 +76,15 @@ export function UpdateNotice({ updates }: { readonly updates: Updates }): ReactN
   });
 
   if (outdated) {
+    const failed = status === "failed";
     return (
-      <div className="omfp-banner" role="status" data-testid="update-notice">
-        {updates.previous ? text.previous : text.ready}{" "}
+      <div
+        className="omfp-banner"
+        role={failed ? "alert" : "status"}
+        data-tone={failed ? "error" : undefined}
+        data-testid="update-notice"
+      >
+        {failed ? text.reloadFailed : updates.previous ? text.previous : text.ready}{" "}
         {updates.previous && canUndo && (
           <Button size="sm" variant="primary" onPress={undo} data-testid="update-undo">
             {text.undo}
@@ -85,6 +93,7 @@ export function UpdateNotice({ updates }: { readonly updates: Updates }): ReactN
         <Button
           size="sm"
           variant={updates.previous ? "secondary" : "primary"}
+          isPending={status === "leaving"}
           onPress={reload}
           data-testid="update-reload"
         >

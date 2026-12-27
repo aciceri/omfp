@@ -6,8 +6,8 @@
 import { isObject } from "@omfp/core";
 import { PREVIOUS_PAGE, pageMark } from "../../index-html.ts";
 import type { OmfpHost } from "../sdk/index.ts";
-import { DRAFT_THREAD, type Draft } from "../sdk/keys.ts";
-import { windowKey } from "../sdk/window-store.ts";
+import { DRAFT_MESSAGE, DRAFT_READS, DRAFT_THREAD, type Draft, draftKey, NO_DEFAULT_ACCOUNT } from "../sdk/keys.ts";
+import type { WindowKey } from "../sdk/window-store.ts";
 import { isEmpty } from "../vm/composer.ts";
 
 /** A query parameter the service worker does not know, so it leaves the page to the network (UI-1600). */
@@ -30,11 +30,21 @@ export interface Updates {
   readonly reload: (host: OmfpHost) => Promise<void>;
 }
 
+/** Only messages. Earlier versions also stashed the draft's account and pending image reads under this prefix. */
+function messageField(name: string): WindowKey<Draft> | undefined {
+  if (name === DRAFT_MESSAGE.name) return DRAFT_MESSAGE;
+  if (name === DRAFT_READS.name || name === NO_DEFAULT_ACCOUNT.name || !name.startsWith(DRAFTS)) return;
+  const id = name.slice(DRAFTS.length);
+  return id === "" ? undefined : draftKey(id);
+}
+
 function drafts(host: OmfpHost): (readonly [string, Draft])[] {
-  return host.window
-    .entries(DRAFTS)
-    .map(([name, value]) => [name, value as Draft] as const)
-    .filter(([, draft]) => !isEmpty(draft) || draft.pastes.length > 0);
+  return host.window.entries(DRAFTS).flatMap(([name]) => {
+    const key = messageField(name);
+    if (!key) return [];
+    const draft = host.window.get(key);
+    return isEmpty(draft) && draft.pastes.length === 0 ? [] : [[name, draft] as const];
+  });
 }
 
 /** Whether something typed here was not sent. */
@@ -51,7 +61,8 @@ export function restoreDrafts(host: OmfpHost, storage: Pick<Storage, "getItem" |
   const value: unknown = JSON.parse(kept);
   if (!isObject(value) || !Array.isArray(value.drafts)) return;
   for (const [name, draft] of value.drafts as [string, Draft][]) {
-    host.window.set(windowKey<Draft | undefined>(name, undefined), draft);
+    const key = messageField(name);
+    if (key) host.window.set(key, draft);
   }
   if (isObject(value.thread)) host.window.set(DRAFT_THREAD, value.thread as unknown as typeof DRAFT_THREAD.initial);
 }

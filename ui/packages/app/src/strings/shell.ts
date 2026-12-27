@@ -187,7 +187,7 @@ export const shell = {
     undo: "Undo the update",
     tryAgain: "Open the updated omfp",
     undoCommand: "Go back to omfp before the last update",
-    tooMuchDraft: "The images in your unsent message are too large to keep. Send or remove them, then reload.",
+    reloadFailed: "Couldn’t reload. Your work is still here. Try again.",
   },
   token: {
     title: "Connect to the daemon",

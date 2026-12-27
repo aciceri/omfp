@@ -1,7 +1,7 @@
 /** L1: what the iOS app and its page tell each other (UI-2110, UI-2112, UI-2114). */
 
 import { expect, test } from "bun:test";
-import { iosApp, tellPlace } from "../../src/sdk/ios-app.ts";
+import { iosApp, tellConnection, tellPlace } from "../../src/sdk/ios-app.ts";
 import type { Place } from "../../src/sdk/place.ts";
 
 // spec: UI-2110, UI-2114
@@ -20,4 +20,21 @@ test("a place goes to the app's message handler, and nowhere without one", () =>
   tellPlace({ webkit: { messageHandlers: {} } }, { thread: "t2" });
   tellPlace({}, { workspace: "w1" });
   expect(told).toEqual([{ thread: "t1" }]);
+});
+
+// spec: UI-2118
+test("each app tab hears only its own connection state, and an older app needs no handler", () => {
+  const mac: unknown[] = [];
+  const dune: unknown[] = [];
+  const page = (events: unknown[]) => ({
+    webkit: { messageHandlers: { omfpConnection: { postMessage: (value: unknown) => events.push(value) } } },
+  });
+  tellConnection(page(mac), "connected");
+  tellConnection(page(dune), "unauthenticated");
+  tellConnection(page(dune), "reconnecting");
+  tellConnection(page(mac), "connected");
+  tellConnection({ webkit: { messageHandlers: {} } }, "connecting");
+  tellConnection({}, "closed");
+  expect(mac).toEqual(["connected", "connected"]);
+  expect(dune).toEqual(["unauthenticated", "reconnecting"]);
 });

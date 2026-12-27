@@ -5,6 +5,24 @@
 A small app that asks for the address of your omfp and shows it. It knows no server: who may enter is the server's to
 say, and omfp then asks for its own token as in any browser.
 
+## Keep two servers open
+
+*AI-assisted update to server switching and its test instructions by OpenAI Codex (GPT-6). Reasoning effort unavailable.*
+
+Connect to the machine you want to keep available first. If you already use OMFP on your phone, that server and its
+sign-in stay in place when you upgrade. Tap **+**, enter the other server's address, tap **Connect** and sign in there.
+Tap either address at the top to switch. Each server keeps its own page, chat and sign-in. Switching leaves an unsent
+draft in the open page.
+
+The address buttons stay available even when a server fails to load. If the system sign-in sheet is open, cancel it
+first. A green dot means the page reports a connected socket. An older server that does not report its status shows a
+server icon. iOS can suspend the app or reclaim a page under memory pressure. When you return, the app asks the page to
+check its connection or reopens the chat if the page was reclaimed. A draft held only in memory can be lost then.
+
+Use **… → Reload** to retry only the selected server. **… → Remove Server** closes it in all windows after confirmation
+and frees that spot. Sign out before removing it if you want to end the sign-in. Removing an address keeps its WebKit
+data and leaves the chats on the server. An iPad can show a different server in each window.
+
 ## On an iPad
 
 *AI-assisted update (this section): model Claude Opus 5.6 (claude-opus-5-6); reasoning effort unavailable (not exposed
@@ -75,6 +93,9 @@ just test       # the address, sign-in and window rules
 just simulator  # a debug build for the simulator
 just archive 2  # a release archive with build number 2
 ```
+
+For the switching test, run `just project`, choose an iPhone simulator in Xcode and run the OMFP scheme's tests.
+The test uses a separate app identifier and serves two pages on random loopback ports.
 
 `just archive` and `just upload` take your Apple team ID from `OMFP_IOS_TEAM`. To publish under your own name, also
 change the bundle ID in `project.yml`, and the sign-in services it lists.

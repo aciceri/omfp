@@ -1,7 +1,7 @@
 import Foundation
 
 /// The origin of one omfp server, as its owner typed it. HTTPS, or HTTP on this device alone.
-public struct ServerAddress: Equatable, Sendable {
+public struct ServerAddress: Hashable, Sendable {
     public let origin: URL
 
     public enum Problem: Error, Equatable {

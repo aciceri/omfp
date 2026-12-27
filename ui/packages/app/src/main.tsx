@@ -31,7 +31,7 @@ import { onWake } from "./frame/wake.ts";
 import { Gallery } from "./gallery/gallery.tsx";
 import { isGalleryPath } from "./gallery/params.ts";
 import { createHost, type OmfpHost, OmfpProvider } from "./sdk/index.ts";
-import { tellPlace } from "./sdk/ios-app.ts";
+import { tellConnection, tellPlace } from "./sdk/ios-app.ts";
 import { WORKSPACE_APP } from "./sdk/keys.ts";
 import { applyLaunch, openApp } from "./sdk/launch.ts";
 import { clearLaunchCache } from "./sdk/launch-cache.ts";
@@ -70,6 +70,9 @@ function Root(): ReactNode {
   });
   // Bumped on every submitted token, so the same token can be tried again.
   const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (token === undefined) tellConnection(window, "unauthenticated");
+  }, [token]);
   const submit = (value: string) => {
     const storage = pageStorage();
     if (storage?.getItem(TOKEN_KEY) !== value) clearLaunchCache(storage);
@@ -89,16 +92,17 @@ function Connection({ token, onToken }: { token: string; onToken: (token: string
   useEffect(() => {
     host.frames.start();
     const release = host.topics.retain(INDEX_TOPIC);
+    const stopWaking = onWake({ window, document }, () => client.wake());
     return () => {
+      stopWaking();
       release();
       host.frames.stop();
       client.close();
     };
   }, [host, client]);
-  const rejected = useSyncExternalStore(
-    host.frames.subscribe,
-    () => host.frames.getSnapshot().connection.kind === "unauthenticated",
-  );
+  const kind = useSyncExternalStore(host.frames.subscribe, () => host.frames.getSnapshot().connection.kind);
+  useEffect(() => tellConnection(window, kind), [kind]);
+  const rejected = kind === "unauthenticated";
   useEffect(() => {
     const storage = pageStorage();
     if (rejected && storage?.getItem(TOKEN_KEY) === token) clearLaunchCache(storage);
@@ -125,8 +129,6 @@ function openHost(token: string): { host: OmfpHost; client: Client } {
     client: CLIENT_NAME,
     liveness: MOBILE_LIVENESS,
   });
-  // For the page's life, as the client is.
-  onWake({ window, document }, () => client.wake());
   const storage = pageStorage();
   // `#thread=`, `#workspace=`, `#view=`, `#prompt=`, `#modus=`: what the window opens on (`omfp desktop`, UI-214, UI-218); a
   // view's app (`/app/<workspace>/<view>`, `?full=1` for a full one) opens on its view at every load (UI-1008, UI-1021).

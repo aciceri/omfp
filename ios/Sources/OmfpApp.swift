@@ -1,20 +1,12 @@
 import OmfpAddress
 import SwiftUI
 
-/// omfp on an iPhone and an iPad: asks for the server's address, then shows that server. Who may enter is the server's to
-/// say. An iPad opens as many windows as the person likes, and the system keeps the place of each.
+/// Each window has its own server selection and places (UI-2112, UI-2118).
 @main
 struct OmfpApp: App {
-    /// Also edited in iOS Settings (Settings.bundle).
-    @AppStorage("address") private var typed = ""
-
     var body: some Scene {
         WindowGroup(for: WindowPlace.self) { $place in
-            if let server = try? ServerAddress(typed: typed) {
-                ServerScreen(server: server, place: $place) { typed = "" }.id(server.origin)
-            } else {
-                AddressScreen { typed = $0.origin.absoluteString }
-            }
+            ServerSwitcher(place: $place)
         }
         .commands { PageCommands() }
     }
@@ -43,6 +35,7 @@ extension FocusedValues {
 }
 
 struct AddressScreen: View {
+    var cancel: (() -> Void)?
     let choose: (ServerAddress) -> Void
     @State private var text = ""
     @State private var problem: String?
@@ -67,12 +60,19 @@ struct AddressScreen: View {
                     if let problem {
                         Text(problem).foregroundStyle(.red).accessibilityIdentifier("problem")
                     } else {
-                        Text("Your server asks you to sign in. You can change the address later in Settings.")
+                        Text(cancel == nil
+                            ? "Your server will ask you to sign in. You can add a second server later."
+                            : "Your other server stays open. Sign in to this one separately.")
                     }
                 }
                 Button("Connect", action: connect).accessibilityIdentifier("connect")
             }
-            .navigationTitle("OMFP")
+            .navigationTitle(cancel == nil ? "OMFP" : "Add Server")
+            .toolbar {
+                if let cancel {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: cancel) }
+                }
+            }
         }
         .onAppear { focused = true }
     }
@@ -92,52 +92,47 @@ struct AddressScreen: View {
 }
 
 struct ServerScreen: View {
-    let server: ServerAddress
-    @Binding var place: WindowPlace?
-    let changeAddress: () -> Void
-    /// Made when the screen appears: SwiftUI may build this struct many times, and each window opens the server.
-    @State private var window: ServerWindow?
-    @Environment(\.scenePhase) private var phase
-    @Environment(\.supportsMultipleWindows) private var manyWindows
-    @Environment(\.openWindow) private var openWindow
+    let window: ServerWindow
+    let active: Bool
+    let alternative: String
+    let switchServer: () -> Void
 
     var body: some View {
         ZStack {
-            Color(uiColor: window?.background ?? .systemBackground).ignoresSafeArea()
-            if let window {
-                WebView(view: window.view)
-                if let problem = window.problem {
-                    ContentUnavailableView {
-                        Label(problem.title, systemImage: problem.icon)
-                    } description: {
-                        Text(problem.detail)
-                    } actions: {
-                        Button(problem.action) { window.recover() }
-                            .buttonStyle(.borderedProminent)
-                            .accessibilityIdentifier("recover")
-                        Button("Change address", action: changeAddress)
-                    }
-                    .background(.background)
+            WebView(view: window.view, interactive: active && window.problem == nil)
+            if active, let problem = window.problem {
+                ContentUnavailableView {
+                    Label(problem.title, systemImage: problem.icon)
+                } description: {
+                    Text(problem.detail)
+                } actions: {
+                    Button(problem.action) { window.recover() }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("recover")
+                    Button(alternative, action: switchServer)
                 }
+                .background(.background)
+            } else if active, window.loading, window.connection == .connecting {
+                VStack(spacing: 20) {
+                    ProgressView("Connecting…")
+                    Button(alternative, action: switchServer)
+                }
+                .padding(24)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
             }
         }
-        .onAppear {
-            guard window == nil else { return }
-            window = ServerWindow(
-                server: server, place: place,
-                openWindow: manyWindows ? { openWindow(value: server.at($0)) } : nil,
-                moved: { place = server.at($0, window: place?.window ?? UUID()) })
-        }
-        .navigationTitle(window?.title ?? "")
-        .focusedSceneValue(\.serverWindow, window)
-        .onChange(of: phase) { _, now in if now == .active { window?.shown() } }
     }
 }
 
 struct WebView: UIViewRepresentable {
     let view: UIView
+    let interactive: Bool
     func makeUIView(context: Context) -> UIView { BelowWindowControls(view) }
-    func updateUIView(_: UIView, context: Context) {}
+    func updateUIView(_ container: UIView, context: Context) {
+        view.isHidden = !interactive
+        container.isUserInteractionEnabled = interactive
+        container.accessibilityElementsHidden = !interactive
+    }
 }
 
 /// Keeps `content` below the buttons that iPadOS 26 lays over the top corner of a window that does not fill the screen.

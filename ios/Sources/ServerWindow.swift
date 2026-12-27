@@ -14,10 +14,12 @@ private let log = Logger(subsystem: "omfp", category: "window")
 /// the sign-in stays in the web view's cookie, so the answer is worthless to anybody else (as PKCE, RFC 8252).
 ///
 /// The page and the window tell each other what neither sees alone (`ui/packages/app/src/sdk/ios-app.ts`): the window
-/// sets `window.omfpIos`, the page posts its place to `omfpPlace`.
+/// sets `window.omfpIos`, the page posts its place and connection state (UI-2112, UI-2118).
 @MainActor @Observable
 final class ServerWindow: NSObject {
     struct Problem: Equatable {
+        enum Kind { case signIn, unreachable }
+        let kind: Kind
         let title: String
         let detail: String
         let icon: String
@@ -26,6 +28,7 @@ final class ServerWindow: NSObject {
 
     let view: WKWebView
     private(set) var problem: Problem?
+    private(set) var connection: TabConnection?
     private(set) var background = UIColor.systemBackground
     /// The chat's name, which tells the windows of an iPad apart.
     private(set) var title = ""
@@ -33,22 +36,28 @@ final class ServerWindow: NSObject {
     private let server: ServerAddress
     /// Opens a place in a window of its own; none on an iPhone.
     @ObservationIgnored private let openWindow: ((Place) -> Void)?
-    @ObservationIgnored private let moved: (Place) -> Void
-    private var place: Place?
-    @ObservationIgnored private var loading = false
+    private(set) var place: Place?
+    @ObservationIgnored private var selected: Bool
+    private(set) var loading = false
     @ObservationIgnored private var onScreenKeyboard = false
     @ObservationIgnored private var session: ASWebAuthenticationSession?
     @ObservationIgnored private var colour: NSKeyValueObservation?
     @ObservationIgnored private var name: NSKeyValueObservation?
 
-    init(
-        server: ServerAddress, place: WindowPlace?, openWindow: ((Place) -> Void)?, moved: @escaping (Place) -> Void
-    ) {
+    // The first slot keeps the app's original store on upgrade. Cookies are scoped to hosts, not ports,
+    // so the second slot needs its own persistent store even when both addresses have the same hostname.
+    private static let secondStore = WKWebsiteDataStore(
+        forIdentifier: UUID(uuid: (0x13, 0x44, 0x97, 0xae, 0xcb, 0x69, 0x41, 0x7d,
+                                   0xb9, 0xfa, 0xc3, 0x73, 0x67, 0x42, 0x26, 0xf0)))
+
+    init(tab: ServerTab, place: WindowPlace?, selected: Bool, openWindow: ((Place) -> Void)?) {
+        let server = tab.server
         self.server = server
         self.openWindow = openWindow
-        self.moved = moved
+        self.selected = selected
         self.place = place.flatMap { $0.origin == server.origin ? $0.place : nil }
         let configuration = WKWebViewConfiguration()
+        if tab.slot == .second { configuration.websiteDataStore = Self.secondStore }
         configuration.allowsInlineMediaPlayback = true
         configuration.mediaTypesRequiringUserActionForPlayback = []
         view = BarlessWebView(frame: .zero, configuration: configuration)
@@ -56,7 +65,9 @@ final class ServerWindow: NSObject {
         view.navigationDelegate = self
         view.uiDelegate = self
         view.scrollView.contentInsetAdjustmentBehavior = .never
-        configuration.userContentController.add(PlaceListener(self), name: PlaceListener.name)
+        let listener = PageListener(self)
+        configuration.userContentController.add(listener, name: PageListener.place)
+        configuration.userContentController.add(listener, name: PageListener.connection)
         for change in [
             Notification.Name.GCKeyboardDidConnect, .GCKeyboardDidDisconnect, UIResponder.keyboardDidShowNotification,
             UIResponder.keyboardDidHideNotification,
@@ -99,17 +110,21 @@ final class ServerWindow: NSObject {
 
     fileprivate func heard(_ message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, holds(message.frameInfo.securityOrigin) else { return }
+        if message.name == PageListener.connection {
+            if let state = TabConnection(message: message.body) { connection = state }
+            return
+        }
+        guard message.name == PageListener.place else { return }
         guard let place = Place(message: message.body) else {
             log.error("the page told a place this app does not know")
             return
         }
         self.place = place
-        moved(place)
     }
 
     /// Opens another window on this one's chat; none on an iPhone, nor before omfp told where it is.
     var openAnother: (() -> Void)? {
-        guard let openWindow, let place else { return nil }
+        guard selected, let openWindow, let place else { return nil }
         return { openWindow(place) }
     }
 
@@ -117,27 +132,65 @@ final class ServerWindow: NSObject {
     func reload() {
         guard problem == nil, view.url != nil else { return recover() }
         loading = true
+        connection = .connecting
         view.reload()
     }
 
     func recover() {
         problem = nil
-        open(server.origin)
+        open(server.page(at: place.map { server.at($0) }))
+    }
+
+    /// Keep both documents alive. Only the visible one may take input, record or present other windows.
+    func select(_ now: Bool) {
+        guard now != selected else { return }
+        selected = now
+        if now {
+            shown()
+        } else {
+            view.endEditing(true)
+            session?.cancel()
+            if view.microphoneCaptureState != .none { view.setMicrophoneCaptureState(.none) }
+            if view.cameraCaptureState != .none { view.setCameraCaptureState(.none) }
+        }
+    }
+
+    func close() {
+        select(false)
+        session = nil
+        view.navigationDelegate = nil
+        view.uiDelegate = nil
+        view.stopLoading()
+        // stopLoading cancels navigation, but a committed document can keep its socket until WebKit releases it.
+        // Only explicit removal ends the document. Switching tabs never takes this path.
+        view.loadHTMLString("", baseURL: nil)
     }
 
     /// Back in front: a page that failed while the phone was offline is tried again. A page that is up reconnects by
     /// itself.
     func shown() {
-        if problem?.title == Self.unreachableTitle { recover() }
+        guard selected else { return }
+        if problem?.kind == .unreachable { return recover() }
+        if problem == nil, let url = view.url, server.holds(url) {
+            view.evaluateJavaScript("window.dispatchEvent(new Event('omfp-shown'))")
+        }
     }
 
     private func open(_ url: URL) {
         loading = true
+        connection = .connecting
         view.load(URLRequest(url: url))
     }
 
     private func signIn(at url: URL) {
         guard session == nil else { return }
+        guard selected else {
+            problem = Problem(
+                kind: .signIn, title: "Sign in to continue",
+                detail: "This server needs you to sign in again. Your chats are still on the server.",
+                icon: "person.crop.circle", action: "Sign in")
+            return
+        }
         let session = ASWebAuthenticationSession(
             url: url, callback: .customScheme(ServerAddress.returnScheme)
         ) { [weak self] returned, error in
@@ -162,6 +215,7 @@ final class ServerWindow: NSObject {
         // The address the server answered with holds a one-time code, so it is not logged.
         log.error("sign-in ended without a page; cancelled: \(cancelled), answered: \(returned != nil)")
         problem = Problem(
+            kind: .signIn,
             title: "Not signed in",
             detail: cancelled
                 ? "You closed the sign-in window. Your chats are still on your server."
@@ -169,17 +223,16 @@ final class ServerWindow: NSObject {
             icon: "person.crop.circle.badge.exclamationmark", action: "Sign in")
     }
 
-    private static let unreachableTitle = "Cannot reach your omfp"
-
     private func failed(_ error: any Error) {
+        let expectedCancellation = !loading
         loading = false
         let cause = error as NSError
         // A load this app itself stopped to open the sign-in or a link.
         if cause.domain == NSURLErrorDomain && cause.code == NSURLErrorCancelled { return }
-        if cause.domain == "WebKitErrorDomain" && cause.code == 102 { return }
+        if expectedCancellation && cause.domain == "WebKitErrorDomain" && cause.code == 102 { return }
         log.error("load failed: \(cause.domain, privacy: .public) \(cause.code)")
         problem = Problem(
-            title: Self.unreachableTitle,
+            kind: .unreachable, title: "Cannot reach your omfp",
             detail: "\(server.origin.host() ?? "The server") did not answer: \(cause.localizedDescription)",
             icon: "wifi.exclamationmark", action: "Try again")
     }
@@ -195,7 +248,7 @@ extension ServerWindow: WKNavigationDelegate {
         switch route {
         case .here: return .allow
         case .signIn: signIn(at: url)
-        case .browser: await UIApplication.shared.open(url)
+        case .browser: if selected { await UIApplication.shared.open(url) }
         case .refuse: log.notice("refused a page with scheme \(url.scheme ?? "none", privacy: .public)")
         }
         return .cancel
@@ -203,6 +256,8 @@ extension ServerWindow: WKNavigationDelegate {
 
     func webView(_: WKWebView, didCommit _: WKNavigation!) {
         loading = false
+        // An older page sends no status. Loading a document alone does not establish a live socket.
+        connection = nil
         problem = nil
         tellPage()
     }
@@ -213,8 +268,7 @@ extension ServerWindow: WKNavigationDelegate {
     /// iOS ends the page's process when memory is short; omfp resumes where it was.
     func webViewWebContentProcessDidTerminate(_ view: WKWebView) {
         log.notice("the page's process ended; reloading")
-        loading = true
-        view.reload()
+        recover()
     }
 }
 
@@ -224,6 +278,7 @@ extension ServerWindow: WKUIDelegate {
         _: WKWebView, createWebViewWith _: WKWebViewConfiguration, for action: WKNavigationAction,
         windowFeatures _: WKWindowFeatures
     ) -> WKWebView? {
+        guard selected else { return nil }
         if let openWindow, let place = action.request.url.flatMap(server.place(opened:)) {
             openWindow(place)
         } else if let url = action.request.url,
@@ -238,7 +293,7 @@ extension ServerWindow: WKUIDelegate {
         _: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin, initiatedBy _: WKFrameInfo,
         type _: WKMediaCaptureType
     ) async -> WKPermissionDecision {
-        holds(origin) ? .grant : .deny
+        selected && holds(origin) ? .grant : .deny
     }
 
     private func holds(_ origin: WKSecurityOrigin) -> Bool {
@@ -251,8 +306,9 @@ extension ServerWindow: WKUIDelegate {
 }
 
 /// Hears the page without keeping its window alive, as the web view would.
-private final class PlaceListener: NSObject, WKScriptMessageHandler {
-    static let name = "omfpPlace"
+private final class PageListener: NSObject, WKScriptMessageHandler {
+    static let place = "omfpPlace"
+    static let connection = "omfpConnection"
     private weak var window: ServerWindow?
     init(_ window: ServerWindow) { self.window = window }
     func userContentController(_: WKUserContentController, didReceive message: WKScriptMessage) {

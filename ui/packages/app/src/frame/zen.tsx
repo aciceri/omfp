@@ -17,7 +17,7 @@ const HINT_MS = 6000;
 
 /**
  * Keeps `<html data-zen="true">` in sync with {@link ZEN_MODE}, registers `window.zen` (`:zen`), moves focus into the
- * main area if enabling Zen hid the focused element, and returns a transient status hint for {@link ZenControls}.
+ * main area if enabling Zen hid the focused element, and returns a transient status hint for {@link PaletteOverlay}.
  */
 export function useZenMode(
   appRef: RefObject<HTMLDivElement | null>,
@@ -97,12 +97,14 @@ export function useZenMode(
 }
 
 /**
- * Floating Zen overlay controls: on touch/phone screens a subtle translucent `⋯` trigger opens the command palette
- * (visually hidden on hover-capable desktops until focused via keyboard), plus a transient auto-fading hint pill.
+ * The frame's own way to the command palette, plus Zen's transient hint pill. In Zen a subtle translucent `⋯` floats in
+ * the corner (visually hidden on hover-capable desktops until focused via keyboard). A phone always has the button: its
+ * other one is in the `phoneBar` slot's widget, which the keyboard covers, an init file may leave out, and a failed or
+ * slow module never draws. The styles hide this one only while that other one shows (UI-2121).
  */
-export function ZenControls({ active, phone, hint }: { active: boolean; phone: boolean; hint: string }): ReactNode {
+export function PaletteOverlay({ active, phone, hint }: { active: boolean; phone: boolean; hint: string }): ReactNode {
   const { commands } = useHost();
-  if (!active) return null;
+  if (!active && !phone) return null;
   return (
     <div className="omfp-zen-controls" data-testid="zen-controls">
       <button
@@ -110,6 +112,9 @@ export function ZenControls({ active, phone, hint }: { active: boolean; phone: b
         className="omfp-zen-commands omfp-focus-ring"
         data-testid="zen-commands"
         aria-label={strings.shell.zen.openCommands}
+        aria-haspopup="dialog"
+        // The palette acts in the scopes of what had the focus, and a press must not close the keyboard first.
+        onMouseDown={(event) => event.preventDefault()}
         onClick={() => commands.run("palette.open", phone ? ["touch"] : [])}
       >
         <Icon name="ellipsis" />

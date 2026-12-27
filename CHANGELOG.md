@@ -126,6 +126,8 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Fixed
 
+- A phone can always open the command palette. When the bottom bar is covered by the keyboard, left out by an init file or
+  fails to load, a small button for it shows at the edge of the chat.
 - Large message queues on phones (especially above an open on-screen keyboard) no longer collapse the transcript, crush
   the composer box onto its action bar, or wrap `follow-up` tags onto two lines: the queued-message list stays bounded
   and vertically scrollable, protects the composer's minimum input and action bar height, and shows a collapsible

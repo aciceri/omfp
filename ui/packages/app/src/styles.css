@@ -2946,6 +2946,20 @@
     color: var(--omfp-primary);
   }
 
+  /* A phone without Zen (UI-2121): just under the title's bar, over the conversation, which scrolls from under it. Lower
+   * down it would cover the queue's and the message box's own buttons once the keyboard is open. It gives way only to a Commands button that shows: `:has` sees the one a widget really drew. */
+  .omfp-app[data-layout="mobile"]:not([data-zen]) .omfp-zen-commands {
+    inset-block-start: calc(env(safe-area-inset-top, 0px) + var(--omfp-bar-h) + var(--omfp-s1));
+  }
+
+  :root:not([data-keyboard])
+    .omfp-app[data-layout="mobile"]:not([data-zen]):has(
+      .omfp-frame__slot[data-slot="phoneBar"] [aria-haspopup="dialog"]
+    )
+    .omfp-zen-commands {
+    display: none;
+  }
+
   @media (hover: hover) {
     .omfp-app:not([data-layout="mobile"]) .omfp-zen-commands:not(:focus-visible) {
       inline-size: 1px;

@@ -127,7 +127,7 @@ import { WhichKey } from "./which-key.tsx";
 import { WindowRequests } from "./window-requests.tsx";
 import { useDocumentTitle, useWindowFocus, useWindowStateReport } from "./window-state.ts";
 import { WorkspaceFilePicker } from "./workspace-file-picker.tsx";
-import { useZenMode, ZenControls } from "./zen.tsx";
+import { PaletteOverlay, useZenMode } from "./zen.tsx";
 
 /** The threads column's widget, for the `left` slot. */
 const THREADS_REFERENCE = "omfp:threads";
@@ -485,7 +485,7 @@ export function Frame({
                   />
                 </div>
               </main>
-              <ZenControls active={zen.active} phone={breakpoint === "mobile"} hint={zen.hint} />
+              <PaletteOverlay active={zen.active} phone={breakpoint === "mobile"} hint={zen.hint} />
               <SidePanelCommand panel={sidePanel} />
               {breakpoint === "mobile" && phoneBarSlot !== undefined && (
                 <PhoneBar key={phoneBarSlot} side={side} threads={left}>

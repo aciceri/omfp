@@ -122,6 +122,23 @@ describe("Zen mode", () => {
   });
 });
 
+describe("the palette button of the frame", () => {
+  // spec: UI-2121
+  test("a phone has it without Zen and without a bar of its own, and a press leaves the focus in the message box", async () => {
+    const { host, user, stop } = setup(390);
+    try {
+      expect(host.window.get(ZEN_MODE)).toBe(false);
+      const button = screen.getByTestId("zen-commands");
+      // A prevented mousedown keeps the focus, and with it the keyboard, where it was.
+      expect(fireEvent.mouseDown(button)).toBe(false);
+      await user.click(button);
+      expect(screen.getByTestId("commands-sheet")).toBeDefined();
+    } finally {
+      stop();
+    }
+  });
+});
+
 describe("compact mobile draft chrome", () => {
   // spec: UI-1984, UI-1985
   test("a phone draft shows its title in the single top mode bar and its model in the message box, with no second header or swarm button", () => {

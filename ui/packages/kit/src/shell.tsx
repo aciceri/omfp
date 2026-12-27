@@ -408,6 +408,8 @@ export interface ThreadRowProps extends Omit<HTMLAttributes<HTMLLIElement>, "tit
   title: ReactNode;
   /** No title yet (a draft, a thread not yet named): italic. */
   placeholder?: boolean;
+  /** Compact status badge shown beside the title on both desktop and touch screens (UI-2117). */
+  badge?: ReactNode;
   /** Relative time, replaced by the delete `×` on hover and focus. */
   meta?: ReactNode;
   selected?: boolean;
@@ -448,6 +450,7 @@ export function ThreadRow({
   markProps,
   title,
   placeholder = false,
+  badge,
   meta,
   selected = false,
   fresh = false,
@@ -495,6 +498,7 @@ export function ThreadRow({
             {unreadLabel}
           </span>
         )}
+        {badge !== undefined && <span className="omfp-row__badge">{badge}</span>}
         {meta !== undefined && <span className="omfp-row__meta">{meta}</span>}
         {snippet !== undefined && (
           <span className="omfp-thread-row__snippet" data-testid="thread-snippet">

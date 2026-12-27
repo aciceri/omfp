@@ -16,6 +16,10 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Added
 
+- Queue backlog visibility across chats: `ThreadSummary.queue` tracks each thread's live queued count, rolling 5-minute
+  enqueue vs drain counts, oldest waiting time, and `lagging` state across Pi and native hosts (`threads.list`,
+  `thread_upserted`); the threads list shows per-row queue badges and a falling-behind filter bar when any chat falls
+  behind, and `:backlog` / `:lagging` (`threads.backlog`) ranks queued chats with lagging ones first.
 - An Android app for phones and tablets (`android/`), which does what the iOS app does: it asks for the address of
   your omfp, signs in through the browser's sign-in window, and on a tablet opens chats in windows of their own that
   come back to their chat. It draws `omfp:web`, the built-in browser and every widget's `WebView` as real web views,
@@ -122,6 +126,10 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Fixed
 
+- Large message queues on phones (especially above an open on-screen keyboard) no longer collapse the transcript, crush
+  the composer box onto its action bar, or wrap `follow-up` tags onto two lines: the queued-message list stays bounded
+  and vertically scrollable, protects the composer's minimum input and action bar height, and shows a collapsible
+  summary header with pacing when 4+ messages wait or the chat is falling behind.
 - Scrolling back up in an active chat no longer jumps or snaps back to the bottom as replies stream, settle, fold tool
   calls, or resize: slow/touch upward scrolls unpin reliably, shrinking content or virtualizer height adjustments no
   longer re-pin an unpinned chat, streaming rows keep their key and measured height when they finish, switching threads

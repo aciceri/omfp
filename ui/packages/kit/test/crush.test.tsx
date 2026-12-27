@@ -1253,5 +1253,32 @@ describe("QueueChip", () => {
     expect(screen.getByRole("listitem").getAttribute("aria-busy")).toBe("true");
     expect(screen.getByTestId("queue-promote").hasAttribute("disabled")).toBe(true);
     expect(screen.getByTestId("queue-remove").hasAttribute("disabled")).toBe(true);
+
+    rerender(
+      <QueueList aria-label="Queued messages" data-testid="queue" summary={<span>4 queued</span>} collapsed>
+        <QueueChip kind="follow-up" onRemove={onRemove}>
+          hidden while collapsed
+        </QueueChip>
+      </QueueList>,
+    );
+    expect(screen.getByTestId("queue-summary").textContent).toBe("4 queued");
+    expect(screen.queryByRole("list")).toBeNull();
+  });
+
+  // spec: UI-442, UI-2117
+  test("ThreadRow renders a persistent badge beside the title", () => {
+    render(
+      <RowList>
+        <ThreadRow
+          state="running"
+          stateLabel="running"
+          title="Slow agent"
+          badge={<span data-testid="queue-badge">6 behind</span>}
+          meta="1m"
+          onSelect={() => undefined}
+        />
+      </RowList>,
+    );
+    expect(screen.getByTestId("queue-badge").textContent).toBe("6 behind");
   });
 });

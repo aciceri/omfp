@@ -1,18 +1,24 @@
 import { describe, expect, test } from "bun:test";
 import { EMPTY_DRAFT } from "../../src/sdk/keys.ts";
 import {
+  backlogThreads,
   DOUBLE_TAP_MS,
   DOUBLE_TAP_SLOP_PX,
+  formatQueueWait,
   isDoubleTap,
   isTapGesture,
+  laggingThreads,
   type PendingQueueOp,
+  queueBreakdown,
   queueChips,
+  queueDepth,
   queueOpApplied,
   removedQueueImages,
   restoreEditedQueueDraft,
   settleQueueOp,
   TAP_MOVE_SLOP_PX,
 } from "../../src/vm/queue.ts";
+import { thread } from "../support/fixtures.ts";
 import { fixture, fixturePrefix } from "../widgets/chat/fixtures.ts";
 
 describe("queue chips", () => {
@@ -90,5 +96,42 @@ describe("queue chips", () => {
     expect(isDoubleTap(first, { at: 999, x: 50, y: 50, text: "steer text" })).toBe(false);
     expect(isDoubleTap(first, { at: 1100, x: 50 + DOUBLE_TAP_SLOP_PX + 1, y: 50, text: "steer text" })).toBe(false);
     expect(isDoubleTap(first, { at: 1100, x: 50, y: 50, text: "other text" })).toBe(false);
+  });
+
+  // spec: UI-2116, UI-2117
+  test("backlog helpers format wait ages, breakdowns and rank lagging chats before draining or quiet queues", () => {
+    expect(formatQueueWait(10_000, 10_000)).toBe("0s");
+    expect(formatQueueWait(10_000, 55_000)).toBe("45s");
+    expect(formatQueueWait(10_000, 10_000 + 4 * 60_000)).toBe("4m");
+    expect(formatQueueWait(10_000, 10_000 + 2 * 3_600_000)).toBe("2h");
+    expect(queueBreakdown({ steering: 2, followUp: 5 })).toBe("2 steer, 5 follow-up");
+    expect(queueBreakdown({ steering: 0, followUp: 3 })).toBe("3 follow-up");
+    expect(queueBreakdown({ steering: 1, followUp: 0 })).toBe("1 steer");
+    expect(queueDepth({ steering: 2, followUp: 5 })).toBe(7);
+
+    const idle = thread("idle", "Idle", "w1");
+    const archived = thread("arch", "Archived", "w1", {
+      archivedAt: 100,
+      queue: { steering: 0, followUp: 9, enqueued: 9, processed: 0, oldestAt: 1, since: 1, lagging: true },
+    });
+    const steady = thread("steady", "Steady", "w1", {
+      queue: { steering: 0, followUp: 2, enqueued: 2, processed: 2, oldestAt: 50, since: 50, lagging: false },
+    });
+    const laggingSmall = thread("lag-small", "Lagging 3", "w1", {
+      queue: { steering: 1, followUp: 2, enqueued: 5, processed: 1, oldestAt: 20, since: 10, lagging: true },
+    });
+    const laggingBig = thread("lag-big", "Lagging 8", "w1", {
+      queue: { steering: 0, followUp: 8, enqueued: 10, processed: 2, oldestAt: 30, since: 10, lagging: true },
+    });
+
+    expect(backlogThreads([idle, archived, steady, laggingSmall, laggingBig]).map((t) => t.id)).toEqual([
+      "lag-big",
+      "lag-small",
+      "steady",
+    ]);
+    expect(laggingThreads([idle, archived, steady, laggingSmall, laggingBig]).map((t) => t.id)).toEqual([
+      "lag-big",
+      "lag-small",
+    ]);
   });
 });

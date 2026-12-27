@@ -27,7 +27,7 @@ import {
   type ThreadEvent,
   type ThreadState,
 } from "@omfp/core";
-import type { ThreadSummary } from "@omfp/protocol";
+import type { ThreadQueueSummary, ThreadSummary } from "@omfp/protocol";
 import { Conversation, type Said } from "../agent/conversation.ts";
 import type { Harness } from "../agent/harness.ts";
 import { complete, managed, offered } from "../agent/offer.ts";
@@ -42,6 +42,7 @@ import type { TelemetryHub } from "../telemetry/hosts.ts";
 import { hostFailure } from "./errors.ts";
 import { EventLog } from "./event-log.ts";
 import { secret } from "./ids.ts";
+import { QueueTracker, sameQueueSummary } from "./queue-pace.ts";
 import type { ThreadRow } from "./store.ts";
 import { type KeptImage, ThreadImages } from "./thread-images.ts";
 import type { HostTiming, WorkspaceRuntime } from "./workspaces.ts";
@@ -122,6 +123,8 @@ export class ThreadRuntime {
   /** The `omfp_card` calls waiting for `card.answer` (DMN-911), by tool call id: from their `{ status: "waiting" }`
    * partial result to their end, or until their host stops running. */
   readonly #waitingCards = new Set<string>();
+  /** Live queue depth and pacing for `ThreadSummary.queue` (DMN-2094, PRT-746). */
+  readonly #queue: QueueTracker;
   /** The {@link settledTurn} promises waiting for the agent to settle. */
   readonly #settleWaiters: (() => void)[] = [];
 
@@ -132,6 +135,7 @@ export class ThreadRuntime {
     this.#offer = row.swarmId ? managed(context.harness.initial) : context.harness.initial;
     this.#log = new EventLog(`thread/${row.id}`, secret(12), emptyThreadState(), reduce, THREAD_CAPACITY);
     this.#images = new ThreadImages(`${context.imageBase}/${row.id}`);
+    this.#queue = new QueueTracker(context.now);
     this.#shown = this.#stateShown();
     this.#workspace = context.workspace;
     this.#lastUsed = context.now();
@@ -163,6 +167,7 @@ export class ThreadRuntime {
     }
     this.#log = new EventLog(`thread/${this.id}`, secret(12), emptyThreadState(), reduce, THREAD_CAPACITY);
     this.#images.clear();
+    this.#queue.clear();
     this.#hydration = undefined;
     this.#released = true;
     this.#shown = this.#stateShown();
@@ -277,7 +282,7 @@ export class ThreadRuntime {
 
   /** The thread as the `index` topic shows it. */
   summary(): ThreadSummary {
-    const { process, settled, attention } = this.#stateShown();
+    const { process, settled, attention, queue } = this.#stateShown();
     return {
       id: this.id,
       ...(this.row.swarmId && { swarmId: this.row.swarmId }),
@@ -290,6 +295,7 @@ export class ThreadRuntime {
       settled,
       needsAttention: attention,
       provenance: { createdBy: this.row.createdBy, client: this.row.client },
+      ...(queue === undefined ? {} : { queue }),
       createdAt: this.row.createdAt,
       updatedAt: this.row.updatedAt,
       position: this.row.position,
@@ -329,14 +335,10 @@ export class ThreadRuntime {
       for (const resolve of this.#settleWaiters.splice(0)) resolve();
     }
     this.#trackCards(event);
+    this.#trackQueue(event);
     this.#used();
     this.context.event(this, event);
-    const shown = this.#stateShown();
-    const before = this.#shown;
-    if (shown.process !== before.process || shown.settled !== before.settled || shown.attention !== before.attention) {
-      this.#shown = shown;
-      this.context.changed(this);
-    }
+    this.#publishIfChanged();
   }
 
   /** Starts the thread's host unless it runs; fails with `thread_failed` when it cannot start. */
@@ -416,19 +418,30 @@ export class ThreadRuntime {
         "The thread stopped before dispatch. Nothing changed. Start the thread and try again.",
       );
     this.#offer.require(method);
+    const isRemove = method === Operations.queueRemove.name;
+    const isPromote = method === Operations.queuePromote.name;
+    const isStop = method === Conversation.stop.name;
+    const endEdit = isRemove || isPromote ? this.#queue.beginEdit() : undefined;
+    const endStop = isStop ? this.#queue.beginStop() : undefined;
+    let removed = false;
     this.#calls++;
     this.#used();
     try {
-      return await host.call(method, params, deadlineMs);
+      const result = await host.call(method, params, deadlineMs);
+      if (isRemove && isObject(result) && result.removed === true) removed = true;
+      return result;
     } catch (error) {
       throw hostFailure(error, "thread_failed");
     } finally {
+      endEdit?.(removed);
+      endStop?.();
       this.#calls--;
       this.#used();
       if (this.#calls === 0) {
         this.#callsDone?.resolve();
         this.#callsDone = undefined;
       }
+      if (endEdit !== undefined || endStop !== undefined) this.#publishIfChanged();
     }
   }
 
@@ -534,10 +547,38 @@ export class ThreadRuntime {
     this.push({ kind: "process", state });
   }
 
-  /** A pending dialog or a waiting card needs the user (DMN-911). */
+  /** A pending dialog or a waiting card needs the user (DMN-911); queue pacing follows live `queue_update`s (DMN-2094). */
   #stateShown(): Shown {
     const { process, settled, interactions } = this.log.state;
-    return { process, settled, attention: interactions.length > 0 || this.#waitingCards.size > 0 };
+    return {
+      process,
+      settled,
+      attention: interactions.length > 0 || this.#waitingCards.size > 0,
+      queue: this.#queue.summary(),
+    };
+  }
+
+  #publishIfChanged(): void {
+    const shown = this.#stateShown();
+    const before = this.#shown;
+    if (
+      shown.process !== before.process ||
+      shown.settled !== before.settled ||
+      shown.attention !== before.attention ||
+      !sameQueueSummary(shown.queue, before.queue)
+    ) {
+      this.#shown = shown;
+      this.context.changed(this);
+    }
+  }
+
+  #trackQueue(event: ThreadEvent): void {
+    if (event.kind === "process") {
+      if (event.state.state !== "running") this.#queue.clear();
+      return;
+    }
+    const step = activity(event);
+    if (step?.type === "queue_update") this.#queue.observeQueue(step.steering, step.followUp);
   }
 
   #trackCards(event: ThreadEvent): void {
@@ -563,4 +604,5 @@ interface Shown {
   process: ProcessState;
   settled: boolean;
   attention: boolean;
+  queue: ThreadQueueSummary | undefined;
 }

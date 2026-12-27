@@ -21,7 +21,7 @@
   .omfp-chat__empty {
     display: flex;
     flex-direction: column;
-    flex: 1 1 auto;
+    flex: 1 1 0;
     min-block-size: 0;
     overflow: clip;
     padding-inline: var(--omfp-gutter);
@@ -122,7 +122,7 @@
     position: relative;
     display: flex;
     flex-direction: column;
-    flex: 1 1 auto;
+    flex: 1 1 0;
     min-block-size: 0;
   }
 
@@ -1271,19 +1271,57 @@
     flex: 0 1 auto;
   }
 
-  /* Queue chips (UI-062, UI-172) and the composer (UI-060..064, UI-172). The transcript's scrollbar gutter is kept
-   * here too (`overflow: hidden` makes it a scroll container that never scrolls), so the composer's column is the
-   * transcript's (UI-485). */
+  /* Queue chips (UI-062, UI-172, UI-2116) and the composer (UI-060..064, UI-172). The transcript's scrollbar gutter is
+   * kept here too (`overflow: hidden` makes it a scroll container that never scrolls), so the composer's column is the
+   * transcript's (UI-485). Bounded queue height and minimum input + bar floor keep both transcript and composer usable
+   * even when many messages are enqueued on a phone above the keyboard (UI-1865, UI-1868, UI-2116). */
   .omfp-composer-area {
-    flex: none;
+    display: flex;
+    flex-direction: column;
+    flex: 0 1 auto;
+    min-block-size: 0;
+    max-block-size: 100%;
     overflow: hidden;
     padding: var(--omfp-s1) var(--omfp-gutter) var(--omfp-s2);
     scrollbar-gutter: stable;
   }
 
   .omfp-composer-area > * {
+    box-sizing: border-box;
+    inline-size: 100%;
     max-inline-size: var(--omfp-measure);
     margin-inline: auto;
+  }
+
+  .omfp-composer {
+    display: flex;
+    flex-direction: column;
+    flex: 0 1 auto;
+    min-block-size: min-content;
+  }
+
+  .omfp-composer > :not(.omfp-compose) {
+    flex: none;
+  }
+
+  .omfp-composer > .omfp-compose {
+    display: flex;
+    flex-direction: column;
+    flex: 0 1 auto;
+    min-block-size: calc(
+      var(--omfp-fs-prose) *
+      var(--omfp-lh-prose) +
+      var(--omfp-s2) +
+      var(--omfp-s1) +
+      var(--omfp-ctl-h-sm) +
+      var(--omfp-s1) +
+      2 *
+      var(--omfp-bw)
+    );
+  }
+
+  .omfp-composer > .omfp-compose > .omfp-compose__bar {
+    flex: none;
   }
 
   /* The activity row adds a touch target above the box. Tighten only its surrounding gap so a phone keyboard still
@@ -1292,13 +1330,62 @@
     padding-block-start: var(--omfp-s1);
   }
 
-  /* The kit's queue list (UI-445) over the composer. */
-  .omfp-composer-area > .omfp-queue {
+  /* The kit's queue list (UI-445, UI-2116) over the composer: bounded and vertically scrollable so large backlogs
+   * never push the composer off screen or crush the transcript. */
+  .omfp-composer-area > :is(.omfp-queue, .omfp-queue-box) {
+    flex: 0 1 auto;
+    min-block-size: 0;
     margin-block-end: var(--omfp-s2);
   }
 
+  .omfp-composer-area > .omfp-queue,
+  .omfp-composer-area > .omfp-queue-box > .omfp-queue {
+    max-block-size: min(8.5rem, calc(var(--vvh, 100dvh) / 4));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .omfp-app[data-layout="mobile"] .omfp-composer-area > .omfp-queue,
+  .omfp-app[data-layout="mobile"] .omfp-composer-area > .omfp-queue-box > .omfp-queue {
+    max-block-size: min(6.25rem, calc(var(--vvh, 100dvh) / 5));
+  }
+
+  :root[data-keyboard] .omfp-app[data-layout="mobile"] .omfp-composer-area > .omfp-queue,
+  :root[data-keyboard] .omfp-app[data-layout="mobile"] .omfp-composer-area > .omfp-queue-box > .omfp-queue {
+    max-block-size: min(4.25rem, calc(var(--vvh, 100dvh) / 6));
+  }
+
+  :root[data-keyboard~="tight"]
+    .omfp-app[data-layout="mobile"]
+    .omfp-composer-area
+    > :is(.omfp-queue, .omfp-queue-box) {
+    display: none;
+  }
+
+  .omfp-composer__queue-count {
+    flex: none;
+    font-weight: var(--omfp-fw-strong);
+    font-variant-numeric: tabular-nums;
+    color: var(--omfp-on-surface);
+    white-space: nowrap;
+  }
+
+  .omfp-composer__queue-pace {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .omfp-composer__queue-toggle {
+    flex: none;
+    margin-inline-start: auto;
+  }
+
   /* Double-tap to edit a queued chip on a phone (UI-1988): no accidental text selection or tap zoom. */
-  .omfp-composer-area > .omfp-queue .omfp-queue-chip[data-editable="true"] {
+  .omfp-composer-area .omfp-queue .omfp-queue-chip[data-editable="true"] {
     touch-action: manipulation;
     user-select: none;
     -webkit-user-select: none;
@@ -1387,14 +1474,24 @@
 
   /* The kit's text area inside the composer box: no box of its own, prose input (UI-172), its text and caret starting
    * where the bar's first chip does (UI-337): the box's padding is the text area's alone. */
+  .omfp-compose__field {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-block-size: 0;
+  }
+
   .omfp-compose__field .omfp-input-box,
   .omfp-compose__field .omfp-input-box:focus-within {
+    flex: 1 1 auto;
+    min-block-size: 0;
     padding: 0;
     border: 0;
     background: none;
   }
 
   .omfp-compose__field .omfp-textarea {
+    min-block-size: calc(var(--omfp-fs-prose) * var(--omfp-lh-prose) + var(--omfp-s2) + var(--omfp-s1));
     padding: var(--omfp-s2) var(--omfp-s2) var(--omfp-s1);
     font-family: var(--omfp-font-prose);
     font-size: var(--omfp-fs-prose);
@@ -1410,6 +1507,11 @@
    * text, and one too long for the line is cut at the copy's edge rather than wrapped. */
   .omfp-compose__ghost-host {
     position: relative;
+    display: flex;
+    flex-direction: column;
+    flex: 0 1 auto;
+    min-block-size: calc(var(--omfp-fs-prose) * var(--omfp-lh-prose) + var(--omfp-s2) + var(--omfp-s1));
+    overflow: hidden;
   }
 
   .omfp-compose__ghost {

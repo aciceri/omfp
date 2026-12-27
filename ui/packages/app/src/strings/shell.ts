@@ -102,6 +102,23 @@ export const shell = {
     stoppedSpawned: (count: number) => (count === 1 ? "Stopped 1 thread" : `Stopped ${count} threads`),
     /** The tooltip of a thread a declared job made (UI-746). */
     madeByJob: (title: string, job: string) => `${title} · job ${job}`,
+    /** Queue backlog indicators in the left column and backlog picker (UI-2117). */
+    queueBadge: (count: number, lagging: boolean) => (lagging ? `${count} behind` : `${count} queued`),
+    queueDetail: (
+      count: number,
+      breakdown: string,
+      enqueued: number,
+      processed: number,
+      wait: string,
+      lagging: boolean,
+    ) =>
+      lagging
+        ? `${count} queued (${breakdown}) · falling behind: ${enqueued} enqueued, ${processed} processed in last 5m · oldest waiting ${wait}`
+        : `${count} queued (${breakdown}) · ${enqueued} enqueued, ${processed} processed in last 5m · oldest waiting ${wait}`,
+    laggingCount: (count: number) => (count === 1 ? "1 chat falling behind" : `${count} chats falling behind`),
+    filterLagging: "Filter",
+    showAll: "Show all",
+    backlogEmpty: "No chats have queued messages",
   },
   /** Dragging and moving rows and sections of the left column (UI-620..UI-627). */
   reorder: {
@@ -1202,6 +1219,9 @@ export const shell = {
     cmdline: "Open the command line",
     search: "Search the current conversation",
     pickThread: "Pick a thread (live preview; Escape restores the original)",
+    backlog: "Show chats falling behind / queued",
+    backlogDescription:
+      "Lists every chat with queued messages, ranking chats that process messages slower than they get enqueued first.",
     deleteFocused: "Delete the focused thread or workspace, else the selected thread",
     toggleSection: "Collapse or expand the focused workspace, else the selected thread's",
     moveUp: "Move the focused thread or workspace up, else the selected thread",

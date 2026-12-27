@@ -4,6 +4,7 @@ import { type Binding, keyLabel, MAC } from "../keymap/keymap.ts";
 import { commandGroup } from "../keymap/which-key.ts";
 import { type Command, presetOf } from "../sdk/commands.ts";
 import { strings } from "../strings/index.ts";
+import { queueDepth } from "../vm/queue.ts";
 import { hasTags, parseTagQuery, tagLabel } from "../vm/tags.ts";
 import { displayTitle, isArchived } from "../vm/threads.ts";
 import { builtinDescription } from "./help.ts";
@@ -52,6 +53,7 @@ const topics = new Map([
   ["window.zen", "zen focus mode distraction free minimal reading fullscreen hide chrome"],
   ["side.toggle", "side panel canvas hide show toggle collapse split"],
   ["threads.collapse", "threads sidebar left column hide show toggle collapse"],
+  ["threads.backlog", "queue backlog lagging slow falling behind enqueued messages rate pace"],
   ["thread.tag", "tag label favourite favorite star bookmark mark chat"],
   ["thread.openWindow", "open chat new window tab side by side split second"],
   ["thread.untag", "untag remove tag label unfavourite unfavorite unstar"],
@@ -174,9 +176,19 @@ export function buildChoices(index: Index): readonly Choice[] {
   const sorted = [...index.threads].sort((a, b) => b.updatedAt - a.updatedAt);
   for (const [i, t] of sorted.entries()) {
     const title = displayTitle(t);
-    const detail = index.workspaces.get(t.workspaceId)?.name ?? "";
+    const workspace = index.workspaces.get(t.workspaceId)?.name ?? "";
+    const queueTag =
+      t.queue === undefined ? "" : strings.shell.threads.queueBadge(queueDepth(t.queue), t.queue.lagging);
+    const detail = queueTag === "" ? workspace : workspace === "" ? queueTag : `${workspace} · ${queueTag}`;
     const names = words([title, t.id]);
-    const search = words([...names, detail, t.harness?.id ?? ""]);
+    const search = words([
+      ...names,
+      workspace,
+      t.harness?.id ?? "",
+      ...(t.queue === undefined
+        ? []
+        : ["queued", ...(t.queue.lagging ? ["lagging", "behind", "slow", "backlog"] : [])]),
+    ]);
     result.push(
       Object.freeze({
         kind: "thread",

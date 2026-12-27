@@ -5,12 +5,13 @@
  * carries its place in a drag (UI-621, UI-627); a child thread is indented by its depth, and a parent's toggle shows
  * or hides its children and its background commands (UI-1063, UI-1064, UI-1073).
  */
-import { Button, Icon, IconButton, ThreadRow } from "@omfp/kit";
+import { Badge, Button, Icon, IconButton, ThreadRow } from "@omfp/kit";
 import type { ThreadSummary } from "@omfp/protocol";
 import type { MouseEvent, PointerEventHandler, ReactNode } from "react";
-import { useThreadActions, useThreads, useWindowState } from "../../sdk/index.ts";
+import { useClock, useThreadActions, useThreads, useWindowState } from "../../sdk/index.ts";
 import { strings } from "../../strings/index.ts";
 import { threadJob } from "../../vm/jobs.ts";
+import { formatQueueWait, queueBreakdown, queueDepth } from "../../vm/queue.ts";
 import { displayTitle, forkLineage, statusLabel, threadMark, threadStatus, threadTools } from "../../vm/threads.ts";
 import { relativeAge } from "./age.ts";
 import { SPAWNED_BY } from "./keys.ts";
@@ -62,6 +63,7 @@ export function SummaryRow({
   reorder?: RowReorder;
 }): ReactNode {
   const actions = useThreadActions();
+  const clock = useClock();
   const [spawnedBy, setSpawnedBy] = useWindowState(SPAWNED_BY);
   const status = threadStatus(thread);
   const title = displayTitle(thread);
@@ -72,6 +74,19 @@ export function SummaryRow({
   const tools = threadTools(thread);
   // A thread a declared job made says so in its tooltip (UI-746).
   const job = threadJob(thread);
+  const queue = thread.queue;
+  const queueCount = queue === undefined ? 0 : queueDepth(queue);
+  const queueDetail =
+    queue !== undefined && queueCount > 0
+      ? text.queueDetail(
+          queueCount,
+          queueBreakdown(queue),
+          queue.enqueued,
+          queue.processed,
+          formatQueueWait(queue.oldestAt, clock.now()),
+          queue.lagging,
+        )
+      : undefined;
   // The row's `×` and a middle click: archive a live thread, delete an archived one (UI-026).
   const close = () => void (archived ? actions.remove(thread.id) : actions.archive(thread.id));
   const middleClick = (event: MouseEvent) => {
@@ -130,7 +145,23 @@ export function SummaryRow({
         )
       }
       placeholder={thread.titleSource === "placeholder"}
-      meta={relativeAge(thread.updatedAt, Date.now())}
+      {...(queue !== undefined && queueDetail !== undefined
+        ? {
+            badge: (
+              <Badge
+                tone={queue.lagging ? "warning" : "default"}
+                className="omfp-threads__queue"
+                data-testid="thread-queue"
+                data-lagging={queue.lagging ? "true" : undefined}
+                title={queueDetail}
+                aria-label={queueDetail}
+              >
+                {text.queueBadge(queueCount, queue.lagging)}
+              </Badge>
+            ),
+          }
+        : {})}
+      meta={relativeAge(thread.updatedAt, clock.now())}
       selected={selected}
       fresh={fresh}
       unread={unread}

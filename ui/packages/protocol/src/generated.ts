@@ -1953,6 +1953,24 @@ export type ThreadSession = {
   workspaceId: string;
 };
 
+/** Live queue depth and pacing of a thread whose queue is non-empty (DMN-2094, PRT-746). */
+export type ThreadQueueSummary = {
+  /** Queued steering messages waiting to run. */
+  steering: number;
+  /** Queued follow-up messages waiting to run. */
+  followUp: number;
+  /** Messages enqueued in the rolling 5-minute pacing window. */
+  enqueued: number;
+  /** Queued messages dequeued for processing in the rolling 5-minute pacing window. */
+  processed: number;
+  /** Unix ms when the oldest currently waiting message entered the queue. */
+  oldestAt: number;
+  /** Unix ms when the rolling pacing window started (earliest recorded event in the window, else `oldestAt`). */
+  since: number;
+  /** True while messages arrive faster than the thread drains them, or a backlog of 3+ waits with zero drains. */
+  lagging: boolean;
+};
+
 /** What the thread list shows about a thread. */
 export type ThreadSummary = {
   /** An independent native profile, fixed when the thread was created (PRT-639). Absent on Pi. */
@@ -2004,6 +2022,8 @@ export type ThreadSummary = {
   /** Whether the thread's host runs, starts, stopped or failed. */
   process: ProcessState;
   provenance: Provenance;
+  /** Live queue depth and pacing while at least one message waits (DMN-2094, PRT-746); absent when empty. */
+  queue?: ThreadQueueSummary;
   /** A child that windows may show but not send anything (AGT-421); absent when they may. */
   readOnly?: boolean;
   /** Idle with nothing queued or pending (pi's `agent_settled`). */

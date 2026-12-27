@@ -54,19 +54,21 @@ export function displayTitle(thread: Pick<ThreadSummary, "title">): string {
   return thread.title.trim() === "" ? strings.shell.untitled : thread.title;
 }
 
-/** The filter of the column (UI-022, UI-240): the query, what `threads.search` found for it, and a spawned tree. */
+/** The filter of the column (UI-022, UI-240, UI-2117): the query, what `threads.search` found for it, a spawned tree, and lagging-only. */
 export interface ThreadFilter {
   readonly query: string;
   /** Snippet by thread id of the conversation matches of `query` (DMN-076); empty while unknown. */
   readonly conversation: ReadonlyMap<string, string>;
   /** Only these threads: the spawned tree of the "spawned by" filter (UI-240). */
   readonly spawned?: ReadonlySet<string>;
+  /** Only threads whose queue is currently falling behind (`queue.lagging`, UI-2117). */
+  readonly laggingOnly?: boolean;
 }
 
-/** A query is typed or a spawned tree is chosen: sections without matching threads are hidden and collapsed ones are
- * shown. */
+/** A query is typed, a spawned tree is chosen, or lagging-only is active: sections without matching threads are hidden
+ * and collapsed ones are shown. */
 export function isFiltering(filter: ThreadFilter): boolean {
-  return filter.query.trim() !== "" || filter.spawned !== undefined;
+  return filter.query.trim() !== "" || filter.spawned !== undefined || filter.laggingOnly === true;
 }
 
 /** `query` (case-insensitive) is in the title, the workspace's name or one of its top-level folders' names. */
@@ -86,6 +88,9 @@ function matchesLocally(thread: ThreadSummary, workspace: Workspace | undefined,
  * conversation. */
 function matchesFilter(thread: ThreadSummary, workspace: Workspace | undefined, filter: ThreadFilter): boolean {
   if (filter.spawned !== undefined && !filter.spawned.has(thread.id)) {
+    return false;
+  }
+  if (filter.laggingOnly === true && thread.queue?.lagging !== true) {
     return false;
   }
   const tagged = parseTagQuery(filter.query);

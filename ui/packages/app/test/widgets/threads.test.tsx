@@ -1061,3 +1061,76 @@ describe("background commands in the column", () => {
     expect(host.window.get(OPEN_BACKGROUND_JOB)).toMatchObject({ threadId: "root", jobId: "j1" });
   });
 });
+
+describe("queued and lagging chats in the left column", () => {
+  // spec: UI-2117
+  test("shows per-row queue badges and a falling-behind bar that filters to lagging chats across collapsed workspaces", async () => {
+    const user = userEvent.setup();
+    const clock = new ManualClock(250_000);
+    const { client, flush, host } = renderWithHost(
+      <ClockContext value={clock}>
+        <ThreadsWidget />
+      </ClockContext>,
+    );
+    const w1 = workspace("alpha");
+    const w2 = workspace("beta");
+    client.index({
+      workspaces: [w1, w2],
+      threads: [
+        thread("fast", "Fast chat", "alpha", { position: 0 }),
+        thread("steady", "Steady queue", "alpha", {
+          position: 1,
+          queue: {
+            steering: 0,
+            followUp: 2,
+            enqueued: 2,
+            processed: 1,
+            oldestAt: 220_000,
+            since: 200_000,
+            lagging: false,
+          },
+        }),
+        thread("slow", "Slow agent", "beta", {
+          position: 0,
+          queue: {
+            steering: 1,
+            followUp: 7,
+            enqueued: 10,
+            processed: 2,
+            oldestAt: 10_000,
+            since: 10_000,
+            lagging: true,
+          },
+        }),
+      ],
+    });
+    act(() => host.window.set(COLLAPSED_WORKSPACES, ["beta"]));
+    flush();
+
+    expect(screen.getByTestId("lagging-bar").textContent).toContain("1 chat falling behind");
+    const steadyBadge = within(screen.getByText("Steady queue").closest("li") as HTMLElement).getByTestId(
+      "thread-queue",
+    );
+    expect(steadyBadge.textContent).toBe("2 queued");
+    expect(steadyBadge.dataset.lagging).toBeUndefined();
+    expect(steadyBadge.getAttribute("title")).toContain("2 queued (2 follow-up)");
+    expect(steadyBadge.getAttribute("title")).toContain("oldest waiting 30s");
+
+    // Toggle filter: collapses away non-lagging chats and reveals the lagging chat even in a collapsed workspace.
+    await user.click(screen.getByTestId("toggle-lagging-filter"));
+    const rows = screen.getAllByTestId("thread-row").map((el) => el.getAttribute("data-thread-id"));
+    expect(rows).toEqual(["slow"]);
+    const slowBadge = screen.getByTestId("thread-queue");
+    expect(slowBadge.textContent).toBe("8 behind");
+    expect(slowBadge.dataset.lagging).toBe("true");
+    expect(slowBadge.getAttribute("title")).toContain("falling behind: 10 enqueued, 2 processed");
+    expect(slowBadge.getAttribute("title")).toContain("oldest waiting 4m");
+
+    // Toggling off restores every thread.
+    await user.click(screen.getByTestId("toggle-lagging-filter"));
+    expect(screen.getAllByTestId("thread-row").map((el) => el.getAttribute("data-thread-id"))).toEqual([
+      "fast",
+      "steady",
+    ]);
+  });
+});

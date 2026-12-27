@@ -3112,6 +3112,12 @@
     font-weight: var(--omfp-fw-strong);
   }
 
+  .omfp-row__badge {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+  }
+
   .omfp-row__meta {
     flex: none;
     font-size: var(--omfp-fs-2xs);
@@ -3901,10 +3907,28 @@
     color: var(--omfp-on-surface-variant);
   }
 
-  /* The queue list (UI-445): its chips wrap, `s2` apart. */
+  /* The queue list (UI-445, UI-2116): its chips wrap, `s2` apart, with an optional compact summary header. */
+  .omfp-queue-box {
+    display: flex;
+    flex-direction: column;
+    gap: var(--omfp-s1);
+    min-block-size: 0;
+  }
+
+  .omfp-queue-box__head {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--omfp-s1);
+    min-inline-size: 0;
+    font-size: var(--omfp-fs-2xs);
+    color: var(--omfp-on-surface-variant);
+  }
+
   .omfp-queue {
     display: flex;
     flex-wrap: wrap;
+    align-content: flex-start;
     gap: var(--omfp-s2);
     margin: 0;
     padding: 0;
@@ -3930,6 +3954,8 @@
   }
 
   .omfp-queue-chip__kind {
+    flex: none;
+    white-space: nowrap;
     font-size: var(--omfp-fs-2xs);
     color: var(--omfp-primary);
   }
@@ -3939,12 +3965,17 @@
   }
 
   .omfp-queue-chip__text {
+    flex: 0 1 auto;
     min-inline-size: 0;
   }
 
   /* Busy while an action on it waits for an answer (UI-445). */
   .omfp-queue-chip[aria-busy="true"] {
     opacity: var(--omfp-disabled);
+  }
+
+  .omfp-queue-chip .omfp-button {
+    flex: none;
   }
 
   .omfp-queue-chip .omfp-button:not(.omfp-icon-button) {

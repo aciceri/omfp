@@ -207,11 +207,26 @@ export function ComposerHint({ className, ...props }: ComposerHintProps) {
   return <span {...props} className={cx("omfp-compose__hint", className)} />;
 }
 
-export type QueueListProps = HTMLAttributes<HTMLUListElement>;
+export interface QueueListProps extends HTMLAttributes<HTMLUListElement> {
+  /** Compact summary bar above the chip list (count, pacing, collapse toggle; UI-2116). */
+  summary?: ReactNode;
+  /** Hides the chip list while keeping {@link summary} visible (UI-2116). */
+  collapsed?: boolean;
+}
 
-/** The queued messages above the composer (UI-172, UI-445): a wrapping list of {@link QueueChip}s; label it. */
-export function QueueList({ className, ...props }: QueueListProps) {
-  return <ul {...props} className={cx("omfp-queue", className)} />;
+/** The queued messages above the composer (UI-172, UI-445, UI-2116): a wrapping list of {@link QueueChip}s; label it. */
+export function QueueList({ summary, collapsed = false, className, ...props }: QueueListProps) {
+  if (summary === undefined) {
+    return <ul {...props} className={cx("omfp-queue", className)} />;
+  }
+  return (
+    <div className="omfp-queue-box" data-collapsed={collapsed || undefined}>
+      <div className="omfp-queue-box__head" data-testid="queue-summary">
+        {summary}
+      </div>
+      {!collapsed && <ul {...props} className={cx("omfp-queue", className)} />}
+    </div>
+  );
 }
 
 export interface QueueChipProps extends Omit<HTMLAttributes<HTMLLIElement>, "children"> {

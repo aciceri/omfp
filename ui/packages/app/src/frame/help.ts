@@ -57,6 +57,7 @@ const DESCRIPTIONS: Readonly<Record<string, string>> = {
   "nav.halfUp": commandTitles.halfUp,
   "nav.search": commandTitles.search,
   "threads.pick": commandTitles.pickThread,
+  "threads.backlog": commandTitles.backlogDescription,
   "nav.delete": commandTitles.deleteFocused,
   "nav.toggleSection": commandTitles.toggleSection,
   "threads.moveUp": commandTitles.moveUp,

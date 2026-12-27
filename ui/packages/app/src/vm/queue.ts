@@ -4,6 +4,7 @@
  */
 
 import type { ImageContent, QueueState } from "@omfp/core";
+import type { ThreadQueueSummary, ThreadSummary } from "@omfp/protocol";
 import { isObject } from "../sdk/json.ts";
 import type { Draft } from "../sdk/keys.ts";
 import { restoreFailedPrompt } from "./composer.ts";
@@ -35,6 +36,8 @@ export const DOUBLE_TAP_MS = 350;
 export const DOUBLE_TAP_SLOP_PX = 32;
 /** Maximum finger travel (px) between pointer down and up for a tap (not a scroll/drag). */
 export const TAP_MOVE_SLOP_PX = 12;
+/** Show the compact summary/collapse bar above the queue list once this many items wait (UI-2116). */
+export const QUEUE_SUMMARY_THRESHOLD = 4;
 
 /** A recorded tap on a queue chip, scoped to the chip's message text so a shifted chip never pairs with an old tap. */
 export interface TapPoint {
@@ -107,4 +110,57 @@ export function isDoubleTap(previous: TapPoint | undefined, next: TapPoint): boo
     return false;
   }
   return Math.hypot(next.x - previous.x, next.y - previous.y) <= DOUBLE_TAP_SLOP_PX;
+}
+
+/** Total messages waiting in a thread's queue summary (PRT-746). */
+export function queueDepth(queue: Pick<ThreadQueueSummary, "steering" | "followUp">): number {
+  return queue.steering + queue.followUp;
+}
+
+/** Compact age of the oldest queued item (`15s`, `4m`, `2h`; UI-2116, UI-2117). */
+export function formatQueueWait(oldestAt: number, now: number): string {
+  const seconds = Math.max(0, Math.floor((now - oldestAt) / 1000));
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m`;
+  return `${Math.floor(minutes / 60)}h`;
+}
+
+/** Breakdown of queued kinds, e.g. `2 steer, 6 follow-up` or `4 follow-up`. */
+export function queueBreakdown(queue: Pick<ThreadQueueSummary, "steering" | "followUp">): string {
+  const parts: string[] = [];
+  if (queue.steering > 0) parts.push(`${queue.steering} steer`);
+  if (queue.followUp > 0) parts.push(`${queue.followUp} follow-up`);
+  return parts.join(", ");
+}
+
+/**
+ * Non-archived threads with a non-empty queue, ranked so chats processing slower than arrivals (`lagging`) come first,
+ * followed by deepest queue, largest net backlog (`enqueued - processed`), and longest-waiting head (UI-2117).
+ */
+export function backlogThreads(threads: readonly ThreadSummary[]): ThreadSummary[] {
+  return threads
+    .filter(
+      (thread) =>
+        (thread.archivedAt === undefined || thread.archivedAt === null) &&
+        thread.queue !== undefined &&
+        queueDepth(thread.queue) > 0,
+    )
+    .sort((a, b) => {
+      const qa = a.queue;
+      const qb = b.queue;
+      if (qa === undefined || qb === undefined) return 0;
+      return (
+        Number(qb.lagging) - Number(qa.lagging) ||
+        queueDepth(qb) - queueDepth(qa) ||
+        qb.enqueued - qb.processed - (qa.enqueued - qa.processed) ||
+        qa.oldestAt - qb.oldestAt ||
+        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+      );
+    });
+}
+
+/** Non-archived threads whose queue is currently falling behind (`queue.lagging === true`, UI-2117). */
+export function laggingThreads(threads: readonly ThreadSummary[]): ThreadSummary[] {
+  return backlogThreads(threads).filter((thread) => thread.queue?.lagging === true);
 }

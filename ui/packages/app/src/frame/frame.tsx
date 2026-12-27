@@ -72,6 +72,7 @@ import { InteractionsWidget } from "../widgets/chat/index.ts";
 import { ThreadsWidget } from "../widgets/threads/index.ts";
 import { AgentFiles } from "./agent-files.tsx";
 import { AgentNotices } from "./agent-notices.tsx";
+import { BacklogPicker } from "./backlog-picker.tsx";
 import { CommandLine } from "./command-line.tsx";
 import { GlobalCommands } from "./commands.tsx";
 import { PaletteWindow } from "./commands-sheet.tsx";
@@ -745,6 +746,7 @@ function FrameModeLine({
       <WhichKey state={whichKey} bindings={bindings} />
       <FilePickerLine />
       {!standalone && <ThreadPicker />}
+      {!standalone && <BacklogPicker />}
       {!standalone && <ViewPicker views={views} />}
       <WorkspaceFilePicker />
     </WindowModeLine>

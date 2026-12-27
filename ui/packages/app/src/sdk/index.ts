@@ -251,14 +251,20 @@ export {
 } from "../vm/paste.ts";
 export { landedIds, type PendingPrompt, pendingPrompt, settlePending, unlanded } from "../vm/pending.ts";
 export {
+  backlogThreads,
   DOUBLE_TAP_MS,
   DOUBLE_TAP_SLOP_PX,
+  formatQueueWait,
   isDoubleTap,
   isTapGesture,
+  laggingThreads,
   type PendingQueueOp,
+  QUEUE_SUMMARY_THRESHOLD,
   type QueueChip,
   type QueueOp,
+  queueBreakdown,
   queueChips,
+  queueDepth,
   queueOpApplied,
   removedQueueImages,
   restoreEditedQueueDraft,

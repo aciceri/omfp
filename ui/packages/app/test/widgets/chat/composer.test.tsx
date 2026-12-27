@@ -1410,6 +1410,54 @@ describe("queue chips", () => {
       touchPointer.restore();
     }
   });
+
+  // spec: UI-2116
+  test("shows a compact pacing summary and collapse toggle when 4+ messages wait or the thread is lagging", async () => {
+    const clock = new ManualClock(130_000);
+    const { client, flush } = renderThread(
+      <ComposerWidget />,
+      [
+        { kind: "process", state: { state: "running" } },
+        { kind: "pi", event: { type: "agent_start" } },
+        {
+          kind: "pi",
+          event: { type: "queue_update", steering: ["urgent"], followUp: ["one", "two", "three"] },
+        },
+      ],
+      clock,
+    );
+    client.index({
+      threads: [
+        {
+          ...summary(THREAD),
+          queue: {
+            steering: 1,
+            followUp: 3,
+            enqueued: 6,
+            processed: 2,
+            oldestAt: 10_000,
+            since: 10_000,
+            lagging: true,
+          },
+        },
+      ],
+    });
+    flush();
+
+    expect(screen.getByTestId("queue-count").textContent).toBe("4 queued");
+    expect(screen.getByTestId("queue-lagging").textContent).toBe("falling behind");
+    expect(screen.getByTestId("queue-pace").textContent).toBe("6 in / 2 out · 2m");
+    expect(screen.getByTestId("queue-pace").getAttribute("title")).toBe("6 in / 2 out · oldest 2m");
+    expect(screen.getAllByTestId("queue-chip")).toHaveLength(4);
+
+    await userEvent.click(screen.getByTestId("queue-toggle"));
+    expect(screen.queryAllByTestId("queue-chip")).toHaveLength(0);
+    expect(screen.getByTestId("queue-toggle").textContent).toBe("Show");
+
+    await userEvent.click(screen.getByTestId("queue-toggle"));
+    expect(screen.getAllByTestId("queue-chip")).toHaveLength(4);
+    expect(screen.getByTestId("queue-toggle").textContent).toBe("Hide");
+  });
 });
 
 describe("the composer's bar by pointer and width", () => {

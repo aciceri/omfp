@@ -1148,6 +1148,15 @@
       "description": "Removes tags from the selected thread."
     },
     {
+      "id": "threads.backlog",
+      "title": "Show chats falling behind / queued",
+      "aliases": [
+        "backlog",
+        "lagging"
+      ],
+      "description": "Lists every chat with queued messages, ranking chats that process messages slower than they get enqueued first."
+    },
+    {
       "id": "threads.collapse",
       "title": "Hide or show the left column",
       "aliases": []

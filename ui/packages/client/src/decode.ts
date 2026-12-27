@@ -81,8 +81,35 @@ function hasId(value: unknown): boolean {
   return isObject(value) && typeof value.id === "string";
 }
 
+function isNonNegativeInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
+/** Optional live queue summary on a thread (PRT-746). */
+function isOptionalQueueSummary(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (!isObject(value)) return false;
+  if (
+    !isNonNegativeInt(value.steering) ||
+    !isNonNegativeInt(value.followUp) ||
+    value.steering + value.followUp === 0 ||
+    !isNonNegativeInt(value.enqueued) ||
+    !isNonNegativeInt(value.processed) ||
+    typeof value.oldestAt !== "number" ||
+    !Number.isFinite(value.oldestAt) ||
+    typeof value.since !== "number" ||
+    !Number.isFinite(value.since) ||
+    typeof value.lagging !== "boolean"
+  ) {
+    return false;
+  }
+  Object.freeze(value);
+  return true;
+}
+
 function hasThread(value: unknown): boolean {
   if (!isObject(value) || typeof value.id !== "string") return false;
+  if (!isOptionalQueueSummary(value.queue)) return false;
   const source = value.provenance;
   if (isObject(source) && isObject(source.createdBy) && Object.hasOwn(source.createdBy, "handoffFrom")) {
     const by = decode.decodeOrUndefined(CreatedBy, source.createdBy);

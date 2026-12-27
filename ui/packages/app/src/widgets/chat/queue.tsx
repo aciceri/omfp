@@ -1,14 +1,16 @@
-/** The queue chips above the composer (UI-062, UI-1988): the kit's queue list and chips (UI-445). */
+/** The queue chips above the composer (UI-062, UI-1988, UI-2116): the kit's queue list and chips (UI-445). */
 import type { ThreadState } from "@omfp/core";
-import { QueueChip, QueueList } from "omfp/kit";
+import { Badge, Button, QueueChip, QueueList } from "omfp/kit";
 import {
   DOUBLE_TAP_MS,
   draftKey,
   FOCUS_COMPOSER,
   FRAME_LAYOUT,
+  formatQueueWait,
   isDoubleTap,
   isTapGesture,
   type PendingQueueOp,
+  QUEUE_SUMMARY_THRESHOLD,
   type QueueChip as QueuedMessageView,
   type QueueOp,
   queueChips,
@@ -21,9 +23,10 @@ import {
   useAnnounce,
   useCall,
   useHost,
+  useThreadSummary,
   useWindowState,
 } from "omfp/sdk";
-import { type MouseEvent, type PointerEvent, useRef } from "react";
+import { type MouseEvent, type PointerEvent, useEffect, useRef, useState } from "react";
 import { PENDING_QUEUE, useClock } from "./state.ts";
 import { useCoarsePointer } from "./touch.ts";
 
@@ -32,7 +35,7 @@ function isInteractiveTarget(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest("button, a, input, textarea, [role='button']") !== null;
 }
 
-/** The queue from the last `queue_update`; actions mark a chip busy until the daemon answers (UI-062). */
+/** The queue from the last `queue_update`; actions mark a chip busy until the daemon answers (UI-062, UI-2116). */
 export function QueueChips({
   threadId,
   state,
@@ -44,12 +47,56 @@ export function QueueChips({
   editable?: boolean;
 }) {
   const [pending] = useWindowState(PENDING_QUEUE);
+  const summary = useThreadSummary(threadId);
+  const clock = useClock();
   const chips = queueChips(state.queue, threadId, pending);
+  const [collapsed, setCollapsed] = useState(false);
+  useEffect(() => {
+    if (chips.length === 0) setCollapsed(false);
+  }, [chips.length]);
   if (chips.length === 0) {
     return null;
   }
+  const pace = summary?.queue;
+  const showSummary = chips.length >= QUEUE_SUMMARY_THRESHOLD || pace?.lagging === true;
+  const header = showSummary ? (
+    <>
+      <span className="omfp-composer__queue-count" data-testid="queue-count">
+        {strings.chat.queue.count(chips.length)}
+      </span>
+      {pace?.lagging === true && (
+        <Badge tone="warning" data-testid="queue-lagging">
+          {strings.chat.queue.lagging}
+        </Badge>
+      )}
+      {pace !== undefined && (
+        <span
+          className="omfp-composer__queue-pace"
+          data-testid="queue-pace"
+          title={`${strings.chat.queue.pace(pace.enqueued, pace.processed)} · ${strings.chat.queue.oldest(formatQueueWait(pace.oldestAt, clock.now()))}`}
+        >
+          {strings.chat.queue.pace(pace.enqueued, pace.processed)} · {formatQueueWait(pace.oldestAt, clock.now())}
+        </span>
+      )}
+      <Button
+        size="sm"
+        variant="quiet"
+        className="omfp-composer__queue-toggle"
+        data-testid="queue-toggle"
+        aria-expanded={!collapsed}
+        aria-label={strings.chat.queue.toggleLabel(collapsed, chips.length)}
+        onPress={() => setCollapsed((previous) => !previous)}
+      >
+        {collapsed ? strings.chat.queue.expand : strings.chat.queue.collapse}
+      </Button>
+    </>
+  ) : undefined;
   return (
-    <QueueList data-testid="queue" aria-label={strings.chat.queue.label}>
+    <QueueList
+      data-testid="queue"
+      aria-label={strings.chat.queue.label}
+      {...(header === undefined ? {} : { summary: header, collapsed })}
+    >
       {chips.map((chip, index) => (
         // Queue texts may repeat; the position tells them apart.
         // biome-ignore lint/suspicious/noArrayIndexKey: see above

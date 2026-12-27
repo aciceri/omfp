@@ -971,4 +971,45 @@ describe("model", () => {
 
     expect(view(model).closed).toEqual([]);
   });
+
+  // spec: PRT-746
+  test("decodes ThreadSummary.queue when valid and rejects malformed queue summaries", () => {
+    const queue = {
+      steering: 1,
+      followUp: 3,
+      enqueued: 5,
+      processed: 1,
+      oldestAt: 1_700_000_000_000,
+      since: 1_700_000_000_000,
+      lagging: true,
+    };
+    const ok = decodeServerFrame(
+      indexFrame("i1", 1, {
+        kind: "thread_upserted",
+        thread: { ...summary(THREAD, "slow"), queue },
+      }),
+    );
+    expect(ok.ok).toBe(true);
+    if (ok.ok && ok.value.type === "event") {
+      const event = ok.value.event as { kind: string; thread?: { queue?: unknown } };
+      expect(event.thread?.queue).toEqual(queue);
+    }
+
+    for (const bad of [
+      { ...queue, steering: 0, followUp: 0 },
+      { ...queue, followUp: -1 },
+      { ...queue, enqueued: 1.5 },
+      { ...queue, oldestAt: "now" },
+      { ...queue, lagging: "yes" },
+      "bad",
+    ]) {
+      const rejected = decodeServerFrame(
+        indexFrame("i1", 2, {
+          kind: "thread_upserted",
+          thread: { ...summary(THREAD, "slow"), queue: bad as never },
+        }),
+      );
+      expect(rejected.ok).toBe(false);
+    }
+  });
 });

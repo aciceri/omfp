@@ -1805,6 +1805,39 @@
     white-space: nowrap;
   }
 
+  /* Live queue count and falling-behind backlog indicators in the left column (UI-2117). */
+  .omfp-threads__queue {
+    font-family: var(--omfp-font-code);
+    font-size: var(--omfp-fs-2xs);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .omfp-threads__lagging {
+    display: flex;
+    align-items: center;
+    gap: var(--omfp-s1);
+    padding: var(--omfp-s1) var(--omfp-s2);
+    border: var(--omfp-bw) solid color-mix(in oklab, var(--omfp-warn) 45%, transparent);
+    border-radius: var(--omfp-r-row);
+    background: color-mix(in oklab, var(--omfp-warn) 10%, transparent);
+    font-size: var(--omfp-fs-xs);
+    color: var(--omfp-warn);
+  }
+
+  .omfp-threads__lagging[data-active="true"] {
+    background: color-mix(in oklab, var(--omfp-warn) 18%, transparent);
+  }
+
+  .omfp-threads__lagging-title {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+
   /* omfp:background (UI-271): a row per background job (state mark, id, status, duration, command, last line). */
   .omfp-background,
   .omfp-todos,

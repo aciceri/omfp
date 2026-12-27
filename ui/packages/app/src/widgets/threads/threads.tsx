@@ -58,6 +58,7 @@ import {
 } from "../../sdk/index.ts";
 import { strings } from "../../strings/index.ts";
 import type { ReorderSource } from "../../vm/order.ts";
+import { laggingThreads } from "../../vm/queue.ts";
 import { parseTagQuery } from "../../vm/tags.ts";
 import {
   ConversationSearch,
@@ -80,7 +81,15 @@ import {
 } from "../../vm/threads.ts";
 import { AgentJobItem, useAgentJobs } from "./agent-job-row.tsx";
 import { WorkspaceJobs } from "./job-rows.tsx";
-import { ARCHIVED_OPEN, COLLAPSED_PARENTS, COLLAPSED_WORKSPACES, SEEN, SPAWNED_BY, THREAD_QUERY } from "./keys.ts";
+import {
+  ARCHIVED_OPEN,
+  COLLAPSED_PARENTS,
+  COLLAPSED_WORKSPACES,
+  LAGGING_ONLY,
+  SEEN,
+  SPAWNED_BY,
+  THREAD_QUERY,
+} from "./keys.ts";
 import { type DragStart, type DragState, useMoveCommands, useReorder, useReorderDrag } from "./reorder.ts";
 import { SummaryRow } from "./summary-row.tsx";
 import { AddWorkspace, RenameWorkspace } from "./workspace-fields.tsx";
@@ -101,6 +110,7 @@ export function ThreadsWidget({ reveal }: WidgetProps & { readonly reveal?: () =
   const [collapsed] = useWindowState(COLLAPSED_WORKSPACES);
   const [collapsedParents] = useWindowState(COLLAPSED_PARENTS);
   const [spawnedBy, setSpawnedBy] = useWindowState(SPAWNED_BY);
+  const [laggingOnly, setLaggingOnly] = useWindowState(LAGGING_ONLY);
   // The column is `aria-busy` until the index is live (again while it resubscribes after a reconnect).
   const loaded = useSnapshot((snapshot) =>
     snapshot.topics.some((topic) => topic.topic === INDEX_TOPIC && topic.sync.kind === "live"),
@@ -111,18 +121,29 @@ export function ThreadsWidget({ reveal }: WidgetProps & { readonly reveal?: () =
     () => (spawnedRoot === undefined ? undefined : spawnedTree(threads, spawnedRoot)),
     [threads, spawnedRoot],
   );
+  const lagging = useMemo(() => laggingThreads(threads), [threads]);
   const counts = useMemo(() => spawnedCounts(threads), [threads]);
-  // The filter of a deleted thread goes with it.
+  // The filter of a deleted thread goes with it; the lagging filter clears once every chat catches up.
   useEffect(() => {
     if (loaded && spawnedBy !== undefined && !byId.has(spawnedBy)) {
       setSpawnedBy(undefined);
     }
   }, [loaded, spawnedBy, byId, setSpawnedBy]);
+  useEffect(() => {
+    if (loaded && laggingOnly && lagging.length === 0) {
+      setLaggingOnly(false);
+    }
+  }, [loaded, laggingOnly, lagging.length, setLaggingOnly]);
   // UI-2082. The tags of a search are no words of a conversation.
   const conversation = useConversationMatches(parseTagQuery(query)?.words ?? query);
   const filter = useMemo<ThreadFilter>(
-    () => ({ query, conversation, ...(spawned !== undefined && { spawned }) }),
-    [query, conversation, spawned],
+    () => ({
+      query,
+      conversation,
+      ...(spawned !== undefined && { spawned }),
+      ...(laggingOnly && lagging.length > 0 ? { laggingOnly: true } : {}),
+    }),
+    [query, conversation, spawned, laggingOnly, lagging.length],
   );
   const seen = useSeen(threads, selected);
   const declared = useDeclaredJobs();
@@ -185,6 +206,9 @@ export function ThreadsWidget({ reveal }: WidgetProps & { readonly reveal?: () =
       <Brand host={location.hostname} />
       <ThreadFilterField />
       <InboxButton />
+      {lagging.length > 0 && (
+        <LaggingBar count={lagging.length} active={laggingOnly} toggle={() => setLaggingOnly((current) => !current)} />
+      )}
       {spawnedRoot !== undefined && (
         <SpawnedByBar thread={byId.get(spawnedRoot)} clear={() => setSpawnedBy(undefined)} />
       )}
@@ -462,6 +486,19 @@ function ThreadFilterField(): ReactNode {
         inputProps={{ "data-testid": "thread-filter" }}
         clearTestId="clear-thread-filter"
       />
+    </div>
+  );
+}
+
+/** Chats whose queues are falling behind (UI-2117): count and a toggle filtering the column to them. */
+function LaggingBar({ count, active, toggle }: { count: number; active: boolean; toggle: () => void }): ReactNode {
+  return (
+    <div className="omfp-threads__lagging" data-testid="lagging-bar" data-active={active ? "true" : undefined}>
+      <Icon name="circle-alert" />
+      <span className="omfp-threads__lagging-title">{text.laggingCount(count)}</span>
+      <Button size="sm" variant="quiet" data-testid="toggle-lagging-filter" aria-pressed={active} onPress={toggle}>
+        {active ? text.showAll : text.filterLagging}
+      </Button>
     </div>
   );
 }

@@ -4,6 +4,7 @@ import {
   ActionRow,
   AreaBar,
   type AreaItem,
+  Badge,
   Brand,
   Button,
   CommandItem,
@@ -290,7 +291,14 @@ export function LeftColumn() {
         >
           <RowList>
             <ThreadRow {...ROW} state="idle" stateLabel="idle" title="Idle thread" meta="3d" />
-            <ThreadRow {...ROW} state="running" stateLabel="running" title="Running thread" meta="now" />
+            <ThreadRow
+              {...ROW}
+              state="running"
+              stateLabel="running"
+              title="Running thread"
+              badge={<Badge tone="warning">8 behind</Badge>}
+              meta="now"
+            />
             <ThreadRow {...ROW} state="awaiting" stateLabel="awaiting input" title="Awaiting the user" meta="2m" />
             <ThreadRow {...ROW} state="failed" stateLabel="failed" title="Failed thread" meta="1h" />
             <ThreadRow {...ROW} state="unread" stateLabel="idle" title="Unread reply" meta="5m" unread />

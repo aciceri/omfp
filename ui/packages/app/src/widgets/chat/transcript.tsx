@@ -53,12 +53,14 @@ import {
   ShellSlot,
   scrollPosition,
   searchMatchingBlocks,
+  searchMatchingSteps,
   searchOccurrenceIndex,
   searchPattern,
   searchRevealScroll,
   startOfDay,
   stepSearch,
   strings,
+  type TranscriptDetail,
   type TranscriptItem,
   type TranscriptScrollListener,
   type TranscriptView,
@@ -88,12 +90,12 @@ import {
 } from "react";
 import { ImageViewer } from "./image-viewer.tsx";
 import { InterruptedTurn } from "./interrupted.tsx";
-import { blockCardKey, MessageRow, NoticeRowView, SystemRowView } from "./message.tsx";
+import { blockCardKey, MessageRow, NoticeRowView, SystemRowView, stepKey } from "./message.tsx";
 import { PendingMessages } from "./pending.tsx";
 import type { WidgetProps } from "./props.ts";
 import { collapsedThinkingHints, NO_MARKS, revealInline, textRanges, useSearchHighlights } from "./search.ts";
 import { useDelivery } from "./sending.tsx";
-import { measurementsKey, pinKey, useClock, useExpandCards, useSelectedThread } from "./state.ts";
+import { measurementsKey, pinKey, useChatDetail, useClock, useExpandCards, useSelectedThread } from "./state.ts";
 
 /** Height assumed for an item before it is measured. */
 const ESTIMATED_ITEM_PX = 120;
@@ -144,6 +146,7 @@ const CONTROLS = 'input, textarea, select, button, [contenteditable="true"], [ro
 
 export function TranscriptWidget(_props: WidgetProps) {
   const { threadId, view } = useSelectedThread();
+  const detail = useChatDetail();
   if (threadId === undefined || view === undefined) {
     return <ThreadPlaceholder threadId={threadId} />;
   }
@@ -152,6 +155,7 @@ export function TranscriptWidget(_props: WidgetProps) {
       key={threadId}
       threadId={threadId}
       state={view.state}
+      detail={detail}
       footer={
         <>
           <PendingMessages threadId={threadId} state={view.state} />
@@ -215,13 +219,26 @@ function useToday(): number {
 
 /**
  * One thread's transcript; mount it with `key={threadId}` so a fresh scroll container never shows another thread's
- * position. `footer` (the pending interactions, UI-070) sits after the list inside the same scroll container.
+ * position. `footer` (the pending interactions, UI-070) sits after the list inside the same scroll container. `place`
+ * keeps its scrolling apart from another transcript of the same thread (UI-2133).
  */
-export function Transcript({ threadId, state, footer }: { threadId: string; state: ThreadState; footer?: ReactNode }) {
+export function Transcript({
+  threadId,
+  place = threadId,
+  state,
+  detail,
+  footer,
+}: {
+  threadId: string;
+  place?: string;
+  state: ThreadState;
+  detail: TranscriptDetail;
+  footer?: ReactNode;
+}) {
   const containerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const [pin, setPin] = useWindowState(pinKey(threadId));
+  const [pin, setPin] = useWindowState(pinKey(place));
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
   const searchInput = useRef<HTMLInputElement>(null);
@@ -252,7 +269,7 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
   /** The view is unpinned far enough above the end to offer jumping back to it (UI-044). */
   const [far, setFar] = useState(false);
   // The same list (and so the same item keys) while only the streaming reply changes (UI-191).
-  const rows = items(state);
+  const rows = items(state, detail);
   const pattern = useMemo(() => searchPattern(query), [query]);
   const matches = useMemo(
     () =>
@@ -268,7 +285,7 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
   // reach that position (items are measured after they render), the target is re-applied and the clamped scroll
   // events it causes are not stored; any user scrolling ends the restore.
   const restoring = useRef<number | undefined>(mountScrollTop(pin));
-  const [measurements, setMeasurements] = useWindowState(measurementsKey(threadId));
+  const [measurements, setMeasurements] = useWindowState(measurementsKey(place));
   const [initialMeasurements] = useState(() => [...measurements]);
   // A new `getItemKey` makes the virtualizer lay out every item again: keep it while the rows stay the same.
   const getItemKey = useCallback((index: number) => rows[index]?.key ?? index, [rows]);
@@ -283,7 +300,7 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
   const prevRows = useRef(rows);
   const virtualizerRef = useRef<ReturnType<typeof useVirtualizer<HTMLDivElement, Element>> | null>(null);
   const pendingRowShift = useRef(0);
-  let rowAnchor: { readonly key: string | number | bigint; readonly start: number } | undefined;
+  let rowAnchor: { readonly row: TranscriptItem | undefined; readonly start: number } | undefined;
   if (
     rows !== prevRows.current &&
     !pinned.current &&
@@ -297,7 +314,7 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
     const prev = virtualizerRef.current.measurementsCache;
     const visible = prev.find((item) => item.end > viewTop);
     if (visible !== undefined) {
-      rowAnchor = { key: visible.key, start: visible.start };
+      rowAnchor = { row: prevRows.current[visible.index], start: visible.start };
     }
   }
   const virtualizer = useVirtualizer({
@@ -328,7 +345,7 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
   if (rows !== prevRows.current) {
     prevRows.current = rows;
     if (rowAnchor !== undefined) {
-      const nextIndex = rows.findIndex((row) => row.key === rowAnchor.key);
+      const nextIndex = sameRow(rows, rowAnchor.row);
       if (nextIndex >= 0) {
         virtualizer.getTotalSize();
         const nextItem = virtualizer.measurementsCache[nextIndex];
@@ -801,7 +818,15 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
       expandCards(
         searchMatchingBlocks(view, pattern).flatMap((index) => {
           const block = view.blocks[index];
-          return block?.type === "thinking" ? [blockCardKey(`${threadId}/${row.key}`, block, index)] : [];
+          const key = block === undefined ? "" : blockCardKey(`${threadId}/${row.key}`, block, index);
+          return block?.type === "thinking"
+            ? [key]
+            : block?.type === "steps"
+              ? searchMatchingSteps(block.steps, pattern).flatMap((at) => {
+                  const step = block.steps[at];
+                  return step === undefined ? [] : [stepKey(threadId, key, step, at)];
+                })
+              : [];
         }),
       );
     }
@@ -816,14 +841,23 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
   const firstMatch = matches[0];
   const visitLatest = useRef(visitMatch);
   visitLatest.current = visitMatch;
+  // With the I/O shown or hidden the rows are other ones (UI-2132): no place among them is the current one any more.
+  const shownDetail = useRef(detail);
+  useEffect(() => {
+    if (shownDetail.current !== detail) {
+      shownDetail.current = detail;
+      setCurrent(undefined);
+    }
+  }, [detail]);
   // A new query, or a first match elsewhere, starts again at the first occurrence (expanding its thinking blocks).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `detail` numbers the rows anew, as another query does
   useEffect(() => {
     if (searching) {
       visitLatest.current(
         firstMatch === undefined || pattern === undefined ? undefined : { row: firstMatch, occurrence: 0 },
       );
     }
-  }, [firstMatch, pattern, searching]);
+  }, [firstMatch, pattern, searching, detail]);
   const searchAt = cursor === undefined ? -1 : matches.indexOf(cursor.row);
   /** The occurrences in the rendered matching rows, the current one apart; scrolls it into view after a visit. */
   const searchMarks = (): SearchMarks => {
@@ -1088,6 +1122,18 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
       </div>
     </ImageViewer>
   );
+}
+
+/**
+ * Where `rows` show what `row` of an earlier list showed: under its key, else in the row that took its message in, the
+ * last one starting at or before it (a strip of squares, UI-2132); `-1` when neither is there.
+ */
+function sameRow(rows: readonly TranscriptItem[], row: TranscriptItem | undefined): number {
+  const index = rows.findIndex(({ key }) => key === row?.key);
+  const kind = row?.kind;
+  return index >= 0 || kind?.type !== "message"
+    ? index
+    : rows.findLastIndex((other) => other.kind.type === "message" && other.kind.index <= kind.index);
 }
 
 /**

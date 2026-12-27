@@ -74,6 +74,12 @@ function blockMarkdown(block: Block): string {
     case "omfpGroup":
       // Disclosure in chat never changes what gets exported (UI-765, UI-1796, UI-1989).
       return block.cards.map(toolMarkdown).join("\n\n");
+    case "steps":
+      // The same goes for a message copied from its squares (UI-2130).
+      return block.steps
+        .map(blockMarkdown)
+        .filter((step) => step !== "")
+        .join("\n\n");
     case "record":
       return block.summary;
   }

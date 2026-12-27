@@ -80,6 +80,12 @@ export const ZEN_MODE = windowKey<boolean>("zen", false, (stored) =>
   typeof stored === "boolean" ? stored : undefined,
 );
 
+/** Whether the chat shows each call's input and output and the thinking, not squares (UI-2132), persisted per window in
+ * `localStorage`; off by default. */
+export const SHOW_IO = windowKey<boolean>("showIo", false, (stored) =>
+  typeof stored === "boolean" ? stored : undefined,
+);
+
 /**
  * The views this window chose (UI-302, UI-367): per thread the view last shown with it, and the view chosen on the
  * draft thread. Kept in `localStorage`, so a reload (and the next window) shows each thread with its view; read it with

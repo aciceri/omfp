@@ -928,6 +928,7 @@ export const shell = {
     widgetTitles: {
       "omfp:header": "Header",
       "omfp:chat": "Chat",
+      "omfp:thinking": "Thinking",
       "omfp:transcript": "Transcript",
       "omfp:interactions": "Interactions",
       "omfp:composer": "Composer",
@@ -1264,6 +1265,15 @@ export const shell = {
     messages: "Show the notices and toasts that went by (newest first)",
     /** `:model` (UI-980). */
     pickModel: "Pick the thread's model (opens the header's model list)",
+  },
+  /** What the chat shows of the agent's work (UI-2132, UI-2133). */
+  io: {
+    show: "Show I/O",
+    hide: "Hide I/O",
+    description:
+      "Show what every tool was given and returned, and the thinking, in place of the squares (:io [on|off])",
+    thinking: "Open Thinking beside the chat",
+    thinkingDescription: "A tab with the whole conversation: every tool's input and output, and the thinking",
   },
   /** Zen mode (UI-1986). */
   zen: {

@@ -451,6 +451,38 @@
     background: transparent;
   }
 
+  /* The live end of a strip (UI-2130) stands up from the line like a caret, and blinks as one at full motion (UI-146).
+     Its height is a shadow, as a selected mark's is, so the strip keeps its own when the step ends. */
+  .omfp-tool-strip__mark[data-outcome="running"] {
+    box-shadow:
+      0 2px currentColor,
+      0 -2px currentColor;
+  }
+
+  :root[data-motion="full"] .omfp-tool-strip__mark[data-outcome="running"] {
+    animation: omfp-blink 0.9s steps(1) infinite;
+  }
+
+  .omfp-tool-strip__mark[data-outcome="interrupted"] {
+    background: transparent;
+    box-shadow: inset 0 0 0 1px currentColor;
+  }
+
+  .omfp-tool-strip__mark[data-opens] {
+    cursor: pointer;
+  }
+
+  /* What the user opened from a strip, under it (UI-2131). */
+  .omfp-steps {
+    display: flex;
+    flex-direction: column;
+    gap: var(--omfp-s1);
+  }
+
+  .omfp-steps > :not(.omfp-tool-strip) {
+    margin-block-start: calc(var(--omfp-msg-gap) / 2);
+  }
+
   .omfp-tool-strip__bar {
     flex: 0 1 auto;
     min-inline-size: 0;

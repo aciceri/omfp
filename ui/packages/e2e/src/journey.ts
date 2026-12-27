@@ -290,6 +290,12 @@ const timer = setTimeout(() => { observer.disconnect(); done(check()); }, timeou
     return thread.id;
   }
 
+  /** Opens the tool card of the chat's first call from its square (UI-2131). */
+  async openCall(): Promise<void> {
+    await this.click("[data-testid=thread] [data-testid=steps] [data-opens][data-call]");
+    await this.element("[data-testid=thread] [data-testid=tool-card]");
+  }
+
   /** Runs a window command from normal mode: `:`, `text`, Enter; waits until the command line closes. */
   async command(text: string): Promise<void> {
     await this.session.execute("document.activeElement?.blur();");

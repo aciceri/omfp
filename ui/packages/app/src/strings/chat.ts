@@ -99,13 +99,22 @@ export const chat = {
             ? "1 failed tool"
             : `${total} failed tools`
           : `${total} tools, ${failed} failed`,
-    activityTool: (
-      name: string,
-      outcome: "completed" | "failed",
-      at: number,
-      count: number,
-      duration: string | undefined,
-    ) => `${name} · ${outcome} · ${duration ?? "Duration unavailable"} · ${at} of ${count}`,
+    /** A strip of all the work between two things the agent says (UI-2130): `12 steps, 1 failed, 1 running`. */
+    steps: (total: number, failed: number, running: number) =>
+      [
+        total === 1 ? "1 step" : `${total} steps`,
+        ...(failed === 0 ? [] : [`${failed} failed`]),
+        ...(running === 0 ? [] : [`${running} running`]),
+      ].join(", "),
+    /** A mark's name (UI-1991): what it is, how it went and where it stands. */
+    mark: (facts: readonly string[], at: number, count: number) => [...facts, `${at} of ${count}`].join(" · "),
+    markOutcome: {
+      completed: "completed",
+      failed: "failed",
+      interrupted: "interrupted",
+      running: "running",
+    },
+    noDuration: "Duration unavailable",
     /** The calls a tool made itself (a `codemode` script's, UI-1162): the list's rule and its accessible name. */
     nestedCalls: (count: number) => (count === 1 ? "1 tool call" : `${count} tool calls`),
     error: "Error",

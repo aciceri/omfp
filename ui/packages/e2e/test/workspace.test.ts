@@ -117,6 +117,7 @@ test(
   async () => {
     const journey = await start("file-viewers", { home: { "alpha/guide.md": "# Field notes\n" } });
     await journey.openThread("alpha", "read guide.md");
+    await journey.openCall();
     await journey.click("[data-testid=tool-path-open]");
     await journey.click("[data-testid=file-tab]", "guide.md");
     const heading = "[role=tabpanel] [data-testid=file-viewer][data-viewer=markdown] h1";
@@ -184,6 +185,7 @@ test(
     const journey = await start("edit", { home: { "alpha/notes.txt": "alpha\nbeta\n" } });
     const disk = join(journey.home, "alpha", "notes.txt");
     await journey.openThread("alpha", "read notes.txt");
+    await journey.openCall();
     await journey.click("[data-testid=tool-path-open]");
     await journey.click("[data-testid=file-tab]", "notes.txt");
     await journey.click(`${EDITOR}[data-mode=view] .cm-content`);

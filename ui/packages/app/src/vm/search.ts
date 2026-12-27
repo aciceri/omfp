@@ -5,7 +5,7 @@
  * renders differently from its source), so a message's occurrences are counted once it is rendered.
  */
 
-import type { MessageView } from "./transcript.ts";
+import type { Block, MessageView, Step } from "./transcript.ts";
 import type { ItemEdges } from "./virtual.ts";
 
 /** Characters with a meaning in a regular expression. */
@@ -28,11 +28,27 @@ export function occurrences(text: string, pattern: RegExp): TextSpan[] {
   return Array.from(text.matchAll(pattern), (match) => ({ start: match.index, end: match.index + match[0].length }));
 }
 
-/** The indexes of the blocks of `view` the search reads (text and thinking) that contain `pattern`. */
+/** The indexes of the blocks of `view` the search reads (text and thinking, also behind squares) that contain
+ * `pattern`. */
 export function matchingBlocks(view: MessageView, pattern: RegExp): number[] {
-  return view.blocks.flatMap((block, index) =>
-    (block.type === "text" || block.type === "thinking") && block.text.search(pattern) >= 0 ? [index] : [],
-  );
+  return view.blocks.flatMap((block, index) => (matches(block, pattern) ? [index] : []));
+}
+
+function matches(block: Block, pattern: RegExp): boolean {
+  switch (block.type) {
+    case "text":
+    case "thinking":
+      return block.text.search(pattern) >= 0;
+    case "steps":
+      return matchingSteps(block.steps, pattern).length > 0;
+    default:
+      return false;
+  }
+}
+
+/** The indexes of the thinking among `steps` that contains `pattern` (UI-2131). */
+export function matchingSteps(steps: readonly Step[], pattern: RegExp): number[] {
+  return steps.flatMap((step, index) => (step.type === "thinking" && step.text.search(pattern) >= 0 ? [index] : []));
 }
 
 /** Where the search is: the matching row and its occurrence among the rendered ones, `-1` for its last. */

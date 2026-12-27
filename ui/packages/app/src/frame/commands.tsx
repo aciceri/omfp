@@ -8,7 +8,7 @@
  * view switch (UI-1110), the next and previous view (UI-302) and `:view-reset` (UI-1103, UI-1104), adding a widget to
  * the view (UI-300), copying a widget into the workspace (UI-106) and
  * the current workspace's declared jobs (UI-745); the selected
- * thread's approval mode (UI-1050).
+ * thread's approval mode (UI-1050); how much of the agent's work the chat shows (UI-2132, UI-2133).
  */
 
 import type { ApprovalMode } from "@omfp/protocol";
@@ -28,6 +28,7 @@ import {
   reportError,
   reportSuccess,
   SELECTED_THREAD,
+  SHOW_IO,
   supports,
   useCommand,
   useConversationActions,
@@ -289,6 +290,24 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
     enabled: hasWorkspace,
     // Like the left column's job counts for the current workspace (UI-741).
     run: () => host.window.set(REVEAL_WIDGET, { reference: "omfp:jobs", nonce: Date.now() }),
+  });
+  // The chat shows an agent's work as squares until asked for more (UI-2132), here or in a tab of its own (UI-2133).
+  const [showIo, setShowIo] = useWindowState(SHOW_IO);
+  useCommand({
+    id: "window.io",
+    title: showIo ? strings.shell.io.hide : strings.shell.io.show,
+    description: strings.shell.io.description,
+    aliases: ["io"],
+    args: (before) => (before.length === 0 ? ["on", "off"] : []),
+    optionalArgs: true,
+    run: ([arg]) => setShowIo(arg === "on" || (arg !== "off" && !showIo)),
+  });
+  useCommand({
+    id: "view.thinking",
+    title: strings.shell.io.thinking,
+    description: strings.shell.io.thinkingDescription,
+    aliases: ["thinking"],
+    run: () => host.window.set(REVEAL_WIDGET, { reference: "omfp:thinking", nonce: Date.now() }),
   });
   useCommand({
     id: "thread.archive",

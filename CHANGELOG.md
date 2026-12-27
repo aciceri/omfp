@@ -99,6 +99,10 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 - Each workspace's new-thread `+` button now sits directly in its header row beside its name (always visible on
   desktop, web and phones, even when the workspace is collapsed) instead of below all its threads.
 - A message you send appears in the conversation at once, marked *Sending…*, until omfp has accepted it.
+- The chat shows an agent's work as colored squares, with every harness: one for each thought and one for each second of a
+  tool call, whether or not its input and output were recorded. The last one blinks while the agent works. Press a square
+  to see what it stands for. **Show I/O** in the command palette (`:io`) brings back a card for every call, and **Open
+  Thinking beside the chat** (`:thinking`) shows them all in a tab of their own.
 - The small squares of finished native tool calls touch and form one horizontal line that wraps when full. Claude
   Code's hidden thinking no longer leaves a blank row in the conversation or splits the line. Tap near a square or move
   a finger along the line to see which tool each one stands for.

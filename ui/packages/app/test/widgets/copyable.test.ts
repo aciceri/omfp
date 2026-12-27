@@ -46,7 +46,7 @@ describe("copyable built-ins", () => {
   test("each folder's entry default-exports its widget; the chat folder also exports its parts", () => {
     expect(typeof chat.default).toBe("function");
     expect(chat.default).toBe(chat.ChatWidget);
-    for (const part of [chat.TranscriptWidget, chat.InteractionsWidget, chat.ComposerWidget]) {
+    for (const part of [chat.ThinkingWidget, chat.TranscriptWidget, chat.InteractionsWidget, chat.ComposerWidget]) {
       expect(typeof part).toBe("function");
     }
     expect(typeof header).toBe("function");

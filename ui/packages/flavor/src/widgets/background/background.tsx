@@ -47,14 +47,17 @@ function mark(state: BackgroundRow["state"]) {
 }
 
 /**
- * The tool card of call `toolCallId` in the transcript the window shows: a chat in a tab not selected stays mounted,
- * hidden (UI-400), as does one in a kept view (UI-390).
+ * Where the transcript the window shows has call `toolCallId`: its tool card, else its square, whose card this opens
+ * (UI-2131). A chat in a tab not selected stays mounted, hidden (UI-400), as does one in a kept view (UI-390).
  */
-function cardOf(toolCallId: string): HTMLElement | undefined {
-  const cards = document.querySelectorAll<HTMLElement>(
-    `[data-testid="tool-card"][data-call="${CSS.escape(toolCallId)}"]`,
+function showCall(toolCallId: string): HTMLElement | undefined {
+  const [card, square] = ['[data-testid="tool-card"]', '[role="option"]'].map((part) =>
+    [...document.querySelectorAll<HTMLElement>(`${part}[data-call="${CSS.escape(toolCallId)}"]`)].find((element) =>
+      element.checkVisibility(),
+    ),
   );
-  return [...cards].find((card) => card.checkVisibility());
+  if (card === undefined) square?.click();
+  return card ?? square;
 }
 
 function Background({ threadId }: { threadId: string }): ReactNode {
@@ -62,13 +65,15 @@ function Background({ threadId }: { threadId: string }): ReactNode {
   const [, reveal] = useWindowState(REVEAL_WIDGET);
   const [request, setRequest] = useWindowState(OPEN_BACKGROUND_JOB);
   const showJob = (row: BackgroundRow) => {
-    const scroll = () => cardOf(row.toolCallId)?.scrollIntoView?.({ block: "center" });
-    if (cardOf(row.toolCallId) === undefined) {
+    const scroll = () => {
+      const call = showCall(row.toolCallId);
+      call?.scrollIntoView?.({ block: "center" });
+      return call !== undefined;
+    };
+    if (!scroll()) {
       // The chat may sit in a tab not shown: show it, then scroll once it rendered.
       reveal({ reference: "omfp:chat", nonce: Date.now() });
       requestAnimationFrame(scroll);
-    } else {
-      scroll();
     }
   };
   const press = (row: BackgroundRow) => {

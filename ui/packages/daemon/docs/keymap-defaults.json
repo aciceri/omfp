@@ -1268,11 +1268,27 @@
       ]
     },
     {
+      "id": "view.thinking",
+      "title": "Open Thinking beside the chat",
+      "aliases": [
+        "thinking"
+      ],
+      "description": "A tab with the whole conversation: every tool's input and output, and the thinking"
+    },
+    {
       "id": "widget.manage",
       "title": "Add a widget to the view or copy one into the workspace (:widget add <reference>, :widget copy <reference> [<name>])",
       "aliases": [
         "widget"
       ]
+    },
+    {
+      "id": "window.io",
+      "title": "Show I/O",
+      "aliases": [
+        "io"
+      ],
+      "description": "Show what every tool was given and returned, and the thinking, in place of the squares (:io [on|off])"
     },
     {
       "id": "window.theme",

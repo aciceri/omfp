@@ -122,6 +122,8 @@ const DESCRIPTIONS: Readonly<Record<string, string>> = {
   "side.toggle": commandTitles.toggleSide,
   "window.theme": commandTitles.theme,
   "window.zen": strings.shell.zen.description,
+  "window.io": strings.shell.io.description,
+  "view.thinking": strings.shell.io.thinkingDescription,
   "density.set": commandTitles.density,
   "settings.set": commandTitles.set,
   "view.switch": commandTitles.view,

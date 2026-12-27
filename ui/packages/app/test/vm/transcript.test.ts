@@ -9,6 +9,7 @@ import {
   type ThreadEvent,
   type ThreadState,
 } from "@omfp/core";
+import { strings } from "../../src/strings/index.ts";
 import { expandedByDefault } from "../../src/vm/tool.ts";
 import {
   type Block,
@@ -17,6 +18,7 @@ import {
   items,
   type MessageView,
   messageView,
+  opensStep,
   rowContent,
   streamingView,
   transcriptOutline,
@@ -948,6 +950,167 @@ describe("native activity", () => {
       ["m9", "tool f"],
       ["m11", "text"],
       ["m12", "activity"],
+    ]);
+  });
+});
+
+describe("squares", () => {
+  const bash = (id: string, command = "ls"): AssistantContent => ({
+    type: "toolCall",
+    id,
+    name: "bash",
+    arguments: { command },
+  });
+  const output = (toolCallId: string, text = "a.ts", isError = false): AgentMessage => ({
+    role: "toolResult",
+    toolName: "bash",
+    toolCallId,
+    isError,
+    content: [{ type: "text", text }],
+  });
+  const thinking = (text: string): AssistantContent => ({ type: "thinking", thinking: text });
+  const text = (value: string): AssistantContent => ({ type: "text", text: value });
+  /** Each row of `state` as squares: its key, then its blocks, a strip as its steps (a call's id, a thinking's text). */
+  const squares = (state: ThreadState): string[][] =>
+    items(state, "squares").map((item) => {
+      const content = rowContent(state, item);
+      return content?.type !== "message"
+        ? [item.key, content?.type ?? "none"]
+        : [
+            item.key,
+            ...content.view.blocks.map((block) =>
+              block.type === "steps"
+                ? block.steps.map((step) => (step.type === "tool" ? step.card.toolCallId : `"${step.text}"`)).join(" ")
+                : block.type,
+            ),
+          ];
+    });
+  const live = (state: ThreadState, content: AssistantContent[]): ThreadState => ({
+    ...state,
+    streaming: { message_id: "live", message: { role: "assistant", content } },
+  });
+
+  // spec: UI-2130
+  test("calls with their input and output and the thinking between them are one strip, whatever the harness", () => {
+    const state = transcriptOf(
+      { role: "user", content: "Go" },
+      [thinking("Look around"), bash("a")],
+      output("a"),
+      [bash("b"), readCall("c", "src/c.rs"), readCall("d", "src/d.rs")],
+      output("b", "No such file", true),
+      readResult("c", "1:fn c() {}"),
+      readResult("d", "1:fn d() {}"),
+      [{ type: "toolCall", id: "e", name: "claude.Bash", arguments: { command: "ls" } }],
+      [thinking(" "), text(" ")],
+      [{ type: "redactedThinking" }, { type: "toolCall", id: "f", name: "codex.omfp_call" }],
+    );
+    expect(squares(state)).toEqual([
+      ["m0", "text"],
+      ["m1", `"Look around" a b c d e "${strings.chat.redactedThinking}" f`],
+    ]);
+    // The other detail keeps its cards and groups.
+    expect(rowShapes(state).slice(1)).toEqual([
+      ["m1", "thinking", "tool a"],
+      ["m3", "tool b", "reads c,d"],
+      ["m7", "tool e"],
+      ["m9", "thinking", "tool f"],
+    ]);
+  });
+
+  // spec: UI-2130
+  test("text, a question or card for the user, an error, a notice, a day and a prompt part strips", () => {
+    const frame: NoticeFrame = { type: "unknown", data: { type: "example" } };
+    const state = transcriptOf(
+      { role: "assistant", timestamp: local(12, 21), content: [bash("a")] },
+      { role: "assistant", timestamp: local(13, 1), content: [bash("b"), text("Now the card"), bash("c")] },
+      [bash("d")],
+      [{ type: "toolCall", id: "e", name: "omfp_card", arguments: { widget: "chart" } }],
+      [bash("f")],
+      [{ type: "toolCall", id: "g", name: "ask", arguments: {} }, bash("h")],
+      [bash("i")],
+      { role: "assistant", content: [bash("j")], errorMessage: "overloaded" },
+      [bash("k")],
+      { role: "user", content: "Next" },
+      [bash("l")],
+      { role: "assistant", content: [bash("m")], stopReason: "aborted" },
+    );
+    expect(squares({ ...state, notices: [{ position: 7, frame }] })).toEqual([
+      ["m0", "a"],
+      ["m1", "b", "text", "c d"],
+      ["m3", "tool"],
+      ["m4", "f"],
+      ["m5", "tool", "h i"],
+      ["n0", "notice"],
+      ["m7", "j"],
+      ["m8", "k"],
+      ["m9", "text"],
+      ["m10", "l m"],
+    ]);
+    const last = items(state, "squares").at(-1);
+    const content = last && rowContent(state, last);
+    expect(content?.type === "message" && content.view.interrupted).toBe(true);
+  });
+
+  // spec: UI-2130, UI-191
+  test("the reply being streamed joins the strip until it says something, and leaves finished rows as they were", () => {
+    const settled = transcriptOf({ role: "user", content: "Go" }, [text("First"), bash("a")], output("a"));
+    // Nothing yet, then thinking without a word, then with one, then a call.
+    expect(squares(live(settled, []))).toEqual([
+      ["m0", "text"],
+      ["m1", "text", "a"],
+    ]);
+    expect(squares(live(settled, [thinking("")]))[1]).toEqual(["m1", "text", 'a ""']);
+    expect(squares(live(settled, [thinking("Hm")]))[1]).toEqual(["m1", "text", 'a "Hm"']);
+    expect(squares(live(settled, [thinking("Hm"), bash("b")]))[1]).toEqual(["m1", "text", 'a "Hm" b']);
+    expect(squares(live(settled, [thinking("Hm"), text("So")]))).toEqual([
+      ["m0", "text"],
+      ["m1", "text", "a"],
+      ["m3", '"Hm"', "text"],
+    ]);
+    const before = live(settled, [thinking("Hm"), text("So")]);
+    const after = live(settled, [thinking("Hm"), text("So far")]);
+    const [, row] = items(before, "squares");
+    if (!row) throw new Error("Missing the row of the first reply");
+    expect(items(after, "squares")).toBe(items(before, "squares"));
+    expect(rowContent(after, row)).toBe(rowContent(before, row));
+  });
+
+  // spec: UI-2130, UI-2133, UI-191
+  test("both details of one conversation keep their rows while the other is read", () => {
+    const state = transcriptOf([bash("a")], output("a"), [bash("b")], output("b"));
+    const full = items(state);
+    const folded = items(state, "squares");
+    const contents = [...full, ...folded].map((item) => rowContent(state, item));
+    expect(items(state)).toBe(full);
+    expect(items(state, "squares")).toBe(folded);
+    for (const [index, item] of [...full, ...folded].entries()) {
+      expect(rowContent(state, item)).toBe(contents[index]);
+    }
+  });
+
+  // spec: UI-2131, UI-1989
+  test("only a call recorded without its input and output has nothing to open", () => {
+    const state = transcriptOf(
+      [
+        { type: "toolCall", id: "a", name: "claude.Bash" },
+        { type: "toolCall", id: "b", name: "claude.Bash" },
+        { type: "toolCall", id: "c", name: "claude.Bash" },
+        { type: "toolCall", id: "d", name: "claude.Bash", arguments: { command: "ls" } },
+        bash("e"),
+      ],
+      { ...output("a", "completed"), toolName: "claude.Bash" },
+      { ...output("b", "failed", true), toolName: "claude.Bash" },
+      { ...output("c", "a.ts"), toolName: "claude.Bash" },
+      { ...output("d", "completed"), toolName: "claude.Bash" },
+      output("e", ""),
+    );
+    const [block] = messageView(state, 0, "squares").blocks;
+    expect(block?.type === "steps" && block.steps.map((step) => opensStep(step))).toEqual([
+      false,
+      false,
+      true,
+      true,
+      true,
     ]);
   });
 });

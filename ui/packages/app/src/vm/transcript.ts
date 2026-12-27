@@ -9,6 +9,8 @@
  * same, each content block's display block. A delta then yields the same item list and the same row content for
  * every finished message, so their (memoized) rows do not render again; only the streaming reply's row does.
  * The row index and cards share a test for OMFP calls and status-only native activity (UI-1796, UI-1989).
+ *
+ * The rows come in two details (UI-2130): each item says which one it belongs to, and each keeps its own derived parts.
  */
 
 import type {
@@ -32,11 +34,17 @@ import { type CardStatus, type NestedRuns, oneLine, prettyJson, type ToolCard, t
 import { imageSource } from "./tool-view.ts";
 
 /**
+ * How much of the agent's work the rows show (UI-2130): `full` gives each call its card and each thinking block a row of
+ * its own; `squares` gathers them all in strips between what the agent says.
+ */
+export type Detail = "full" | "squares";
+
+/**
  * What an item renders: `state.transcript[index]`, `state.notices[index]` or `state.streaming`. A turn runs from a
  * user's message to the next (a steer or follow-up starts one too): an assistant message after the turn's first
  * `continues` it, shown under the first one's name line without its own (UI-470). A message sent on another day than
- * the message shown before it carries a `day` mark, shown as a day separator above it (UI-750). Reads and completed
- * OMFP calls can span messages in a turn (UI-765, UI-1796). `joined` are those messages' indexes,
+ * the message shown before it carries a `day` mark, shown as a day separator above it (UI-750). Reads, completed
+ * OMFP calls and strips of squares can span messages in a turn (UI-765, UI-1796, UI-2130). `joined` are those messages' indexes,
  * and `live` says the reply being streamed joins it as well (it then has no item of its own).
  */
 export type ItemKind =
@@ -64,6 +72,7 @@ export interface DayMark {
 export interface Item {
   readonly key: string;
   readonly kind: ItemKind;
+  readonly detail: Detail;
 }
 
 /** What one transcript array holds, looked up by tool call id: the calls it makes and the first result of each. */
@@ -152,11 +161,9 @@ function callInputs(
 interface ItemList {
   readonly notices: readonly Notice[];
   readonly streaming: boolean;
-  readonly liveReads: boolean;
+  readonly liveJoins: boolean;
   readonly items: readonly Item[];
 }
-
-const ITEM_LISTS = new WeakMap<readonly TranscriptEntry[], ItemList>();
 
 /** The `joined` of a message whose reads do not run on. */
 const NOT_JOINED: readonly number[] = [];
@@ -188,10 +195,32 @@ function onlyReads(message: AssistantMessage): boolean {
   );
 }
 
-/** Whether the last thing `message` shows is a read of a file, which reads in the next messages continue. */
-function endsWithRead(message: AssistantMessage): boolean {
+/** The tools whose cards talk to the user: a question with its answer (UI-071) and a card the agent shows (UI-922). */
+const TO_USER: ReadonlySet<string | undefined> = new Set(["ask", "omfp_card"]);
+
+/** A call or a thinking block, which a strip of squares takes (UI-2130). */
+function isWork(block: AssistantContent): boolean {
+  switch (block.type) {
+    case "toolCall":
+      return !TO_USER.has(block.name);
+    case "thinking":
+      return block.narration !== true;
+    default:
+      return block.type === "redactedThinking";
+  }
+}
+
+/** Whether `message` says nothing, so its work joins the strip before it; true of a reply still without content. */
+function onlyWork(message: AssistantMessage): boolean {
+  return (
+    message.errorMessage === undefined && (message.content ?? []).every((block) => isWork(block) || blankContent(block))
+  );
+}
+
+/** Whether the last thing `message` shows passes `joins`, so that like things in the next messages continue it. */
+function endsWith(message: AssistantMessage, joins: (block: AssistantContent) => boolean): boolean {
   const last = (message.content ?? []).findLast((block) => !blankContent(block));
-  return message.errorMessage === undefined && last !== undefined && readsFile(last);
+  return message.errorMessage === undefined && last !== undefined && joins(last);
 }
 
 /** UI-1796. These names identify the recorded channel, not the action behind a native call. */
@@ -301,18 +330,22 @@ function shownNotices(notices: readonly Notice[]): (number | null)[] {
  * in its first one's row, `shownNotices`), tool results shown inside their call's card are left out, and the streaming
  * reply comes last; an assistant message with nothing to show gets no row (UI-1989); each message and the streaming reply say whether they continue their turn (UI-470).
  * A message of reads continues a row ending in reads, even when streaming (UI-765). Rows of completed OMFP calls
- * from one harness also join (UI-1796). Notices, records and day separators break both groups.
+ * from one harness also join (UI-1796). As `squares`, all of a turn's work between two things the agent says joins
+ * instead (UI-2130). Notices, records and day separators break every group.
  * The same array while the transcript, notices and streaming flags stay the same.
  */
-export function items(state: ThreadState): readonly Item[] {
+export function items(state: ThreadState, detail: Detail = "full"): readonly Item[] {
+  const squares = detail === "squares";
+  const { lists } = DERIVED[detail];
+  const joins = squares ? onlyWork : onlyReads;
   const streaming = state.streaming !== null;
-  const liveReads = state.streaming !== null && onlyReads(state.streaming.message);
-  const known = ITEM_LISTS.get(state.transcript);
+  const liveJoins = state.streaming !== null && joins(state.streaming.message);
+  const known = lists.get(state.transcript);
   if (
     known !== undefined &&
     known.notices === state.notices &&
     known.streaming === streaming &&
-    known.liveReads === liveReads
+    known.liveJoins === liveJoins
   ) {
     return known.items;
   }
@@ -324,7 +357,7 @@ export function items(state: ThreadState): readonly Item[] {
     for (; notice < state.notices.length && (state.notices[notice]?.position ?? 0) <= position; notice++) {
       const index = shown[notice];
       if (index !== null && index !== undefined) {
-        result.push({ key: `n${notice}`, kind: { type: "notice", index } });
+        result.push({ key: `n${notice}`, kind: { type: "notice", index }, detail });
       }
     }
   };
@@ -332,8 +365,9 @@ export function items(state: ThreadState): readonly Item[] {
   let answered = false;
   // The local day of the last shown message with a send time.
   let lastDay: number | undefined;
-  // Only like groups continue across messages. Streaming can extend reads but never a group of receipts.
-  let open: { readonly kind: "read" | Receipt; readonly joined: number[] } | undefined;
+  // Only like groups continue across messages. Streaming can extend a run (of reads, or of any work as squares) but
+  // never a group of receipts.
+  let open: { readonly kind: "run" | Receipt; readonly joined: number[] } | undefined;
   // How many rows there were once the open row was added: one added after it closes it.
   let openAt = 0;
   for (const [index, { message }] of state.transcript.entries()) {
@@ -349,18 +383,18 @@ export function items(state: ThreadState): readonly Item[] {
     const mark = at === undefined || day === lastDay ? undefined : { at, first: lastDay === undefined };
     lastDay = day ?? lastDay;
     const assistant = message.role === "assistant";
-    const source = assistant ? receipts(message, results) : undefined;
+    const source = assistant && !squares ? receipts(message, results) : undefined;
     if (
       assistant &&
       open !== undefined &&
       openAt === result.length &&
       mark === undefined &&
-      (open.kind === "read" ? onlyReads(message) : source === open.kind)
+      (open.kind === "run" ? joins(message) : source === open.kind)
     ) {
       open.joined.push(index);
       continue;
     }
-    const kind = source ?? (assistant && endsWithRead(message) ? "read" : undefined);
+    const kind = source ?? (assistant && endsWith(message, squares ? isWork : readsFile) ? "run" : undefined);
     open = kind ? { kind, joined: [] } : undefined;
     result.push({
       key: `m${index}`,
@@ -372,21 +406,23 @@ export function items(state: ThreadState): readonly Item[] {
         joined: open?.joined ?? NOT_JOINED,
         live: false,
       },
+      detail,
     });
     openAt = result.length;
     answered = assistant || (answered && message.role !== "user");
   }
   noticesUpTo(Number.POSITIVE_INFINITY);
   const last = result.at(-1);
-  if (liveReads && open?.kind === "read" && openAt === result.length && last?.kind.type === "message") {
+  if (liveJoins && open?.kind === "run" && openAt === result.length && last?.kind.type === "message") {
     result[result.length - 1] = { ...last, kind: { ...last.kind, live: true } };
   } else if (streaming) {
     result.push({
       key: `m${state.transcript.length}`,
       kind: { type: "streaming", continues: answered },
+      detail,
     });
   }
-  ITEM_LISTS.set(state.transcript, { notices: state.notices, streaming, liveReads, items: result });
+  lists.set(state.transcript, { notices: state.notices, streaming, liveJoins, items: result });
   return result;
 }
 
@@ -476,8 +512,13 @@ export type Block =
   | { readonly type: "omfpGroup"; readonly source: Channel; readonly cards: readonly ToolCard[] }
   /** One compact strip in call order. Each card remains available for inspection and export (UI-1989). */
   | { readonly type: "activity"; readonly cards: readonly ToolCard[] }
+  /** All the work between two things the agent says, as `squares` show it: a strip in order (UI-2130). */
+  | { readonly type: "steps"; readonly steps: readonly Step[] }
   /** A message kind without its own renderer: a one-line summary and its JSON. */
   | { readonly type: "record"; readonly summary: string; readonly json: string };
+
+/** One square of a strip (UI-2130): a call or a thinking block. */
+export type Step = Extract<Block, { type: "tool" | "thinking" }>;
 
 /** A message ready to render. */
 export interface MessageView {
@@ -521,12 +562,32 @@ function derive<K extends object, T>(
   return value;
 }
 
-const VIEWS = new WeakMap<AgentMessage, Derived<MessageView>>();
 const BLOCKS = new WeakMap<AssistantContent, Derived<Block>>();
-/** Read groups by the block of their first read; the same group while its reads' blocks stay. */
-const GROUPS = new WeakMap<Block, Derived<Block>>();
-/** Views of rows whose reads continue in the next messages (UI-765), by the row's own message. */
-const JOINED = new WeakMap<AgentMessage, Derived<MessageView>>();
+
+/** What is derived for one {@link Detail}. */
+interface Derivations {
+  readonly lists: WeakMap<readonly TranscriptEntry[], ItemList>;
+  readonly views: WeakMap<AgentMessage, Derived<MessageView>>;
+  /** Groups of calls by the block of their first one; the same group while its calls' blocks stay. */
+  readonly groups: WeakMap<Block, Derived<Block>>;
+  /** Views of rows whose calls continue in the next messages (UI-765, UI-2130), by the row's own message. */
+  readonly joined: WeakMap<AgentMessage, Derived<MessageView>>;
+  readonly rows: WeakMap<object, RowContent>;
+}
+
+function derivations(): Derivations {
+  return {
+    lists: new WeakMap(),
+    views: new WeakMap(),
+    groups: new WeakMap(),
+    joined: new WeakMap(),
+    rows: new WeakMap(),
+  };
+}
+
+/** One set per detail: a window may show both, the chat and its Thinking tab (UI-2133), and neither may undo what the
+ * other keeps from one delta to the next (UI-191). */
+const DERIVED: Readonly<Record<Detail, Derivations>> = { full: derivations(), squares: derivations() };
 
 /** The run and the result of each tool call of `message`: what its view depends on besides the message itself. */
 function toolInputs(state: ThreadState, message: AgentMessage): unknown[] {
@@ -536,14 +597,14 @@ function toolInputs(state: ThreadState, message: AgentMessage): unknown[] {
 }
 
 /** The view of `state.transcript[index]`; the same object while the message, its tool runs and results stay. */
-export function messageView(state: ThreadState, index: number): MessageView {
+export function messageView(state: ThreadState, index: number, detail: Detail = "full"): MessageView {
   const entry = state.transcript[index];
   if (entry === undefined) {
     return { role: "record", label: strings.chat.missingMessage, blocks: [], error: undefined, steering: false };
   }
   const { message } = entry;
   const recovered = recoveredOverflow(state, index);
-  return derive(VIEWS, message, [entry.message_id, recovered, ...toolInputs(state, message)], () => {
+  return derive(DERIVED[detail].views, message, [entry.message_id, recovered, ...toolInputs(state, message)], () => {
     switch (message.role) {
       case "user":
         return {
@@ -554,7 +615,7 @@ export function messageView(state: ThreadState, index: number): MessageView {
           steering: message.steering === true,
         };
       case "assistant": {
-        const view = assistantView(state, message, entry.message_id);
+        const view = assistantView(state, message, entry.message_id, detail, false);
         return recovered ? { ...view, error: undefined, recovered: true } : view;
       }
       case "bashExecution":
@@ -652,21 +713,28 @@ function bashView(message: AgentMessage): MessageView {
 }
 
 /** The view of the reply being streamed, if any; unchanged blocks keep their identity from one delta to the next. */
-export function streamingView(state: ThreadState): MessageView | undefined {
+export function streamingView(state: ThreadState, detail: Detail = "full"): MessageView | undefined {
   if (state.streaming === null) {
     return undefined;
   }
   const { message, message_id: messageId } = state.streaming;
-  return derive(VIEWS, message, [messageId, ...toolInputs(state, message)], () =>
-    assistantView(state, message, messageId),
+  return derive(DERIVED[detail].views, message, [messageId, ...toolInputs(state, message)], () =>
+    assistantView(state, message, messageId, detail, true),
   );
 }
 
-function assistantView(state: ThreadState, message: AssistantMessage, messageId: string | null): MessageView {
+function assistantView(
+  state: ThreadState,
+  message: AssistantMessage,
+  messageId: string | null,
+  detail: Detail,
+  live: boolean,
+): MessageView {
+  const blocks = assistantBlocks(state, message, messageId);
   return {
     role: "assistant",
     label: strings.chat.roleAssistant,
-    blocks: groupTools(state, assistantBlocks(state, message, messageId), canFoldReceipts(message)),
+    blocks: detail === "squares" ? gatherSteps(blocks, live) : groupTools(state, blocks, canFoldReceipts(message)),
     ...outcome([message]),
     steering: false,
   };
@@ -716,11 +784,17 @@ function assistantBlocks(state: ThreadState, message: AssistantMessage, messageI
 }
 
 /**
- * The view of a row whose tools span messages (UI-765, UI-1796). The message at `index` precedes the tools of the
- * messages `joined` and, when `live`, reads from the streaming reply. The same object while
+ * The view of a row whose tools span messages (UI-765, UI-1796, UI-2130). The message at `index` precedes the tools of
+ * the messages `joined` and, when `live`, those of the streaming reply. The same object while
  * those messages, their tool runs and results stay.
  */
-function joinedView(state: ThreadState, index: number, joined: readonly number[], live: boolean): MessageView {
+function joinedView(
+  state: ThreadState,
+  index: number,
+  joined: readonly number[],
+  live: boolean,
+  detail: Detail,
+): MessageView {
   const parts: { message: AssistantMessage; messageId: string | null }[] = [];
   for (const at of [index, ...joined]) {
     const entry = state.transcript[at];
@@ -733,20 +807,26 @@ function joinedView(state: ThreadState, index: number, joined: readonly number[]
   }
   const [first] = parts;
   if (first === undefined) {
-    return messageView(state, index);
+    return messageView(state, index, detail);
   }
   const inputs = parts.flatMap(({ message, messageId }) => [message, messageId, ...toolInputs(state, message)]);
-  return derive(JOINED, first.message, inputs, () => ({
-    role: "assistant",
-    label: strings.chat.roleAssistant,
-    blocks: groupTools(
-      state,
-      parts.flatMap(({ message, messageId }) => assistantBlocks(state, message, messageId)),
-      parts.every(({ message }) => canFoldReceipts(message)),
-    ),
-    ...outcome(parts.map(({ message }) => message)),
-    steering: false,
-  }));
+  return derive(DERIVED[detail].joined, first.message, inputs, () => {
+    const blocks = parts.flatMap(({ message, messageId }) => assistantBlocks(state, message, messageId));
+    return {
+      role: "assistant",
+      label: strings.chat.roleAssistant,
+      blocks:
+        detail === "squares"
+          ? gatherSteps(blocks, live)
+          : groupTools(
+              state,
+              blocks,
+              parts.every(({ message }) => canFoldReceipts(message)),
+            ),
+      ...outcome(parts.map(({ message }) => message)),
+      steering: false,
+    };
+  });
 }
 
 /**
@@ -760,6 +840,58 @@ function outcome(messages: readonly AssistantMessage[]): Pick<MessageView, "erro
 }
 
 type ToolBlock = Extract<Block, { type: "tool" }>;
+
+/**
+ * Whether a native call was recorded with its outcome alone, without what it was given and returned (UI-1782): its mark
+ * says all there is to say of it.
+ */
+function outcomeOnly(card: ToolCard): boolean {
+  const word = card.status === "failed" ? "failed" : "completed";
+  return (
+    card.argumentsUnavailable === true &&
+    !card.summary &&
+    (!card.result || card.result === word) &&
+    card.view.kind === "generic" &&
+    card.images.length === 0 &&
+    card.nested.length === 0
+  );
+}
+
+/** Whether `step` has more to show than its square (UI-2131). */
+export function opensStep(step: Step): boolean {
+  return step.type === "thinking" || !outcomeOnly(step.card);
+}
+
+/**
+ * `blocks` with each run of work as one strip (UI-2130). Blank text and thinking show nothing and part nothing, except
+ * the thinking a `live` reply has just begun, whose square shows before its first word. A card for the user stays.
+ */
+function gatherSteps(blocks: readonly Block[], live: boolean): Block[] {
+  const gathered: Block[] = [];
+  let run: Step[] = [];
+  const close = () => {
+    const [first] = run;
+    if (first !== undefined) {
+      const steps = Object.freeze(run);
+      gathered.push(derive(DERIVED.squares.groups, first, steps, () => ({ type: "steps", steps })));
+      run = [];
+    }
+  };
+  for (const [index, block] of blocks.entries()) {
+    const blank = (block.type === "text" || block.type === "thinking") && block.text.trim() === "";
+    if (blank && !(live && block.type === "thinking" && index === blocks.length - 1)) {
+      continue;
+    }
+    if (block.type === "thinking" || (block.type === "tool" && !["ask", "card"].includes(block.card.view.kind))) {
+      run.push(block);
+    } else {
+      close();
+      gathered.push(block);
+    }
+  }
+  close();
+  return gathered;
+}
 
 /** Read groups keep their own status. Successful OMFP calls fold; bare native completions and failures join a strip. */
 function groupKind(card: ToolCard, results: TranscriptIndex["results"] | undefined): "read" | Receipt | undefined {
@@ -776,8 +908,7 @@ function groupKind(card: ToolCard, results: TranscriptIndex["results"] | undefin
     return;
   const result = results.get(card.toolCallId);
   if (failed && result?.isError !== true) return;
-  const bareResult = failed ? !card.result || card.result === "failed" : !card.result || card.result === "completed";
-  return receipt(card.name, result, card.argumentsUnavailable === true && !card.summary && bareResult);
+  return receipt(card.name, result, outcomeOnly(card));
 }
 
 /** UI-765, UI-1796, UI-1989. Group runs of like cards, retaining any blanks outside the run. */
@@ -793,7 +924,7 @@ function groupTools(state: ThreadState, blocks: readonly Block[], foldReceipts: 
     if (first && source && (run.length > 1 || source === "activity")) {
       const calls = run;
       grouped.push(
-        derive(GROUPS, first, calls, () => {
+        derive(DERIVED.full.groups, first, calls, () => {
           if (source === "read") return readGroup(calls);
           const cards = Object.freeze(calls.map((b) => b.card));
           return source === "activity" ? { type: "activity", cards } : { type: "omfpGroup", source, cards };
@@ -842,15 +973,13 @@ export type RowContent =
   | { readonly type: "system"; readonly row: SystemRow }
   | { readonly type: "notice"; readonly row: NoticeRow };
 
-const ROWS = new WeakMap<object, RowContent>();
-
-/** `content`, or the equal content cached for `source` (so a memoized row skips rendering). */
-function rowFor(source: object, content: RowContent): RowContent {
-  const known = ROWS.get(source);
+/** `content`, or the equal content `rows` has for `source` (so a memoized row skips rendering). */
+function rowFor(rows: Derivations["rows"], source: object, content: RowContent): RowContent {
+  const known = rows.get(source);
   if (known !== undefined && sameContent(known, content)) {
     return known;
   }
-  ROWS.set(source, content);
+  rows.set(source, content);
   return content;
 }
 
@@ -869,46 +998,53 @@ function sameContent(a: RowContent, b: RowContent): boolean {
  * other row's content as it was (UI-191). `undefined` when the item points past the state.
  */
 export function rowContent(state: ThreadState, item: Item): RowContent | undefined {
+  const { detail } = item;
+  const { rows } = DERIVED[detail];
   switch (item.kind.type) {
     case "message": {
       const message = state.transcript[item.kind.index]?.message;
       if (message === undefined) {
         return undefined;
       }
-      const known = ROWS.get(message);
+      const known = rows.get(message);
       if (known?.type === "system") {
         return known;
       }
       const system = systemMessage(message);
       return system === undefined
-        ? rowFor(message, {
+        ? rowFor(rows, message, {
             type: "message",
             view:
               item.kind.joined.length === 0 && !item.kind.live
-                ? messageView(state, item.kind.index)
-                : joinedView(state, item.kind.index, item.kind.joined, item.kind.live),
+                ? messageView(state, item.kind.index, detail)
+                : joinedView(state, item.kind.index, item.kind.joined, item.kind.live, detail),
             streaming: item.kind.live,
             continues: item.kind.continues,
           })
-        : rowFor(message, { type: "system", row: system });
+        : rowFor(rows, message, { type: "system", row: system });
     }
     case "notice": {
       const notice = state.notices[item.kind.index];
       if (notice === undefined) {
         return undefined;
       }
-      const known = ROWS.get(notice);
+      const known = rows.get(notice);
       if (known !== undefined) {
         return known;
       }
       const counted = notice.frame.type === "compaction_end" ? countedContext(state, notice.position) : undefined;
-      return rowFor(notice, { type: "notice", row: noticeRow(notice.frame, counted) });
+      return rowFor(rows, notice, { type: "notice", row: noticeRow(notice.frame, counted) });
     }
     case "streaming": {
-      const view = streamingView(state);
+      const view = streamingView(state, detail);
       return view === undefined || state.streaming === null
         ? undefined
-        : rowFor(state.streaming.message, { type: "message", view, streaming: true, continues: item.kind.continues });
+        : rowFor(rows, state.streaming.message, {
+            type: "message",
+            view,
+            streaming: true,
+            continues: item.kind.continues,
+          });
     }
   }
 }

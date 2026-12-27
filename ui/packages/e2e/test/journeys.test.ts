@@ -139,9 +139,9 @@ test(
   JOURNEY_MS,
 );
 
-// spec: UI-020, UI-023, UI-765
+// spec: UI-020, UI-023, UI-765, UI-2131
 test(
-  "+ workspace opens a draft; its first prompt creates a thread, and a read shows a tool card",
+  "+ workspace opens a draft; its first prompt creates a thread, and a read's square opens its tool card",
   async () => {
     const journey = await start("messages", { home: { "alpha/README.md": "# hello from alpha\n" } });
     await journey.click("[data-testid=add-workspace]");
@@ -158,14 +158,15 @@ test(
     await journey.element("[data-testid=message]", "you said hello there");
     await journey.screenshot("answered");
 
-    // A tool call shows as a card; the thread of a workspace with a file reads it.
+    // A tool call shows as a square, which opens its card; the thread of a workspace with a file reads it.
     const thread = await journey.call<{ id: string }>("threads.create", {
       workspace: { id: await journey.workspaceId("alpha") },
       prompt: "read README.md",
     });
     await journey.click(`[data-testid=thread-row][data-thread-id="${thread.id}"]`);
-    await journey.element("[data-testid=tool-card][data-tool=read]", "README.md");
     await journey.element("[data-testid=message]", "read done: # hello from alpha");
+    await journey.openCall();
+    await journey.element("[data-testid=tool-card][data-tool=read]", "README.md");
     await journey.screenshot("tool-card");
   },
   JOURNEY_MS,
@@ -180,7 +181,7 @@ test(
       prompt: "read notes/todo.md",
     });
     await journey.click(`[data-testid=thread-row][data-thread-id="${thread.id}"]`);
-    await journey.element("[data-testid=tool-card]");
+    await journey.openCall();
     await journey.click("[data-testid=tool-path-open]");
     // The file opens as a tab of the main tabs, behind the chat until picked.
     await journey.click("[data-testid=file-tab]", "todo.md");

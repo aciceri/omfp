@@ -7,7 +7,7 @@ import { decodeModelChoices, type ModelChoice } from "../vm/header.ts";
 import { decodeHiddenTabs, type HiddenTabs, NO_HIDDEN_TABS } from "../vm/hidden-tabs.ts";
 import { decodeTabChoices, NO_TAB_CHOICES, type TabChoices } from "../vm/tab-choices.ts";
 import { decodeViewChoices, NO_VIEW_CHOICES, type ViewChoices } from "../vm/view-choices.ts";
-import { type WindowKey, windowKey } from "./window-store.ts";
+import { type WindowKey, type WindowStore, windowKey } from "./window-store.ts";
 
 /** The thread this window shows; `undefined` for none. */
 export const SELECTED_THREAD = windowKey<string | undefined>("selectedThread", undefined);
@@ -175,6 +175,18 @@ export const DRAFT_MESSAGE = windowKey<Draft>("draft/draftThread", EMPTY_DRAFT);
 /** Outstanding image reads of the window's draft (UI-1970), each resolving to whether every file attached.
  * Only the handles live here. The resulting images belong to DRAFT_MESSAGE. */
 export const DRAFT_READS = windowKey<readonly Promise<boolean>[]>("draft/imageReads", Object.freeze([]));
+
+const READS = "chat/fileReads/";
+/** Each conversation owns its outstanding file reads, including while its composer is unmounted (UI-1970). */
+export function threadReadsKey(threadId: string): WindowKey<readonly Promise<boolean>[]> {
+  return windowKey(`${READS}${threadId}`, DRAFT_READS.initial);
+}
+
+/** Reload waits for attachments in every composer before taking its snapshot (UI-2123). */
+export function pendingReads(store: WindowStore): readonly Promise<boolean>[] {
+  const threads = store.entries(READS).flatMap(([name]) => store.get(threadReadsKey(name.slice(READS.length))));
+  return Object.freeze([...store.get(DRAFT_READS), ...threads]);
+}
 
 /** The first submit (or mic) has taken this draft. Hold the destination and message read-only through outstanding
  * image reads and the create call, even if the widget unmounts or the live session ends (UI-023, UI-1970). */

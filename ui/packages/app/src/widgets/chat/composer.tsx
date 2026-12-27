@@ -89,6 +89,8 @@ import {
   slashSuggestions,
   strings,
   type ThreadActivity,
+  threadReadsKey,
+  type Update,
   uploadFile,
   useAnnounce,
   useCall,
@@ -105,7 +107,6 @@ import {
   useThreadSummary,
   useWindowState,
   type WordGhost,
-  windowKey,
   withSlashCommand,
 } from "omfp/sdk";
 import {
@@ -393,11 +394,8 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
         if (!watch.gone()) reportError(error);
       },
     );
-    setReads((previous) => Object.freeze([...previous, read]));
-    void read.then(() => {
-      watch.stop();
-      setReads((previous) => Object.freeze(previous.filter((pending) => pending !== read)));
-    });
+    trackRead(setReads, read);
+    void read.then(watch.stop);
   };
   const dropped = fileInput(attach, (event) => {
     // A read-only field takes no paste, a large one included (it would become a chip).
@@ -893,6 +891,12 @@ function watchDraft(host: OmfpHost): { gone: () => boolean; stop: () => void } {
   return { gone: () => gone, stop };
 }
 
+/** Both composers retain the actual work so a reload can wait for it (UI-1970, UI-2123). */
+function trackRead(setReads: (change: Update<readonly Promise<boolean>[]>) => void, read: Promise<boolean>) {
+  setReads((previous) => Object.freeze([...previous, read]));
+  void read.then(() => setReads((previous) => Object.freeze(previous.filter((pending) => pending !== read))));
+}
+
 /**
  * Read and fit each image (UI-1081) and upload every other file for the agent (UI-2092), keeping file order. A bad file
  * is reported separately so the rest of the selection can still be attached. Return false if a pending submit needs
@@ -1372,21 +1376,20 @@ export const Composer = memo(function Composer({
 
   const actions = useThreadActions();
   const reportError = useReportError();
-  const readKey = useMemo(() => windowKey(`chat/fileReads/${threadId}`, 0), [threadId]);
+  const readKey = useMemo(() => threadReadsKey(threadId), [threadId]);
   const [reads, setReads] = useWindowState(readKey);
   const workspaceId = summary?.workspaceId;
   const [changing] = useWindowState(MODEL_CHANGING);
   const switching = changing.includes(threadId);
   const canSend = useCanSendPrompt();
   const blank = isBlank(draft);
-  const disabled = !canSend || switching || reads > 0 || blank;
+  const disabled = !canSend || switching || reads.length > 0 || blank;
   const delivery = useDelivery(threadId, blank, inputRef);
   const watchEcho = useSentEcho(inputRef, threadId, useCoarsePointer());
   const attach = useCallback(
     (files: readonly File[]) => {
       if (files.length === 0) return;
-      setReads((count) => count + 1);
-      void attachFiles(host, workspaceId, files, setDraft, reportError).then(() => setReads((count) => count - 1));
+      trackRead(setReads, attachFiles(host, workspaceId, files, setDraft, reportError));
     },
     [host, workspaceId, setDraft, reportError, setReads],
   );
@@ -1409,7 +1412,7 @@ export const Composer = memo(function Composer({
       disabled ||
       // Two event handlers can observe one render. Take the window's current draft only once.
       host.window.get(draftKey(threadId)) !== draft ||
-      host.window.get(readKey) > 0 ||
+      host.window.get(readKey).length > 0 ||
       !canSendPrompt(host) ||
       host.window.get(MODEL_CHANGING).includes(threadId)
     ) {
@@ -1591,7 +1594,13 @@ export const Composer = memo(function Composer({
         waiting={delivery.pending}
         reminder={checkThread ? text.checkThread : undefined}
         notice={
-          switching ? text.switching : reads > 0 ? text.reading : !canSend && !blank ? text.unavailable : undefined
+          switching
+            ? text.switching
+            : reads.length > 0
+              ? text.reading
+              : !canSend && !blank
+                ? text.unavailable
+                : undefined
         }
         sent={delivery.sent}
       />

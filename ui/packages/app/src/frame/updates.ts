@@ -1,19 +1,19 @@
 /**
  * The page's side of an update (UI-1870): which build this window runs, and how it moves to the one the daemon serves.
- * What was typed and not sent goes along (UI-1872).
+ * What was typed and not sent goes along (UI-1872, UI-2123).
  */
 
 import { isObject } from "@omfp/core";
+import { MAX_FRAME_BYTES } from "@omfp/protocol";
 import { PREVIOUS_PAGE, pageMark } from "../../index-html.ts";
-import type { OmfpHost } from "../sdk/index.ts";
-import { DRAFT_MESSAGE, DRAFT_READS, DRAFT_THREAD, type Draft, draftKey, NO_DEFAULT_ACCOUNT } from "../sdk/keys.ts";
-import type { WindowKey } from "../sdk/window-store.ts";
-import { isEmpty } from "../vm/composer.ts";
+import { type OmfpHost, reportError } from "../sdk/index.ts";
+import { DRAFT_CREATING, pendingReads } from "../sdk/keys.ts";
+import { strings } from "../strings/index.ts";
+import { installSnapshot, readSnapshot, snapshot, unchanged } from "./draft-snapshot.ts";
+import { type DraftStorage, STASH, type StoredDrafts, TICKET } from "./draft-storage.ts";
 
 /** A query parameter the service worker does not know, so it leaves the page to the network (UI-1600). */
 const UPDATED = "updated";
-const STASH = "omfp.stash";
-const DRAFTS = "draft/";
 
 /** How this window gets to another build. */
 export interface Updates {
@@ -30,41 +30,148 @@ export interface Updates {
   readonly reload: (host: OmfpHost) => Promise<void>;
 }
 
-/** Only messages. Earlier versions also stashed the draft's account and pending image reads under this prefix. */
-function messageField(name: string): WindowKey<Draft> | undefined {
-  if (name === DRAFT_MESSAGE.name) return DRAFT_MESSAGE;
-  if (name === DRAFT_READS.name || name === NO_DEFAULT_ACCOUNT.name || !name.startsWith(DRAFTS)) return;
-  const id = name.slice(DRAFTS.length);
-  return id === "" ? undefined : draftKey(id);
-}
-
-function drafts(host: OmfpHost): (readonly [string, Draft])[] {
-  return host.window.entries(DRAFTS).flatMap(([name]) => {
-    const key = messageField(name);
-    if (!key) return [];
-    const draft = host.window.get(key);
-    return isEmpty(draft) && draft.pastes.length === 0 ? [] : [[name, draft] as const];
-  });
-}
-
 /** Whether something typed here was not sent. */
 export function hasDrafts(host: OmfpHost): boolean {
-  return drafts(host).length > 0;
+  return (
+    host.window.get(DRAFT_CREATING) || pendingReads(host.window).length > 0 || snapshot(host.window).drafts.length > 0
+  );
 }
 
-/** Puts what {@link browserUpdates} kept back into the window, once. */
-export function restoreDrafts(host: OmfpHost, storage: Pick<Storage, "getItem" | "removeItem">): void {
-  const kept = storage.getItem(STASH);
-  if (kept === null) return;
-  storage.removeItem(STASH);
-  // Written by this page's own previous load, in the same tab.
-  const value: unknown = JSON.parse(kept);
-  if (!isObject(value) || !Array.isArray(value.drafts)) return;
-  for (const [name, draft] of value.drafts as [string, Draft][]) {
-    const key = messageField(name);
-    if (key) host.window.set(key, draft);
+/** Only an approved explanation reaches the banner. Native errors belong to the immediate caller. */
+export class ReloadFailure extends Error {
+  readonly reason:
+    | "saveFailed"
+    | "changed"
+    | "loginChanged"
+    | "attachments"
+    | "starting"
+    | "earlierDraft"
+    | "reloadFailed";
+  constructor(reason: ReloadFailure["reason"], cause?: unknown) {
+    super(strings.shell.updates[reason], { cause });
+    this.reason = reason;
   }
-  if (isObject(value.thread)) host.window.set(DRAFT_THREAD, value.thread as unknown as typeof DRAFT_THREAD.initial);
+}
+
+async function waitForFiles(reads: readonly Promise<boolean>[]): Promise<void> {
+  const timeout = Promise.withResolvers<never>();
+  const timer = setTimeout(() => timeout.reject(new ReloadFailure("attachments")), 8000);
+  try {
+    const results = await Promise.race([Promise.all(reads), timeout.promise]);
+    if (results.includes(false)) throw new ReloadFailure("attachments");
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Read before mounting the composer. If the database transaction fails, keep the ticket for a later attempt. */
+export async function restoreDrafts(host: OmfpHost, storage: DraftStorage): Promise<void> {
+  const { tab, device, current, login } = storage;
+  try {
+    if (!current()) return;
+    const tickets = tab.getItem(TICKET) !== null ? tab : (storage.phone ?? tab);
+    const id = tickets.getItem(TICKET);
+    let value: unknown;
+    if (id !== null) {
+      try {
+        value = await device.take(id);
+      } catch {
+        if (current()) reportError(host, strings.shell.updates.readFailed);
+        return;
+      }
+      if (!current() || tickets.getItem(TICKET) !== id) return;
+      tickets.removeItem(TICKET);
+    } else {
+      const raw = tab.getItem(STASH);
+      if (raw === null) return;
+      tab.removeItem(STASH);
+      if (raw.length > MAX_FRAME_BYTES) throw new Error("The tab's draft exceeds the supported size.");
+      value = JSON.parse(raw);
+    }
+    // Only the original tab format predates sign-in generations.
+    if (isObject(value) && (id !== null || "login" in value) && value.login !== login) return;
+    installSnapshot(host.window, readSnapshot(value));
+  } catch {
+    reportError(host, strings.shell.updates.restoreFailed);
+  }
+}
+
+/** Keep the backwards-compatible tab format for text and as a fallback without IndexedDB. */
+function saveInTab(storage: DraftStorage, kept: StoredDrafts): void {
+  const encoded = JSON.stringify(kept);
+  if (encoded.length > MAX_FRAME_BYTES) throw new Error("The draft is too large for the tab fallback.");
+  storage.tab.setItem(STASH, encoded);
+}
+
+async function saveAndLeave(host: OmfpHost, storage: DraftStorage, leave: () => void): Promise<void> {
+  const { tab, device, current, login } = storage;
+  // Include edits made while saving. Continuous typing should leave the composer open.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const reads = pendingReads(host.window);
+    if (reads.length) await waitForFiles(reads);
+    if (pendingReads(host.window).length) continue;
+    if (host.window.get(DRAFT_CREATING)) throw new ReloadFailure("starting");
+    const before = snapshot(host.window);
+    const stillCurrent = () =>
+      !host.window.get(DRAFT_CREATING) && pendingReads(host.window).length === 0 && unchanged(before, host.window);
+    if (!before.thread && before.drafts.length === 0) return leave();
+    if (!current()) throw new ReloadFailure("loginChanged");
+    const phone = storage.phone;
+    const tickets = phone ?? tab;
+    // A previous restore failed before the device could hand back its copy. Keep that copy retryable.
+    if (tab.getItem(TICKET) !== null || phone?.getItem(TICKET)) {
+      if (before.drafts.length === 0) return leave();
+      throw new ReloadFailure("earlierDraft");
+    }
+    let kept: StoredDrafts;
+    try {
+      kept = Object.freeze({ ...readSnapshot(before), login });
+    } catch (error) {
+      throw new ReloadFailure("saveFailed", error);
+    }
+    const onDevice = phone !== undefined || kept.drafts.some(([, draft]) => draft.images.length > 0);
+    let id: string | undefined;
+    try {
+      if (onDevice) id = await device.save(kept);
+      else saveInTab(storage, kept);
+    } catch (first) {
+      if (!current()) throw new ReloadFailure("loginChanged", first);
+      if (!stillCurrent()) continue;
+      try {
+        if (onDevice) saveInTab(storage, kept);
+        else id = await device.save(kept);
+      } catch (second) {
+        throw new ReloadFailure("saveFailed", new AggregateError([first, second], "Both local draft stores failed."));
+      }
+    }
+    if (id !== undefined && !stillCurrent()) {
+      await device.drop(id);
+      continue;
+    }
+    let reason: ReloadFailure["reason"] = "saveFailed";
+    try {
+      if (!current()) throw new ReloadFailure("loginChanged");
+      if (id !== undefined) tickets.setItem(TICKET, id);
+      reason = "reloadFailed";
+      return leave();
+    } catch (error) {
+      if (error instanceof ReloadFailure) reason = error.reason;
+      try {
+        if (id === undefined) tab.removeItem(STASH);
+        else {
+          if (tickets.getItem(TICKET) === id) tickets.removeItem(TICKET);
+          await device.drop(id);
+        }
+      } catch (cleanup) {
+        throw new ReloadFailure(
+          reason,
+          new AggregateError([error, cleanup], "The reload and draft cleanup both failed."),
+        );
+      }
+      throw error instanceof ReloadFailure ? error : new ReloadFailure(reason, error);
+    }
+  }
+  throw new ReloadFailure("changed");
 }
 
 /** The updates of a browser's page. `takeOver` lets the new service worker take the page first. */
@@ -72,7 +179,7 @@ export function browserUpdates(page: {
   readonly document: Pick<Document, "querySelector" | "visibilityState" | "addEventListener" | "removeEventListener">;
   readonly location: Pick<Location, "href" | "replace">;
   readonly history: Pick<History, "replaceState" | "state">;
-  readonly storage: Pick<Storage, "setItem">;
+  readonly storage: DraftStorage;
   readonly takeOver: () => Promise<void>;
 }): Updates {
   const { document } = page;
@@ -93,14 +200,12 @@ export function browserUpdates(page: {
     },
     reload: async (host) => {
       await page.takeOver();
-      const kept = drafts(host);
-      if (kept.length > 0) {
-        page.storage.setItem(STASH, JSON.stringify({ drafts: kept, thread: host.window.get(DRAFT_THREAD) }));
-      }
-      const url = new URL(page.location.href);
-      url.searchParams.delete(PREVIOUS_PAGE);
-      url.searchParams.set(UPDATED, "1");
-      page.location.replace(url.href);
+      await saveAndLeave(host, page.storage, () => {
+        const url = new URL(page.location.href);
+        url.searchParams.delete(PREVIOUS_PAGE);
+        url.searchParams.set(UPDATED, "1");
+        page.location.replace(url.href);
+      });
     },
   };
 }

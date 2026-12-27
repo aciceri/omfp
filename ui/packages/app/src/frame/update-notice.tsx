@@ -8,7 +8,7 @@ import { Button } from "@omfp/kit";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { reportError, reportSuccess, useCommand, useHost, useIndex, useSupports } from "../sdk/index.ts";
 import { strings } from "../strings/index.ts";
-import { hasDrafts, type Updates } from "./updates.ts";
+import { hasDrafts, ReloadFailure, type Updates } from "./updates.ts";
 
 /** A page this young shows nothing its user could lose. */
 const JUST_OPENED_MS = 10_000;
@@ -22,7 +22,7 @@ export function UpdateNotice({ updates }: { readonly updates: Updates }): ReactN
   /** The user asked for the change that comes: its page needs no second question. */
   const asked = useRef(false);
   const leaving = useRef(false);
-  const [status, setStatus] = useState<"ready" | "leaving" | "failed">("ready");
+  const [status, setStatus] = useState<"ready" | "leaving" | "reloadFailed" | ReloadFailure["reason"]>("ready");
 
   const served = release?.web ?? null;
   const outdated = updates.mark !== null && served !== null && served !== updates.mark;
@@ -31,9 +31,9 @@ export function UpdateNotice({ updates }: { readonly updates: Updates }): ReactN
     if (leaving.current) return;
     leaving.current = true;
     setStatus("leaving");
-    updates.reload(host).catch(() => {
+    updates.reload(host).catch((error: unknown) => {
       leaving.current = false;
-      setStatus("failed");
+      setStatus(error instanceof ReloadFailure ? error.reason : "reloadFailed");
     });
   }, [updates, host]);
 
@@ -76,7 +76,7 @@ export function UpdateNotice({ updates }: { readonly updates: Updates }): ReactN
   });
 
   if (outdated) {
-    const failed = status === "failed";
+    const failed = status !== "ready" && status !== "leaving";
     return (
       <div
         className="omfp-banner"
@@ -84,7 +84,7 @@ export function UpdateNotice({ updates }: { readonly updates: Updates }): ReactN
         data-tone={failed ? "error" : undefined}
         data-testid="update-notice"
       >
-        {failed ? text.reloadFailed : updates.previous ? text.previous : text.ready}{" "}
+        {failed ? text[status] : updates.previous ? text.previous : text.ready}{" "}
         {updates.previous && canUndo && (
           <Button size="sm" variant="primary" onPress={undo} data-testid="update-undo">
             {text.undo}

@@ -1,7 +1,7 @@
 /**
  * The composer (UI-060..064): send mode while busy, `/` command completion, `@` file completion (UI-732), key bindings,
- * omp's word completion as ghost text (UI-175..UI-177), image attachments, drafts restored after an abort or a failed
- * send, and `Ctrl-C` clearing the draft, then aborting (UI-063).
+ * omp's word completion as ghost text (UI-175..UI-177), attachments (UI-2092), drafts restored after an abort or a failed
+ * send (including overlapping failures, UI-1974), and `Ctrl-C` clearing the draft, then aborting (UI-063).
  */
 
 import type { AvailableSlashCommand, ImageContent, ThreadState } from "@omfp/core";
@@ -9,15 +9,58 @@ import type { PromptBehavior } from "@omfp/protocol";
 import { MAC } from "../keymap/keymap.ts";
 import type { Draft } from "../sdk/index.ts";
 import { isObject } from "../sdk/json.ts";
-import { expandDraft } from "./paste.ts";
+import { strings } from "../strings/index.ts";
+import { expandDraft, expandPastes, tokenSpans } from "./paste.ts";
 import { slashEntries } from "./slash.ts";
 
 /** Most suggestions shown at once. */
 const MAX_SUGGESTIONS = 8;
 
+/** Images or other files are attached. */
+function hasAttachments({ images, files }: Draft): boolean {
+  return images.length > 0 || (files !== undefined && files.length > 0);
+}
+
 /** Nothing to send. */
 export function isBlank(draft: Draft): boolean {
-  return draft.text.trim() === "" && draft.images.length === 0;
+  return draft.text.trim() === "" && !hasAttachments(draft);
+}
+
+/** Not even whitespace typed, and nothing attached. */
+export function isEmpty(draft: Draft): boolean {
+  return draft.text === "" && !hasAttachments(draft);
+}
+
+/**
+ * The text sent for `draft`: its pastes expanded, then a line naming each attached file by its path (UI-2092). The path
+ * is plain, as `@` completion inserts it (UI-1711), and quoted when it has whitespace; the words before it keep a
+ * message of files alone from reading as a `/` command.
+ */
+export function promptText({ text, pastes, files = [] }: Draft): string {
+  const named = files.map(({ path }) => strings.chat.composer.attachedFile(/\s/u.test(path) ? `"${path}"` : path));
+  return [expandPastes(text, pastes).trim(), named.join("\n")].filter((part) => part !== "").join("\n\n");
+}
+
+/** Fewer words than this may well be typed again at one touch, from a keyboard's suggestions. */
+const ECHO_MIN_WORDS = 4;
+/** Input events that put in a whole text because the user asked for it. */
+const DELIBERATE_INPUT = new Set(["insertFromPaste", "insertFromDrop", "insertFromYank", "historyUndo", "historyRedo"]);
+
+/**
+ * Whether an input event that left `value` in an empty composer is the keyboard writing back the message just `sent`
+ * (UI-2095): iOS keeps its dictation and autocorrection of a field a script has cleared, and can put the whole text in
+ * again. Nobody types that many words in one event. Case, punctuation and spacing may differ: dictation revises them.
+ */
+export function isSentEcho(sent: string, value: string, inputType: string): boolean {
+  if (DELIBERATE_INPUT.has(inputType)) return false;
+  const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+  const before = words(sent);
+  return before.length >= ECHO_MIN_WORDS && before.join(" ") === words(value).join(" ");
+}
+
+/** Whether `draft` is a `!command` with files attached: the shell would run the lines naming them (UI-2092). */
+export function isShellWithFiles(draft: Draft): boolean {
+  return draft.files !== undefined && draft.files.length > 0 && draft.text.trimStart().startsWith("!");
 }
 
 /** The agent is working: messages sent now are queued (UI-061). */
@@ -173,6 +216,78 @@ export function queueKeys(mac = MAC): string {
   return mac ? "Meta-Enter" : "Ctrl-Enter";
 }
 
+/** A binding shape needed to resolve composer insert-mode keys (UI-1987). */
+export interface ComposerBinding {
+  readonly mode: string;
+  readonly keys: string;
+  readonly command: string;
+  readonly source?: string;
+}
+
+/**
+ * Effective `insert`-mode bindings targeting `commandId` (directly or via a palette preset mapped by `targetOf`),
+ * with custom layers ordered before defaults so UI chips show overrides first (UI-148, UI-1987).
+ */
+export function composerCommandKeys(
+  bindings: readonly ComposerBinding[] | undefined,
+  commandId: string,
+  targetOf: (id: string) => string = (id) => id,
+): readonly string[] {
+  if (bindings === undefined) {
+    return [];
+  }
+  const overrides: string[] = [];
+  const defaults: string[] = [];
+  for (const binding of bindings) {
+    if (binding.mode !== "insert" || targetOf(binding.command) !== commandId) {
+      continue;
+    }
+    if (binding.source === undefined) {
+      defaults.push(binding.keys);
+    } else {
+      overrides.push(binding.keys);
+    }
+  }
+  return [...overrides, ...defaults];
+}
+
+/** Whether `modifiers` matches any `Enter` chord currently bound to `composer.queue` (UI-1987). */
+export function composerQueueModifier(modifiers: Modifiers, queueBindings: readonly string[] | undefined): boolean {
+  if (queueBindings === undefined) {
+    return queueModifier(modifiers);
+  }
+  if (!modifiers.ctrl && !modifiers.alt && !modifiers.meta && !modifiers.shift) {
+    return false;
+  }
+  const chord = `${modifiers.ctrl ? "Ctrl-" : ""}${modifiers.alt ? "Alt-" : ""}${modifiers.meta ? "Meta-" : ""}${modifiers.shift ? "Shift-" : ""}Enter`;
+  return queueBindings.includes(chord);
+}
+
+const DEFAULT_QUEUE_KEYS = new Set(["Ctrl-Enter", "Meta-Enter", "Shift-Enter", "Ctrl-q"]);
+
+/** The key chip to display for `composer.queue` (UI-061, UI-148, UI-1987). */
+export function preferredQueueKey(queueBindings: readonly string[] | undefined, mac = MAC): string {
+  const platform = queueKeys(mac);
+  if (queueBindings === undefined || queueBindings.length === 0) {
+    return platform;
+  }
+  const first = queueBindings[0];
+  if (first !== undefined && !DEFAULT_QUEUE_KEYS.has(first)) {
+    return first;
+  }
+  return queueBindings.includes(platform) ? platform : (first ?? platform);
+}
+
+/** The key chip to display for `composer.newline` (UI-060, UI-148, UI-1987). */
+export function preferredNewlineKey(newlineBindings: readonly string[] | undefined): string {
+  return newlineBindings?.[0] ?? "Alt-Enter";
+}
+
+/** The key chip to display for `composer.send` (UI-060, UI-148, UI-1987). */
+export function preferredSendKey(sendBindings: readonly string[] | undefined): string {
+  return sendBindings?.[0] ?? "Enter";
+}
+
 /** Ctrl+Q: queue a follow-up, as in omp's TUI. */
 function isQueueChord(key: string, modifiers: Modifiers): boolean {
   return key.toLowerCase() === "q" && modifiers.ctrl && !modifiers.alt && !modifiers.meta && !modifiers.shift;
@@ -201,8 +316,8 @@ export interface KeyContext {
   /** The key is auto-repeating (`KeyboardEvent.repeat`). */
   readonly repeat?: boolean;
   /**
-   * A touch screen (`pointer: coarse`, UI-421): its on-screen keyboard's Enter has no modifier, so a plain Enter is
-   * left to the text area (a line break) and the send button sends.
+   * A touch screen (`pointer: coarse`, UI-421): Enter is left to the text area (a line break) and the send button
+   * sends. With Shift too: iOS's keyboard turns Shift on by itself at the start of a sentence.
    */
   readonly touch?: boolean;
   /** A word completion shows after the caret (UI-175). */
@@ -216,7 +331,7 @@ export function keyAction(key: string, modifiers: Modifiers, context: KeyContext
       if (modifiers.alt) {
         return { type: "newline" };
       }
-      if (context.touch === true && !queueModifier(modifiers)) {
+      if (context.touch === true && !modifiers.ctrl && !modifiers.meta) {
         return { type: "none" };
       }
       return context.repeat === true
@@ -467,17 +582,31 @@ export function restoreDraft(draft: string, steering: readonly string[], followU
     .join("\n\n");
 }
 
-/**
- * The draft after the draft `failed` failed to send: its text, then what was typed since, one blank line apart; its
- * images, then the images attached since; its paste chips, and those typed since unless both have chips, whose numbers
- * would clash: the later ones then become their text. Nothing the user wrote is lost (UI-064, UI-357).
- */
+/** Restore one failed send or cleared draft before newer work (UI-064, UI-357). */
 export function restoreFailedPrompt(draft: Draft, failed: Draft): Draft {
-  const since = failed.pastes.length === 0 || draft.pastes.length === 0 ? draft : expandDraft(draft);
+  return restoreFailedPrompts(draft, [failed]);
+}
+
+/** Combine the submissions in their original order without rebuilding intermediate drafts (UI-1974).
+ * Keep the first set of chips unless an earlier literal token would steal one. Other pastes
+ * expand in their own draft, where the numbers still identify the right text. */
+export function restoreFailedPrompts(draft: Draft, failed: readonly Draft[]): Draft {
+  if (failed.length === 0) return draft;
+  const all = [...failed, draft];
+  const first = all.findIndex((part) => part.pastes.length > 0);
+  const chips = all[first]?.pastes ?? [];
+  const keep = all.some((part, i) => i < first && tokenSpans(part.text, chips).length > 0) ? -1 : first;
+  const texts = all.map((part, i) => {
+    const text = i === keep || part.pastes.length === 0 ? part.text : expandDraft(part).text;
+    // Drop trailing separators from submitted commands. Keep the unfinished draft exactly as typed.
+    return i === failed.length ? text : text.trimEnd();
+  });
+  const files = all.flatMap((part) => part.files ?? []);
   return {
-    text: restoreDraft(since.text, [failed.text], []),
-    images: [...failed.images, ...since.images],
-    pastes: [...failed.pastes, ...since.pastes],
+    text: texts.filter((text) => text !== "").join("\n\n"),
+    images: all.flatMap((part) => part.images),
+    pastes: keep < 0 ? [] : [...chips],
+    ...(files.length === 0 ? {} : { files }),
   };
 }
 
@@ -495,7 +624,7 @@ export function interruptAction(draft: Draft, now: number, lastPress: number | u
   if (lastPress !== undefined && now - lastPress <= INTERRUPT_WINDOW_MS) {
     return "abort";
   }
-  return draft.text === "" && draft.images.length === 0 ? "abort" : "clear";
+  return isEmpty(draft) ? "abort" : "clear";
 }
 
 /** The draft after `u` restored the draft `Ctrl-C` cleared, put back as a failed prompt is (UI-063). */

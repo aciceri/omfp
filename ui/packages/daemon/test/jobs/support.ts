@@ -36,7 +36,11 @@ export async function untilHosted(
   const changes = client.changes();
   const { promise: timeout, reject } = Promise.withResolvers<never>();
   const cancel = systemTimer.schedule(HOST_WAIT_MS, () =>
-    reject(new Error(`timed out waiting for ${what} ${JSON.stringify(client.model.connection)}`)),
+    reject(
+      new Error(
+        `Timed out waiting for ${what} after ${HOST_WAIT_MS} ms. The client was ${client.model.connection.kind}.`,
+      ),
+    ),
   );
   const holds = async () => {
     while (!check(client.model)) await changes.next();

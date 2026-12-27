@@ -6,7 +6,9 @@
  * tool is disposed, by aborting its signal. An aborted run fails at once; whatever its code does afterwards is ignored.
  */
 
+import { isObject } from "@omfp/core";
 import type { Static, TSchema } from "typebox";
+import { Check } from "typebox/value";
 import type { DeclaredTool, ToolCall, ToolCancel, ToolContent, ToolResult, ToolRun, ToolUpdate } from "../contracts.ts";
 import { RpcFailure } from "../rpc.ts";
 import { CancellableRuns } from "./cancellable-runs.ts";
@@ -44,9 +46,9 @@ export interface AgentToolDefinition<T extends TSchema = TSchema> {
 /** A declared tool: what threads read of it, its code, and the controllers of its running runs. */
 export interface AgentTool {
   declared: DeclaredTool;
-  run: (args: never, call: ToolRunCall) => ToolResult | Promise<ToolResult>;
+  run: (args: unknown, call: ToolRunCall) => ToolResult | Promise<ToolResult>;
   /** Tells for each call whether it changes nothing (`readOnly` given as a function). */
-  readOnly: ((args: never) => boolean) | undefined;
+  readOnly: ((args: unknown) => boolean) | undefined;
   runs: Set<AbortController>;
 }
 
@@ -66,6 +68,11 @@ export const BUILTIN_TOOLS: Readonly<Record<string, true>> = {
   codemode: true,
   omfp_eval: true,
   omfp_call: true,
+  palette_list: true,
+  palette_edit: true,
+  overlay_inspect: true,
+  overlay_preview: true,
+  overlay_edit: true,
   omfp_thread_wait: true,
   omfp_card: true,
   ask: true,
@@ -84,7 +91,7 @@ export const BUILTIN_TOOLS: Readonly<Record<string, true>> = {
 const TOOL_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 
 /** Checks `definition` and answers its declared part; throws a `TypeError` naming what is wrong. */
-export function checkTool(definition: AgentToolDefinition): DeclaredTool {
+export function checkTool<T extends TSchema>(definition: AgentToolDefinition<T>) {
   const name = typeof definition?.name === "string" ? definition.name : "";
   const label = `agents.tool(${name})`;
   if (!TOOL_NAME.test(name)) {
@@ -104,21 +111,39 @@ export function checkTool(definition: AgentToolDefinition): DeclaredTool {
     throw new TypeError(`${label}: readOnly is neither a boolean nor a function`);
   }
   if (typeof definition.run !== "function") throw new TypeError(`${label}: run is not a function`);
-  let parameters: unknown;
+  let parameters: T;
   try {
     parameters = structuredClone(definition.parameters);
   } catch (error) {
     throw new TypeError(`${label}: the parameters are not plain data (${describeError(error)})`);
   }
-  if (typeof parameters !== "object" || parameters === null || Array.isArray(parameters)) {
+  if (!isObject(parameters)) {
     throw new TypeError(`${label}: the parameters must be a JSON Schema object`);
   }
   return {
     name,
     label: definition.label ?? name,
     description: definition.description,
-    parameters: parameters as Record<string, unknown>,
+    parameters,
     readOnly: typeof readOnly === "function" ? "per-call" : (readOnly ?? false),
+  } satisfies DeclaredTool;
+}
+
+export function declaredTool<T extends TSchema>(definition: AgentToolDefinition<T>): AgentTool {
+  const declared = checkTool(definition);
+  const { run, readOnly } = definition;
+  function checked(args: unknown) {
+    if (Check(declared.parameters, args)) return args;
+    throw new RpcFailure(
+      "bad_request",
+      `The arguments for ${declared.name} do not match its schema. Nothing ran. Check the current tool catalog.`,
+    );
+  }
+  return {
+    declared,
+    run: (args, call) => run(checked(args), call),
+    readOnly: typeof readOnly === "function" ? (args) => readOnly(checked(args)) : undefined,
+    runs: new Set(),
   };
 }
 
@@ -129,7 +154,7 @@ export function checkTool(definition: AgentToolDefinition): DeclaredTool {
 export function readOnlyCall(declarations: Declarations, { tool, args }: ToolCall): boolean {
   const readOnly = declarations.tools.get(tool)?.value.readOnly;
   try {
-    return readOnly?.(args as never) === true;
+    return readOnly?.(args) === true;
   } catch {
     return false;
   }
@@ -174,7 +199,15 @@ export class ToolRuns {
   ) {}
 
   /** Runs tool `name` as run `runId`; resolves with its result. */
-  async run({ runId, name, threadId, toolCallId, args }: ToolRun): Promise<ToolResult> {
+  async run({ runId, name, threadId, toolCallId, args, activation }: ToolRun): Promise<ToolResult> {
+    const current = () => {
+      if (activation !== undefined && activation !== this.declarations.activation)
+        throw new RpcFailure(
+          "conflict",
+          "The workspace tools or hooks changed. Nothing ran. Read the catalog again and choose the current tool.",
+        );
+    };
+    current();
     const tool = this.declarations.tools.get(name)?.value;
     if (tool === undefined) throw new RpcFailure("not_found", `no agent tool ${name}`);
     return this.runs.run(
@@ -189,7 +222,12 @@ export class ToolRuns {
           this.updated({ runId, partial: checked });
         };
         return Promise.resolve()
-          .then(() => tool.run(args as never, { threadId, toolCallId, signal, update }))
+          .then(() => {
+            current();
+            if (signal.aborted)
+              throw new RpcFailure("aborted", "The tool was cancelled before it ran. No work started.");
+            return tool.run(args, { threadId, toolCallId, signal, update });
+          })
           .then(
             (value) => {
               const result = toolResult(value);
@@ -197,6 +235,7 @@ export class ToolRuns {
               return result;
             },
             (error: unknown) => {
+              if (error instanceof RpcFailure) throw error;
               throw new RpcFailure("tool_failed", describeError(error));
             },
           );

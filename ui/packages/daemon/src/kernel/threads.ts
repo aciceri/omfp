@@ -1,10 +1,10 @@
 /**
  * One thread in the kernel: its row, the event log of its `thread/<id>` topic (the `ThreadEvent`s its host sends,
  * folded by the `@omfp/core` reducer, its images by reference: `thread-images.ts`, DMN-1697), and its supervised thread
- * host (`hosts/thread.ts`, one pi session), started on demand. The kernel owns the `process` events: `starting` before
+ * host (`hosts/thread.ts`, one agent session), started on demand. The kernel owns the `process` events: `starting` before
  * a start, `running` once the host's `init` answered, `failed` (then `starting` again when the supervisor restarts it)
  * when it went away, `stopped` on `thread.stop`. Every successful start begins a new epoch of the topic. Before its
- * host ever ran, the topic is hydrated once from the thread's newest session file (`history.ts`). The host's
+ * host ever ran, the topic is hydrated once from the harness's saved history. The host's
  * `kernel.workspace_eval` calls go to the thread's workspace host. Whenever the reducer changes what the thread's
  * `ThreadSummary` shows (process, settled, needs attention: a pending dialog or an `omfp_card` call waiting for its
  * answer, DMN-911), the kernel hears it to update the index.
@@ -18,28 +18,31 @@
 
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { emptyThreadState, isObject, type ProcessState, reduce, type ThreadEvent, type ThreadState } from "@omfp/core";
-import type { ThreadSummary } from "@omfp/protocol";
 import {
-  type EvalParams,
-  type KernelCall,
-  KernelMethodsForThreads,
-  type ModelChoice,
-  type PromptAccepted,
-  type PromptParams,
-  type ThreadInit,
-  ThreadMethods,
-  ThreadNotices,
-} from "../contracts.ts";
-import type { HostStandby } from "../host-standby.ts";
+  activity,
+  emptyThreadState,
+  isObject,
+  type ProcessState,
+  reduce,
+  type ThreadEvent,
+  type ThreadState,
+} from "@omfp/core";
+import type { ThreadQueueSummary, ThreadSummary } from "@omfp/protocol";
+import { Conversation, type Said } from "../agent/conversation.ts";
+import type { Harness } from "../agent/harness.ts";
+import { complete, managed, offered } from "../agent/offer.ts";
+import { Operations } from "../agent/operations.ts";
+import type { Permit } from "../agent/tasks.ts";
+import { asking, readNotice } from "../capability.ts";
+import { ThreadNotices } from "../contracts.ts";
+import { startFailure } from "../refusal.ts";
 import { RpcFailure } from "../rpc.ts";
 import { Host } from "../supervisor.ts";
 import type { TelemetryHub } from "../telemetry/hosts.ts";
-import { hostSettings } from "../workspace/settings.ts";
 import { hostFailure } from "./errors.ts";
 import { EventLog } from "./event-log.ts";
-import { sessionHistory } from "./history.ts";
 import { secret } from "./ids.ts";
+import { QueueTracker, sameQueueSummary } from "./queue-pace.ts";
 import type { ThreadRow } from "./store.ts";
 import { type KeptImage, ThreadImages } from "./thread-images.ts";
 import type { HostTiming, WorkspaceRuntime } from "./workspaces.ts";
@@ -55,31 +58,31 @@ export interface ThreadWatch {
 /** Events of a thread kept for replay. */
 const THREAD_CAPACITY = 4096;
 
-/**
- * The deadline of a call of a thread's host that waits on a model, the agent's settling or a user's command (a prompt's
- * acceptance, which may run an extension command or refresh a login; a compaction; a navigation with a summary; an
- * abort; a login check; an MCP reconnect): ten minutes, where the host's usual deadline is seconds. A dead host is
- * caught by its heartbeat, not by this deadline.
- */
-export const LONG_CALL_DEADLINE_MS = 10 * 60_000;
+// These replies and notices belong to a live agent. Never wake a replacement to accept them.
+const liveOnly = new Set([
+  Operations.queueRemove.name,
+  Operations.queuePromote.name,
+  Operations.recordVoiceLog.name,
+  Operations.ended.name,
+  Operations.notice.name,
+  Operations.cardAnswer.name,
+  Conversation.answer.name,
+]);
+
+export { LONG_CALL_DEADLINE_MS } from "../agent/conversation.ts";
 
 /** What a thread needs from the kernel. */
 export interface ThreadContext {
   dataDir: string;
-  model: ModelChoice | undefined;
+  harness: Harness;
   /** `/images/<key>`: where the images of threads' topics are served (DMN-1697). */
   imageBase: string;
-  entry: URL | string;
   timing: HostTiming;
-  /** The kernel's opt-in thread worker standby (DMN-1447). */
-  standby: HostStandby;
   workspace: WorkspaceRuntime;
   /** The thread's summary may have changed. */
   changed(thread: ThreadRuntime): void;
   /** An event was pushed to the thread's topic. */
   event(thread: ThreadRuntime, event: ThreadEvent): void;
-  /** The host's `kernel.call`: a protocol method run with the thread's agent as principal. */
-  callKernel(thread: ThreadRuntime, method: string, params: unknown): Promise<unknown>;
   log(line: string): void;
   /** The kernel's telemetry, handed to the thread's host. */
   telemetry: TelemetryHub;
@@ -89,8 +92,6 @@ export interface ThreadContext {
   parts(thread: ThreadRuntime): Partial<ThreadSummary>;
   /** Waits for daemon-wide declarations before taking a host init snapshot (DMN-1690). */
   readyForHost(): Promise<void>;
-  /** The host init fields features add (`ThreadRegistry.extendInit`). */
-  initParts(thread: ThreadRuntime): Partial<ThreadInit>;
 }
 
 /** One thread. */
@@ -99,6 +100,10 @@ export class ThreadRuntime {
   /** The images of the topic, which its events carry by reference (DMN-1697). */
   readonly #images: ThreadImages;
   #host: Host | undefined;
+  #offer: Harness["initial"];
+  offers(key: keyof typeof Operations): boolean {
+    return this.#offer.has(key);
+  }
   /** What the summary showed of the state at the last `changed`. */
   #shown: Shown;
   #hydration: Promise<void> | undefined;
@@ -118,6 +123,8 @@ export class ThreadRuntime {
   /** The `omfp_card` calls waiting for `card.answer` (DMN-911), by tool call id: from their `{ status: "waiting" }`
    * partial result to their end, or until their host stops running. */
   readonly #waitingCards = new Set<string>();
+  /** Live queue depth and pacing for `ThreadSummary.queue` (DMN-2094, PRT-746). */
+  readonly #queue: QueueTracker;
   /** The {@link settledTurn} promises waiting for the agent to settle. */
   readonly #settleWaiters: (() => void)[] = [];
 
@@ -125,8 +132,10 @@ export class ThreadRuntime {
     readonly row: ThreadRow,
     private readonly context: ThreadContext,
   ) {
+    this.#offer = row.swarmId ? managed(context.harness.initial) : context.harness.initial;
     this.#log = new EventLog(`thread/${row.id}`, secret(12), emptyThreadState(), reduce, THREAD_CAPACITY);
     this.#images = new ThreadImages(`${context.imageBase}/${row.id}`);
+    this.#queue = new QueueTracker(context.now);
     this.#shown = this.#stateShown();
     this.#workspace = context.workspace;
     this.#lastUsed = context.now();
@@ -158,6 +167,7 @@ export class ThreadRuntime {
     }
     this.#log = new EventLog(`thread/${this.id}`, secret(12), emptyThreadState(), reduce, THREAD_CAPACITY);
     this.#images.clear();
+    this.#queue.clear();
     this.#hydration = undefined;
     this.#released = true;
     this.#shown = this.#stateShown();
@@ -203,7 +213,12 @@ export class ThreadRuntime {
     };
   }
 
-  /** The thread's own pi session directory. */
+  /** Only on initial creation. An existing row must never recreate missing history. */
+  initialize() {
+    this.context.harness.create?.(this.sessionDir);
+  }
+
+  /** The thread's own session directory. */
   get sessionDir(): string {
     return join(this.context.dataDir, "threads", this.id, "sessions");
   }
@@ -213,9 +228,11 @@ export class ThreadRuntime {
    * window shows of a thread whose host is not running.
    */
   hydrate(): Promise<void> {
+    if (this.#log.state.session !== null) return Promise.resolve();
     if (this.#hydration === undefined) {
       this.#hydrating = true;
-      this.#hydration = sessionHistory(this.sessionDir)
+      this.#hydration = this.context.harness
+        .history(this.sessionDir)
         .then(
           (history) => {
             if (history !== undefined && this.#log.state.session === null) this.push(history);
@@ -265,9 +282,12 @@ export class ThreadRuntime {
 
   /** The thread as the `index` topic shows it. */
   summary(): ThreadSummary {
-    const { process, settled, attention } = this.#stateShown();
+    const { process, settled, attention, queue } = this.#stateShown();
     return {
       id: this.id,
+      ...(this.row.swarmId && { swarmId: this.row.swarmId }),
+      ...(this.row.harness && { harness: this.context.harness.identity ?? this.row.harness.identity }),
+      ...(this.#offer === complete ? {} : { agentMethods: this.#offer.methods }),
       title: this.row.title,
       titleSource: this.row.titleSource,
       workspaceId: this.row.workspaceId,
@@ -275,6 +295,7 @@ export class ThreadRuntime {
       settled,
       needsAttention: attention,
       provenance: { createdBy: this.row.createdBy, client: this.row.client },
+      ...(queue === undefined ? {} : { queue }),
       createdAt: this.row.createdAt,
       updatedAt: this.row.updatedAt,
       position: this.row.position,
@@ -306,78 +327,121 @@ export class ThreadRuntime {
 
   /** Applies one event to the thread's topic, its images by reference (DMN-1697); listeners get it as it came. */
   push(event: ThreadEvent): void {
+    this.context.harness.tools?.observe?.(event);
     this.#log.push(this.#images.externalize(event));
-    // A new transcript, or many new images: those nothing refers to any more go (DMN-1697).
-    if (event.kind === "history" || this.#images.due) this.#images.retain([this.#log.state, this.#log.tail]);
+    this.#images.retain(this.#log, event.kind);
     this.#released = false;
     if (this.#log.state.settled && this.#settleWaiters.length > 0) {
       for (const resolve of this.#settleWaiters.splice(0)) resolve();
     }
     this.#trackCards(event);
+    this.#trackQueue(event);
     this.#used();
     this.context.event(this, event);
-    const shown = this.#stateShown();
-    const before = this.#shown;
-    if (shown.process !== before.process || shown.settled !== before.settled || shown.attention !== before.attention) {
-      this.#shown = shown;
-      this.context.changed(this);
-    }
+    this.#publishIfChanged();
   }
 
   /** Starts the thread's host unless it runs; fails with `thread_failed` when it cannot start. */
   async start(): Promise<Host> {
     if (this.#closed !== undefined) throw this.#closed;
+    if (!this.authorized) throw this.#reserved();
     if (this.#host?.state === "running") return this.#host;
     await this.context.readyForHost();
+    if (!this.authorized) throw this.#reserved();
     if (this.#closed !== undefined) throw this.#closed;
-    const model = this.context.model;
-    if (model === undefined) {
-      throw new RpcFailure("thread_failed", "no model configured: start the daemon with --model or --faux");
-    }
-    const host = this.#host ?? this.#createHost(model);
+    const host = this.#host ?? this.#createHost();
     this.#host = host;
     if (host.state === "running") return host;
-    if (host.state !== "starting") this.#process({ state: "starting" });
+    const alreadyStarting = host.state === "starting";
+    // A host left failed may refuse to start (DMN-1717): the thread then stays failed, and says so.
+    const starting = host.start();
+    if (!alreadyStarting && this.hostState === "starting") this.#process({ state: "starting" });
     try {
-      await host.start();
+      await starting;
     } catch (error) {
-      throw new RpcFailure("thread_failed", error instanceof Error ? error.message : String(error));
+      throw startFailure(error);
     }
     return host;
   }
 
-  /** Sends a prompt to the thread's host, started first when needed. */
-  async prompt(params: PromptParams): Promise<PromptAccepted> {
-    // Accepting may first run an extension command or refresh the model's login.
-    return (await this.call(ThreadMethods.prompt, params, LONG_CALL_DEADLINE_MS)) as PromptAccepted;
+  /** The conversation with the thread's agent (`agent/conversation.ts`), its host started first when needed. */
+  readonly conversation = asking(Conversation, (name, asked, deadlineMs) => this.call(name, asked, deadlineMs));
+
+  #permit: Permit | undefined;
+  get permit() {
+    return this.#permit;
+  }
+  get authorized() {
+    return !this.row.swarmId || this.#permit?.current() === true;
   }
 
-  /** Calls `method` of the thread's host, started first when needed; failures of the host are `thread_failed`. */
+  /** Only the holder of a live claim can send to its reserved thread. Recheck after host startup. */
+  async dispatch(runId: string, permit: Permit, said: Said) {
+    if (runId !== this.row.swarmId || !permit.current()) throw this.#reserved();
+    this.#permit = permit;
+    permit.signal.addEventListener(
+      "abort",
+      () => {
+        if (this.#permit === permit) this.#permit = undefined;
+      },
+      { once: true },
+    );
+    const host = await this.start();
+    if (this.#permit !== permit || !permit.current()) throw this.#reserved();
+    return asking(Conversation, (name, value, deadline) => this.#callHost(host, name, value, deadline)).say(said);
+  }
+  requireIndependent() {
+    if (this.row.swarmId) throw this.#reserved();
+  }
+  #reserved() {
+    return new RpcFailure("conflict", "A swarm owns this thread. Nothing changed. Use the run's controls.");
+  }
+
+  answerTool(answer: Parameters<typeof this.conversation.answer>[0]) {
+    return this.context.harness.tools?.answer?.(answer) ?? false;
+  }
+  readonly agent = asking(Operations, (name, value, deadline) => this.call(name, value, deadline));
+
+  /** Live replies and managed reads never start a replacement worker (DMN-1669, DMN-1771). */
   async call(method: string, params: unknown, deadlineMs?: number): Promise<unknown> {
-    return this.#callHost(await this.start(), method, params, deadlineMs);
-  }
-
-  /** Calls only an already running host, without ever starting it (DMN-1669). */
-  async callRunning(method: string, params: unknown, deadlineMs?: number): Promise<unknown> {
-    const host = this.#host;
+    if (method === Conversation.say.name || method === Conversation.stop.name) this.requireIndependent();
+    this.context.harness.initial.require(method);
+    const host = this.row.swarmId || liveOnly.has(method) ? this.#host : await this.start();
     if (host?.state !== "running") throw new RpcFailure("conflict", `thread ${this.id} is not running`);
     return this.#callHost(host, method, params, deadlineMs);
   }
 
   async #callHost(host: Host, method: string, params: unknown, deadlineMs?: number): Promise<unknown> {
+    if (host !== this.#host || host.state !== "running")
+      throw new RpcFailure(
+        "conflict",
+        "The thread stopped before dispatch. Nothing changed. Start the thread and try again.",
+      );
+    this.#offer.require(method);
+    const isRemove = method === Operations.queueRemove.name;
+    const isPromote = method === Operations.queuePromote.name;
+    const isStop = method === Conversation.stop.name;
+    const endEdit = isRemove || isPromote ? this.#queue.beginEdit() : undefined;
+    const endStop = isStop ? this.#queue.beginStop() : undefined;
+    let removed = false;
     this.#calls++;
     this.#used();
     try {
-      return await host.call(method, params, deadlineMs);
+      const result = await host.call(method, params, deadlineMs);
+      if (isRemove && isObject(result) && result.removed === true) removed = true;
+      return result;
     } catch (error) {
       throw hostFailure(error, "thread_failed");
     } finally {
+      endEdit?.(removed);
+      endStop?.();
       this.#calls--;
       this.#used();
       if (this.#calls === 0) {
         this.#callsDone?.resolve();
         this.#callsDone = undefined;
       }
+      if (endEdit !== undefined || endStop !== undefined) this.#publishIfChanged();
     }
   }
 
@@ -399,9 +463,10 @@ export class ThreadRuntime {
   /** Terminates the thread's host, if any runs, once it ended its shell commands; resolves when it is gone. */
   stop(): Promise<void> {
     const host = this.#host;
-    if (host === undefined || host.state === "stopped") return Promise.resolve();
+    if (!host) return Promise.resolve();
+    const changed = host.state !== "stopped";
     const stopped = host.stop();
-    this.#process({ state: "stopped" });
+    if (changed) this.#process({ state: "stopped" });
     return stopped;
   }
 
@@ -419,49 +484,51 @@ export class ThreadRuntime {
     this.#lastUsed = this.context.now();
   }
 
-  #createHost(model: ModelChoice): Host {
+  #createHost(): Host {
+    const harness = this.context.harness;
+    const prepare = harness.prepare();
     const sessionDir = this.sessionDir;
     mkdirSync(sessionDir, { recursive: true });
-    // Read at every start of the host: a reloaded init file's `agents.maxDepth`, `agents.codemode`,
-    // `agents.compaction`, `agents.retry` and `agents.queue` reach the next start (AGT-411, AGT-412, AGT-434, AGT-435,
-    // DMN-1361), which a change
-    // brings about once the thread is idle (`features/settings.ts`).
-    const init = async (): Promise<ThreadInit> => {
-      // Supervisor retries also initialize a fresh worker, without going through ThreadRuntime.start.
+    const { nativeInitDeadlineMs, ...baseTiming } = this.context.timing;
+    const initTimeout =
+      this.row.harness !== undefined && nativeInitDeadlineMs !== undefined
+        ? nativeInitDeadlineMs
+        : baseTiming.deadlineMs;
+    const init = async () => {
       await this.context.readyForHost();
-      return {
-        threadId: this.id,
-        workspaceId: this.row.workspaceId,
-        cwd: this.#workspace.path,
-        sessionDir,
-        agentDir: join(this.context.dataDir, "pi-agent"),
-        model,
-        ...hostSettings(this.#workspace.settings().agents),
-        depth: this.row.depth,
-        localDir: join(sessionDir, "local"),
-        // Stored with the thread: every start of its host, a restart or a new daemon's, keeps it (AGT-503).
-        ...(this.row.tools === null ? {} : { tools: this.row.tools }),
-        ...this.context.initParts(this),
-        initDeadlineAt: Date.now() + this.context.timing.deadlineMs,
-      };
+      if (!this.authorized) throw this.#reserved();
+      return prepare(
+        {
+          threadId: this.id,
+          workspaceId: this.row.workspaceId,
+          cwd: this.#permit?.directory ?? this.#workspace.path,
+          sessionDir,
+          depth: this.row.depth,
+          initDeadlineAt: Date.now() + initTimeout,
+        },
+        this,
+      );
     };
     return new Host(
       {
         name: `thread/${this.id}`,
-        entry: this.context.entry,
+        entry: harness.entry,
         init,
-        ...this.context.timing,
-        standby: this.context.standby,
+        ...baseTiming,
+        ...(this.row.harness !== undefined && nativeInitDeadlineMs !== undefined
+          ? { initDeadlineMs: nativeInitDeadlineMs }
+          : {}),
+        ...(harness.standby === undefined ? {} : { standby: harness.standby }),
         telemetry: this.context.telemetry,
       },
       {
         attach: (endpoint) => {
-          endpoint.onNotice(ThreadNotices.event, (payload) => this.push(payload as ThreadEvent));
-          endpoint.handle(KernelMethodsForThreads.eval, (params) => this.#workspace.eval(params as EvalParams));
-          endpoint.handle(KernelMethodsForThreads.call, (params) => {
-            const { method, params: callParams } = params as KernelCall;
-            return this.context.callKernel(this, method, callParams);
-          });
+          endpoint.onNotice(ThreadNotices.event, (payload) => this.push(readNotice(payload)));
+          harness.tools?.attach(endpoint, this);
+        },
+        accept: (value) => {
+          const available = offered(value, harness.initial);
+          this.#offer = this.row.swarmId ? managed(available) : available;
         },
         started: () => {
           // A new process: positions of the previous one cannot be resumed.
@@ -480,10 +547,38 @@ export class ThreadRuntime {
     this.push({ kind: "process", state });
   }
 
-  /** A pending dialog or a waiting card needs the user (DMN-911). */
+  /** A pending dialog or a waiting card needs the user (DMN-911); queue pacing follows live `queue_update`s (DMN-2094). */
   #stateShown(): Shown {
     const { process, settled, interactions } = this.log.state;
-    return { process, settled, attention: interactions.length > 0 || this.#waitingCards.size > 0 };
+    return {
+      process,
+      settled,
+      attention: interactions.length > 0 || this.#waitingCards.size > 0,
+      queue: this.#queue.summary(),
+    };
+  }
+
+  #publishIfChanged(): void {
+    const shown = this.#stateShown();
+    const before = this.#shown;
+    if (
+      shown.process !== before.process ||
+      shown.settled !== before.settled ||
+      shown.attention !== before.attention ||
+      !sameQueueSummary(shown.queue, before.queue)
+    ) {
+      this.#shown = shown;
+      this.context.changed(this);
+    }
+  }
+
+  #trackQueue(event: ThreadEvent): void {
+    if (event.kind === "process") {
+      if (event.state.state !== "running") this.#queue.clear();
+      return;
+    }
+    const step = activity(event);
+    if (step?.type === "queue_update") this.#queue.observeQueue(step.steering, step.followUp);
   }
 
   #trackCards(event: ThreadEvent): void {
@@ -491,15 +586,15 @@ export class ThreadRuntime {
       if (event.state.state !== "running") this.#waitingCards.clear();
       return;
     }
-    if (event.kind !== "pi") return;
-    const { event: pi } = event;
-    if (pi.type === "tool_execution_update" && pi.toolName === "omfp_card") {
-      const partial = pi.partialResult;
+    const step = activity(event);
+    if (step === undefined) return;
+    if (step.type === "tool_execution_update" && step.toolName === "omfp_card") {
+      const partial = step.partialResult;
       if (isObject(partial) && isObject(partial.details) && partial.details.status === "waiting") {
-        this.#waitingCards.add(pi.toolCallId);
+        this.#waitingCards.add(step.toolCallId);
       }
-    } else if (pi.type === "tool_execution_end") {
-      this.#waitingCards.delete(pi.toolCallId);
+    } else if (step.type === "tool_execution_end") {
+      this.#waitingCards.delete(step.toolCallId);
     }
   }
 }
@@ -509,4 +604,5 @@ interface Shown {
   process: ProcessState;
   settled: boolean;
   attention: boolean;
+  queue: ThreadQueueSummary | undefined;
 }

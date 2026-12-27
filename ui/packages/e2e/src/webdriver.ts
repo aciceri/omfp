@@ -1,7 +1,7 @@
 /**
  * A tiny W3C WebDriver client over `fetch`, enough for the journeys: `chromedriver` started on a port it picks itself
  * (`--port=0`, read from its ready line), one headless Chromium session per journey, and the commands the journeys
- * use (navigate, find, click, type, run a script, screenshot).
+ * use (navigate, find, click, type, run a script, screenshot), including command navigation (UI-1977).
  */
 
 import type { Subprocess } from "bun";
@@ -10,7 +10,7 @@ import type { Subprocess } from "bun";
 const ELEMENT = "element-6066-11e4-a52e-4f735466cecf";
 
 /** WebDriver's code points of special keys (`sendKeys`). */
-export const Keys = { enter: "\uE007", escape: "\uE00C" } as const;
+export const Keys = { enter: "\uE007", escape: "\uE00C", arrowUp: "\uE013" } as const;
 
 /** An element reference of a session. */
 export interface ElementRef {
@@ -143,6 +143,35 @@ export class Session {
 
   private send(method: "GET" | "POST" | "DELETE", path: string, body?: unknown): Promise<unknown> {
     return command(this.base, method, `/session/${this.id}${path}`, body);
+  }
+
+  /** Chromium identifies a tab's CDP target with its window handle, including when several tabs share an origin. */
+  async activeTarget() {
+    const handle = await this.send("GET", "/window");
+    if (typeof handle !== "string" || !handle) throw new Error("Chromium did not identify its active tab");
+    return handle.replace(/^CDwindow-/, "");
+  }
+
+  /** Follow one separate-origin link. A second popup or failure to open is a test failure. */
+  async followNewTab(tap: () => Promise<void>) {
+    const handles = async () => {
+      const values = await this.send("GET", "/window/handles");
+      if (!Array.isArray(values) || !values.every((v) => typeof v === "string"))
+        throw new Error("Expected browser window ids");
+      return values;
+    };
+    const before = new Set(await handles());
+    await tap();
+    const until = performance.now() + 8000;
+    do {
+      const fresh = (await handles()).filter((h) => !before.has(h));
+      if (fresh.length > 1) throw new Error("One link opened several windows");
+      if (fresh.length === 1) {
+        await this.send("POST", "/window", { handle: fresh[0] });
+        return;
+      }
+    } while (performance.now() < until);
+    throw new Error("The handoff did not open a new tab");
   }
 
   async navigate(url: string): Promise<void> {

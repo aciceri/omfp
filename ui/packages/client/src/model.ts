@@ -11,6 +11,7 @@
 
 import { emptyThreadState, type Resolution, reduce, type ThreadEvent, type ThreadState } from "@omfp/core";
 import {
+  applyViews,
   type ErrorBody,
   type EventFrame,
   type HelloResult,
@@ -24,6 +25,7 @@ import {
   type ParsedTopic,
   type Position,
   parseTopic,
+  type ReleaseStatus,
   type RunInfo,
   type Settings,
   type SubscribeParams,
@@ -33,7 +35,6 @@ import {
   type Theme,
   type ThreadSummary,
   type Topic,
-  type ViewsEvent,
   type ViewsState,
   type WidgetInfo,
   type Workspace,
@@ -86,6 +87,8 @@ export interface Index {
   readonly widgets: readonly WidgetInfo[];
   readonly models: number | null;
   readonly login: LoginActivity | null;
+  /** The page the daemon serves and a waiting update (PRT-670); `null` until the daemon says. */
+  readonly release: ReleaseStatus | null;
 }
 
 /** A pending dialog request of a thread. */
@@ -263,6 +266,7 @@ const EMPTY_INDEX: Index = {
   widgets: [],
   models: null,
   login: null,
+  release: null,
 };
 
 function byId<T extends { id: string }>(items: readonly T[]): Map<string, T> {
@@ -309,6 +313,7 @@ function indexFromSnapshot(snapshot: IndexSnapshot): Index {
     widgets: snapshot.widgets ?? [],
     models: snapshot.models ?? null,
     login: snapshot.login ?? null,
+    release: snapshot.release ?? null,
   };
 }
 
@@ -334,34 +339,8 @@ function applyIndexEvent(index: Index, event: IndexEvent): Index {
       return { ...index, models: event.models };
     case "login_changed":
       return { ...index, login: event.login ?? null };
-  }
-}
-
-function applyViewsEvent(views: ViewsState, event: ViewsEvent): ViewsState {
-  switch (event.kind) {
-    case "views_manifest":
-      return { ...views, manifest: event.manifest ?? null, declared: event.declared ?? null };
-    case "views_widgets":
-      return { ...views, widgets: event.widgets };
-    case "views_methods":
-      return { ...views, methods: event.methods };
-    case "views_keymap":
-      return { ...views, keymap: event.keymap };
-    case "views_init":
-      return { ...views, init: event.init ?? null };
-    case "widget_stored": {
-      const keys = { ...views.stored[event.instance] };
-      if (event.value === null) {
-        delete keys[event.key];
-      } else {
-        keys[event.key] = event.value;
-      }
-      const stored = { ...views.stored, [event.instance]: keys };
-      if (Object.keys(keys).length === 0) {
-        delete stored[event.instance];
-      }
-      return { ...views, stored };
-    }
+    case "release_changed":
+      return { ...index, release: event.release ?? null };
   }
 }
 
@@ -765,6 +744,7 @@ export class Model implements ModelView {
       case "widgets_changed":
       case "models_changed":
       case "login_changed":
+      case "release_changed":
         if (parsed?.kind === "index") {
           this.#index = applyIndexEvent(this.#index, event);
           this.#dirty.index = true;
@@ -776,7 +756,7 @@ export class Model implements ModelView {
       case "views_keymap":
       case "views_init":
       case "widget_stored":
-        this.#edit(parsed, "views", (views) => applyViewsEvent(views, event));
+        this.#edit(parsed, "views", (views) => applyViews(views, event));
         break;
       case "job_output":
       case "job_exited":

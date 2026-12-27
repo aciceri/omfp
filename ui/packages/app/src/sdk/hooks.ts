@@ -49,14 +49,19 @@ export function useConnection(): ConnectionStatus {
  * before the first hello, as nothing is known yet and a call waits for it. UI that calls a method the daemon lacks is
  * hidden: the client would not send it anyway.
  */
-export function supports(host: OmfpHost, method: string): boolean {
-  const methods = host.frames.getSnapshot().methods;
-  return methods === undefined || methods.has(method);
+export function supports(host: OmfpHost, method: string, agentOf?: string): boolean {
+  return available(host.frames.getSnapshot(), method, agentOf);
 }
 
-/** {@link supports} for a component: re-renders when the daemon's methods change. */
-export function useSupports(method: string): boolean {
-  return useSnapshot((snapshot) => snapshot.methods === undefined || snapshot.methods.has(method));
+/** Pass a thread only for an optional agent operation (UI-1730). A missing list is a legacy daemon. */
+function available({ index, methods }: Snapshot, method: string, agentOf: string | undefined) {
+  const agent = agentOf === undefined ? undefined : index.threads.get(agentOf)?.agentMethods;
+  return (methods === undefined || methods.has(method)) && (agent === undefined || agent.includes(method));
+}
+
+/** {@link supports} for a component. Recheck both the hello and this thread's current offer. */
+export function useSupports(method: string, agentOf?: string): boolean {
+  return useSnapshot((snapshot) => available(snapshot, method, agentOf));
 }
 
 /** The `index` topic (the frame follows it for the whole window). */
@@ -237,7 +242,7 @@ export function useCommand(command: Command): void {
   const widget = useSlotReport()?.identity.reference;
   const latest = useRef(command);
   latest.current = command;
-  const { id, scope, title, description } = command;
+  const { id, scope, title, description, freeArgs, optionalArgs } = command;
   useEffect(() => {
     const { aliases } = latest.current;
     return commands.register({
@@ -247,12 +252,14 @@ export function useCommand(command: Command): void {
       ...(scope === undefined ? {} : { scope }),
       ...(aliases === undefined ? {} : { aliases }),
       ...(widget === undefined ? {} : { widget }),
+      ...(freeArgs === undefined ? {} : { freeArgs }),
+      ...(optionalArgs === undefined ? {} : { optionalArgs }),
       args: (before) => latest.current.args?.(before) ?? [],
       enabled: (args) => latest.current.enabled?.(args) ?? true,
       preview: (args) => latest.current.preview?.(args),
       run: (args, element) => latest.current.run(args, element),
     });
-  }, [commands, id, scope, title, description, widget]);
+  }, [commands, id, scope, title, description, freeArgs, optionalArgs, widget]);
 }
 
 /** Registers `command` in `host`'s registry until the returned function is called: {@link useCommand} outside React,

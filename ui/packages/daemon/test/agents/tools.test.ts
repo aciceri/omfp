@@ -22,6 +22,41 @@ async function started(...args: Parameters<typeof agents>): Promise<Agents> {
   return a;
 }
 
+// spec: AGT-550, AGT-551
+test("Pi lists and revises the user's palette by named tools and sees the same presets from omfp_call", async () => {
+  const a = await started();
+  const thread = await newThread(a);
+  const first = await callTool(a, thread, "palette_list", {});
+  expect(first.isError).toBe(false);
+  expect(JSON.parse(first.text)).toMatchObject({ revision: "initial", actions: [] });
+  const action = {
+    id: "focus",
+    command: "view.focus",
+    title: "Focus view",
+    pinned: true,
+    shortcuts: [{ mode: "normal" as const, keys: "Space z f" }],
+  };
+  const change = { kind: "put", action };
+  const made = await callTool(a, thread, "palette_edit", { expected: "initial", change });
+  expect(made.isError).toBe(false);
+  const saved = await a.client.call("palette.list", { workspaceId: a.workspaceId });
+  expect(saved.actions).toEqual([action]);
+  const viaRpc = await callTool(a, thread, "omfp_call", { method: "palette.list" });
+  expect(JSON.parse(viaRpc.text)).toEqual(saved);
+  const stale = await callTool(a, thread, "palette_edit", { expected: "initial", change: { kind: "reset" } });
+  expect(stale.isError).toBe(true);
+  expect(stale.text).toContain("changed");
+  expect(
+    (
+      await callTool(a, thread, "omfp_call", {
+        method: "palette.edit",
+        params: { expected: saved.revision, change: { kind: "undo" } },
+      })
+    ).isError,
+  ).toBe(false);
+  expect((await a.client.call("palette.list", { workspaceId: a.workspaceId })).actions).toEqual([]);
+}, 20000);
+
 // spec: DMN-1020
 test("local:// is the thread's own folder for read, write and edit", async () => {
   const a = await started();
@@ -190,7 +225,7 @@ test("notify.send notifies the user's window and refuses bad params", async () =
   await expect(a.client.call("notify.send", { title: "x".repeat(101), body: "b" })).rejects.toThrow("at most 100");
 });
 
-// spec: AGT-343, PRT-370, DMN-1025
+// spec: AGT-343, PRT-370, DMN-1025, DMN-1724
 test("ask shows its form as an interaction that interaction.respond answers once", async () => {
   const a = await started();
   const thread = await newThread(a);
@@ -200,6 +235,10 @@ test("ask shows its form as an interaction that interaction.respond answers once
   const [request] = stateOf(a, thread).interactions;
   expect(request).toMatchObject({ method: "form", html });
   const interactionId = request?.id ?? "";
+  await expect(
+    a.client.call("interaction.respond", { threadId: thread, interactionId, response: { data: {}, cancelled: true } }),
+  ).rejects.toThrow(/response/);
+  expect(stateOf(a, thread).interactions[0]?.id).toBe(interactionId);
   await a.client.call("interaction.respond", {
     threadId: thread,
     interactionId,
@@ -439,3 +478,36 @@ test("an ask form made only of a booldeck's named cards is answered card by card
   expect(text).toContain('"isError":false');
   expect(text).toContain('\\"fix\\": true');
 });
+
+// spec: AGT-552
+test("Pi previews, saves, inspects and steps back a layer by name without supplying workspace scope", async () => {
+  const a = await started();
+  const id = await newThread(a);
+  const inspect = () => a.client.call("overlay.inspect", { workspaceId: a.workspaceId });
+  const first = await inspect();
+  const proposal = {
+    expected: first.head,
+    change: {
+      kind: "apply",
+      layer: { version: 1, panels: [{ id: "checks", title: "Checks", rows: [{ label: "Dune", value: "Ready" }] }] },
+    },
+  };
+  const preview = await callTool(a, id, "overlay_preview", proposal);
+  expect(preview.isError).toBe(false);
+  expect(JSON.parse(preview.text)).toMatchObject({ head: first.head, changes: [{ kind: "panel", id: "checks" }] });
+  expect(await inspect()).toEqual(first);
+  const edit = await callTool(a, id, "overlay_edit", proposal);
+  expect(edit.isError).toBe(false);
+  const saved = await inspect();
+  expect(saved.selected.actor).toEqual({ kind: "agent", threadId: id });
+  expect(saved.document.panels).toEqual(proposal.change.layer.panels);
+  const result = await callTool(a, id, "overlay_inspect", {});
+  expect(JSON.parse(result.text)).toEqual(saved);
+  const viaRpc = await callTool(a, id, "omfp_call", { method: "overlay.inspect" });
+  expect(JSON.parse(viaRpc.text)).toEqual(saved);
+  expect((await callTool(a, id, "overlay_edit", proposal)).isError).toBe(true);
+  const inverse = { expected: saved.head, change: { kind: "revert", revision: saved.head } };
+  const back = await callTool(a, id, "overlay_edit", inverse);
+  expect(back.isError).toBe(false);
+  expect((await inspect()).document).toEqual(first.document);
+}, 30000);

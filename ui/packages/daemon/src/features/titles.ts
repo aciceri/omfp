@@ -11,7 +11,6 @@
 
 import type { KernelContext } from "../kernel/context.ts";
 import type { ThreadRuntime } from "../kernel/threads.ts";
-import { SessionOps, TITLE_CALL_DEADLINE_MS } from "../pi/features/session-ops/api.ts";
 import { messageTexts } from "./search.ts";
 
 /** New admitted messages, and their characters, that make a reconsideration due. */
@@ -123,7 +122,8 @@ export function titledThreads(k: KernelContext): string[] {
  */
 export function considerTitle(k: KernelContext, thread: ThreadRuntime, message: string, unnamed: boolean): void {
   const threads = policies.get(k);
-  if (threads === undefined || message.trim() === "" || thread.row.titleSource === "set") return;
+  if (!thread.offers("title") || threads === undefined || message.trim() === "" || thread.row.titleSource === "set")
+    return;
   let policy = threads.get(thread.id);
   if (policy === undefined) {
     policy = new RollingTitle();
@@ -166,8 +166,7 @@ function firstContext(message: string): string {
 async function generate(k: KernelContext, thread: ThreadRuntime, context: string): Promise<string | undefined> {
   if (thread.hostState !== "running" || k.threads.get(thread.id) !== thread) return undefined;
   // The model call may take up to its own timeout, longer than the host's default call deadline.
-  const answer = await thread.call(SessionOps.title, { context }, TITLE_CALL_DEADLINE_MS);
-  const { title } = answer as { title: string | null };
+  const { title } = await thread.agent.title({ context });
   return title === null ? undefined : cleanTitle(title);
 }
 

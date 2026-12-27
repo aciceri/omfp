@@ -11,7 +11,7 @@
  */
 
 import type { CreatedBy, JobInfo, JobOutput, JobProgress, JobRuns, JobsState, JobView, RunInfo } from "@omfp/protocol";
-import { type Registry, WorkspaceNotices } from "../contracts.ts";
+import { WorkspaceNotices } from "../contracts.ts";
 import type { CallContext, KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
 import { LAUNCH_ENV } from "../kernel/script-env.ts";
@@ -48,10 +48,10 @@ const READY_MAX_MS = 3_600_000;
 export interface AgentJobs {
   /** The running jobs the agent of `threadId` started, as runs (DMN-1075). */
   running(threadId: string): RunInfo[];
-  /** How many of its ended jobs have their end on its way to it: told to its host, not in its transcript yet. */
-  unread(threadId: string): number;
-  /** Kills them (SIGTERM, then SIGKILL), without waiting for their end. */
-  kill(threadId: string): void;
+  /** Includes retiring jobs and ends that will wake the agent. */
+  pending(threadId: string): boolean;
+  /** Cancels the thread's jobs. True once their outputs close and their process groups are empty. */
+  kill(threadId: string): Promise<boolean>;
   /** Leaves them running when the thread is removed next (`jobs: "keep"`). */
   keep(threadId: string): void;
 }
@@ -86,7 +86,7 @@ export function install(k: KernelContext): void {
   // and so does a deletion with `jobs: "keep"` (DMN-1075).
   k.threads.onStopped((thread, how) => {
     const keep = how === "remove" && kept.delete(thread.id);
-    if (how !== "stop" && !keep) engine.killStartedBy([thread.id]);
+    if (how !== "stop" && !keep) void engine.killStartedBy(thread.id);
   });
   agentJobs.set(k, {
     running: (threadId) =>
@@ -99,8 +99,8 @@ export function install(k: KernelContext): void {
         startedAt: job.log.state.job.startedAt,
         status: "running",
       })),
-    unread: (threadId) => ends.unread(threadId),
-    kill: (threadId) => engine.killStartedBy([threadId]),
+    pending: (threadId) => engine.busy(threadId) || ends.unread(threadId) > 0,
+    kill: (threadId) => engine.killStartedBy(threadId),
     keep: (threadId) => {
       kept.add(threadId);
     },
@@ -117,7 +117,7 @@ export function install(k: KernelContext): void {
     if (workspace.registry.jobs.length > 0) declared.apply(workspace.id, workspace.registry);
   }
   k.workspaces.onNotice((workspace, name, payload) => {
-    if (name === WorkspaceNotices.registry) declared.apply(workspace.id, payload as Registry);
+    if (name === WorkspaceNotices.registry) declared.apply(workspace.id, workspace.registry);
     else declared.hostNotice(workspace.id, name, payload);
   });
   k.workspaces.onHostExited((workspace) => declared.hostExited(workspace.id));
@@ -126,6 +126,14 @@ export function install(k: KernelContext): void {
       k.log(`jobs: cannot tear down the jobs of workspace ${workspace.name}: ${String(error)}`);
     });
   });
+  // A service starts again with the daemon; another run would be cut.
+  k.busy.add(() =>
+    k.workspaces
+      .list()
+      .some(({ id }) =>
+        declared.list(id).jobs.some(({ run }) => run?.status === "running" && run.trigger !== "service"),
+      ),
+  );
   // Shutdown waits for the killed processes to end (DMN-1121): a job ignoring SIGTERM gets its SIGKILL, and runs end
   // in the store before it closes.
   k.onStop(() => declared.close());
@@ -153,11 +161,17 @@ export function install(k: KernelContext): void {
     // notify it.
     const toolCallId = params.optionalString("toolCallId");
     const startedBy = call.principal.kind === "agent" ? call.principal.threadId : undefined;
+    const agent = startedBy ? k.threads.get(startedBy) : undefined;
+    if (startedBy && (!agent || (agent.row.swarmId && (!agent.authorized || agent.row.workspaceId !== workspace.id))))
+      throw new RpcFailure(
+        "unauthorized",
+        "A managed job needs a current turn in this workspace. No job started. Check the run.",
+      );
     const name = params.optionalString("name")?.trim() || undefined;
     const notify = pattern(params, "notify");
     const info = engine.start({
       workspaceId: workspace.id,
-      folder: workspace.path,
+      folder: agent?.permit?.directory ?? workspace.path,
       command: params.string("command"),
       ...(replaces === undefined ? {} : { replaces }),
       ...(startedBy === undefined ? {} : { startedBy }),

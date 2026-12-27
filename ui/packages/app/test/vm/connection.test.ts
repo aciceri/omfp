@@ -29,6 +29,15 @@ const connected: ConnectionStatus = {
 };
 
 describe("connection", () => {
+  // spec: UI-1729
+  test("a window the daemon refuses for its protocol version says so, and that a reload loads the app that fits", () => {
+    const refused = "unsupported protocol version; supported: [2]";
+    expect(banner({ kind: "version_mismatch", supported: [2], message: refused })).toEqual({
+      tone: "error",
+      text: `The daemon speaks another protocol version: ${refused}. Reload this window: the daemon serves the app that fits it.`,
+    });
+  });
+
   // spec: UI-003
   test("the banner shows reconnect progress and disappears once connected", () => {
     expect(banner({ kind: "reconnecting", attempt: 3, retryInMs: 4200, error: "closed" })).toEqual({

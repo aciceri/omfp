@@ -3,7 +3,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { sheetGroups } from "../../src/frame/commands-sheet.ts";
 import { Frame } from "../../src/frame/frame.tsx";
 import { messageEntries } from "../../src/frame/messages.tsx";
 import {
@@ -18,6 +17,7 @@ import { MESSAGES_KEPT } from "../../src/sdk/notify.ts";
 import type { WidgetRegistry } from "../../src/view/resolve.ts";
 import { thread, workspace } from "../support/fixtures.ts";
 import { ManualTimers, renderWithHost, testHost } from "../support/host.tsx";
+import { sheetGroups } from "../support/phone-commands.ts";
 
 afterEach(cleanup);
 
@@ -117,8 +117,8 @@ describe("the window's messages", () => {
     ]);
   });
 
-  // spec: UI-522, UI-523
-  test("a notice gone from the mode line is still there: the messages button opens them, Escape closes them", async () => {
+  // spec: UI-522, UI-523, UI-1985
+  test("a notice gone from the mode line is still reachable via help.messages without cluttering the mode line", async () => {
     const { client, flush, host, noticeTimers, user } = setup();
     expect(screen.queryAllByTestId("mode-messages").length).toBe(0);
     client.indexEvents({ kind: "thread_upserted", thread: thread("t2", "flaky", "w1", { needsAttention: true }) });
@@ -128,14 +128,16 @@ describe("the window's messages", () => {
     expect(screen.queryAllByTestId("mode-notice").length).toBe(0);
     noticeTimers.time = T0 + 60_000;
     act(() => reportSuccess(host, "Folder path copied"));
-    await user.click(screen.getByTestId("mode-messages"));
+    expect(screen.queryAllByTestId("mode-messages").length).toBe(0);
+    act(() => {
+      expect(host.commands.run("help.messages")).toBe(true);
+    });
     expect(listed()).toEqual([
       ["ok", "◆ done", "", "Folder path copied", "2026-11-13T14:04:12.000Z"],
       ["attention", "◆ notice", "flaky", "needs you", "2026-11-13T14:03:12.000Z"],
     ]);
     await user.keyboard("{Escape}");
     expect(screen.queryAllByTestId("messages-dialog").length).toBe(0);
-    expect(document.activeElement?.getAttribute("data-testid")).toBe("mode-messages");
   });
 
   // spec: UI-522, UI-523

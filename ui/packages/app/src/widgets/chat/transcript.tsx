@@ -1,7 +1,8 @@
 /**
  * `omfp:transcript`: the selected thread's transcript, virtualized with `@tanstack/react-virtual` (UI-042): only the
  * items around the viewport are in the DOM, heights are measured as they render, and the view follows the bottom
- * while pinned. The transcript handles PageUp/PageDown/Home/End itself (WebKitGTK does not scroll a focused
+ * while pinned. Receipts stay visible while loading (UI-1973).
+ * The transcript handles PageUp/PageDown/Home/End itself (WebKitGTK does not scroll a focused
  * container, S-11) and the transcript-scope `nav.*` commands (UI-095): `j`/`k` page through an item taller than the
  * viewport before moving on (UI-370), `Ctrl-d`/`Ctrl-u` and PageDown/PageUp scroll and keep the focus while the
  * focused item shows (UI-371). Every scroll is instant, so no motion setting changes them. A user message offers
@@ -20,6 +21,7 @@ import type { ThreadState } from "@omfp/core";
 import { Button, Icon, IconButton, SearchField } from "omfp/kit";
 import {
   arrivalScroll,
+  atBottom,
   type DayMark,
   daySeparator,
   elementScroll,
@@ -36,6 +38,7 @@ import {
   movedUpByUser,
   type NavCommand,
   navTarget,
+  nextScrollPosition,
   type PinEvent,
   pagerScroll,
   pinReducer,
@@ -86,16 +89,44 @@ import {
 import { ImageViewer } from "./image-viewer.tsx";
 import { InterruptedTurn } from "./interrupted.tsx";
 import { blockCardKey, MessageRow, NoticeRowView, SystemRowView } from "./message.tsx";
+import { PendingMessages } from "./pending.tsx";
 import type { WidgetProps } from "./props.ts";
 import { collapsedThinkingHints, NO_MARKS, revealInline, textRanges, useSearchHighlights } from "./search.ts";
+import { useDelivery } from "./sending.tsx";
 import { measurementsKey, pinKey, useClock, useExpandCards, useSelectedThread } from "./state.ts";
 
 /** Height assumed for an item before it is measured. */
 const ESTIMATED_ITEM_PX = 120;
 const estimateSize = () => ESTIMATED_ITEM_PX;
-const neverAdjust = () => false;
 /** Items rendered beyond each edge of the viewport. */
 const OVERSCAN = 6;
+
+/** Where the virtualizer's rows start, from the scroll container's top: the list sits below the content's padding. */
+function listOffset(container: HTMLElement, list: HTMLElement): number {
+  const rect = container.getBoundingClientRect();
+  return rect.height === 0 ? 0 : list.getBoundingClientRect().top - rect.top + container.scrollTop;
+}
+
+/** Whether a scrollable descendant inside `container` holding `target` can still scroll up toward its start. */
+function innerScrollsUp(target: EventTarget, container: HTMLElement | null): boolean {
+  if (!(target instanceof Element) || container === null) {
+    return false;
+  }
+  for (
+    let element: Element | null = target;
+    element !== null && element !== container;
+    element = element.parentElement
+  ) {
+    if (
+      element.scrollTop > 0 &&
+      element.scrollHeight > element.clientHeight &&
+      /auto|scroll/.test(getComputedStyle(element).overflowY)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 /** No search matches for the rail slot while the search is closed. */
 const NO_MATCHES: readonly number[] = [];
 
@@ -121,7 +152,12 @@ export function TranscriptWidget(_props: WidgetProps) {
       key={threadId}
       threadId={threadId}
       state={view.state}
-      footer={<InterruptedTurn threadId={threadId} />}
+      footer={
+        <>
+          <PendingMessages threadId={threadId} state={view.state} />
+          <InterruptedTurn threadId={threadId} />
+        </>
+      }
     />
   );
 }
@@ -133,7 +169,17 @@ export function ThreadPlaceholder({ threadId }: { threadId: string | undefined }
       {strings.chat.noThread}
     </div>
   ) : (
-    <div className="omfp-chat__empty" data-testid="thread-loading" data-thread-id={threadId}>
+    <LoadingThread threadId={threadId} />
+  );
+}
+
+/** The creation receipt can precede the first transcript snapshot (UI-1973). */
+function LoadingThread({ threadId }: { threadId: string }) {
+  const delivery = useDelivery(threadId, true);
+  const status = delivery.pending ?? delivery.sent;
+  return (
+    <div className="omfp-chat__empty" role="status" data-testid="thread-loading" data-thread-id={threadId}>
+      {status && <span>{status} · </span>}
       {strings.chat.loading}
     </div>
   );
@@ -229,6 +275,31 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
   const clock = useClock();
   /** Which scroll events the user caused, as the rail slot hears them (UI-1250). */
   const [intent] = useState(() => new ScrollIntent());
+  /** Last `scrollTop` written by the app/virtualizer itself, so its async `scroll` event never re-pins. */
+  const programmaticTop = useRef<number | undefined>(undefined);
+  /** Whether a pointer drag on the scrollbar is active. */
+  const holdingScrollbar = useRef(false);
+  /** Previous rows and live virtualizer reference, to anchor an unpinned view when rows above fold or change. */
+  const prevRows = useRef(rows);
+  const virtualizerRef = useRef<ReturnType<typeof useVirtualizer<HTMLDivElement, Element>> | null>(null);
+  const pendingRowShift = useRef(0);
+  let rowAnchor: { readonly key: string | number | bigint; readonly start: number } | undefined;
+  if (
+    rows !== prevRows.current &&
+    !pinned.current &&
+    restoring.current === undefined &&
+    containerRef.current !== null &&
+    listRef.current !== null &&
+    virtualizerRef.current !== null
+  ) {
+    const viewTop = containerRef.current.scrollTop - listOffset(containerRef.current, listRef.current) + 1;
+    virtualizerRef.current.getTotalSize();
+    const prev = virtualizerRef.current.measurementsCache;
+    const visible = prev.find((item) => item.end > viewTop);
+    if (visible !== undefined) {
+      rowAnchor = { key: visible.key, start: visible.start };
+    }
+  }
   const virtualizer = useVirtualizer({
     initialMeasurementsCache: initialMeasurements,
     count: rows.length,
@@ -237,21 +308,56 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
     overscan: OVERSCAN,
     getItemKey,
     ...(restoring.current === undefined ? {} : { initialOffset: restoring.current }),
-    // Its corrections (a row measured above the view) are no scroll of the user's; its scrolls for a `nav.*` command or
-    // a search visit, while the user scrolls, are.
+    // Its corrections (a row measured above the view) are no scroll of the user's and must never re-pin an unpinned
+    // view (even when clamped before the list's height commits); its scrolls for `nav.*` or search, while the user
+    // scrolls, are still reported to the rail as theirs.
     scrollToFn: (offset, options, instance) => {
       elementScroll(offset, options, instance);
       const container = containerRef.current;
-      if (container !== null && !intent.active(clock.now())) {
-        intent.wrote(container.scrollTop);
+      if (container !== null) {
+        const now = scrollPosition(container);
+        programmaticTop.current = now.scrollTop;
+        lastPosition.current = now;
+        if (!intent.active(clock.now())) {
+          intent.wrote(now.scrollTop);
+        }
       }
     },
   });
-  // Pinned, the bottom is followed anyway: the virtualizer must not shift the scroll position when an item above
-  // changes size, so the only scrolls up away from the bottom are the user's.
-  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = pin.pinned ? neverAdjust : undefined;
-  // Unmounting (a thread switch) keeps the measured sizes for the next mount.
-  useEffect(() => () => setMeasurements(virtualizer.measurementsCache), [setMeasurements, virtualizer]);
+  virtualizerRef.current = virtualizer;
+  if (rows !== prevRows.current) {
+    prevRows.current = rows;
+    if (rowAnchor !== undefined) {
+      const nextIndex = rows.findIndex((row) => row.key === rowAnchor.key);
+      if (nextIndex >= 0) {
+        virtualizer.getTotalSize();
+        const nextItem = virtualizer.measurementsCache[nextIndex];
+        if (nextItem !== undefined && nextItem.start !== rowAnchor.start) {
+          pendingRowShift.current += nextItem.start - rowAnchor.start;
+        }
+      }
+    }
+  }
+  // Pinned or restoring, follow owns the scroll position. Unpinned, compensate first measurements starting above the
+  // viewport top and re-measurements entirely above it (so collapsing cards, images or diagrams above never jump the
+  // reading position, while a streaming item spanning the fold never drags the viewport down).
+  virtualizer.shouldAdjustScrollPositionOnItemSizeChange = (item, _delta, instance) => {
+    if (pinned.current || restoring.current !== undefined) {
+      return false;
+    }
+    const container = containerRef.current;
+    const list = listRef.current;
+    const offset = container !== null && list !== null ? listOffset(container, list) : 0;
+    const scrollOffset = instance.scrollOffset ?? 0;
+    const top = item.start + offset;
+    if (!instance.itemSizeCache.has(item.key)) {
+      return top < scrollOffset;
+    }
+    return top + item.size <= scrollOffset;
+  };
+  // Unmounting (a thread switch) keeps only actually measured sizes: saving unmeasured estimates would poison
+  // `itemSizeCache` on remount and skip first-measure compensation while scrolling up.
+  useEffect(() => () => setMeasurements(virtualizer.takeSnapshot()), [setMeasurements, virtualizer]);
   /** The rail slot's listeners of the scrolls (UI-1250). */
   const scrollListeners = useRef(new Set<TranscriptScrollListener>());
   const [current, setCurrent] = useState<number | undefined>(undefined);
@@ -261,7 +367,7 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
   const reportError = useReportError();
   // A fork finds its entry in the session tree, then forks there.
   const forksThreads = useSupports("threads.fork");
-  const readsTree = useSupports("thread.tree");
+  const readsTree = useSupports("thread.tree", threadId);
   const canFork = forksThreads && readsTree;
   const latestState = useRef(state);
   latestState.current = state;
@@ -348,26 +454,57 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
       const target = restoring.current;
       if (target !== undefined) {
         container.scrollTop = target;
-        intent.wrote(container.scrollTop);
-        if (container.scrollTop >= target - 1) {
+        const now = scrollPosition(container);
+        programmaticTop.current = now.scrollTop;
+        intent.wrote(now.scrollTop);
+        lastPosition.current = now;
+        if (now.scrollTop >= target - 1) {
           restoring.current = undefined;
         }
-      } else if (pinned.current && movedUpByUser(lastPosition.current, container)) {
-        dispatch({ type: "userScrollUp" });
-      } else if (pinned.current) {
-        // Instant: a smooth follow keeps animating while the user scrolls up, and its scroll events near the bottom pin
-        // the view again.
-        container.scrollTop = container.scrollHeight;
-        intent.wrote(container.scrollTop);
+        setFar(farFromBottom(now));
+        return;
       }
-      lastPosition.current = scrollPosition(container);
-      setFar(farFromBottom(lastPosition.current));
+      const prev = lastPosition.current;
+      const scrollbarMovedUp =
+        holdingScrollbar.current &&
+        prev !== undefined &&
+        container.scrollTop < prev.scrollTop &&
+        container.scrollHeight - container.scrollTop - container.clientHeight >= 1;
+      if (pinned.current && (movedUpByUser(prev, container) || scrollbarMovedUp)) {
+        dispatch({ type: "userScrollUp" });
+        const now = scrollPosition(container);
+        lastPosition.current = now;
+        setFar(farFromBottom(now));
+        return;
+      }
+      if (pinned.current) {
+        // Leave a small upward step (<= 1 px) alone when neither content nor viewport resized, so slow 120 Hz, touch
+        // or scrollbar scrolls accumulate past 1 px and unpin instead of snapping back to the bottom.
+        const smallUp =
+          prev !== undefined &&
+          container.scrollHeight === prev.scrollHeight &&
+          container.clientHeight === prev.clientHeight &&
+          container.scrollTop < prev.scrollTop;
+        if (!smallUp) {
+          // Instant: a smooth follow keeps animating while the user scrolls up, and its scroll events near the bottom
+          // pin the view again.
+          container.scrollTop = container.scrollHeight;
+          const now = scrollPosition(container);
+          programmaticTop.current = now.scrollTop;
+          intent.wrote(now.scrollTop);
+          lastPosition.current = now;
+          setFar(farFromBottom(now));
+          return;
+        }
+      }
+      setFar(farFromBottom(scrollPosition(container)));
     },
     [dispatch, intent],
   );
   /** The user scrolls the view: the restore ends and the scroll is theirs (UI-1250). */
   const userScrolls = () => {
     restoring.current = undefined;
+    programmaticTop.current = undefined;
     intent.input(clock.now());
   };
   /**
@@ -376,9 +513,11 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
    * a scrollbar drag).
    */
   const pressScrollbar = () => {
+    holdingScrollbar.current = true;
     intent.hold();
     const done = new AbortController();
     const end = () => {
+      holdingScrollbar.current = false;
       done.abort();
       intent.release(clock.now(), true);
     };
@@ -391,9 +530,10 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
    * A touch scrolls the view while it lasts, and one that moved flings on a while. Its moves and its end go to the
    * element it started on, listened to there: once a row leaves the rendered window, they no longer bubble up here.
    */
-  const touch = (target: EventTarget) => {
+  const touch = (target: EventTarget, startY: number | undefined) => {
     intent.hold();
     let moved = false;
+    let lastY = startY;
     const done = new AbortController();
     const end = () => {
       done.abort();
@@ -402,8 +542,17 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
     const options = { signal: done.signal };
     target.addEventListener(
       "touchmove",
-      () => {
+      (event) => {
         moved = true;
+        const y = (event as TouchEvent).touches?.[0]?.clientY;
+        if (y !== undefined && lastY !== undefined) {
+          const dy = y - lastY;
+          lastY = y;
+          // Dragging a finger down scrolls the transcript up (UI-042): unpin at once unless a nested scroller takes it.
+          if (dy > 0 && pinned.current && !innerScrollsUp(target, containerRef.current)) {
+            dispatch({ type: "userScrollUp" });
+          }
+        }
       },
       options,
     );
@@ -419,19 +568,37 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
     restoring.current = undefined;
     dispatch({ type: "pin" });
     container.scrollTop = container.scrollHeight;
-    intent.wrote(container.scrollTop);
-    lastPosition.current = scrollPosition(container);
+    const now = scrollPosition(container);
+    programmaticTop.current = now.scrollTop;
+    intent.wrote(now.scrollTop);
+    lastPosition.current = now;
     setFar(false);
     // The button goes away: the keyboard stays on the transcript.
     container.focus({ preventScroll: true });
   };
-  // Every render (new items, measured heights, streaming deltas) follows the bottom or the restore target.
+  // Every render (new items, measured heights, streaming deltas) preserves the anchor across row folds above an
+  // unpinned viewport, or follows the bottom / restore target.
   useLayoutEffect(() => {
-    if (containerRef.current !== null) {
-      follow(containerRef.current);
+    const container = containerRef.current;
+    if (container === null) {
+      pendingRowShift.current = 0;
+      return;
     }
+    const shift = pendingRowShift.current;
+    pendingRowShift.current = 0;
+    if (shift !== 0 && !pinned.current && restoring.current === undefined) {
+      container.scrollTop = Math.max(0, container.scrollTop + shift);
+      const now = scrollPosition(container);
+      programmaticTop.current = now.scrollTop;
+      lastPosition.current = now;
+      if (!intent.active(clock.now())) {
+        intent.wrote(now.scrollTop);
+      }
+    }
+    follow(container);
   });
-  // Growth outside this component's renders (the interactions footer) too.
+  // Growth outside this component's renders (the interactions footer) too, and the view's own height: a phone's
+  // keyboard takes half of it (UI-1866).
   useEffect(() => {
     const container = containerRef.current;
     const content = contentRef.current;
@@ -440,6 +607,7 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
     }
     const observer = new ResizeObserver(() => follow(container));
     observer.observe(content);
+    observer.observe(container);
     return () => observer.disconnect();
   }, [follow]);
   // A navigation command moved the current item: focus it, now if it is rendered, else once it is (a far move renders
@@ -481,10 +649,6 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
     }
     container.scrollTop = top;
   };
-
-  /** Where the virtualizer's rows start, from the scroll container's top: the list sits below the content's padding. */
-  const listOffset = (container: HTMLElement, list: HTMLElement) =>
-    list.getBoundingClientRect().top - container.getBoundingClientRect().top + container.scrollTop;
 
   /** The row at the view's top, from the measurements (estimates for rows never rendered). */
   const topRow = (): number | undefined => {
@@ -604,7 +768,11 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
     }
     if (top !== undefined) {
       event.preventDefault();
-      if (event.key === "End") {
+      if (
+        event.key === "End" ||
+        (event.key === "PageDown" &&
+          atBottom({ scrollTop: top, scrollHeight: container.scrollHeight, clientHeight: container.clientHeight }))
+      ) {
         dispatch({ type: "pin" });
       }
       container.scrollTop = top;
@@ -798,8 +966,18 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
             }
             const now = scrollPosition(event.currentTarget);
             const previous = lastPosition.current;
-            lastPosition.current = now;
-            dispatch({ type: "scroll", ...now, previous });
+            const programmatic = programmaticTop.current;
+            const fromProgrammatic = programmatic !== undefined && Math.abs(now.scrollTop - programmatic) <= 1;
+            if (fromProgrammatic) {
+              programmaticTop.current = undefined;
+            }
+            if (fromProgrammatic && !pinned.current) {
+              lastPosition.current = now;
+              dispatch({ type: "scroll", ...now, previous: now });
+            } else {
+              dispatch({ type: "scroll", ...now, previous });
+              lastPosition.current = nextScrollPosition(pinned.current, previous, now);
+            }
             setFar(farFromBottom(now));
             // The rail slot hears every scroll and whether the user caused it: a follow, a restore, the jump to the
             // bottom or a clamp is not theirs.
@@ -820,6 +998,7 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
           onPointerDown={(event) => {
             if (fromInside(event)) {
               restoring.current = undefined;
+              programmaticTop.current = undefined;
               if (event.target === event.currentTarget) {
                 pressScrollbar();
               }
@@ -828,7 +1007,8 @@ export function Transcript({ threadId, state, footer }: { threadId: string; stat
           onTouchStart={(event) => {
             if (fromInside(event)) {
               restoring.current = undefined;
-              touch(event.target);
+              programmaticTop.current = undefined;
+              touch(event.target, event.touches[0]?.clientY);
             }
           }}
         >

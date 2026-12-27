@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The page draws everything; the system's own bars follow day and night until the page says its colour. -->
+    <style name="Omfp" parent="android:Theme.DeviceDefault.DayNight">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+
+    <!-- The activity that only hands a finished sign-in back draws nothing. -->
+    <style name="Omfp.Unseen" parent="android:Theme.Translucent.NoTitleBar" />
+
+    <color name="icon_background">#12141A</color>
+</resources>

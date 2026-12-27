@@ -56,12 +56,13 @@ import type {
   WindowRequest,
   Workspace,
 } from "@omfp/protocol";
-import type { MethodCaller, Registry, ThreadInit, WorkspaceReady } from "../contracts.ts";
+import type { MethodCaller, Registry, WorkspaceReady } from "../contracts.ts";
 import type { TelemetryHub } from "../telemetry/hosts.ts";
 import type { DaemonOptions } from "./daemon.ts";
 import type { EventLog, TopicSource } from "./event-log.ts";
 import type { ThreadRow } from "./store.ts";
 import type { ThreadRuntime } from "./threads.ts";
+import type { WebBundles } from "./web.ts";
 import type { WorkspaceRuntime } from "./workspaces.ts";
 
 /** Who calls a method. */
@@ -191,6 +192,9 @@ export interface IndexTopic {
 
 /** A thread to create. */
 export interface NewThread {
+  /** Reserved by the local scheduler before any send. Never populated from a public thread request. */
+  readonly reservation?: { readonly runId: string; readonly threadId: string };
+  readonly harness?: NonNullable<ThreadRow["harness"]>;
   workspaceId: string;
   /** A set title; without one the thread is untitled until its first message names it. */
   title?: string;
@@ -206,7 +210,7 @@ export interface NewThread {
    * Its tool list (AGT-500), checked by the caller; absent for every tool. A child gets the tools of this list its
    * parent has, or its parent's list without one (AGT-504).
    */
-  tools?: string[];
+  tools?: readonly string[];
   /** A disposable thread (DMN-1400), deleted once its run settled and nothing waits for it. */
   ephemeral?: boolean;
 }
@@ -244,8 +248,6 @@ export interface ThreadRegistry {
   onStopped(listener: (thread: ThreadRuntime, how: ThreadStop) => void): () => void;
   /** Adds `part` to every thread's summary (a feature's own fields, e.g. its approval mode). */
   extend(part: (thread: ThreadRuntime) => Partial<ThreadSummary>): void;
-  /** Adds `part` to the init data of every thread's host, read at each start (a child's agent kind, AGT-422). */
-  extendInit(part: (thread: ThreadRuntime) => Partial<ThreadInit>): void;
   /** Publishes the thread's summary again (`thread_upserted`), after a change of an `extend` part. */
   publish(id: string): void;
   /**
@@ -253,6 +255,11 @@ export interface ThreadRegistry {
    * stored and published (`thread_upserted`; its workspace too when the place changed).
    */
   update(id: string, patch: ThreadPatch): ThreadRuntime;
+  /**
+   * Moves a top-level non-archived, non-ephemeral, non-job thread to position 0 of its workspace and its workspace to
+   * position 0 (DMN-1922); a no-op when it does not qualify or is already first in the first workspace.
+   */
+  promote(id: string): void;
   /**
    * Moves the thread to another workspace at `position`: its host stops (its next start runs there), its topic and
    * session stay; stored and published with both workspaces. Siblings' places are the caller's (`update`).
@@ -394,6 +401,10 @@ export interface KernelContext {
   readonly hosts: HostHandlers;
   readonly telemetry: TelemetryHub;
   readonly http: HttpRoutes;
+  /** The web bundle served, which an update may change (D-41). */
+  readonly web: WebBundles;
+  /** What a restart for an update waits for (D-41): each says whether it runs something the restart would cut. */
+  readonly busy: Set<() => boolean>;
   readonly paths: KernelPaths;
   /** The options the daemon was started with. */
   readonly options: Readonly<DaemonOptions>;

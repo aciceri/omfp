@@ -1,15 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import {
+  ERROR_CODES,
   formatTopic,
   INDEX_TOPIC,
   jobTopic,
   METHODS,
   type ParamsOf,
+  PROTOCOL_VERSION,
   parseTopic,
   terminalTopic,
   threadTopic,
   viewsTopic,
 } from "../src/index.ts";
+import { WIRE_NAMES } from "./wire-names.ts";
 
 describe("topics", () => {
   // spec: PRT-040, PRT-041, PRT-135
@@ -62,5 +65,19 @@ describe("method table", () => {
     // @ts-expect-error: `text` is required by `thread.prompt`.
     const missing: ParamsOf<"thread.prompt"> = { threadId: "01J" };
     void missing;
+  });
+});
+
+describe("the names of a protocol version", () => {
+  // spec: PRT-636
+  test("are the ones recorded for it, and every earlier version keeps its record", () => {
+    const how =
+      "a name was added, removed or renamed: add a new name to test/wire-names.ts; to remove or rename one, raise " +
+      "PROTOCOL_VERSION and record the new version's names, since clients of this version rely on the old ones";
+    const now: { methods: string[]; errors: string[] } = { methods: [...METHODS], errors: [...ERROR_CODES] };
+    const recorded = WIRE_NAMES[PROTOCOL_VERSION];
+    expect(now, how).toEqual({ methods: [...(recorded?.methods ?? [])], errors: [...(recorded?.errors ?? [])] });
+    const versions = Array.from({ length: PROTOCOL_VERSION }, (_, index) => String(index + 1));
+    expect(Object.keys(WIRE_NAMES), "one record for each version up to this one").toEqual(versions);
   });
 });

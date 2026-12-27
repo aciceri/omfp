@@ -3,6 +3,20 @@
 // method or type it describes. Biome leaves its formatting alone (ui/biome.json), as the generator wrote it.
 
 import type { ProcessState } from "@omfp/core";
+import type * as Chats from "./handoffs.ts";
+import type { ForkOrigin, Handoff, HarnessCatalog, HarnessIdentity } from "./harness.ts";
+import type {
+  CreatedBy,
+  JobInfo,
+  JobsState,
+  JobView,
+  RunInfo,
+  TerminalInfo,
+  TerminalStatus,
+} from "./jobs.ts";
+import type * as Changes from "./overlay.ts";
+import type {SwarmTarget} from "./publication.ts";
+import type { SwarmControl, SwarmPlan, SwarmSummary, SwarmView } from "./swarm.ts";
 
 /** Protocol version announced in `system.hello` (PRT-004). */
 export const PROTOCOL_VERSION = 1;
@@ -202,7 +216,7 @@ export type ApprovalMode =
   /** Runs every tool without asking (the default). */
   | "yolo";
 
-/** One provider of `auth.providers` (PRT-129): one pi-ai can log in to with OAuth. */
+/** One provider of `auth.providers` (PRT-633): one omfp can log in to, with OAuth or an API key. */
 export type AuthProvider = {
   /** A credential authenticates it: a login or key omfp stored, or a key from the environment. */
   authenticated: boolean;
@@ -210,11 +224,13 @@ export type AuthProvider = {
   available: boolean;
   /** pi's provider id, e.g. `anthropic`, `openai-codex`: what `auth.login` takes. */
   id: string;
+  /** What the API key its login asks for is called, e.g. `Gemini API key`; absent when it logs in with OAuth. */
+  keyName?: string;
   /** What the user reads, e.g. `Anthropic (Claude Pro/Max)`. */
   name: string;
 };
 
-/** `auth.providers` result (PRT-129): the providers pi can log in to with OAuth, in pi's order. */
+/** `auth.providers` result (PRT-633): the providers omfp can log in to, in pi's order, the ones with OAuth first. */
 export type AuthProviders = {
   providers: AuthProvider[];
 };
@@ -254,6 +270,16 @@ export type AvailableModel = {
   label?: string;
   /** Search tie-breaker from the catalog: lower comes first, and missing means 0 (PRT-628). */
   rank?: number;
+  /** What the model is for, in its harness's words (PRT-731). */
+  description?: string;
+  /** The reasoning levels this model takes, weakest first (PRT-731). Empty or absent: there is none to choose. */
+  thinkingLevels?: string[];
+  /** The level it runs with when none was chosen, one of `thinkingLevels` (PRT-731). */
+  defaultThinkingLevel?: string;
+  /** What the account runs when no model was chosen (PRT-731). */
+  isDefault?: boolean;
+  /** An earlier model its harness still offers but no longer puts first (PRT-731). */
+  older?: boolean;
 };
 
 /**
@@ -450,27 +476,6 @@ export type CreateWorkspaceParams = {
   name?: string | null;
 };
 
-/**
- * The principal behind a created entity: the user, the agent of a thread, or an MCP client outside omfp,
- * named by the provenance's `client`.
- */
-export type CreatedBy =
-  | {
-    kind: "user";
-  }
-  | {
-    kind: "thread";
-    threadId: string;
-  }
-  | {
-    kind: "mcp";
-  }
-  /** A run of the declared job `job` of the entity's workspace (PRT-209). */
-  | {
-    job: string;
-    kind: "job";
-  };
-
 /** Daemon-wide values that apply without a restart (PRT-231); an absent value is the default. */
 export type DaemonSettings = {
   /**
@@ -549,13 +554,29 @@ export type ErrorBody = {
 };
 
 /** Error codes; a closed set. */
-export type ErrorCode =
-  | "unauthorized" | "bad_request" | "not_found" | "conflict" | "already_resolved" | "limit_reached" | "version_mismatch" | "thread_failed" | "git_error" | "internal"
-  /**
-   * The agent side refused or failed (the name is the omp era's, kept on the wire): pi refused a prompt or a model
-   * change, a login failed, a plugin's call failed (the live voice).
-   */
-  | "omp_error";
+/** Every error code, written once: the type of a code and the check of one both come from this list. */
+export const ERROR_CODES = [
+  "unauthorized",
+  "bad_request",
+  "not_found",
+  "conflict",
+  "already_resolved",
+  "limit_reached",
+  "version_mismatch",
+  "thread_failed",
+  "internal",
+  // The agent side refused or failed (the name is the omp era's, kept on the wire): pi refused a prompt or a model
+  // change, a login failed, a plugin's call failed (the live voice).
+  "omp_error",
+  "unsupported",
+] as const;
+
+export type ErrorCode = (typeof ERROR_CODES)[number];
+
+/** Whether `code` is an error code of the protocol. */
+export function isErrorCode(code: unknown): code is ErrorCode {
+  return ERROR_CODES.some((known) => known === code);
+}
 
 /** A file found by `workspaces.find_file` (DMN-1472). */
 export type FileCandidate = {
@@ -677,18 +698,6 @@ export type FontSettings = {
   ui?: string | null;
 };
 
-/** Where a forked thread comes from (PRT-401): the source thread and the message it was forked at. */
-export type ForkOrigin = {
-  /** The pi session entry the fork ends at; absent when the whole session was copied. */
-  entryId?: string | null;
-  /** The first line of that entry's message text (at most 120 characters). */
-  message?: string | null;
-  /** The source thread; it may have been deleted since. */
-  threadId: string;
-  /** The source's title when it was forked. */
-  title: string;
-};
-
 /** `threads.fork` params. */
 export type ForkParams = {
   /**
@@ -701,6 +710,8 @@ export type ForkParams = {
 
 /** `system.hello`: first frame of every connection (PRT-001). */
 export type HelloParams = {
+  /** Accept the per-agent unsupported error (PRT-638). */
+  agentVersion?: 1;
   /** Accept image URLs instead of inline data in thread topics (DMN-1697). */
   imageUrls?: boolean;
   /** Client name, recorded as provenance, e.g. `omfp/web`. */
@@ -789,7 +800,42 @@ export type IndexEvent =
   | {
     kind: "login_changed";
     login?: LoginActivity | null;
+  }
+  /** Another web bundle is served, or an update waits for a restart (PRT-670): replaces `release`. */
+  | {
+    kind: "release_changed";
+    release: ReleaseStatus | null;
   };
+
+/** What a window needs to know of updates (PRT-670). */
+export type ReleaseStatus = {
+  /** The update that waits until the daemon may restart; its title, `null` for a return to the installed version. */
+  pending: { title: string | null } | null;
+  /** The mark of the page the daemon serves now: a window showing another one is outdated. `null` when unmarked. */
+  web: string | null;
+};
+
+/** A version of omfp made over the installed one (D-41). */
+export type ReleaseInfo = {
+  /** ISO 8601. */
+  createdAt: string;
+  id: string;
+  title: string;
+};
+
+/** Result of `releases.list`, `releases.apply` and `releases.undo` (PRT-671). */
+export type ReleasesState = {
+  /** The release chosen; `null` is the installed version. */
+  current: string | null;
+  /** Where `releases.undo` goes; `null` is the installed version. */
+  previous: string | null;
+  /** The release last taken back because it did not run. */
+  problem: { message: string; release: string } | null;
+  /** The newest first. */
+  releases: ReleaseInfo[];
+  /** Whether `current` still waits for the daemon's restart. */
+  waiting: boolean;
+};
 
 /** State of the `index` topic. */
 export type IndexSnapshot = {
@@ -805,6 +851,8 @@ export type IndexSnapshot = {
    * `auth.status` does, then every `auth.status` and every login or logout again.
    */
   models?: number | null;
+  /** The page served and a waiting update (PRT-670); missing or `null` before the daemon knows. */
+  release?: ReleaseStatus | null;
   settings: Settings;
   theme: Theme;
   threads: ThreadSummary[];
@@ -848,57 +896,6 @@ export type JobCounts = {
   total: number;
 };
 
-/**
- * A job an init file or eval declares (`ctx.jobs.define`, DMN-990) with its defaults filled in (PRT-200); a job of
- * code (`run`) has neither `command` nor `prompt`.
- */
-export type JobDefinition = {
-  /** `sh -c` command; at most one of `command` and `prompt`. */
-  command?: string | null;
-  /** Folder of a command run, relative to the workspace folder. */
-  cwd?: string | null;
-  description?: string | null;
-  enabled: boolean;
-  missed: MissedPolicy;
-  prompt?: JobPrompt | null;
-  restart: RestartPolicy;
-  /** The cron expression of a `schedule` job. */
-  schedule?: string | null;
-  trigger: JobTrigger;
-};
-
-/** Change on a `job/<id>` topic, whose state is a `JobState` (PRT-041). */
-export type JobEvent =
-  /** One more output line. */
-  | {
-    kind: "job_output";
-    stream: JobStream;
-    text: string;
-  }
-  /** The shell exited and both outputs closed. */
-  | {
-    code?: number | null;
-    endedAt: number;
-    kind: "job_exited";
-    signal?: number | null;
-  };
-
-/** A shell command the daemon runs for a workspace (DMN-080). */
-export type JobInfo = {
-  /** Run as `sh -c <command>` in the workspace folder. */
-  command: string;
-  id: string;
-  startedAt: number;
-  status: JobStatus;
-  workspaceId: string;
-};
-
-/** One output line of a job, without its line break. */
-export type JobLine = {
-  stream: JobStream;
-  text: string;
-};
-
 /** `jobs.run` params (PRT-204): one declared job of a workspace. */
 export type JobNameParams = {
   job: string;
@@ -929,31 +926,10 @@ export type JobOutputParams = {
   maxChars?: number | null;
 };
 
-/** The prompt a prompt job sends (DMN-992). */
-export type JobPrompt = {
-  approvalMode?: string | null;
-  /** The thread a run creates is disposable, as `threads.create`'s `ephemeral` (DMN-1403); not with `reuse`. */
-  ephemeral?: boolean | null;
-  model?: string | null;
-  text: string;
-  thinkingLevel?: string | null;
-  thread: PromptThread;
-  /** The tool list of the thread a run creates, as `threads.create`'s `tools` (DMN-1320); absent: every tool. */
-  tools?: string[] | null;
-};
-
 /** Params naming one job. */
 export type JobRef = {
   jobId: string;
 };
-
-/** How a run ended, or that it still runs (DMN-330). */
-export type JobRunStatus =
-  | "running" | "succeeded" | "failed" | "killed"
-  /** Not started: the job still ran, or its reused thread was busy (`reason`). */
-  | "skipped"
-  /** Still running when the daemon stopped. */
-  | "interrupted";
 
 /** `jobs.runs` result (PRT-203): newest first. */
 export type JobRuns = {
@@ -973,96 +949,63 @@ export type JobRunsParams = {
   workspaceId: string;
 };
 
-/** State of a `job/<id>` topic (PRT-041). */
-export type JobState = {
-  /** How many older lines were left out. */
-  dropped: number;
-  job: JobInfo;
-  /** The newest lines, at most 1 MiB of text, oldest first. */
-  lines: JobLine[];
+/** A workspace shortcut. Use canonical OMFP tokens. Replacing an existing chord requires its exact command ID. */
+export type PaletteShortcut = {
+  readonly mode: "normal" | "view" | "threads" | "insert";
+  readonly keys: string;
+  readonly replaces?: string;
 };
 
-/** A job's process state (DMN-080). */
-export type JobStatus =
-  | {
-    state: "running";
-  }
-  /** The shell exited and both outputs closed. */
-  | {
-    /** Exit code; `null` when a signal ended it. */
-    code?: number | null;
-    endedAt: number;
-    /** The signal that ended it, if any. */
-    signal?: number | null;
-    state: "exited";
-  };
-
-/** Which output of a job a line comes from. */
-export type JobStream = "stdout" | "stderr";
-
-/** When a declared job runs (DMN-990). */
-export type JobTrigger =
-  /** Only when asked. */
-  | "manual"
-  /** At the times of its cron `schedule` (DMN-323). */
-  | "schedule"
-  /** Kept running (DMN-326). */
-  | "service";
-
-/** A declared job with its state (PRT-200). */
-export type JobView = {
-  job: JobDefinition;
-  /** The newest finished run that was not skipped. */
-  lastRun?: RunInfo | null;
-  name: string;
-  /** The next time of a schedule or a waiting service's restart (Unix ms). */
-  nextAt?: number | null;
-  /** The running run. */
-  run?: RunInfo | null;
-  status: JobViewStatus;
+/** A named preset for one registered command. Its full name in the command line is quick.<id>. */
+export type PaletteItem = {
+  readonly id: string;
+  readonly title: string;
+  readonly command: string;
+  readonly args?: readonly string[];
+  readonly keywords?: readonly string[];
+  readonly pinned?: boolean;
+  readonly shortcuts?: readonly PaletteShortcut[];
 };
 
-/** Where a declared job stands (PRT-200). */
-export type JobViewStatus =
-  | "disabled" | "idle" | "running"
-  /** A service between restarts (`nextAt`). */
-  | "waiting"
-  /** A service killed through the protocol, or one that ended under `on-failure` without failing. */
-  | "stopped";
+/** A revision belongs to one workspace. Undo swaps the last two configurations under a fresh revision. */
+export type PaletteData = {
+  readonly revision: string;
+  readonly actions: readonly PaletteItem[];
+  readonly canUndo: boolean;
+};
 
-/** Change on a `jobs/<workspaceId>` topic, whose state is a `JobsState` (PRT-200). */
-export type JobsEvent =
-  /** The whole state: a file was applied or refused. */
-  | {
-    error?: string | null;
-    jobs: JobView[];
-    kind: "jobs_set";
-  }
-  /** One job changed, or appeared; replace it by name. */
-  | {
-    job: JobView;
-    kind: "job_updated";
-  }
-  /** A run started; the job's state comes with `job_updated`. */
-  | {
-    kind: "run_started";
-    run: RunInfo;
-  }
-  /** A run ended; the job's state comes with `job_updated`. */
-  | {
-    kind: "run_ended";
-    run: RunInfo;
-  };
+/** Query available commands by name or binding. Results show at most 40 at a time. */
+export type PaletteListParams = {
+  readonly workspaceId: string;
+  readonly query?: string;
+  readonly offset?: number;
+};
 
-/** State of a `jobs/<workspaceId>` topic (PRT-200). */
-export type JobsState = {
-  /**
-   * What is wrong with the declarations, one line each: an init file that failed to load (`<file>: <message>`), an
-   * invalid schedule (`jobs.<name>.schedule: <reason>`); `null` when nothing is.
-   */
-  error?: string | null;
-  /** The jobs the workspace declares, by name. */
-  jobs: JobView[];
+/** Command metadata from one window. Excludes preset arguments, drafts and implementation code. */
+export type PaletteCommand = {
+  readonly id: string;
+  readonly title: string;
+  readonly aliases: readonly string[];
+  readonly keys: readonly { readonly keys: string; readonly mode: KeymapMode }[];
+};
+
+/** The current actions plus the last focused compatible window, if one is reporting. */
+export type PaletteList = PaletteData & {
+  readonly window: { readonly windowId: number; readonly commands: readonly PaletteCommand[]; readonly total: number } | null;
+};
+
+/** Put replaces one entire action by id. Remove, reset and undo are explicit operations. */
+export type PaletteOperation =
+  | { readonly kind: "put"; readonly action: PaletteItem }
+  | { readonly kind: "remove"; readonly id: string }
+  | { readonly kind: "reset" }
+  | { readonly kind: "undo" };
+
+/** Supply the workspace's most recent palette.list revision as expected. No command runs during an edit. */
+export type PaletteEditParams = {
+  readonly workspaceId: string;
+  readonly expected: string;
+  readonly change: PaletteOperation;
 };
 
 /** One key binding over the defaults (UI-097): the user's `ctx.keys.bind` (DMN-1272) or a `settings.set` one. */
@@ -1289,12 +1232,6 @@ export type SteerParams = MessageParams & {
   onlyWhileRunning?: boolean;
 };
 
-/** What a schedule does with times the daemon missed (DMN-325). */
-export type MissedPolicy =
-  | "skip"
-  /** One catch-up run, however many times were missed. */
-  | "run";
-
 /** How much the UI animates (UI-145); `prefers-reduced-motion: reduce` caps it at `none`. */
 export type Motion =
   /** Every effect of the motion catalogue (default). */
@@ -1505,13 +1442,6 @@ export type PromptResult = {
   promptId: string;
 };
 
-/** Which thread a prompt run sends to (DMN-992). */
-export type PromptThread =
-  /** A new thread per run. */
-  | "new"
-  /** The job's own thread, made on first use. */
-  | "reuse";
-
 /** Who created an entity. */
 export type Provenance = {
   /** `client` of the creating connection's `system.hello`. */
@@ -1670,9 +1600,6 @@ export type RespondParams = {
   threadId: string;
 };
 
-/** When a service starts again after its run ended (DMN-326). */
-export type RestartPolicy = "always" | "on-failure";
-
 /** Why a window did not run a command (PRT-124). */
 export type RunFailure =
   /** No command answers to the name in the global scope. */
@@ -1691,36 +1618,6 @@ export type RunInWindowParams = {
   windowId?: number | null;
   workspaceId?: string | null;
 };
-
-/** One run of a job (DMN-330); its id is a job id (`job/<id>`, `jobs.kill`). */
-export type RunInfo = {
-  /** The command a command run ran (its output is `job/<id>`); `null` for a prompt run. */
-  command?: string | null;
-  endedAt?: number | null;
-  exitCode?: number | null;
-  id: string;
-  /** The declared job; `null` for a transient run. */
-  job?: string | null;
-  /** Why it was skipped or could not start. */
-  reason?: string | null;
-  signal?: number | null;
-  startedAt: number;
-  /** Who asked; `null` for the scheduler and the supervisor. */
-  startedBy?: CreatedBy | null;
-  status: JobRunStatus;
-  /** A prompt run's thread. */
-  threadId?: string | null;
-  trigger: RunTrigger;
-  workspaceId: string;
-};
-
-/** What started a run (DMN-330). */
-export type RunTrigger =
-  | "manual" | "schedule" | "service"
-  /** A catch-up run for missed times (DMN-325). */
-  | "missed"
-  /** A transient run of `jobs.start`. */
-  | "start";
 
 /** `threads.search` params (DMN-076). */
 export type SearchThreadsParams = {
@@ -1810,6 +1707,8 @@ export type Settings = {
    * `command: ""` removes a default binding.
    */
   keymap: KeymapEntry[];
+  /** The ways of working the user's init file declares (D-42), in its order; absent when it declares none. */
+  modi?: Modus[] | null;
   /**
    * The shell's slots the user's init file fills (`ctx.shell.slot(name, ref)`, e.g. a flavor's `left`), by slot: a
    * widget reference as declared, a module path as `./widgets/shell.<slot>`, the user's widget of that name (the
@@ -1825,6 +1724,20 @@ export type Settings = {
    * (UI-100), as the daemon serves it to a workspace whose host is still loading; absent when it declares no view.
    */
   views?: SettingsViews | null;
+};
+
+/**
+ * A way of working (D-42, `ctx.modi.define`): views and keys a window puts over whatever workspace it shows. Which one
+ * a window is in is the window's own; threads, files and data are the same in all of them.
+ */
+export type Modus = {
+  id: string;
+  title: string;
+  description?: string;
+  /** The first is where the modus opens. */
+  views: SettingsView[];
+  /** Bindings over the workspace's. */
+  keymap: KeymapEntry[];
 };
 
 /** The views of {@link Settings}. */
@@ -1918,34 +1831,6 @@ export type TerminalCursor = {
   visible: boolean;
 };
 
-/** Change on a `terminal/<id>` topic (TRM-100). */
-export type TerminalEvent =
-  /** Raw PTY bytes, base64-encoded for JSON transport. */
-  | {
-    data: string;
-    kind: "output";
-  }
-  /** The PTY child exited. */
-  | {
-    code?: number | null;
-    endedAt: number;
-    kind: "exited";
-  };
-
-/** An interactive PTY session (TRM-100). */
-export type TerminalInfo = {
-  cols: number;
-  /** Run as `sh -c <command>` attached to a PTY. */
-  command: string;
-  /** Absolute working directory selected under the workspace. */
-  cwd: string;
-  id: string;
-  rows: number;
-  startedAt: number;
-  status: TerminalStatus;
-  workspaceId: string;
-};
-
 /** `terminals.input` params (TRM-101): raw bytes encoded as base64 for JSON transport. */
 export type TerminalInputParams = {
   data: string;
@@ -1986,27 +1871,6 @@ export type TerminalScreenParams = {
   waitMs?: number | null;
 };
 
-/** State of a `terminal/<id>` topic (TRM-100, TRM-103). */
-export type TerminalState = {
-  /** Raw bytes dropped from the bounded scrollback. */
-  dropped: number;
-  /** Base64-encoded PTY bytes, oldest first; the client feeds these to its emulator. */
-  scrollback: string[];
-  terminal: TerminalInfo;
-};
-
-/** The process state of a daemon-owned PTY session (TRM-100). */
-export type TerminalStatus =
-  | {
-    state: "running";
-  }
-  /** The shell exited; PTY output is still available in the topic snapshot. */
-  | {
-    code?: number | null;
-    endedAt: number;
-    state: "exited";
-  };
-
 /** The user's theme: CSS applied after the built-in tokens (DMN-1273). */
 export type Theme = {
   /** `null`: the built-in themes only. */
@@ -2030,6 +1894,14 @@ export type ThreadList = {
 
 /** Params naming one thread. */
 export type ThreadRef = {
+  threadId: string;
+};
+
+/** `threads.tag` params (DMN-2091): single words, stored lowercase and without a leading `#`. */
+export type TagThreadParams = {
+  add?: readonly string[] | null;
+  /** Applied after `add`. */
+  remove?: readonly string[] | null;
   threadId: string;
 };
 
@@ -2081,8 +1953,32 @@ export type ThreadSession = {
   workspaceId: string;
 };
 
+/** Live queue depth and pacing of a thread whose queue is non-empty (DMN-2094, PRT-746). */
+export type ThreadQueueSummary = {
+  /** Queued steering messages waiting to run. */
+  steering: number;
+  /** Queued follow-up messages waiting to run. */
+  followUp: number;
+  /** Messages enqueued in the rolling 5-minute pacing window. */
+  enqueued: number;
+  /** Queued messages dequeued for processing in the rolling 5-minute pacing window. */
+  processed: number;
+  /** Unix ms when the oldest currently waiting message entered the queue. */
+  oldestAt: number;
+  /** Unix ms when the rolling pacing window started (earliest recorded event in the window, else `oldestAt`). */
+  since: number;
+  /** True while messages arrive faster than the thread drains them, or a backlog of 3+ waits with zero drains. */
+  lagging: boolean;
+};
+
 /** What the thread list shows about a thread. */
 export type ThreadSummary = {
+  /** An independent native profile, fixed when the thread was created (PRT-639). Absent on Pi. */
+  harness?: HarnessIdentity;
+  /** A scheduler owns the thread's turns, including follow-ups (AGT-535). */
+  swarmId?: string;
+  /** Optional agent operations this thread offers. Absent for legacy peers (PRT-638). */
+  agentMethods?: readonly string[];
   /**
    * The background jobs the thread's agent started that run, then the newest of those that ended, at most 3, in the
    * order they started (PRT-354); absent when there is none.
@@ -2126,15 +2022,19 @@ export type ThreadSummary = {
   /** Whether the thread's host runs, starts, stopped or failed. */
   process: ProcessState;
   provenance: Provenance;
+  /** Live queue depth and pacing while at least one message waits (DMN-2094, PRT-746); absent when empty. */
+  queue?: ThreadQueueSummary;
   /** A child that windows may show but not send anything (AGT-421); absent when they may. */
   readOnly?: boolean;
   /** Idle with nothing queued or pending (pi's `agent_settled`). */
   settled: boolean;
+  /** The user's tags (`threads.tag`, PRT-745): lowercase, without `#`, in alphabetical order; absent without any. */
+  tags?: readonly string[];
   /** `""` until the first message (DMN-1070). */
   title: string;
   titleSource: TitleSource;
   /** The thread's only tools (`threads.create`'s `tools`, AGT-500, PRT-490); absent for a thread with every tool. */
-  tools?: string[];
+  tools?: readonly string[];
   updatedAt: number;
   /** The workspace the thread lives in: its session's working directory is the workspace folder. */
   workspaceId: string;
@@ -2327,6 +2227,9 @@ export type ViewsEvent =
   | {
     keymap: WorkspaceBinding[];
     kind: "views_keymap";
+    /** PRT-655. Older daemons omit this field. */
+    palette?: PaletteData;
+    overlay?: Changes.OverlaySnapshot;
   }
   /** The workspace's window modules (`ctx.window.load`) or their files changed: replaces `init`. */
   | {
@@ -2346,6 +2249,9 @@ export type ViewsFile = null | unknown;
 
 /** State of a `views/<workspaceId>` topic (PRT-040, DMN-970). */
 export type ViewsState = {
+  /** Workspace command presets and shortcuts (PRT-655). Absent until the first edit. */
+  palette?: PaletteData;
+  overlay?: Changes.OverlaySnapshot;
   /**
    * What the workspace's init files declare (PRT-510), while live changes (`views.set`, `views.mount`, …) make
    * `manifest` something else; `null` or absent when `manifest` is what they declare. A window tells the nodes the
@@ -2533,6 +2439,8 @@ export type WindowContext = "thread" | "draft" | "workspace";
 
 /** What a window shows besides its widgets (PRT-122): sent as `widgets.report`'s `window`. */
 export type WindowReport = {
+  /** PRT-655. A bounded catalog for agents editing this workspace's palette. */
+  palette?: readonly PaletteCommand[];
   /** The view the window shows; `null` without a workspace. */
   activeView?: string | null;
   /** The commands registered beyond the built-ins: by an init file or a workspace or user widget. */
@@ -2544,6 +2452,8 @@ export type WindowReport = {
   desktop?: DesktopWindow | null;
   /** Whether the window has the focus. */
   focused?: boolean;
+  /** The modus it is in (D-42); `null` or absent for none. */
+  modus?: string | null;
   /** The thread the window shows; `null` for none. */
   threadId?: string | null;
   /**
@@ -2598,6 +2508,8 @@ export type WindowRequest =
     name: string;
     placeholder?: string | null;
     providerId: string;
+    /** The text is a secret, an API key (PRT-634): the window masks it. */
+    secret?: true;
   }
   /** Close the matching login input without answering it (PRT-627). */
   | {
@@ -2630,6 +2542,8 @@ export type WindowState = {
   /** The errors it shows of init files (UI-304). */
   fileErrors: FileErrorReport[];
   focused: boolean;
+  /** The modus it is in (D-42); `null` for none. */
+  modus: string | null;
   threadId?: string | null;
   views: WindowView[];
   /** The workspace and user widgets of its current view (PRT-043). */
@@ -2649,6 +2563,8 @@ export type WindowSummary = {
   /** How many errors it shows: init files (`fileErrors`) and widgets in an error state. */
   errors: number;
   focused: boolean;
+  /** The modus it is in (D-42), changed with `windows.run { command: "modus.<id>" }`; `null` for none. */
+  modus: string | null;
   threadId?: string | null;
   /** The window's connection number (`system.hello`'s `connection`). */
   windowId: number;
@@ -2752,6 +2668,10 @@ export type WriteFileParams = {
 
 /** Params and result type of every method (PRT-010). */
 export interface Methods {
+  "releases.list": { params: Empty; result: ReleasesState };
+  "releases.apply": { params: { id: string }; result: ReleasesState };
+  "releases.undo": { params: Empty; result: ReleasesState };
+  "releases.restart": { params: Empty; result: Empty };
   "system.hello": { params: HelloParams; result: HelloResult };
   "subscribe": { params: SubscribeParams; result: SubscribeResult };
   "unsubscribe": { params: TopicParams; result: Empty };
@@ -2766,11 +2686,37 @@ export interface Methods {
   "workspaces.find_file": { params: FindFileParams; result: FileCandidates };
   "workspaces.write_file": { params: WriteFileParams; result: FileWritten };
   "workspaces.reorder": { params: ReorderWorkspaceParams; result: Empty };
+  "harnesses.list": { params: { workspaceId: string }; result: HarnessCatalog };
+  "harnesses.create": {
+    params: Pick<CreateThreadParams, "title" | "prompt" | "images" | "thinkingLevel"> & {
+      workspaceId: string;
+      offer: string;
+      access: HarnessIdentity["access"];
+      /** The `id` of a model of the account's `harnesses.models` (PRT-732). */
+      model?: string;
+    };
+    result: ThreadSummary;
+  };
+  "harnesses.models": { params: { workspaceId: string; offer: string }; result: AvailableModels };
+  "harnesses.handoff": { params: Handoff; result: ThreadSummary };
+  "handoffs.list": { params: ReturnType<typeof Chats.ChatSource>; result: ReturnType<typeof Chats.HandoffIndex> };
+  "handoffs.send": { params: ReturnType<typeof Chats.SendDraft>; result: ReturnType<typeof Chats.HandoffRef> };
+  "handoffs.inbox": { params: Empty; result: ReturnType<typeof Chats.HandoffInbox> };
+  "handoffs.open": { params: ReturnType<typeof Chats.HandoffRef>; result: ReturnType<typeof Chats.OpenHandoff> };
+  "handoffs.dismiss": { params: ReturnType<typeof Chats.DismissDraft>; result: ReturnType<typeof Chats.HandoffRef> };
+  "handoffs.start": { params: ReturnType<typeof Chats.StartDraft>; result: ThreadSummary };
+  "swarms.start": { params: SwarmPlan; result: SwarmView };
+  "swarms.list": { params: { workspaceId: string; before?: string }; result: { runs: readonly SwarmSummary[] } };
+  "swarms.get": { params: { runId: string }; result: SwarmView };
+  "swarms.control": { params: SwarmControl; result: SwarmView };
+  "swarms.offers": { params: { workspaceId: string }; result: HarnessCatalog };
+  "swarms.targets": { params: { workspaceId: string }; result: readonly SwarmTarget[] };
   "threads.create": { params: CreateThreadParams; result: ThreadSummary };
   "threads.update": { params: UpdateThreadParams; result: ThreadSummary };
   "threads.reorder": { params: ReorderThreadParams; result: Empty };
   "threads.archive": { params: ThreadCloseParams; result: Empty };
   "threads.unarchive": { params: ThreadRef; result: Empty };
+  "threads.tag": { params: TagThreadParams; result: ThreadSummary };
   "threads.delete": { params: ThreadCloseParams; result: Empty };
   "threads.fork": { params: ForkParams; result: ThreadSummary };
   "threads.search": { params: SearchThreadsParams; result: ThreadSearchResults };
@@ -2801,6 +2747,11 @@ export interface Methods {
   "theme.set": { params: Theme; result: Empty };
   "settings.get": { params: Empty; result: Settings };
   "settings.set": { params: SetSettingsParams; result: Settings };
+  "palette.list": { params: PaletteListParams; result: PaletteList };
+  "palette.edit": { params: PaletteEditParams; result: PaletteData };
+  "overlay.inspect": { params: Changes.OverlayQuery; result: Changes.OverlayInspection };
+  "overlay.preview": { params: Changes.OverlayProposal; result: Changes.OverlayPreview };
+  "overlay.edit": { params: Changes.OverlayProposal; result: Changes.OverlayInspection };
   "views.set": { params: SetViewsParams; result: Empty };
   "views.reset": { params: WorkspaceRef; result: Empty };
   "widgets.copy": { params: CopyWidgetParams; result: WidgetCopied };
@@ -2860,110 +2811,3 @@ export interface Methods {
 export type MethodName = keyof Methods;
 export type ParamsOf<M extends MethodName> = Methods[M]["params"];
 export type ResultOf<M extends MethodName> = Methods[M]["result"];
-
-/** Every method name, in table order. */
-export const METHODS: readonly MethodName[] = [
-  "system.hello",
-  "subscribe",
-  "unsubscribe",
-  "watch",
-  "subscribe.pending",
-  "fs.complete",
-  "workspaces.create",
-  "workspaces.update",
-  "workspaces.remove",
-  "workspaces.rescan",
-  "workspaces.read_file",
-  "workspaces.find_file",
-  "workspaces.write_file",
-  "workspaces.reorder",
-  "threads.create",
-  "threads.update",
-  "threads.reorder",
-  "threads.archive",
-  "threads.unarchive",
-  "threads.delete",
-  "threads.fork",
-  "threads.search",
-  "thread.prompt",
-  "thread.steer",
-  "thread.follow_up",
-  "thread.abort",
-  "thread.queue.remove",
-  "thread.queue.promote",
-  "thread.set_model",
-  "thread.set_thinking",
-  "thread.models",
-  "thread.thinking_levels",
-  "thread.commands",
-  "thread.compact",
-  "thread.tree",
-  "thread.navigate",
-  "thread.label",
-  "thread.bash",
-  "thread.state",
-  "thread.session",
-  "thread.restart",
-  "thread.resume",
-  "thread.stop",
-  "interaction.respond",
-  "card.answer",
-  "theme.get",
-  "theme.set",
-  "settings.get",
-  "settings.set",
-  "views.set",
-  "views.reset",
-  "widgets.copy",
-  "widgets.state_set",
-  "widgets.report",
-  "widgets.compile",
-  "jobs.start",
-  "jobs.kill",
-  "jobs.output",
-  "terminals.start",
-  "terminals.screen",
-  "terminals.input",
-  "terminals.resize",
-  "terminals.kill",
-  "jobs.list",
-  "jobs.runs",
-  "jobs.run",
-  "jobs.enable",
-  "views.errors",
-  "windows.list",
-  "windows.state",
-  "windows.run",
-  "windows.check_widget",
-  "windows.answer",
-  "notify.send",
-  "agents.notify",
-  "agents.open_file",
-  "agents.set_title",
-  "push.key",
-  "push.subscribe",
-  "push.unsubscribe",
-  "push.devices",
-  "views.mount",
-  "views.mount_update",
-  "views.unmount",
-  "prompts.history",
-  "threads.list",
-  "workspaces.list",
-  "workspaces.mcp_servers",
-  "workspace.call",
-  "user.call",
-  "workspaces.reload_init",
-  "workspaces.check",
-  "thread.mcp_servers",
-  "thread.mcp_reconnect",
-  "mcp.test",
-  "mcp.tools",
-  "mcp.call",
-  "auth.status",
-  "auth.models",
-  "auth.providers",
-  "auth.login",
-  "auth.login_cancel",
-  "auth.logout",
-];

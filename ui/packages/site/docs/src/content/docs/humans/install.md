@@ -14,8 +14,11 @@ On Linux and on macOS with Apple silicon: `nix profile install github:aciceri/om
 window, the daemon and the web UI, on `x86_64-linux`, `aarch64-linux` and `aarch64-darwin`; `.#omfp-headless` is the
 daemon and the web UI alone, for servers. On macOS the package also holds `Applications/omfp.app`: in
 `environment.systemPackages` of nix-darwin it shows up in `/Applications/Nix Apps`, in `home.packages` of home-manager
-in `~/Applications/Home Manager Apps`, so Spotlight and Launchpad find it. The app is ad-hoc signed: macOS asks for the
-microphone again after each update.
+in `~/Applications/Home Manager Apps`. Open it from there, or run `omfp desktop` in a terminal. When home-manager links
+that folder into the Nix store, Spotlight does not list the app. The module's `services.omfp.enable` therefore also
+copies it to `~/Applications`; with the package alone, `targets.darwin.copyApps.enable` (and
+`targets.darwin.linkApps.enable = false`) copies it instead of linking. The app is ad-hoc signed: macOS asks for the microphone
+again after each update.
 
 ## Without Nix
 
@@ -101,6 +104,19 @@ systemd user service:
   };
   ```
 
+- **home-manager on macOS**: macOS has no systemd, so the same module needs
+  [SystemL](https://github.com/cognivore/systeml), which runs systemd user services there. Import both modules:
+
+  ```nix
+  imports = [
+    systeml.homeManagerModules.default
+    omfp.homeManagerModules.default
+  ];
+  services.omfp.enable = true;   # `tray` is for Linux
+  ```
+
+  The daemon finds the agents' tools in your home-manager profile, `~/.local/bin`, Homebrew and the system's folders;
+  add others with `systemd.user.services.omfp.Service.Environment`.
 - **NixOS without home-manager**: `systemd.packages = [ omfp.packages.${pkgs.system}.omfp ];` and
   `systemd.user.services.omfp.wantedBy = [ "default.target" ];`. A profile install:
   `systemctl --user link ~/.nix-profile/lib/systemd/user/omfp.service && systemctl --user enable --now omfp`.

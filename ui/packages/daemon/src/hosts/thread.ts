@@ -5,30 +5,32 @@
  * thread's `process` events. The thread features (`pi/features/index.ts`) get a `ThreadHostContext`: their extension
  * parts run in the session's inline extension, their `attach` once the session exists, before `init` answers.
  *
- * `thread.prompt` answers once pi accepted the prompt (it started a run, queued it, or handled it as a command), not
- * when the run ends; a prompt pi refuses fails the call, and a prompt that fails after it was accepted shows as a
- * failed assistant reply. The agent's turns, model requests and tool calls are spans (`telemetry/agent.ts`).
+ * The host answers the conversation (`agent/conversation.ts`) with pi: `say` answers once pi accepted the prompt (it
+ * started a run, queued it, or handled it as a command), not when the run ends; a prompt pi refuses fails the call,
+ * and a prompt that fails after it was accepted shows as a failed assistant reply. The agent's turns, model requests
+ * and tool calls are spans (`telemetry/agent.ts`).
  */
 
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import type { ThreadEvent } from "@omfp/core";
+import { Conversation, type Said, type Taken } from "../agent/conversation.ts";
+import { readyWithOperations } from "../agent/offer.ts";
+import { Voice } from "../agent/operations.ts";
+import { serve } from "../capability.ts";
 import {
   type KernelCall,
   KernelMethodsForThreads,
-  type PromptAccepted,
-  type PromptParams,
   type ThreadEventNotice,
   type ThreadInit,
-  ThreadMethods,
   ThreadNotices,
   type ThreadReady,
-  type VoiceLogTurn,
 } from "../contracts.ts";
 import { extensionErrorEvent, historyEvent, piEvent, promptFailureEvent } from "../pi/adapter.ts";
 import type { ThreadHostContext } from "../pi/feature.ts";
 import { THREAD_FEATURES } from "../pi/features/index.ts";
 import { models, requireUsableModel } from "../pi/features/models.ts";
-import { noteQueued, queueLiteralSteer } from "../pi/features/session-ops.ts";
+import { noteQueued, queueLiteralSteer, stop } from "../pi/features/session-ops.ts";
+import { answer } from "../pi/features/tools.ts";
 import { bindThreadSession, createThreadSession } from "../pi/session.ts";
 import { recordVoiceLog } from "../pi/voice-log.ts";
 import { RpcFailure } from "../rpc.ts";
@@ -75,25 +77,27 @@ serveHost<ThreadInit>(async (endpoint, init): Promise<ThreadReady> => {
   for (const feature of THREAD_FEATURES) {
     if (feature !== models) await feature.attach?.(host);
   }
-  endpoint.handle(ThreadMethods.prompt, (params) => {
-    requireUsableModel(host);
-    return prompt(session, params as PromptParams, send, telemetry);
-  });
-  endpoint.handle(ThreadMethods.abort, async () => {
-    await session.abort();
-    return null;
+  serve(endpoint, Conversation, {
+    say: async (said) => {
+      requireUsableModel(host);
+      return say(session, said, send, telemetry);
+    },
+    stop: () => stop(session),
+    answer: async (answered) => answer(host, answered),
   });
   // Accept every finalized call into this worker before waiting for pi to settle. The drain can then persist
   // the whole queue after aborting the current run, without needing any more requests from the user host.
   let voiceLogs = Promise.resolve();
-  endpoint.handle(ThreadMethods.recordVoiceLog, (params) => {
-    const write = voiceLogs.then(() => recordVoiceLog(session, (params as { turns: VoiceLogTurn[] }).turns));
-    // A failed append must not poison subsequent calls; its own caller still receives the failure.
-    voiceLogs = write.then(
-      () => undefined,
-      () => undefined,
-    );
-    return write;
+  serve(endpoint, Voice, {
+    recordVoiceLog: ({ turns }) => {
+      const write = voiceLogs.then(() => recordVoiceLog(session, turns));
+      // A failed append must not poison subsequent calls; its own caller still receives the failure.
+      voiceLogs = write.then(
+        () => undefined,
+        () => undefined,
+      );
+      return write;
+    },
   });
   // A stopped thread (stop, archive, delete, restart) ends its commands first: their processes outlive the worker.
   // A turn the stop cuts then ends, interrupted, so the drain's last export has it. Voice logs already received
@@ -106,35 +110,35 @@ serveHost<ThreadInit>(async (endpoint, init): Promise<ThreadReady> => {
     await session.modelRuntime.dispose();
     telemetry.interrupt();
   });
-  return ready;
+  return readyWithOperations(endpoint, ready, true);
 });
 
-/** Starts `params` without waiting for its run; answers once pi accepted it. */
-function prompt(
-  session: AgentSession,
-  params: PromptParams,
-  send: (event: ThreadEvent) => void,
-  telemetry: AgentTelemetry,
-) {
-  const accepted: PromptAccepted = { promptId: crypto.randomUUID() };
-  if (params.onlyWhileRunning === true) {
+/** How pi takes up a message meant for a turn that runs: its steering queue, or its follow-ups. */
+const QUEUE = { soon: "steer", after: "followUp" } as const;
+
+/** A conversation's `say` with pi: starts what was said without waiting for its run; answers once pi accepted it. */
+function say(session: AgentSession, said: Said, send: (event: ThreadEvent) => void, telemetry: AgentTelemetry) {
+  const accepted: Taken = { promptId: crypto.randomUUID() };
+  const images = said.images === undefined ? undefined : [...said.images];
+  if (said.when === "into-turn") {
     // The kernel's view may lag. Check pi and enqueue without yielding, so this cannot start a turn after settlement.
     if (!session.isStreaming) throw new RpcFailure("conflict", "thread is not running");
-    return queueLiteralSteer(session, params.text, params.images).then(() => accepted);
+    return queueLiteralSteer(session, said.text, images).then(() => accepted);
   }
-  const answer = Promise.withResolvers<PromptAccepted>();
+  const behavior = said.when === "alone" ? undefined : QUEUE[said.when];
+  const answer = Promise.withResolvers<Taken>();
   let started = false;
   telemetry
-    .prompt(params.text, () =>
-      session.prompt(params.text, {
+    .prompt(said.text, () =>
+      session.prompt(said.text, {
         source: "rpc",
-        ...(params.images === undefined ? {} : { images: params.images }),
-        ...(params.behavior === undefined ? {} : { streamingBehavior: params.behavior }),
+        ...(images === undefined ? {} : { images }),
+        ...(behavior === undefined ? {} : { streamingBehavior: behavior }),
         preflightResult: (disposition) => {
           started = true;
           // pi's queue keeps texts only: a queue edit gives the message its images back.
-          if (disposition === "queued" && params.behavior !== undefined) {
-            noteQueued(session, params.behavior === "steer" ? "steering" : "followUp", params.images);
+          if (disposition === "queued" && behavior !== undefined) {
+            noteQueued(session, behavior === "steer" ? "steering" : "followUp", images);
           }
           answer.resolve(disposition === "handled" ? { ...accepted, handled: true } : accepted);
         },

@@ -18,7 +18,7 @@ test(
   ctx.widgets.define("reader", "../reader.tsx");
   ctx.views.define("reader", { title: "Reader", layout: "./widgets/reader" });
   ctx.views.define("board", { title: "Board", layout: "omfp:chat" });
-  ctx.views.define("default", { title: "Default", layout: "omfp:chat" });`),
+  ctx.views.define("writing", { title: "Writing", layout: "omfp:chat" });`),
         "alpha/reader.tsx": `import { label } from "./label";
 export default function Reader() { return <p>{label}: {window.localStorage.getItem("reader-copy") ?? "empty"}</p>; }`,
         "alpha/label.ts": `export const label = "Reader copy";`,
@@ -32,8 +32,12 @@ if (worker.controller) done(true);
 else worker.addEventListener('controllerchange', () => done(!!worker.controller), { once: true });`);
     // A fragment-only navigation would not rerun startup on the already open home page.
     await session.navigate("about:blank");
-    await session.navigate(`${origin}/#workspace=alpha&view=default`);
-    await journey.element('[data-testid=view][data-view="default"] [data-testid=composer-input]');
+    await session.navigate(`${origin}/#workspace=alpha&view=writing`);
+    // The stand-in composer is laid out at opacity zero (UI-223). Only this workspace declares Writing,
+    // so the test cannot navigate away on a placeholder or send through it when the daemon returns.
+    const composer = '[data-testid=view][data-view="writing"] [data-testid=composer-input]';
+    const connectedComposer = `[data-views=daemon] ${composer}`;
+    await journey.element(connectedComposer);
     const reader = `${origin}/app/alpha/reader?name=Reading`;
     const board = `${origin}/app/alpha/board?full=1`;
     await session.execute(`localStorage.setItem('reader-copy', 'last saved item');`);
@@ -55,8 +59,7 @@ else worker.addEventListener('controllerchange', () => done(!!worker.controller)
     await journey.element('[data-testid=view][data-view="board"]');
     await session.navigate("about:blank");
     await session.navigate(`${origin}/`);
-    const composer = '[data-testid=view][data-view="default"] [data-testid=composer-input]';
-    await journey.type(composer, "written offline", { enter: true });
+    await journey.type(`[data-views=cache] ${composer}`, "written offline", { enter: true });
     await journey.element("[data-testid=send][disabled], [data-testid=send][aria-disabled=true]");
 
     const daemon = await startDaemon({
@@ -70,10 +73,12 @@ else worker.addEventListener('controllerchange', () => done(!!worker.controller)
     });
     try {
       await journey.connected();
-      expect(await session.execute("return document.querySelector(arguments[0]).value;", [composer])).toBe(
+      // The restored layout can be replaced when the live workspace arrives. Read and send from that form.
+      await journey.element(connectedComposer);
+      expect(await session.execute("return document.querySelector(arguments[0]).value;", [connectedComposer])).toBe(
         "written offline",
       );
-      await journey.click("[data-testid=send]:not([disabled]):not([aria-disabled=true])");
+      await journey.click("[data-views=daemon] [data-testid=send]:not([disabled]):not([aria-disabled=true])");
       await journey.element("[data-testid=message]", "written offline");
     } finally {
       await daemon.stop();

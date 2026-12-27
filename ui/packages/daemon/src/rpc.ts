@@ -10,6 +10,8 @@
  * heartbeat (`ping`) and `telemetry.flush` are never traced.
  */
 
+import { isObject } from "@omfp/core";
+import { EFFECT_UNKNOWN } from "@omfp/protocol";
 import { type Context, context, propagation, ROOT_CONTEXT, SpanKind, trace } from "@opentelemetry/api";
 import { endSpan, failureOf, tracer } from "./telemetry/signals.ts";
 
@@ -39,6 +41,7 @@ const UNTRACED: ReadonlySet<string> = new Set(["ping", "telemetry.flush"]);
 
 /** The part of a `Worker` or of a worker's global scope the endpoint uses. */
 export interface Port {
+  /** A synchronous throw means the frame was refused before delivery. */
   postMessage(message: unknown): void;
 }
 
@@ -86,6 +89,16 @@ export class Endpoint {
 
   constructor(private readonly port: Port) {}
 
+  /** A delayed operation cannot inherit the port of a replacement worker. */
+  get connected(): boolean {
+    return this.closed === undefined;
+  }
+
+  /** Whether this endpoint installed a handler before announcing readiness. */
+  handles(method: string): boolean {
+    return this.handlers.has(method);
+  }
+
   /** Answers the other side's calls of `method`. */
   handle(method: string, handler: Handler): void {
     this.handlers.set(method, handler);
@@ -118,11 +131,19 @@ export class Endpoint {
         ? undefined
         : setTimeout(() => {
             this.pending.delete(id);
-            reject(new RpcFailure(DEADLINE, `${method} did not answer within ${deadlineMs} ms`));
+            reject(new RpcFailure(DEADLINE, `${method} did not answer within ${deadlineMs} ms`, EFFECT_UNKNOWN));
           }, deadlineMs);
     this.pending.set(id, { resolve, reject, timer });
     const frame: RpcFrame = { rpc: "call", id, method, params };
-    this.port.postMessage(carried === undefined ? frame : { ...frame, trace: carried });
+    try {
+      this.port.postMessage(carried === undefined ? frame : { ...frame, trace: carried });
+    } catch (error) {
+      this.pending.delete(id);
+      clearTimeout(timer);
+      reject(
+        new RpcFailure("internal", `${method} was not sent. ${refusal(error)} Check the request before retrying.`),
+      );
+    }
     return promise;
   }
 
@@ -134,25 +155,30 @@ export class Endpoint {
     this.port.postMessage(carried === undefined ? frame : { ...frame, trace: carried });
   }
 
-  /** Feeds one message of the port; returns `false` when it is no frame of this protocol. */
+  /**
+   * Feeds one message of the port; returns `false` when it is no frame of this protocol. A frame lacking what its kind
+   * carries, or a notice its handler cannot take, throws before any call is settled (DMN-1715): whoever feeds the
+   * port decides what that costs the sender.
+   */
   receive(message: unknown): boolean {
-    if (!isFrame(message)) return false;
-    switch (message.rpc) {
+    const frame = parseFrame(message);
+    if (frame === undefined) return false;
+    switch (frame.rpc) {
       case "call":
-        void this.answer(message.id, message.method, message.params, message.trace);
+        if (!this.closed) void this.answer(frame.id, frame.method, frame.params, frame.trace);
         return true;
       case "result": {
-        const pending = this.pending.get(message.id);
+        const pending = this.pending.get(frame.id);
         if (!pending) return true;
-        this.pending.delete(message.id);
+        this.pending.delete(frame.id);
         clearTimeout(pending.timer);
-        if (message.ok) pending.resolve(message.value);
-        else pending.reject(new RpcFailure(message.error.code, message.error.message, message.error.details));
+        if (frame.ok) pending.resolve(frame.value);
+        else pending.reject(new RpcFailure(frame.error.code, frame.error.message, frame.error.details));
         return true;
       }
       case "notice": {
-        const handler = this.notices.get(message.name);
-        if (handler !== undefined) context.with(extracted(message.trace), () => handler(message.payload));
+        const handler = this.notices.get(frame.name);
+        if (handler !== undefined) context.with(extracted(frame.trace), () => handler(frame.payload));
         return true;
       }
     }
@@ -164,12 +190,15 @@ export class Endpoint {
     this.refuseCalls(error);
   }
 
-  /** Fails every pending call and every later one with `error`; notices and answers still go out. */
+  /**
+   * Fails every pending call and every later one with `error`; notices and answers still go out. A pending call was
+   * sent: what it asked for may have been done (PRT-635). A later one is never sent.
+   */
   refuseCalls(error: RpcError): void {
     this.refused = error;
     for (const [id, pending] of this.pending) {
       clearTimeout(pending.timer);
-      pending.reject(new RpcFailure(error.code, error.message));
+      pending.reject(new RpcFailure(error.code, error.message, EFFECT_UNKNOWN));
       this.pending.delete(id);
     }
   }
@@ -191,11 +220,24 @@ export class Endpoint {
     try {
       this.port.postMessage(frame);
     } catch (error) {
-      // A result the structured clone refuses (a function, a class instance) fails this call, not the port.
-      const message = `${method} answered a value that cannot cross the port: ${toRpcError(error).message}`;
-      this.port.postMessage({ rpc: "result", id, ok: false, error: { code: "internal", message } } satisfies RpcFrame);
+      // The handler ran. Losing the answer does not mean its work can be repeated.
+      const message = `The reply to ${method} was lost. ${refusal(error)} Check the outcome before retrying.`;
+      const failure = { code: "internal", message, details: EFFECT_UNKNOWN };
+      try {
+        this.port.postMessage({ rpc: "result", id, ok: false, error: failure } satisfies RpcFrame);
+      } catch (fallback) {
+        // Even a plain error could not cross. Fail pending calls and let the heartbeat replace this host.
+        this.close({ code: CLOSED, message: `${message} The error reply also failed. ${refusal(fallback)}` });
+      }
     }
   }
+}
+
+/** A native clone error may quote the contents of the message. Keep only the reason. */
+function refusal(error: unknown): string {
+  return error instanceof DOMException && error.name === "DataCloneError"
+    ? "The worker port could not copy the message."
+    : "The worker port refused the message.";
 }
 
 /** The result frame of `handler`'s answer to call `id`. */
@@ -235,6 +277,31 @@ export function toRpcError(error: unknown): RpcError {
   return { code: "internal", message: String(error) };
 }
 
-function isFrame(message: unknown): message is RpcFrame {
-  return typeof message === "object" && message !== null && "rpc" in message;
+/** The frame `message` is, its fields taken one by one; `undefined` when it is no frame of this protocol. */
+function parseFrame(message: unknown): RpcFrame | undefined {
+  if (!isObject(message) || !("rpc" in message)) return undefined;
+  const { rpc, id, method, params, ok, value, error, name, payload } = message;
+  const trace = isObject(message.trace) ? { trace: strings(message.trace) } : {};
+  if (rpc === "call" && typeof id === "number" && typeof method === "string")
+    return { rpc, id, method, params, ...trace };
+  if (rpc === "notice" && typeof name === "string") return { rpc, name, payload, ...trace };
+  if (rpc === "result" && typeof id === "number" && ok === true) return { rpc, id, ok, value };
+  if (rpc === "result" && typeof id === "number" && ok === false && isObject(error)) {
+    const { code, message: text, details } = error;
+    if (typeof code === "string" && typeof text === "string") {
+      return { rpc, id, ok, error: details === undefined ? { code, message: text } : { code, message: text, details } };
+    }
+  }
+  throw new RpcFailure(
+    "bad_request",
+    `malformed "${String(rpc)}" frame of a host port: a call carries a numeric id and a method, a result a numeric id ` +
+      `and, failed, its error's code and message, a notice a name; this one carries ${Object.keys(message).join(", ")}`,
+  );
+}
+
+/** The entries of `record` that are strings. */
+function strings(record: Record<string, unknown>): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(record).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+  );
 }

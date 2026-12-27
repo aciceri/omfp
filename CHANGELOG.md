@@ -7,8 +7,75 @@ The version's section is also the source of the GitHub release notes.
 
 ## Unreleased
 
+**Before upgrading**, stop the daemon and back up the entire data directory. Opening it migrates the
+store even if you only use Pi. To try the new version separately, start it with a fresh `--data` directory.
+To roll back, reconcile outstanding runs and Git updates, stop the new daemon and point the old one at
+the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a backup cannot undo a push.
+
+*AI-assisted migration and harness notes by OpenAI Codex (GPT-6). Reasoning effort unavailable.*
+
 ### Added
 
+- Queue backlog visibility across chats: `ThreadSummary.queue` tracks each thread's live queued count, rolling 5-minute
+  enqueue vs drain counts, oldest waiting time, and `lagging` state across Pi and native hosts (`threads.list`,
+  `thread_upserted`); the threads list shows per-row queue badges and a falling-behind filter bar when any chat falls
+  behind, and `:backlog` / `:lagging` (`threads.backlog`) ranks queued chats with lagging ones first.
+- An Android app for phones and tablets (`android/`), which does what the iOS app does: it asks for the address of
+  your omfp, signs in through the browser's sign-in window, and on a tablet opens chats in windows of their own that
+  come back to their chat. It draws `omfp:web`, the built-in browser and every widget's `WebView` as real web views,
+  where sites that refuse to be framed show too, and lets their pages use a passkey of a sign-in service that names
+  the app. `android/README.md` says how to build it and what such a service publishes.
+- The iOS app on an iPad: open chats in windows of their own, side by side, with **Open in a new window** in a chat's
+  menu or `:openwindow` (also in a browser and on the desktop). Every window comes back to its own chat after a restart.
+  With a hardware keyboard Enter sends and the key hints show; ⌘N opens another window, ⌘R reloads.
+- In the iOS app, a page shown inside omfp can use a passkey of a sign-in service that names the app; iOS refused
+  every passkey there. `ios/README.md` says what such a service publishes. Other sites are still refused, by iOS.
+- Attach any file to a message, such as a zip, a PDF or a log: pick it with the plus button, paste it or drop it. omfp
+  keeps a copy of up to 2 GiB on the daemon's machine, in `uploads` of its data directory, and tells the agent where it
+  is. Only images could be attached before. Copies stay until you delete them.
+- Zen mode (`window.zen`, `:zen`, `Space Z`, `Alt-z`, and in the command palette): hides peripheral chrome (left
+  column, mode line, phone area bar, headers, side panes, tab strips and composer hints) so meaningful I/O fills the
+  window, persisted per browser, with sideways palette swipe anywhere in the main area and a subtle floating `⋯`
+  command trigger on touch screens.
+- Tag chats with **Tag thread** in the command palette or `:tag favourite work`, and take tags off with `:untag`. Search
+  for `#favourite` in the palette or the thread filter to find them; searches without `#` ignore tags. In the palette
+  `#` used to list views: use its **Views** filter for those.
+- Compact Winamp-style chrome across desktop and mobile: slimmer control, bar, tab and composer heights, folded
+  single-bar draft header on phones, and rarely-clicked controls (view picker, messages button, side-panel toggle
+  `side.toggle`/`:side`, draft swarm button, desktop header approval/tools chips) tucked into the universal command
+  palette and `⋯` popover.
+- Choose the model and reasoning effort of any chat in the message box: one button shows both, on desktop and phone.
+  Claude Code, Codex and Antigravity accounts list the models their own CLI offers, each with its own efforts. Pick
+  before the first message or change them later; they are kept with the chat, and the next new chat on that account
+  starts with them. This replaces the pickers in the chat header and its `⋯`. `:model` opens it.
+- Offer a harness profile in every workspace with `workspacesIn` in `harnesses.json`, new workspaces included. `prefer`
+  orders the account menu and picks the profile a new chat starts on. `overlays` changes that order per workspace.
+- Ways of working, such as DevOps and FinOps: `ctx.modi.define` in your `init.ts` gives each its own views and keys over
+  the same threads and data. Switch in the command palette, on each device on its own, or open one with
+  `omfp desktop --modus <id>`. Agents, scripts and jobs switch a window with `windows.run`.
+- omfp can change itself. `omfp evolve` turns an edited checkout into the running version: it checks the types, builds
+  the windows and tries the daemon first. Changes to the windows reach every open device at once, phones included.
+  Changes to the daemon restart it when nothing is running, or on **Restart now**. **Undo** and `omfp evolve --undo` go
+  back, and a version that does not run is taken back by itself.
+- An app for iPhone and iPad (`ios/`): it asks for the address of your omfp, signs you in with a passkey in the system's
+  sign-in window when something in front of omfp asks for it, and shows omfp full screen.
+- Choose Pi, Codex, Claude Code or Antigravity for a new conversation. A reply stays with the original session and
+  account. To switch, hand off selected text to a new linked thread.
+- See which sign-in each harness uses before choosing an account. The provider picker and
+  `:login` are for Pi. Claude Code, Codex and Antigravity each use their own CLI profile.
+- On macOS, keep your login home for Keychain and give each Claude profile its own private
+  `claudeConfigDir`. Upgrade the daemon before adding this optional field.
+- Start the daemon with `--no-pi` to use only native profiles. Keep the agent's own tools or
+  give Codex and Claude Code access to omfp workspace tools and live plugin changes.
+- Start a swarm with selected accounts on one or more machines. New tasks can use free slots elsewhere.
+  Choose supervised access or Full YOLO for the run. The optional `defaultFullSwarmsIn` list in
+  `harnesses.json` preselects Full YOLO for exact workspace paths. Choose accounts each time. Full
+  access can affect anything the operating system user can change.
+- Optionally require review and a combined test before a swarm pushes to a configured branch. See the
+  tested commit, any blockers and whether the push was confirmed. You can allow one repair attempt.
+
+- `:login` and the provider picker also take API keys, for providers without a browser login: `:login google` asks for a
+  Gemini API key.
 - Desktop web pages ask before using the microphone or camera, with an option to remember the choice for that site.
 - Desktop `WebView` widgets can reserve shortcuts with `shortcuts` and `onShortcut`, even when a cross-origin child
   frame has keyboard focus. Other keys stay with the page; widget scripts and messaging remain top-frame only.
@@ -17,9 +84,28 @@ The version's section is also the source of the GitHub release notes.
   closes such a page at once.
 - Open a workspace view without a thread or draft with `:app-standalone` or `omfp desktop --standalone`.
 - Set subagent thinking effort to `minimal`, `xhigh` or `max` with `task.effort`, subject to the model's supported levels.
+- The home-manager module runs the daemon on macOS too, under [SystemL](https://github.com/cognivore/systeml). Without
+  SystemL, `services.omfp.enable` on macOS now fails with an explanation instead of silently installing no service.
+- On macOS the home-manager module also copies `omfp.app` to `~/Applications`, so that Spotlight lists it. An
+  `omfp.app` you put there yourself stays. The Nix package seals the app with an ad-hoc signature before copying it.
 
 ### Changed
 
+- A new Pi chat starts with the default model saved in Pi's `settings.json`, else one of the providers you logged in to,
+  instead of always Claude Opus 5.6.
+- The most recently created or active chat now pops to the top of its workspace's thread list and brings its workspace
+  to the top of the sidebar (with manual drag/keyboard reordering preserved); new drafts open at the top of their
+  workspace, and the `Space /` thread picker lists most recently updated chats first.
+- Each workspace's new-thread `+` button now sits directly in its header row beside its name (always visible on
+  desktop, web and phones, even when the workspace is collapsed) instead of below all its threads.
+- A message you send appears in the conversation at once, marked *Sending…*, until omfp has accepted it.
+- The small squares of finished native tool calls touch and form one horizontal line that wraps when full. Claude
+  Code's hidden thinking no longer leaves a blank row in the conversation or splits the line. Tap near a square or move
+  a finger along the line to see which tool each one stands for.
+- When omfp stands behind a server that asks for a sign-in, a window whose sign-in expired says so and offers
+  **Sign in** instead of reconnecting for ever, and the app installs from there.
+- On a phone or a weak network, a window notices within about half a minute that its connection died in silence, and
+  reconnects at once when it comes back to the front or the device is online again.
 - An adopted desktop popup covered by omfp's UI (a picker, a dialog) now shows a live mirror of itself instead of a
   still capture.
 - Updated Pi to 1.11.0. GPT-6.3 Astra is available through OpenAI and OpenAI Codex with thinking always on; Claude
@@ -40,8 +126,54 @@ The version's section is also the source of the GitHub release notes.
 
 ### Fixed
 
+- Large message queues on phones (especially above an open on-screen keyboard) no longer collapse the transcript, crush
+  the composer box onto its action bar, or wrap `follow-up` tags onto two lines: the queued-message list stays bounded
+  and vertically scrollable, protects the composer's minimum input and action bar height, and shows a collapsible
+  summary header with pacing when 4+ messages wait or the chat is falling behind.
+- Scrolling back up in an active chat no longer jumps or snaps back to the bottom as replies stream, settle, fold tool
+  calls, or resize: slow/touch upward scrolls unpin reliably, shrinking content or virtualizer height adjustments no
+  longer re-pin an unpinned chat, streaming rows keep their key and measured height when they finish, switching threads
+  keeps only measured row sizes, and folding rows above the viewport keeps the visible message in place.
+- Reloading one of several windows or tabs opens its own chat again, not the one chosen last in another window.
+- On an iPad, no empty strip is left above the on-screen keyboard.
+- In the iPad app, the system's window buttons no longer cover the chat's title.
+- An iPhone's or iPad's keyboard no longer capitalises commands typed on the `:` line, which then named no command.
+- A message you sent no longer stays behind in the message box. When the connection dropped before omfp's answer, the
+  text came back and stayed even though the message had arrived: it now leaves the box as soon as the chat shows it. On
+  a touch screen, a sent message that the keyboard or dictation puts back into the empty box is dropped.
+- **Exit Zen mode** and **Enter Zen mode** in the command palette work with one tap. On a phone, leaving Zen that way
+  seemed to do nothing. Commands and pickers that open the `:` line now show it in Zen mode.
+- Opening or returning to omfp on a phone no longer flashes widget or init load warnings when cached modules are
+  missing, the connection is still waking up, or a sign-in before the daemon has expired: only an expired sign-in
+  shows its banner, previously rendered widgets stay put, and deferred modules retry once recovered.
+- On phones, a pinch or a double tap no longer zooms the whole app. Images still zoom.
+- On phones, Enter always makes a new line. On an iPhone it sent the message at the start of a sentence.
+- On phones, short messages no longer cover the send button and the tab bar.
+- On an iPhone, opening the keyboard no longer pushes the conversation off the screen and leaves an empty area under
+  the composer, and dragging the page no longer moves or bounces the whole app.
+- The message field of a new thread is no longer pushed out of sight when a phone's keyboard opens.
+- A conversation at its end stays at its end when a phone's keyboard opens or closes.
+- Typing on a phone held sideways: the composer stays in view above the keyboard instead of leaving the screen.
+- While you type on a phone, the bottom bar (Threads, Chat, Side, Commands) leaves its row to the conversation.
+- A window the daemon refuses for its protocol version now says that reloading it loads the app that fits the daemon.
+- The desktop shell no longer writes the access token to its log when the system cannot open the daemon's page in a
+  browser.
+- A message whose answer was lost (a dropped connection, a thread that did not answer in time) is no longer reported
+  as `Message not sent`: the window says it may have been sent and to look at the thread first.
+- The daemon refuses to open a store with newer migrations. Older builds can report a missing `threads`
+  table on an upgraded directory. Use the pre-upgrade backup to roll back.
+- Outside `yolo`, an agent is now asked before `mcp.test`, `mcp.tools` and `workspaces.check` (they start MCP servers
+  or load init files) and before a card that brings its own code; a question for a protocol call shows its params.
+- A session whose saved messages hold content in a shape omfp does not know no longer breaks the thread's state: the
+  message is kept as it is.
+- A thread's or workspace's host that keeps crashing is no longer started again by every use of it: after three
+  restarts within a minute it stays failed, says why, and is tried again once a minute has passed.
+- One workspace can no longer stop the whole daemon: a widget declared at a path the daemon may not look at, or any
+  message of a host the daemon cannot take, now fails at most that workspace's or thread's host, which restarts.
+- On macOS the Nix package's desktop app is named omfp in the Dock, the menu bar and permission dialogs, not Electron.
 - Desktop `WebView` pages report `userGesture: false` for windows a script opens without the user's input, and such
   a `window.open` no longer becomes a popup with its opener.
+- The first run's welcome shows an API key's entry in `auth.json` as the JSON it has to be, not as a `NAME=…` line.
 - Stopping or restarting a thread while Pi refreshes an OAuth login no longer loses that login: the thread waits up
   to 20 s for the new token to be saved. A daemon stop now forces its exit after 25 s instead of 10 s.
 - Links in replies and Markdown that cannot open anything (`local://`, `pr://`, anchors, paths where nothing opens
@@ -57,6 +189,13 @@ The version's section is also the source of the GitHub release notes.
   restores the window's previous mode, including on macOS during a native fullscreen transition.
 - Touchpad pinch magnifies a native desktop web view around the pointer without reflowing the page;
   two-finger scrolling pans the magnified view.
+
+### Security
+
+- Updated Electron to 45.8.2, with the Chromium fixes released since 45.4.1, and Bun to 1.4.5, which fixes a
+  use-after-free in HTTP/3 header decoding.
+- Updated the JavaScript dependencies with known advisories: DOMPurify, ws, semver, domutils and css-what;
+  standardwebhooks no longer brings the affected `@stablelib/ed25519`.
 
 ## 0.5.3 — 2026-12-12
 

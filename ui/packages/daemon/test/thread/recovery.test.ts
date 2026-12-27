@@ -2,44 +2,26 @@
 // compacted and the run goes on, a rate-limited call is retried; with the settings off neither happens. The events
 // reach the reducer as notices.
 
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
-import type { ThreadInit } from "../../src/contracts.ts";
-import type { Host } from "../../src/supervisor.ts";
-import { thread } from "../agent-tools/support.ts";
+import { useSandbox } from "../agent-tools/support.ts";
 import { AFTER_COMPACTION, AFTER_RETRY, OVERFLOW_ERROR, RATE_LIMIT_ERROR, SUMMARY } from "../fixtures/faux-recovery.ts";
-import { PiSandbox, transcript } from "./support.ts";
+import { transcript } from "./support.ts";
 
 const SCRIPT = fileURLToPath(new URL("../fixtures/faux-recovery.ts", import.meta.url));
 
-let sandbox: PiSandbox;
-const hosts: Host[] = [];
-
-beforeEach(() => {
-  sandbox = new PiSandbox();
-});
-
-afterEach(() => {
-  for (const host of hosts.splice(0)) host.stop();
-  sandbox.dispose();
-});
+const sandbox = useSandbox(SCRIPT);
 
 /**
  * The init of a thread on the recovery script: pi's knobs small enough for a short conversation to compact and a retry
  * to wait a few milliseconds, or both off.
  */
-function init(on: boolean): ThreadInit {
-  return {
-    ...sandbox.init(SCRIPT),
+function started(on: boolean) {
+  return sandbox.thread({
+    ...sandbox.init(),
     compaction: on ? { enabled: true, keepRecentTokens: 1000 } : { enabled: false },
     retry: on ? { enabled: true, baseDelayMs: 10 } : { enabled: false },
-  };
-}
-
-async function started(on: boolean) {
-  const started = await thread(init(on));
-  hosts.push(started.host);
-  return started;
+  });
 }
 
 // spec: AGT-434, UI-1244, UI-1243

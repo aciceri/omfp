@@ -3,6 +3,8 @@
 Hooks over the daemon for widgets and window modules. Types come with the module; the protocol methods are at
 omfp://protocol/methods.
 
+AI-assisted updates to draft state by OpenAI Codex (GPT-6). Reasoning effort unavailable.
+
 ## The widget and its state
 
 | Export | What it gives |
@@ -30,7 +32,31 @@ omfp://protocol/methods.
 | `mcpText(result)` | The text blocks of an MCP result, joined with newlines. |
 | `useFile(path, { follow? })` | `{ status, file, error, refreshing, reload, save }`: a file of the workspace (`status`: `loading`, `ready`, `missing`, `error`), checked every 2 s unless `follow: false`. A path outside the folder is read-only. `save(content, expectedHash?)` resolves `{ ok: true, file }` or `{ ok: false, conflict, error }`. |
 | `useFileUrl(path)` | A URL of the file's raw bytes for `<img>`, `<video>`, `<audio>`, `fetch`: any size, byte ranges; `?v=<hash>` reloads it, `?rev=base` gives the provider's base version. Never print or send it out of the window. |
+| `uploadFile(host, workspaceId, file)` | Keeps a `File` of any kind on the daemon's machine for an agent and resolves `{ name, path, size }`; put `path` in a message. Rejects with a sentence for the user. |
 | `parseYaml(text)` | `Promise<{ ok: true, documents } \| { ok: false, message, line, column }>`. |
+
+## Choosing and following a harness
+
+For a button that compacts a thread, call `useSupports("thread.compact", threadId)`. Its second argument checks the operations the current agent offers. Use the one-argument form for a daemon method such as `swarms.start`. Outside React, `supports(host, method, threadId?)` performs the same check. A legacy daemon can omit the agent's list. The daemon still makes the decision at call time.
+
+| Export | What it gives |
+| --- | --- |
+| `decodeHarnesses(value)` | Reads local profiles from `harnesses.list` and remote ones from `swarms.offers`. Show the machine, account, access, tool policy and any reported busy state. A remote offer is valid only for a full swarm. For checked delivery it must also carry `staging: true`. Explain that Git history travels through the configured repository. |
+| `handoffThreadId(value, request, expected)` | Returns the new thread ID only when the handoff reply matches the source, workspace and destination. Pass the selected profile identity, or `undefined` for Pi. An unconfirmed reply can still mean a thread started. Check the thread list before trying again. |
+| `readTargets(value)` | Reads the branches returned by `swarms.targets`. A target authorises a checked push when the user explicitly includes it in the plan. |
+| `swarmRequestId()` | A fresh ID for a new plan. Keep it with that plan if the acknowledgement gets lost. |
+| `readPlan(value)` | Parses a proposed run, including access, pool, task graph and limits. For checked delivery, optional `repairOn` names a selected local account for one repair attempt. Omit it to stop on a merge conflict or failed check. |
+| `readSwarmList(value)` | Reads the recent summaries in a page of `swarms.list`. |
+| `readStartedSwarm(value, plan, options)` | Checks a launch reply against the requested plan and the local and remote profiles from `decodeHarnesses`. A retry may include later children. An unconfirmed run may have started. Keep its request ID. |
+| `readSwarm(value, scope?)` | Reads a run. Pass `{ workspaceId, runId }` when reading or controlling a specific run. |
+| `readSwarmAmount(input)` | Reads a positive whole number of turns or estimated US cents. Returns `undefined` for invalid input. |
+| `swarmSpend(run)` | Counts reserved and consumed turns or the owner's estimated cost in cents. A confirmed refusal releases its reservation. Provider bills can differ. |
+| `isSwarmSuspended(error, runId)` | After a failed `swarms.get`, show Stop only for a suspension naming this run. Refresh after the stop. |
+| `swarmStatus(run)` | Derives the overall state, including pending stops, unresolved attempts and publication. |
+
+The readers return `undefined` for an invalid response. After an uncertain push, use `swarms.control` with `action` set to `inspect` and the existing run ID. This only reads the target.
+
+AI-assisted section by OpenAI Codex (GPT-6). Reasoning effort unavailable.
 
 ## Threads, workspaces, the window
 
@@ -40,6 +66,7 @@ omfp://protocol/methods.
 | `useThreads()`, `useThreadSummary(threadId)` | Thread summaries by id; one thread's (title, process state, workspace). |
 | `useThread(threadId)` | `{ state, closed }`: a thread's full state (transcript, tools, queue, pending interactions). Its image blocks carry `url` (an HTTP path of the daemon to load the image from) instead of base64 `data`. |
 | `useThreadCost(threadId)` | `{ session, subagents }` in US dollars, as the header shows. |
+| `useHeaderView(summary)` | What a thread runs on: title, `model`, `models`, `thinking`, `thinkingLevels`, context usage and process state. Every widget asking about one thread shares the calls. |
 | `useBackground(threadId)` | What `omfp:background` shows: `{ rows, sections, running, stop(jobId), clearFinished(), opened(row) }`. |
 | `useRunningInBackground(threadId)` | How many of the thread's background commands run. |
 | `useBackgroundBadge(threadId)` | The header badge's `{ count, label, progress, details }`: the running command count and label, inline progress for a single command and per-command details for the tooltip. |
@@ -61,7 +88,7 @@ omfp://protocol/methods.
 
 | Export | What it does |
 | --- | --- |
-| `useThreadActions()` | `select`, `rename`, `archive`, `stop`, `restart`, `sendDraft()`, `createDraft(created?)` (the draft's thread, its message, if any, the first one), `compact(threadId, instructions?)`, … |
+| `useThreadActions()` | `select`, `rename`, `archive`, `stop`, `restart`, `sendDraft(accepted?)`, `createDraft(created?)` (allows an empty draft), `compact(threadId, instructions?)`, … |
 | `useOpenFile()` | `openFile(path, { line?, diff? })`: opens a file in a tab of the `main` slot (else a panel); a bare or partial name finds the file. |
 | `useMissingFile(path, missing, { line?, diff? })` | While `missing`, finds the file `path` names and opens it or lets the user pick. |
 | `useFileTabs(workspaceId)` | `{ tabs, widgets, active, select(id), close(path), closeTab(id) }`: this window's tabs of the `main` slot. |
@@ -77,6 +104,20 @@ omfp://protocol/methods.
 | `usePathSources()` | `{ complete(path) }` for the kit's `PathField`: directories on the daemon's machine. |
 | `ThreadLink` | `<Markdown text={…} threadLink={ThreadLink} />`: renders `omfp://thread/<id>` links as the chat does. |
 
+Both draft actions take an optional synchronous function of the new thread ID. It runs after creation succeeds,
+before the window selects the thread. If the function throws, the window reports the problem and still retires
+the submitted draft. `sendDraft` resolves to `true` for the accepted message. `createDraft` returns the new ID
+on success or `undefined` if setup failed, so a dependent operation such as starting voice can stop.
+
+`restoreFailedPrompts(draft, failures)` returns a draft with the failed messages before the current work.
+Pass the original messages in submission order. An empty list leaves the draft unchanged. Paste chips that
+would conflict expand to their own text. The function changes no window state and sends nothing.
+
+Use `restorePromptDraft(host.window, field, restored, result)` to put the result in `field`, either
+`DRAFT_MESSAGE` or `draftKey(threadId)`. Pass `"unknown"` if the message might already have been sent
+and `"refused"` for a known refusal. `usePromptReminder(field)` stays true while an uncertain message
+is in that restored draft. Editing or discarding the draft clears the reminder.
+
 ## Window keys
 
 Read with `useWindowState(KEY)`; the `set` writes a request.
@@ -84,7 +125,10 @@ Read with `useWindowState(KEY)`; the `set` writes a request.
 | Export | What it holds |
 | --- | --- |
 | `SELECTED_THREAD` | The thread id this window shows. |
-| `DRAFT_THREAD` | `{ workspaceId }` of the draft thread being written, else `undefined`. |
+| `DRAFT_THREAD` | The draft workspace with its selected Pi model or native account, if any. The value is `undefined` when there is no draft. |
+| `DRAFT_MESSAGE` | The text, pasted text chips and images of the first message in this window. |
+| `DRAFT_READS` | The composer's outstanding image reads and uploads for the first message. Each resolves to whether all its files attached. Use `sendDraft()` to wait for them and send once. |
+| `DRAFT_CREATING` | True while the first message is being prepared or the thread is starting. Keep the message and destination read-only until it clears. A reply respects any later chat selection. |
 | `FRAME_LAYOUT` | `"wide"`, `"narrow"` or `"mobile"`: read it to give way on a phone; never set it. |
 | `REVEAL_WIDGET` | `{ reference, nonce, instance? }` (a new `nonce` per request): shows that widget; with `instance`, only the node whose `instance` prop is it (omfp://docs/views, Reveals). |
 | `OPEN_JOB` | `{ workspaceId, job, nonce }`: opens a declared job's runs in `omfp:jobs` (reveal `omfp:jobs` too). |

@@ -6,13 +6,14 @@ need.
 - omfp://docs/init — init files (`.omfp/init.ts`) and what `ctx` declares; reloading; `omfp_eval`.
 - omfp://docs/flavor — the default flavor (`@omfp/flavor`): the core vs the flavor, its parts and options.
 - omfp://docs/views — views and layouts, the `main`/`side` slots, `instance`, live changes, `views.mount` and panels.
+- omfp://docs/modi — ways of working (DevOps, FinOps) with their own views and keys over the same threads and data.
 - omfp://docs/builtins — the core's widgets (`omfp:chat`, `omfp:file`, …) and the flavor's (`omfp:web`, `omfp:terminal`, …).
 - omfp://docs/widgets — writing a widget: files, allowed imports, styling, state, the rules it must follow.
 - omfp://docs/sdk — `omfp/sdk`: every hook and window key a widget uses.
 - omfp://docs/kit — `omfp/kit`: every component, and the kit replacement of each native form control.
 - omfp://docs/cards — `omfp_card`: a widget drawn in the chat for one moment, and waiting for the user's answer.
 - omfp://docs/jobs — declared jobs (`ctx.jobs.define`) vs a widget's commands (`useJob`) vs your background commands.
-- omfp://docs/keys — key bindings, modes, command ids, `useCommand`, context menu items.
+- omfp://docs/keys — customize commands and shortcuts with `palette_list` and `palette_edit`. Save panels, preview changes and step back in the workspace history with `overlay_inspect`, `overlay_preview` and `overlay_edit`.
 - omfp://docs/window-modules — `ctx.window.load`: code every window runs (`InitApi`: commands, binds, views, events).
 - omfp://docs/settings — `ctx.settings`, `:set`, themes and skins.
 - omfp://docs/telemetry — OpenTelemetry export (`telemetry` setting, `@omfp/otel`, Langfuse): spans, metrics, logs.
@@ -26,6 +27,7 @@ need.
 - omfp://docs/window — the user's window: left column, mode line, tabs, `:` commands, composer, logging in.
 - omfp://docs/checking — checking your widgets, init files and views in the user's window, phones included.
 - omfp://docs/scripting — scripts outside omfp: `omfp call <method> [<params>]`, its exit statuses, the raw protocol.
+- omfp://docs/evolving — changing omfp itself: its own windows and daemon, live, with an undo.
 - omfp://docs/troubleshooting — symptoms and their causes.
 - omfp://keymap — the core's keys, the default flavor's, and the built-in commands.
 - omfp://schemas/views.json — the JSON Schema of a workspace's views manifest (the `views/<id>` topic, `views.set`).

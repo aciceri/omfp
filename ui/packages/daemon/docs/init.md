@@ -50,7 +50,7 @@ the files in a throwaway host first, without touching what runs (omfp://docs/che
 | `agents.uri(scheme, { description, read, list? })` | A URI scheme the workspace's agents read with `read`, read in the host. | uris |
 | `agents.reader({ name, description, extensions, read })` | A reader of the files with those extensions for the workspace's agents' `read` (`<file>:<selector>` inside), read in the host. | readers |
 | `vcs.define(name, provider)` | A version control provider for file search, base diffs and path completion. | See below |
-| `models.defineProvider(id, { baseUrl, apiKeyEnv?, models })` | An OpenAI Chat Completions provider for native threads. The user's init file only; `apiKeyEnv` names a daemon environment variable, not a key. A model is `{ id, name?, contextWindow?, maxTokens?, reasoning?, thinkingLevelMap?, compat?: { thinkingFormat?, supportsReasoningEffort? }, samplingParams?, samplingParamsByThinkingLevel? }`, the fields of pi's models.json; a thinking model needs `reasoning: true`. [Local and compatible models](https://omfp.dev/docs/humans/first-run/#local-and-compatible-models). | |
+| `models.defineProvider(id, { baseUrl, apiKeyEnv?, models })` | An OpenAI Chat Completions provider for Pi threads. The user's init file only; `apiKeyEnv` names a daemon environment variable, not a key. A model is `{ id, name?, contextWindow?, maxTokens?, reasoning?, thinkingLevelMap?, compat?: { thinkingFormat?, supportsReasoningEffort? }, samplingParams?, samplingParamsByThinkingLevel? }`, the fields of pi's models.json; a thinking model needs `reasoning: true`. [Local and compatible models](https://omfp.dev/docs/humans/first-run/#local-and-compatible-models). | |
 | `mcp.define(name, config)` | An MCP server (an `mcpServers` entry) for the workspace's threads and widgets. | agent-tools |
 | `on("tool/before", hook)` | A hook asked before an agent's tool call. | agent-tools |
 | `on("agent/call", (call) => …)` | Told after each call an agent made of a protocol method: `{ at, threadId, client, method, params, error }`, strings in `params` over 200 characters cut. In the user's own host every agent's, in a workspace host its own agents'. Never waited for. | |
@@ -63,6 +63,7 @@ the files in a throwaway host first, without touching what runs (omfp://docs/che
 | `on("thread/stopped", (threadId) => …)` | A thread stopped, was archived or deleted; in a workspace host its own threads only. | |
 | `on("daemon/stopping", () => …)` | The daemon stops: a returned promise is awaited, up to 3 s, before the host ends. | |
 | `threads.follow(threadId, (event) => …)` | Follows a thread: resolves to `{ state, summary, stop }` (its state now), then calls the listener with each of its events until `stop()` or the plugin goes; in a workspace host its own threads only. | |
+| `threads.follow(threadId, listener, { version: 2 })` | The same snapshot, scope and lifetime. Activity from any harness arrives as `{ kind: "agent", event }`. The older callback keeps the historical `"pi"` label. Use `summary.harness` to identify a native session. | |
 | `threads.signal(threadId, name, data)` | Sends `data` (plain JSON) to the windows showing the thread, for this moment only: a window hears it with `onThreadSignal(host, threadId, name, listener)` (omfp://docs/sdk). | |
 | `auth.token(providerId)` | The current access token of one of pi's providers (`openai-codex`, `anthropic`, …) from omfp's logins, `undefined` without one; the user's own host only (a plugin declaring `inject: ["auth"]` loads there only). | |
 
@@ -115,3 +116,5 @@ const thread = await ctx.call("threads.create", {
 await ctx.call("views.mount", { workspaceId: ctx.omfp.workspaceId, id: "ci", widget: "omfp:jobs" });
 return thread.id;
 ```
+
+AI-assisted harness updates by OpenAI Codex (GPT-6). Reasoning effort unavailable.

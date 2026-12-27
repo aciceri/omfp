@@ -1,5 +1,32 @@
-/** Texts of the frame and the shell widgets (threads, header, workspace, dialogs, command line). */
+/** Texts of the frame and shell widgets, including first-message receipts and choices (UI-1969, UI-1973, UI-1976, UI-1977). */
 
+import type { HarnessIdentity } from "@omfp/protocol";
+
+const harnessNames = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" } satisfies Record<
+  HarnessIdentity["kind"],
+  string
+>;
+
+/** A profile names a sign-in source, not a result of checking that sign-in (UI-1763). */
+const profileSignIn = Object.freeze({
+  claude: "Claude Agent SDK · Claude Code CLI sign-in",
+  codex: "Codex app-server · Codex CLI sign-in",
+  antigravity: "agy acp · Antigravity CLI sign-in",
+} satisfies Record<HarnessIdentity["kind"], string>);
+
+/** A profile named for its harness needs that name only once (UI-1768). */
+const profileTitle = (p: HarnessIdentity) => {
+  const harness = harnessNames[p.kind];
+  return p.id === harness ? harness : `${p.id} · ${harness}`;
+};
+const modeName = (access: HarnessIdentity["access"]) => (access === "full" ? "Full YOLO" : "Supervised");
+const profileAccess = (p: HarnessIdentity) => modeName(p.access);
+const profileIdentity = (p: HarnessIdentity) => [profileTitle(p), p.account, p.node].join(" · ");
+const profileScope = (p: HarnessIdentity) =>
+  [
+    p.tools === "omfp" ? "OMFP tools" : "Native tools only",
+    p.checksLogin ? "Login check required" : "Login unchecked",
+  ].join(" · ");
 /** What a command of a scope says where it does not run (UI-352, UI-407). */
 const scopedCommand = (name: string, scope: string) => `${name} runs only with the focus in the ${scope} scope`;
 
@@ -34,6 +61,7 @@ export const shell = {
     empty: "No thread",
     noMatch: "No thread matches",
     addThread: "+ thread",
+    addThreadIn: (name: string) => `New thread in ${name}`,
     draft: "draft",
     archived: (count: number) => `Archived (${count})`,
     /** A workspace's declared jobs behind their toggle (UI-740). */
@@ -74,6 +102,23 @@ export const shell = {
     stoppedSpawned: (count: number) => (count === 1 ? "Stopped 1 thread" : `Stopped ${count} threads`),
     /** The tooltip of a thread a declared job made (UI-746). */
     madeByJob: (title: string, job: string) => `${title} · job ${job}`,
+    /** Queue backlog indicators in the left column and backlog picker (UI-2117). */
+    queueBadge: (count: number, lagging: boolean) => (lagging ? `${count} behind` : `${count} queued`),
+    queueDetail: (
+      count: number,
+      breakdown: string,
+      enqueued: number,
+      processed: number,
+      wait: string,
+      lagging: boolean,
+    ) =>
+      lagging
+        ? `${count} queued (${breakdown}) · falling behind: ${enqueued} enqueued, ${processed} processed in last 5m · oldest waiting ${wait}`
+        : `${count} queued (${breakdown}) · ${enqueued} enqueued, ${processed} processed in last 5m · oldest waiting ${wait}`,
+    laggingCount: (count: number) => (count === 1 ? "1 chat falling behind" : `${count} chats falling behind`),
+    filterLagging: "Filter",
+    showAll: "Show all",
+    backlogEmpty: "No chats have queued messages",
   },
   /** Dragging and moving rows and sections of the left column (UI-620..UI-627). */
   reorder: {
@@ -93,6 +138,16 @@ export const shell = {
     empty: "A new thread: send the first message to start it.",
     placeholder: "First message…",
     send: "Start thread",
+    sendShort: "Start",
+    starting: "Starting thread…",
+    preparing: "Preparing message…",
+    wait: "Wait for the first message to finish before starting a thread in another workspace.",
+    review: "Message not sent. Review the remaining attachments and send again.",
+    receiptFailed: (why: string) =>
+      `The thread was created, but a widget could not update. Check the thread before sending again. ${why}`,
+    needAccount: "Choose an account to send",
+    maybeSent: (why: string) =>
+      `Your first message may have been sent. Check your threads before sending again. ${why}.`,
   },
   standalone: {
     open: "Open the view on its own, without a thread or draft (:app-standalone)",
@@ -112,11 +167,27 @@ export const shell = {
     reconnecting: (seconds: number, attempt: number) =>
       `Connection lost. Reconnecting in ${seconds} s (attempt ${attempt})…`,
     unauthenticated: "The daemon rejected the access token. Open the link printed by `omfp daemon`.",
-    versionMismatch: (message: string) => `The daemon speaks another protocol version: ${message}`,
+    versionMismatch: (message: string) =>
+      `The daemon speaks another protocol version: ${message}. Reload this window: the daemon serves the app that fits it.`,
     closed: "Disconnected from the daemon.",
+    signInExpired: "Your sign-in has expired.",
+    signIn: "Sign in",
     awaitingOne: "1 thread awaits input",
     awaitingMany: (count: number) => `${count} threads await input`,
     threadState: (title: string, state: string) => `${title}: ${state}`,
+  },
+  updates: {
+    ready: "omfp was updated.",
+    reload: "Reload",
+    done: "You are on the updated omfp.",
+    waiting: (title: string | null) =>
+      `${title === null ? "The installed version" : `Update “${title}”`} starts when nothing is running.`,
+    restart: "Restart now",
+    previous: "This is omfp before the last update.",
+    undo: "Undo the update",
+    tryAgain: "Open the updated omfp",
+    undoCommand: "Go back to omfp before the last update",
+    tooMuchDraft: "The images in your unsent message are too large to keep. Send or remove them, then reload.",
   },
   token: {
     title: "Connect to the daemon",
@@ -124,6 +195,80 @@ export const shell = {
     label: "Access token",
     rejected: "The daemon rejected this token.",
     submit: "Connect",
+  },
+  handoff: {
+    title: "Continue this chat",
+    access: "Access and account",
+    linked: "Changing access starts a linked chat. This chat keeps its profile.",
+    native: "Full YOLO changes approvals. Editing panels needs OMFP tools alongside native tools.",
+    setup: (mode: HarnessIdentity["access"]) =>
+      `No matching ${modeName(mode)} profile. The owner can add one in harnesses.json with access “${mode}”.`,
+    pickMode: (mode: HarnessIdentity["access"]) => `Choose a ${modeName(mode)} profile below.`,
+    chooseMode: (p: HarnessIdentity) => `Select ${profileAccess(p)} · ${p.id}`,
+    target: "Account or machine",
+    another: "Choose the account on arrival",
+    peer: (node: string, project: string) => `${node} · ${project}`,
+    forward: (name: string) => `Open ${name} ↗`,
+    back: (name: string) => `Return to ${name} ↗`,
+    destinationScope:
+      "Only this text goes to the other machine. Its files stay separate. Review there before starting.",
+    unavailable: "Cannot confirm this link. Open the inbox or ask for a new handoff.",
+    noLinks: "Cannot load paired machines. Reopen this chat to try again.",
+    sendDraft: "Send draft",
+    sent: "Draft sent. Open it here or use the other machine’s inbox within 24 hours.",
+    retryDraft: "Delivery is unconfirmed. Check the other inbox or retry this draft.",
+    review: "Review handoff",
+    inbox: "Handoff inbox",
+    copy: "Copy chat link",
+    openLocal: (name: string) => `Open ${name}`,
+    action: "Choose another account here or send a draft to a paired machine.",
+    inboxRow: (node: string, project: string, local: string | undefined) =>
+      local && local !== project ? `${node} · ${project} → ${local}` : `${node} · ${project}`,
+    emptyInbox: "No pending handoffs.",
+    retry: "Refresh",
+    waiting: "Waiting for a connection…",
+    loading: "Opening handoff…",
+    dismiss: "Discard draft",
+    dismissAgain: "Discard for everyone here",
+    offline: "Reconnect before sending.",
+    project: (name: string) => `Start a new chat in ${name}. Only the text below goes to the agent.`,
+    untitled: "local workspace",
+    reply: "Last reply",
+    last: "Last exchange",
+    existing: "Use existing chat",
+    newChat: "New chat",
+    chooseChat: "Select a chat",
+    searchChat: "Search chats",
+    chat: "Existing chat",
+    copyChat: "Copy into chat",
+    place: "Review in the message box before sending.",
+    keep: "The inbox keeps the original draft.",
+    heading: (note: string) => `From another chat\n\n${note}`,
+    recheck: "Could not confirm the draft. Nothing was copied. Reopen it from the inbox and try again.",
+    occupied: "This chat already has a draft. Send or clear it in that chat first.",
+    changed: "The chat or handoff changed. Nothing was copied. Check the inbox and the chat before trying again.",
+    recent: "Recent chat",
+    omitted: "Showing the newest text that fits. Check the beginning before you send.",
+    empty: "No completed chat text in this selection. Write a note or choose another range.",
+    history: "Only chat text is copied. Check it before sending.",
+    from: (name: string) => `From ${name}`,
+    destination: "Destination account",
+    prompt: "Context and next steps",
+    scope: "The new thread shares these files. You can return to this chat.",
+    whole: "Include the whole chat",
+    wholeHint: "The new agent gets every message, and a file with the tool calls and results.",
+    textOnly: "Without the whole chat, the new agent gets only the text above.",
+    resume: "Continue where this chat stopped.",
+    piSupervised: "Pi · Supervised",
+    piFull: "Pi · Full YOLO",
+    full: "Full YOLO can run commands as the local user without asking.",
+    send: "Start thread",
+    close: "Close",
+    uncertain: "A new thread may have started. Check the thread list before sending again.",
+    missing: "Original thread unavailable",
+    returnTo: (title: string) => `Return to ${title}`,
+    lineage: (title: string) => `Handed off from ${title}`,
+    size: "Select up to 65,536 characters. Remove any null characters.",
   },
   header: {
     /** The icon button counting running background work beside the model (UI-274), and its tooltip (UI-747). */
@@ -137,6 +282,29 @@ export const shell = {
     cancel: "Cancel",
     model: "Model",
     modelPlaceholder: "Model…",
+    profile: "Harness and account",
+    chooseAccount: "Select account",
+    loadingAccounts: "Loading accounts…",
+    noProfiles: "No native profiles for this workspace",
+    setupProfiles:
+      "Choose a separate profile on this machine for Claude Code, Codex or Antigravity. Use that profile’s CLI sign-in, then add the profile to harnesses.json.",
+    pi: "Pi",
+    piSignIn: "Use :login in omfp to sign in to a provider.",
+    profileTitle,
+    profileLocation: (p: HarnessIdentity) => `${p.account} on ${p.node}`,
+    profileAccess,
+    accessName: modeName,
+    profileIdentity,
+    profileName: (p: HarnessIdentity) => [profileIdentity(p), profileAccess(p)].join(" · "),
+    profileScope,
+    profileInfo: (p: HarnessIdentity) =>
+      [
+        profileSignIn[p.kind],
+        profileScope(p),
+        p.access === "full" ? "Unattended access as the local user" : "Harness permissions",
+      ].join(" · "),
+    staleProfile: "Unavailable. Choose a current profile.",
+    profileError: "Cannot read the harness list. Refresh the profiles before choosing an account.",
     searchModels: "Search models",
     thinking: "Thinking level",
     thinkingPlaceholder: "Thinking…",
@@ -163,15 +331,31 @@ export const shell = {
     more: "More thread actions",
     moreTitle: "Thread",
     /** Log in beside a failed start that says omp needs a login, and in an empty model list (UI-387, UI-388). */
-    logIn: "Log in",
+    logIn: "Pi login",
     logInHint: "pi has no model it can use: log in to a provider",
     /** The model list's last entry (UI-030). */
-    logInAnother: "Log in to a provider…",
+    logInAnother: "Log in to a Pi provider…",
     noModels: "No models",
     /** The saved model of a thread whose omp could not start, absent from the usable models (UI-751). */
     unavailableOption: (model: string) => `${model} (unavailable)`,
     modelUnavailable: (model: string) =>
       `The saved model ${model} is unavailable. Choose another model or log in to resume this conversation.`,
+  },
+  /** The model switcher in the message box (UI-2052..UI-2054). */
+  switcher: {
+    label: "Model and effort",
+    effort: "Effort",
+    isDefault: "Default",
+    noEffort: "This model has no effort setting.",
+    older: (count: number) => `Show ${count} more`,
+    loading: "Loading models…",
+    noMatch: "No model matches",
+    noList: "This account lists no models; it uses its own default.",
+    listFailed: "Cannot read this account’s models; it uses its own default.",
+    piDefault: "Pi default",
+    piDetail: "Provider logins in omfp",
+    bound: (account: string) => `This chat stays on ${account}.`,
+    otherAccount: "Other account…",
   },
   deleteWorkspace: {
     title: (name: string) => `Delete workspace \u201c${name}\u201d?`,
@@ -439,9 +623,13 @@ export const shell = {
       terminated: "terminated",
     } as Readonly<Record<string, string>>,
   },
-  /** `omfp:canvas`, the default view's empty side panel (UI-1000). */
+  /** `omfp:canvas`, the default view's empty side panel (UI-1000, UI-1767). */
   canvas: {
     title: "This panel is empty",
+    native: (profile: HarnessIdentity) =>
+      `${harnessNames[profile.kind]} uses native tools only on this profile. It can’t edit this panel.`,
+    install: (pi: boolean) =>
+      `To fill it, choose ${pi ? "Pi or " : ""}a profile marked “OMFP tools” in a new thread, or ask the workspace owner to add a widget.`,
     body: "Ask the agent to fill it: GitHub or Linear issues, the git diff, the repos in your workspace, anything. It can add tabs or remove the panel too. The limit is your imagination (or your agent's 😄).",
     views: "Each workspace can have several views; this is the default one.",
     tour: "New here? Ask the agent for a crash course on what omfp can do, from views and scheduled jobs to modal (vim-like) keybindings.",
@@ -528,6 +716,7 @@ export const shell = {
     copyPath: "Copy path",
     archive: "Archive",
     unarchive: "Unarchive",
+    openWindow: "Open in a new window",
     copyConversation: "Copy conversation",
     export: "Export",
     /** The text menu of the desktop window (UI-1006). */
@@ -719,6 +908,9 @@ export const shell = {
     commandLine: "Command line",
     /** The completion menu's `╭─` title and its key row (UI-168). */
     commandMenu: "commands",
+    choiceRemoved: "That choice is no longer available. Choose again or edit the command.",
+    choiceChangedOnFocus:
+      "The choice changed while returning focus. Nothing ran. Open the command line and choose again.",
     commandKeys: { complete: "complete", run: "run", cancel: "cancel" },
     pickerKeys: { move: "move", preview: "preview", choose: "confirm" },
     noViewMatch: "No view matches",
@@ -801,6 +993,14 @@ export const shell = {
     live: (title: string) =>
       `${title} has live changes (views.set, views.mount, :widget add, a closed tab) in every window: :view-reset goes back to what the init files declare`,
   },
+  /** The ways of working the user's init file declares (UI-1880). */
+  modus: {
+    general: "General",
+    generalDescription: "The workspace's own views and keys, without a modus",
+    description: "Its own views and keys over the same threads and data",
+    switchTo: (title: string) => `Modus: ${title}`,
+    current: (title: string) => `Modus: ${title} (current)`,
+  },
   /** `:view-reset` asks first (UI-1104): it drops every live change to the workspace's views. */
   resetViews: {
     title: "Reset the views?",
@@ -824,6 +1024,11 @@ export const shell = {
       `${file} failed to load: ${message}${more > 0 ? ` (and ${more} more)` : ""}`,
   },
   /** `:approvals [mode]` (UI-1050). */
+  /** `:tag` and `:untag` (UI-2080). */
+  tags: {
+    now: (tags: string) => `Thread tagged ${tags}`,
+    none: "The thread has no tags",
+  },
   approvals: {
     current: (mode: string) => `This thread's approval mode: ${mode}`,
     set: (mode: string) => `Approval mode set to ${mode}`,
@@ -842,22 +1047,29 @@ export const shell = {
   },
   /** Logging in to a provider (UI-380..UI-389). */
   login: {
-    logIn: "Log in",
+    logIn: "Pi login",
+    noProviderLogin:
+      "This window cannot sign in to a provider. Check the selected profile in its CLI on the machine that runs it.",
     /** An error toast's text when omp needs a login (UI-451); omp's own output goes under Details. */
     noModel: "No model available: log in to a provider.",
     noCredential: (provider: string) => `No credential for ${provider}: log in to use its models.`,
     details: "Details",
     /** The provider picker (UI-382). */
-    pickerTitle: "Log in to a provider",
-    pickerLabel: "Providers",
-    loadingProviders: "Asking pi which providers it can log in to…",
-    noProviders: "pi offers no provider to log in to",
+    pickerTitle: "Log in to a Pi provider",
+    pickerLabel: "Pi providers",
+    providerLabel: "Pi provider",
+    nativeSignIn:
+      "Claude Agent SDK, Codex app-server and Antigravity (agy acp) use separate CLI sign-ins. Select + thread to choose a profile.",
+    loadingProviders: "Asking Pi which providers it can log in to…",
+    noProviders: "Pi offers no provider to log in to",
     providersFailed: (message: string) => `Could not list the providers: ${message}`,
     authenticated: "logged in",
     unavailable: "not available here",
     cancel: "Cancel",
     /** The progress toast while `auth.login` runs (UI-383). */
     progress: (name: string) => `Logging in to ${name}… finish in your browser`,
+    /** The same while it asks for an API key (UI-1726). */
+    progressKey: (name: string) => `Logging in to ${name}…`,
     cancelLogin: "Cancel",
     cancelLoginLabel: (name: string) => `Cancel the login to ${name}`,
     /** The opened-URL toast of a login (UI-380). */
@@ -879,8 +1091,13 @@ export const shell = {
   welcome: {
     title: "Welcome to omfp",
     why: "pi, the agent behind omfp, has no model it can use yet. Log in to a provider to start your first thread.",
-    logIn: "Log in to a provider",
-    keysBefore: "Or put an API key, one per line like ANTHROPIC_API_KEY=… (or OPENAI_API_KEY, GEMINI_API_KEY, …), in ",
+    withProfiles:
+      "Claude Code, Codex and Antigravity use separate CLI sign-ins and work without a Pi login. Select + thread, then choose a profile from the Pi menu (Harness and account). To use Pi, log in to a provider.",
+    logIn: "Log in to a Pi provider",
+    keysBefore: "Or add an API key, like ",
+    /** An entry of the file, which is JSON. */
+    keysExample: '{ "google": { "type": "api_key", "key": "…" } }',
+    keysIn: ", to ",
     keysAfter: ", then:",
     checkAgain: "Check again",
     stillNone: "Still no model pi can use.",
@@ -934,6 +1151,10 @@ export const shell = {
     deleteDescription:
       "Immediately removes the thread's history without confirmation; its workspace is kept. Use Archive to keep the conversation.",
     rename: "Rename the thread (:rename <title>, or in place without one)",
+    tag: "Tag thread (:tag <tag>…)",
+    tagDescription: "Adds tags to the selected thread. Find tagged threads with #tag in the search.",
+    untag: "Remove tags from thread (:untag <tag>…)",
+    untagDescription: "Removes tags from the selected thread.",
     approvals: "Show or set the thread's approval mode (:approvals [yolo|write|always-ask|always-ask-cached])",
     /** `:describe-command approvals` (UI-1050). */
     approvalsDescription:
@@ -957,6 +1178,10 @@ export const shell = {
     /** `:describe-command copy` (UI-790). */
     copyDescription:
       "Copies the selected thread's conversation to the clipboard as Markdown: messages under their author, tool calls as a line with their result, thinking left out, images as placeholders. With a message of the transcript focused (j and k move between them), only that message.",
+    openWindow: "Open the thread in a new window",
+    /** `:describe-command openwindow` (UI-2114). */
+    openWindowDescription:
+      "Opens the selected thread in a window of its own, beside this one: a browser tab, a desktop window, or on an iPad another window of the app.",
     export: "Export the conversation as a Markdown file",
     /** `:describe-command export` (UI-791). */
     exportDescription:
@@ -994,6 +1219,9 @@ export const shell = {
     cmdline: "Open the command line",
     search: "Search the current conversation",
     pickThread: "Pick a thread (live preview; Escape restores the original)",
+    backlog: "Show chats falling behind / queued",
+    backlogDescription:
+      "Lists every chat with queued messages, ranking chats that process messages slower than they get enqueued first.",
     deleteFocused: "Delete the focused thread or workspace, else the selected thread",
     toggleSection: "Collapse or expand the focused workspace, else the selected thread's",
     moveUp: "Move the focused thread or workspace up, else the selected thread",
@@ -1027,11 +1255,22 @@ export const shell = {
     toggleThreads: "Focus threads (wide); show or hide threads (narrow)",
     /** `threads.collapse` (UI-985). */
     collapseThreads: "Hide or show the left column",
-    login: "Log in to a provider (:login [<provider>]; without one, pick it)",
-    logout: "Log out of a provider (:logout <provider>)",
+    /** `side.toggle` (UI-1985). */
+    toggleSide: "Hide or show the side panel",
+    login: "Log in to a Pi provider (:login [<provider>])",
+    logout: "Log out of a Pi provider (:logout <provider>)",
     messages: "Show the notices and toasts that went by (newest first)",
     /** `:model` (UI-980). */
     pickModel: "Pick the thread's model (opens the header's model list)",
+  },
+  /** Zen mode (UI-1986). */
+  zen: {
+    enter: "Enter Zen mode",
+    exit: "Exit Zen mode",
+    description: "Hide surrounding chrome so only the conversation fills the window (:zen [on|off])",
+    openCommands: "Open commands",
+    hintDesktop: (key: string) => `Zen is on. ${key} or Space Z to move around or leave.`,
+    hintTouch: "Zen is on. Swipe sideways or tap ⋯ to move around or leave.",
   },
   /** The help panel (UI-198): the effective keymap by mode and the `:` commands. */
   help: {
@@ -1073,6 +1312,126 @@ export const shell = {
       vimDrop: "Drop the changes and reload the file",
     },
     editorNote: "While the file editor has the focus, vim's own keys apply; the app keymap leaves them alone.",
+  },
+  overlayHistory: {
+    title: "Workspace changes",
+    older: "Older",
+    newer: "Newer",
+    back: "Back to list",
+    pinned: "Pinned",
+    replaces: "Replaces",
+    saved: "Change saved",
+    actor: {
+      window: "Window or CLI",
+      agent: "Agent",
+      workspace: "Workspace",
+      user: "User module",
+      legacy: "Earlier version",
+      seed: "Starting point",
+    },
+    current: "Current JSON",
+    repository: "Local Git copy",
+    location: "Under this daemon’s data folder",
+    diverged:
+      "The Git copy has different changes. OMFP has kept both histories. Back up the copy and move it aside, then refresh to rebuild it.",
+    pending:
+      "The Git copy is behind. The workspace has your saved changes. Check the data folder and Git, then refresh.",
+    undo: "Step back",
+    preview: "Preview",
+    review: "Review change",
+    apply: "Apply change",
+    cancel: "Cancel",
+    added: "Added",
+    removed: "Removed",
+    edited: "Changed",
+    action: "Command",
+    panel: "Panel",
+    before: "Before",
+    after: "After",
+    edit: "Edit JSON",
+    layer: "Workspace layer",
+    instructions:
+      "Add commands or panels by ID. Reusing an ID replaces the whole item. Omitted items stay. Name removals in removeActions or removePanels. Keep secrets out of history.",
+    example: '{"version":1,"panels":[{"id":"checks","title":"Checks","rows":[{"label":"Build","value":"Ready"}]}]}',
+    invalid:
+      "This layer is invalid. Nothing changed. Use version 1 with named commands, panels or removals. Check for duplicate IDs and extra fields.",
+    stale:
+      "The workspace changed or this edit conflicts with a later one. Nothing changed. Refresh and review the current items.",
+    retry: "Refresh",
+    loadError: "Couldn’t read these changes. Check the workspace connection and refresh.",
+    previewError:
+      "Preview failed. Nothing changed. Check the selected revision, item IDs and shortcuts, then try again.",
+    failed: "Couldn’t confirm the save. Refresh the history to check whether it went through before trying again.",
+    loading: "Reading changes…",
+    noUndo: "This is the starting point for this workspace.",
+    noDiff: "No item values changed in this revision.",
+    details: "Revision details",
+    more: "Show JSON",
+    summary: "Summary",
+    commandCount: (n: number) => (n === 1 ? "1 command" : `${n} commands`),
+    panelCount: (n: number) => (n === 1 ? "1 panel" : `${n} panels`),
+  },
+  palette: {
+    title: "Command palette",
+    access: "Review access · Full YOLO or Supervised",
+    theme: "Change colour scheme or theme",
+    activeChats: "Threads",
+    pastChats: "Archived threads",
+    taggedChats: "Tagged threads",
+    changed: "Shortcuts changed. Select a result again.",
+    button: "Commands",
+    search: "Search commands, threads and views",
+    placeholder: "Search commands, threads and views…",
+    phonePlaceholder: "Search…",
+    clear: "Clear search",
+    shelves: { all: "All", commands: "Commands", threads: "Threads", views: "Views", archive: "Archive" },
+    previous: "Back to commands",
+    pinned: "Pinned",
+    recent: "Recently used",
+    suggested: "Quick actions",
+    matches: "Matches",
+    chats: "Recent threads",
+    shortcuts: "Customize",
+    customize: "Customize palette and shortcuts",
+    undo: "Undo last change",
+    blocked: "Shortcut inactive",
+    unavailable: "Command unavailable in this window",
+    occupied: (by: string) => `In use by ${by}`,
+    moved: "The command to replace is no longer on these keys.",
+    ask: "Ask an agent with OMFP tools",
+    example: "Pin Review swarms and bind Space z s to open swarms.",
+    instructions:
+      "Review the draft before sending. The agent can inspect this workspace with palette_list and save changes with palette_edit.",
+    prompt: (request: string) =>
+      `Please customize this workspace’s command palette and shortcuts.\n\n${request}\n\nUse OMFP’s palette_list to check commands and key conflicts, then palette_edit to save only this change. Check the active shortcuts with palette_list afterwards. Don’t replace another shortcut without asking.`,
+    destination: "Draft destination",
+    newChat: (profile: string) => `New chat · ${profile}`,
+    thisChat: (profile: string) => `This chat · ${profile}`,
+    native: "This chat has native tools only. Choose a new chat with OMFP tools.",
+    noTools: "No profile here offers OMFP tools. Add a profile with OMFP tools to harnesses.json and reopen Customize.",
+    request: "What should change?",
+    review: "Review in chat",
+    occupiedDraft: "That composer already has a draft. Your text is safe. Finish it or choose another destination.",
+    changedDraft: "The destination changed. No draft was added. Check the connection and choose a current chat.",
+    none: "No saved actions in this workspace.",
+    old: "This window needs a workspace with palette support to save shortcuts. Search is still available.",
+    damaged:
+      "Saved shortcuts could not be read. They are inactive. Check the palette in this workspace before editing.",
+    saveError: "Couldn’t confirm the change. Check the latest shortcuts in this workspace before trying again.",
+    more: "Show more",
+    empty: "No matches",
+    try: "Try a command name, shortcut or phrase.",
+    tryTag: "No thread has this tag. Tag the open thread with the command Tag thread.",
+    move: "Move",
+    choose: "Open",
+    close: "Close palette",
+    conversation: "Searching conversations…",
+    conversationError: "Conversation search is unavailable. Try again or search thread titles.",
+    resultCount: (count: number) => (count === 1 ? "1 match" : `${count} matches`),
+    standalone: "This view",
+    displayKey: (key: string) => `Open command palette (${key})`,
+    hotkeys: "Use > for commands, @ for threads or #tag for tagged threads.",
+    missing: "That command is no longer available here. Open the palette again to see what’s available.",
   },
   /** The phone's commands sheet (UI-460..UI-464). */
   commandsSheet: {

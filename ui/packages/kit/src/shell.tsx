@@ -310,6 +310,8 @@ export interface WorkspaceSectionProps extends Omit<HTMLAttributes<HTMLElement>,
   currentLabel?: string;
   /** Replaces the name: a rename field. */
   editor?: ReactNode;
+  /** Always-visible primary control beside the name (new thread, UI-1980), hidden while `editor` is shown. */
+  primaryAction?: ReactNode;
   /** Buttons in the count's place (a menu, delete), shown on hover and focus instead of the count. */
   actions?: ReactNode;
   /** Class names of the head (forced states in the gallery). */
@@ -321,9 +323,9 @@ export interface WorkspaceSectionProps extends Omit<HTMLAttributes<HTMLElement>,
 }
 
 /**
- * A workspace in the left column (UI-170, UI-442), labelled by its name: a head with the `▾`/`▸` toggle, the name as
- * a heading (its path on hover), the count flush right, which the actions replace on hover and focus, then its rows
- * while expanded.
+ * A workspace in the left column (UI-170, UI-442, UI-1980), labelled by its name: a head with the `▾`/`▸` toggle,
+ * the name as a heading (its path on hover), its always-visible primary action, the count flush right, which the
+ * actions replace on hover and focus, then its rows while expanded.
  */
 export function WorkspaceSection({
   name,
@@ -337,6 +339,7 @@ export function WorkspaceSection({
   current = false,
   currentLabel,
   editor,
+  primaryAction,
   actions,
   headClassName,
   headProps,
@@ -365,16 +368,19 @@ export function WorkspaceSection({
           <span className="omfp-wsection__glyph" aria-hidden="true" />
         </button>
         {editor ?? (
-          <h2
-            {...nameProps}
-            id={headingId}
-            className={cx("omfp-wsection__name", current && "omfp-grad-text")}
-            title={path}
-            aria-description={path}
-          >
-            {name}
-            {current && currentLabel !== undefined && <span className="omfp-visually-hidden"> ({currentLabel})</span>}
-          </h2>
+          <>
+            <h2
+              {...nameProps}
+              id={headingId}
+              className={cx("omfp-wsection__name", current && "omfp-grad-text")}
+              title={path}
+              aria-description={path}
+            >
+              {name}
+              {current && currentLabel !== undefined && <span className="omfp-visually-hidden"> ({currentLabel})</span>}
+            </h2>
+            {primaryAction !== undefined && <span className="omfp-wsection__primary">{primaryAction}</span>}
+          </>
         )}
         {/* The count, then the actions taking its place on hover and focus (kit.css), so neither reserves room. */}
         {count !== undefined && <span className="omfp-wsection__count">{count}</span>}
@@ -402,6 +408,8 @@ export interface ThreadRowProps extends Omit<HTMLAttributes<HTMLLIElement>, "tit
   title: ReactNode;
   /** No title yet (a draft, a thread not yet named): italic. */
   placeholder?: boolean;
+  /** Compact status badge shown beside the title on both desktop and touch screens (UI-2117). */
+  badge?: ReactNode;
   /** Relative time, replaced by the delete `×` on hover and focus. */
   meta?: ReactNode;
   selected?: boolean;
@@ -442,6 +450,7 @@ export function ThreadRow({
   markProps,
   title,
   placeholder = false,
+  badge,
   meta,
   selected = false,
   fresh = false,
@@ -489,6 +498,7 @@ export function ThreadRow({
             {unreadLabel}
           </span>
         )}
+        {badge !== undefined && <span className="omfp-row__badge">{badge}</span>}
         {meta !== undefined && <span className="omfp-row__meta">{meta}</span>}
         {snippet !== undefined && (
           <span className="omfp-thread-row__snippet" data-testid="thread-snippet">

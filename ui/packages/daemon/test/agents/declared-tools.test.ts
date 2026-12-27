@@ -1,4 +1,4 @@
-// Agent tools of init files and evals (`ctx.agents.tool`) through the whole daemon with its real hosts (pi sessions on
+// Tools declared by ctx.agents.tool (DMN-1211, DMN-1213) through the daemon with its real hosts (pi sessions on
 // the scripted model of `faux-tools.ts`): the model calls an init file's tool, which answers text and an image after a
 // partial result; aborting the turn, or stopping, deleting or archiving its thread, reaches the tool's code; an eval's
 // tools leave new sessions when it is replaced; and the built-in names cover a session's tools. Their approvals:
@@ -146,15 +146,15 @@ test("aborting the turn aborts the running tool's signal", async () => {
   await until(a.client, "the turn to settle", (model) => model.thread(thread)?.state.settled === true);
 });
 
-// spec: DMN-1211
-test("stopping, deleting or archiving the thread aborts its running tool's signal", async () => {
-  for (const method of ["thread.stop", "threads.delete", "threads.archive"] as const) {
+for (const method of ["thread.stop", "threads.delete", "threads.archive"] as const) {
+  // spec: DMN-1211
+  test(`${method} aborts the signal of the running tool`, async () => {
     const thread = await newThread(a);
     await hang(thread);
     await a.client.call(method, { threadId: thread });
     await aborted(thread);
-  }
-});
+  });
+}
 
 /**
  * A new thread's session: whether it is offered `tool` (the tools its system messages declare), the result of its call
@@ -176,6 +176,7 @@ async function evaluate(thread: string, code: string): Promise<void> {
   await a.client.call("thread.stop", { threadId: thread });
 }
 
+// This sequence starts three real sessions. Each answer still has its own five-second limit.
 // spec: DMN-1213, AGT-415
 test("an eval's tool reaches new sessions until the eval is replaced", async () => {
   await evaluate(
@@ -188,7 +189,7 @@ test("an eval's tool reaches new sessions until the eval is replaced", async () 
 
   await evaluate(declared.thread, "return 1;");
   expect(await newSession("evaled")).toMatchObject({ offered: false, called: { isError: true } });
-});
+}, 15_000);
 
 // spec: DMN-1212
 test("the built-in names cover every tool of a thread's session", async () => {

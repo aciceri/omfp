@@ -57,8 +57,13 @@ class Poster<T> {
   }
 
   /** Waits for the posts in flight. */
-  async flush(): Promise<void> {
+  async forceFlush(): Promise<void> {
     await Promise.all([...this.#pending]);
+  }
+
+  /** Nothing to close: what is in flight is waited for. */
+  shutdown(): Promise<void> {
+    return this.forceFlush();
   }
 
   async #post(body: Uint8Array): Promise<ExportResult> {
@@ -85,67 +90,27 @@ class Poster<T> {
 }
 
 /** The span exporter of `config`. */
-export class OtlpSpanExporter {
-  readonly #poster: Poster<ReadableSpan[]>;
-
+export class OtlpSpanExporter extends Poster<ReadableSpan[]> {
   constructor(config: TelemetryConfig, report: (line: string) => void) {
-    const serializer = config.protocol === "http/json" ? JsonTraceSerializer : ProtobufTraceSerializer;
-    this.#poster = new Poster(config, "traces", serializer, report);
-  }
-
-  export(spans: ReadableSpan[], done: (result: ExportResult) => void): void {
-    this.#poster.export(spans, done);
-  }
-
-  forceFlush(): Promise<void> {
-    return this.#poster.flush();
-  }
-
-  shutdown(): Promise<void> {
-    return this.#poster.flush();
+    super(config, "traces", config.protocol === "http/json" ? JsonTraceSerializer : ProtobufTraceSerializer, report);
   }
 }
 
 /** The metric exporter of `config` (cumulative temporality, the SDK's default). */
-export class OtlpMetricExporter {
-  readonly #poster: Poster<ResourceMetrics>;
-
+export class OtlpMetricExporter extends Poster<ResourceMetrics> {
   constructor(config: TelemetryConfig, report: (line: string) => void) {
-    const serializer = config.protocol === "http/json" ? JsonMetricsSerializer : ProtobufMetricsSerializer;
-    this.#poster = new Poster(config, "metrics", serializer, report);
-  }
-
-  export(metrics: ResourceMetrics, done: (result: ExportResult) => void): void {
-    this.#poster.export(metrics, done);
-  }
-
-  forceFlush(): Promise<void> {
-    return this.#poster.flush();
-  }
-
-  shutdown(): Promise<void> {
-    return this.#poster.flush();
+    super(
+      config,
+      "metrics",
+      config.protocol === "http/json" ? JsonMetricsSerializer : ProtobufMetricsSerializer,
+      report,
+    );
   }
 }
 
 /** The log record exporter of `config`. */
-export class OtlpLogExporter {
-  readonly #poster: Poster<ReadableLogRecord[]>;
-
+export class OtlpLogExporter extends Poster<ReadableLogRecord[]> {
   constructor(config: TelemetryConfig, report: (line: string) => void) {
-    const serializer = config.protocol === "http/json" ? JsonLogsSerializer : ProtobufLogsSerializer;
-    this.#poster = new Poster(config, "logs", serializer, report);
-  }
-
-  export(logs: ReadableLogRecord[], done: (result: ExportResult) => void): void {
-    this.#poster.export(logs, done);
-  }
-
-  forceFlush(): Promise<void> {
-    return this.#poster.flush();
-  }
-
-  shutdown(): Promise<void> {
-    return this.#poster.flush();
+    super(config, "logs", config.protocol === "http/json" ? JsonLogsSerializer : ProtobufLogsSerializer, report);
   }
 }

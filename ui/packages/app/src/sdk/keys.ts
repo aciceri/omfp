@@ -1,7 +1,9 @@
 /** Window state slots shared by several widgets and the frame. Widget-private slots live next to their widget. */
 
 import type { ImageContent } from "@omfp/core";
-import type { RunInfo } from "@omfp/protocol";
+import type { HarnessOption, InboxEntry, RunInfo } from "@omfp/protocol";
+import type { Binding } from "../keymap/keymap.ts";
+import { decodeModelChoices, type ModelChoice } from "../vm/header.ts";
 import { decodeHiddenTabs, type HiddenTabs, NO_HIDDEN_TABS } from "../vm/hidden-tabs.ts";
 import { decodeTabChoices, NO_TAB_CHOICES, type TabChoices } from "../vm/tab-choices.ts";
 import { decodeViewChoices, NO_VIEW_CHOICES, type ViewChoices } from "../vm/view-choices.ts";
@@ -23,18 +25,30 @@ export type FrameLayout = "wide" | "narrow" | "mobile";
 /** The frame's layout, set by the frame; a phone's chat header gives its place to the mode line (UI-419). */
 export const FRAME_LAYOUT = windowKey<FrameLayout>("frameLayout", "wide");
 
+/** Effective key bindings installed by the frame (UI-095, UI-148, UI-1987); `undefined` outside a frame. */
+export const KEYMAP_BINDINGS = windowKey<readonly Binding[] | undefined>("keymapBindings", undefined);
+
 /** A large paste kept as a chip (UI-357): its number in the draft and its text. */
 export interface Paste {
   readonly id: number;
   readonly text: string;
 }
 
-/** A composer draft: text, pasted or dropped images (UI-060, UI-064) and large pastes, each standing in `text` as
- * its placeholder token (UI-357). */
+/** An attached file that is no image, uploaded to the daemon's machine (UI-2092): its name, size in bytes and the
+ * absolute path an agent reads it from. */
+export interface AttachedFile {
+  readonly name: string;
+  readonly path: string;
+  readonly size: number;
+}
+
+/** A composer draft: text, pasted or dropped images (UI-060, UI-064), large pastes, each standing in `text` as
+ * its placeholder token (UI-357), and the other files attached (UI-2092). */
 export interface Draft {
   readonly text: string;
   readonly images: readonly ImageContent[];
   readonly pastes: readonly Paste[];
+  readonly files?: readonly AttachedFile[];
 }
 
 export const EMPTY_DRAFT: Draft = { text: "", images: [], pastes: [] };
@@ -59,6 +73,11 @@ export type ColorScheme = "system" | "light" | "dark";
 
 export const COLOR_SCHEME = windowKey<ColorScheme>("colorScheme", "system", (stored) =>
   stored === "light" || stored === "dark" || stored === "system" ? stored : undefined,
+);
+
+/** Distraction-free Zen layout overlay (UI-1986), persisted per window in `localStorage`; off by default. */
+export const ZEN_MODE = windowKey<boolean>("zen", false, (stored) =>
+  typeof stored === "boolean" ? stored : undefined,
 );
 
 /**
@@ -110,23 +129,54 @@ export const PENDING_TAB = windowKey<PendingTab | undefined>("pendingTab", undef
 
 /** A thread being started in a workspace (UI-023): shown while no thread is selected; the daemon thread is created
  * when its first message is sent. One per window. */
-export interface DraftThread {
-  readonly workspaceId: string;
-  /** Explicit `provider/id` for the first prompt; absent means omp's default. */
-  readonly model?: string;
+/** A model and an effort belong to the account they were chosen on. A native offer is scoped to one workspace and
+ * daemon. */
+export type DraftThread = { readonly workspaceId: string } & ModelChoice &
+  ({ readonly pi?: true; readonly harness?: never } | { readonly pi?: never; readonly harness: HarnessOption });
+
+/** Whether the user has yet to choose: only then may the configured default apply (UI-2050). `pi` records that Pi
+ * was chosen by hand; a chosen Pi model or effort says the same. */
+export function undecided(draft: DraftThread): boolean {
+  return (
+    draft.harness === undefined &&
+    draft.pi === undefined &&
+    draft.model === undefined &&
+    draft.thinkingLevel === undefined
+  );
 }
+
+/** The model (`provider/id`) and effort chosen last on each account, by profile name (`pi` for Pi): what this
+ * browser's next chat on that account starts with (UI-2054). */
+export const LAST_MODELS = windowKey<Readonly<Record<string, ModelChoice>>>("lastModels", {}, decodeModelChoices);
+
+/** Whether the model switcher is open: the message box leaves the focus alone meanwhile (UI-2052). */
+export const SWITCHER_OPEN = windowKey<boolean>("modelSwitcher", false);
+
+/** Counts the model and effort changes made in this window: each reads the session again wherever it shows. */
+export const MODEL_REVISION = windowKey<number>("modelRevision", 0);
 
 /** Threads whose model change is awaiting acknowledgement; their composers cannot send yet (UI-030). */
 export const MODEL_CHANGING = windowKey<readonly string[]>("modelChanging", []);
 
 export const DRAFT_THREAD = windowKey<DraftThread | undefined>("draftThread", undefined);
 
+/** The workspace whose loaded accounts name no default, so its draft may be sent to Pi without asking (UI-2050). */
+export const NO_DEFAULT_ACCOUNT = windowKey<string | undefined>("draft/noDefaultAccount", undefined);
+
 /** The composer text of the {@link DRAFT_THREAD}; dropped with it. */
 export const DRAFT_MESSAGE = windowKey<Draft>("draft/draftThread", EMPTY_DRAFT);
 
-/** The {@link DRAFT_THREAD}'s `threads.create` is on its way (its composer's send or mic, UI-023): its message stays
- * read-only and unsent until the call settles, whatever became of the live session the mic started. */
+/** Outstanding image reads of the window's draft (UI-1970), each resolving to whether every file attached.
+ * Only the handles live here. The resulting images belong to DRAFT_MESSAGE. */
+export const DRAFT_READS = windowKey<readonly Promise<boolean>[]>("draft/imageReads", Object.freeze([]));
+
+/** The first submit (or mic) has taken this draft. Hold the destination and message read-only through outstanding
+ * image reads and the create call, even if the widget unmounts or the live session ends (UI-023, UI-1970). */
 export const DRAFT_CREATING = windowKey<boolean>("draftCreating", false);
+
+/** Handoff review is transient. Neither message text nor a grant belongs in persisted window state. */
+export type HandoffRoute = Pick<InboxEntry, "id"> | InboxEntry;
+export const HANDOFF = windowKey<"inbox" | HandoffRoute | undefined>("handoff", undefined);
 
 /** The workspace whose delete confirmation is open (UI-020, DMN-028). */
 export const DELETE_WORKSPACE = windowKey<string | undefined>("deleteWorkspace", undefined);

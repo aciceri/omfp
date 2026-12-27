@@ -43,6 +43,7 @@ import { Declarations, Origins } from "../workspace/registry.ts";
 import { decideTool, JobRuns } from "../workspace/runs.ts";
 import { SearchProviderRuns } from "../workspace/search-providers.ts";
 import { emitAgentCall, emitLifecycle, emitStopping, provideServices } from "../workspace/services.ts";
+import { StagedPlugins } from "../workspace/staged.ts";
 import { readOnlyCall, ToolRuns } from "../workspace/tools.ts";
 import { DeclaredReads } from "../workspace/uris.ts";
 import { registerVcsHost } from "../workspace/vcs-host.ts";
@@ -58,6 +59,7 @@ serveHost<WorkspaceInit>(async (endpoint, init): Promise<WorkspaceReady> => {
       workspace: { workspaceId: init.workspaceId, path: init.path },
       kernel: (method, params) => endpoint.call(method, params),
       auth: false,
+      models: init.models !== false,
       // The user host applies the user's daemon-wide settings; in a workspace, only its file may declare them.
       daemonWide: (origin) => origin === init.userInit,
       pluginsDir: init.pluginsDir,
@@ -67,6 +69,17 @@ serveHost<WorkspaceInit>(async (endpoint, init): Promise<WorkspaceReady> => {
   endpoint.onNotice(HostNotices.lifecycle, (payload) => emitLifecycle(root, payload as HostLifecycle));
   endpoint.onNotice(HostNotices.threadEvent, (payload) => threads.deliver(payload as ThreadEventOf));
   const evaluator = new Evaluator(root, origins, init.evalTimeoutMs ?? DEFAULT_EVAL_TIMEOUT_MS, init.path);
+  const staged = new StagedPlugins(
+    root,
+    origins,
+    init.path,
+    declarations,
+    (code, origin, ctx) => evaluator.stage(code, origin, ctx),
+    init.webDir,
+  );
+  endpoint.handle(WorkspaceMethods.prepare, (raw) => staged.prepare(raw));
+  endpoint.handle(WorkspaceMethods.activate, (raw) => staged.activate(typeof raw === "string" ? raw : ""));
+  endpoint.handle(WorkspaceMethods.discard, (raw) => staged.discard(typeof raw === "string" ? raw : ""));
   const runs = new JobRuns(
     declarations,
     (output) => endpoint.notify(WorkspaceNotices.jobOutput, output),
@@ -85,11 +98,17 @@ serveHost<WorkspaceInit>(async (endpoint, init): Promise<WorkspaceReady> => {
     if (!handler) throw new RpcFailure("not_found", `no method ${method}`);
     return handler(args, caller);
   });
-  endpoint.handle(WorkspaceMethods.eval, (params) => evaluator.run(params as EvalParams));
+  endpoint.handle(WorkspaceMethods.eval, (params) =>
+    evaluator.run(params as EvalParams, () => declarations.activation),
+  );
   endpoint.handle(WorkspaceMethods.reload, () => initFiles.load());
   endpoint.handle(WorkspaceMethods.toolBefore, (params) => decideTool(declarations, params as ToolCall));
   endpoint.handle(WorkspaceMethods.jobRun, (params) => runs.start(params as JobRun));
   endpoint.handle(WorkspaceMethods.jobStop, (params) => runs.stop((params as JobStop).runId));
+  endpoint.handle(WorkspaceMethods.toolCatalog, () => ({
+    activation: declarations.activation,
+    tools: declarations.tools.sorted().map(([, entry]) => entry.value.declared),
+  }));
   endpoint.handle(WorkspaceMethods.toolRun, (params) => tools.run(params as ToolRun));
   endpoint.handle(WorkspaceMethods.toolCancel, (params) => tools.cancel(params as ToolCancel));
   endpoint.handle(WorkspaceMethods.toolReadOnly, (params) => readOnlyCall(declarations, params as ToolCall));

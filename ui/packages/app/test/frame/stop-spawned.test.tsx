@@ -31,6 +31,26 @@ function setup(selected: string) {
   return test;
 }
 
+// spec: UI-1741
+test("commands cannot restart, stop or reconfigure a managed turn", () => {
+  const { host, client, flush } = setup("t1");
+  for (const state of ["running", "stopped"] as const) {
+    client.index({
+      workspaces: [workspace("w1")],
+      threads: [
+        thread("t1", "lead", "w1", { swarmId: "team", interruptedAt: 1, process: { state } }),
+        thread("t2", "review", "w1", {
+          swarmId: "team",
+          provenance: { createdBy: { kind: "thread", threadId: "t1" } },
+        }),
+      ],
+    });
+    flush();
+    for (const command of ["stop", "stop!", "restart", "resume", "approvals"])
+      expect(host.commands.resolve(command)?.id, command).toBeUndefined();
+  }
+});
+
 describe("thread.stopSpawned", () => {
   // spec: UI-242, PRT-085, UI-520
   test("stops the selected thread with its spawned tree and says how many stopped in a success toast", async () => {

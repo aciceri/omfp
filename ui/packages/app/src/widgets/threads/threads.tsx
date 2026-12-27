@@ -1,10 +1,11 @@
 /**
- * The left column the frame renders outside any view (UI-020..023, UI-026, UI-100, UI-169, UI-170, UI-240): the
- * brand, the full-text filter (`/`), the "spawned by" filter in force, then one section per
+ * The left column the frame renders outside any view (UI-020..023, UI-026, UI-100, UI-169, UI-170, UI-240, UI-1980):
+ * the brand, the full-text filter (`/`), the "spawned by" filter in force, then one section per
  * workspace in the daemon's order (UI-620) — `▾`/`▸`, name (the current one in gradient text), path as its tooltip,
- * the thread count flush right, which a menu with rename and remove and a delete button replace on hover and focus,
+ * an always-visible `+` button beside the name to open a new draft thread (even while collapsed), the thread count
+ * flush right, which a menu with rename and remove and a delete button replace on hover and focus,
  * its threads (state mark, title, time; unread titles bold) but those listed under their job (UI-992), each child
- * thread nested under its parent with a toggle collapsing them (UI-1063, UI-1064), its draft thread, "+ thread", then
+ * thread nested under its parent with a toggle collapsing them (UI-1063, UI-1064), its draft thread, then
  * the collapsed "Jobs (N)" (UI-740, `job-rows.tsx`) and "Archived (N)" rows, a light rule between sections, and
  * "+ workspace" below the last one, a row turning into its field (`workspace-fields.tsx`). Sections collapse (`za`);
  * the collapsed sections and parents are window-local and survive reloads. Top-level threads and sections are dragged
@@ -15,9 +16,10 @@
  * focused row or section, else on the selected thread and its workspace; `workspace.new` (`Space w`).
  */
 
+import { decode } from "@omfp/core";
 import {
-  ActionRow,
   Brand,
+  Button,
   HintRow,
   Icon,
   IconButton,
@@ -31,7 +33,7 @@ import {
   ToggleRow,
   WorkspaceSection,
 } from "@omfp/kit";
-import { INDEX_TOPIC, type ThreadSummary, type Workspace } from "@omfp/protocol";
+import { HandoffInbox, INDEX_TOPIC, type ThreadSummary, type Workspace } from "@omfp/protocol";
 import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { modeAt } from "../../keymap/handler.ts";
 import {
@@ -39,12 +41,15 @@ import {
   DELETE_WORKSPACE,
   DRAFT_THREAD,
   FOCUS_COMPOSER,
+  HANDOFF,
   SELECTED_THREAD,
   useCall,
   useCommand,
+  useConnection,
   useCurrentWorkspaceId,
   useHost,
   useSnapshot,
+  useSupports,
   useThreadActions,
   useThreads,
   useWindowState,
@@ -53,6 +58,8 @@ import {
 } from "../../sdk/index.ts";
 import { strings } from "../../strings/index.ts";
 import type { ReorderSource } from "../../vm/order.ts";
+import { laggingThreads } from "../../vm/queue.ts";
+import { parseTagQuery } from "../../vm/tags.ts";
 import {
   ConversationSearch,
   type DeclaredJobs,
@@ -74,7 +81,15 @@ import {
 } from "../../vm/threads.ts";
 import { AgentJobItem, useAgentJobs } from "./agent-job-row.tsx";
 import { WorkspaceJobs } from "./job-rows.tsx";
-import { ARCHIVED_OPEN, COLLAPSED_PARENTS, COLLAPSED_WORKSPACES, SEEN, SPAWNED_BY, THREAD_QUERY } from "./keys.ts";
+import {
+  ARCHIVED_OPEN,
+  COLLAPSED_PARENTS,
+  COLLAPSED_WORKSPACES,
+  LAGGING_ONLY,
+  SEEN,
+  SPAWNED_BY,
+  THREAD_QUERY,
+} from "./keys.ts";
 import { type DragStart, type DragState, useMoveCommands, useReorder, useReorderDrag } from "./reorder.ts";
 import { SummaryRow } from "./summary-row.tsx";
 import { AddWorkspace, RenameWorkspace } from "./workspace-fields.tsx";
@@ -95,6 +110,7 @@ export function ThreadsWidget({ reveal }: WidgetProps & { readonly reveal?: () =
   const [collapsed] = useWindowState(COLLAPSED_WORKSPACES);
   const [collapsedParents] = useWindowState(COLLAPSED_PARENTS);
   const [spawnedBy, setSpawnedBy] = useWindowState(SPAWNED_BY);
+  const [laggingOnly, setLaggingOnly] = useWindowState(LAGGING_ONLY);
   // The column is `aria-busy` until the index is live (again while it resubscribes after a reconnect).
   const loaded = useSnapshot((snapshot) =>
     snapshot.topics.some((topic) => topic.topic === INDEX_TOPIC && topic.sync.kind === "live"),
@@ -105,17 +121,29 @@ export function ThreadsWidget({ reveal }: WidgetProps & { readonly reveal?: () =
     () => (spawnedRoot === undefined ? undefined : spawnedTree(threads, spawnedRoot)),
     [threads, spawnedRoot],
   );
+  const lagging = useMemo(() => laggingThreads(threads), [threads]);
   const counts = useMemo(() => spawnedCounts(threads), [threads]);
-  // The filter of a deleted thread goes with it.
+  // The filter of a deleted thread goes with it; the lagging filter clears once every chat catches up.
   useEffect(() => {
     if (loaded && spawnedBy !== undefined && !byId.has(spawnedBy)) {
       setSpawnedBy(undefined);
     }
   }, [loaded, spawnedBy, byId, setSpawnedBy]);
-  const conversation = useConversationMatches(query);
+  useEffect(() => {
+    if (loaded && laggingOnly && lagging.length === 0) {
+      setLaggingOnly(false);
+    }
+  }, [loaded, laggingOnly, lagging.length, setLaggingOnly]);
+  // UI-2082. The tags of a search are no words of a conversation.
+  const conversation = useConversationMatches(parseTagQuery(query)?.words ?? query);
   const filter = useMemo<ThreadFilter>(
-    () => ({ query, conversation, ...(spawned !== undefined && { spawned }) }),
-    [query, conversation, spawned],
+    () => ({
+      query,
+      conversation,
+      ...(spawned !== undefined && { spawned }),
+      ...(laggingOnly && lagging.length > 0 ? { laggingOnly: true } : {}),
+    }),
+    [query, conversation, spawned, laggingOnly, lagging.length],
   );
   const seen = useSeen(threads, selected);
   const declared = useDeclaredJobs();
@@ -177,6 +205,10 @@ export function ThreadsWidget({ reveal }: WidgetProps & { readonly reveal?: () =
     >
       <Brand host={location.hostname} />
       <ThreadFilterField />
+      <InboxButton />
+      {lagging.length > 0 && (
+        <LaggingBar count={lagging.length} active={laggingOnly} toggle={() => setLaggingOnly((current) => !current)} />
+      )}
       {spawnedRoot !== undefined && (
         <SpawnedByBar thread={byId.get(spawnedRoot)} clear={() => setSpawnedBy(undefined)} />
       )}
@@ -199,6 +231,18 @@ export function ThreadsWidget({ reveal }: WidgetProps & { readonly reveal?: () =
         <AddWorkspace open={addingWorkspace} onOpenChange={setAddingWorkspace} inputRef={newWorkspace} />
       </div>
     </nav>
+  );
+}
+
+function InboxButton() {
+  const [page, show] = useWindowState(HANDOFF);
+  const online = useConnection().kind === "connected";
+  const result = useCall("handoffs.inbox", useSupports("handoffs.inbox") && online && !page ? {} : null);
+  if (!decode.decodeOrUndefined(HandoffInbox, result.data)?.paired) return null;
+  return (
+    <Button variant="quiet" size="sm" data-testid="handoff-inbox-open" onPress={() => show("inbox")}>
+      {strings.shell.handoff.inbox}
+    </Button>
   );
 }
 
@@ -446,6 +490,19 @@ function ThreadFilterField(): ReactNode {
   );
 }
 
+/** Chats whose queues are falling behind (UI-2117): count and a toggle filtering the column to them. */
+function LaggingBar({ count, active, toggle }: { count: number; active: boolean; toggle: () => void }): ReactNode {
+  return (
+    <div className="omfp-threads__lagging" data-testid="lagging-bar" data-active={active ? "true" : undefined}>
+      <Icon name="circle-alert" />
+      <span className="omfp-threads__lagging-title">{text.laggingCount(count)}</span>
+      <Button size="sm" variant="quiet" data-testid="toggle-lagging-filter" aria-pressed={active} onPress={toggle}>
+        {active ? text.showAll : text.filterLagging}
+      </Button>
+    </div>
+  );
+}
+
 /** The "spawned by" filter in force (UI-240): the thread it names and the clear button. */
 function SpawnedByBar({ thread, clear }: { thread: ThreadSummary | undefined; clear: () => void }): ReactNode {
   return (
@@ -491,6 +548,7 @@ function WorkspaceGroup({
   last: boolean;
 } & Dragging): ReactNode {
   const host = useHost();
+  const actions = useThreadActions();
   const { workspace } = section;
   const [collapsedIds, setCollapsed] = useWindowState(COLLAPSED_WORKSPACES);
   const [renaming, setRenaming] = useState(false);
@@ -530,6 +588,15 @@ function WorkspaceGroup({
       current={current}
       currentLabel={text.current}
       {...(renaming ? { editor: <RenameWorkspace workspace={workspace} close={closeRename} /> } : {})}
+      primaryAction={
+        <IconButton
+          label={text.addThreadIn(workspace.name)}
+          icon={<Icon name="plus" />}
+          data-testid="add-thread"
+          data-workspace-id={workspace.id}
+          onPress={() => actions.openDraft(workspace.id)}
+        />
+      }
       actions={
         <>
           <MenuTrigger>
@@ -581,7 +648,7 @@ function WorkspaceGroup({
   );
 }
 
-/** A section's threads, its draft thread, "+ thread", then its jobs and its archived threads behind their toggles
+/** A section's threads, its draft thread, then its jobs and its archived threads behind their toggles
  * (UI-020, UI-023, UI-026, UI-740); its threads drag (UI-621), its archived ones do not. */
 function WorkspaceRows({
   section,
@@ -653,7 +720,6 @@ function WorkspaceRows({
   return (
     <>
       <RowList data-drop={target !== undefined && target.beforeId === undefined ? "end" : undefined}>
-        {rows(section.threadIds, false)}
         {draftHere && (
           <ThreadRow
             state="idle"
@@ -665,19 +731,13 @@ function WorkspaceRows({
             selectProps={{ "data-testid": "draft-thread", "data-workspace-id": workspace.id }}
           />
         )}
+        {rows(section.threadIds, false)}
         {section.threadIds.length === 0 && !draftHere && (
           <li>
             <HintRow>{text.empty}</HintRow>
           </li>
         )}
       </RowList>
-      <ActionRow
-        data-testid="add-thread"
-        data-workspace-id={workspace.id}
-        onPress={() => actions.openDraft(workspace.id)}
-      >
-        {text.addThread}
-      </ActionRow>
       {workspace.jobs !== undefined && workspace.jobs !== null && (
         <WorkspaceJobs
           workspaceId={workspace.id}

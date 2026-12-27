@@ -15,23 +15,28 @@ import "./styles.css";
 import "./widgets/chat/chat.css";
 import "./boring.css";
 
-import { type Client, connect, webSocketConnector } from "@omfp/client";
+import { type Client, connect, MOBILE_LIVENESS, webSocketConnector } from "@omfp/client";
 import { hasNativeWebViews } from "@omfp/kit";
 import { INDEX_TOPIC } from "@omfp/protocol";
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { TokenScreen } from "./frame/dialogs.tsx";
+import { browserDoor } from "./frame/door.ts";
 import { Frame } from "./frame/frame.tsx";
 import { browserNotifications } from "./frame/notifications.ts";
 import { browserPush } from "./frame/push.ts";
 import { registerServiceWorker } from "./frame/service-worker.ts";
+import { browserUpdates, restoreDrafts } from "./frame/updates.ts";
+import { onWake } from "./frame/wake.ts";
 import { Gallery } from "./gallery/gallery.tsx";
 import { isGalleryPath } from "./gallery/params.ts";
 import { createHost, type OmfpHost, OmfpProvider } from "./sdk/index.ts";
+import { tellPlace } from "./sdk/ios-app.ts";
 import { WORKSPACE_APP } from "./sdk/keys.ts";
 import { applyLaunch, openApp } from "./sdk/launch.ts";
 import { clearLaunchCache } from "./sdk/launch-cache.ts";
 import { browserImporter } from "./sdk/modules.ts";
+import { openModus } from "./sdk/modus.ts";
 import { followPlace, restorePlace } from "./sdk/place.ts";
 import { OFFLINE_WIDGET_PREFIX } from "./view/offline-widget.ts";
 import { appRoute, takeLaunch } from "./vm/launch.ts";
@@ -103,15 +108,27 @@ function Connection({ token, onToken }: { token: string; onToken: (token: string
   }
   return (
     <OmfpProvider host={host}>
-      <Frame {...(notifications === undefined ? {} : { notifications })} {...(push === undefined ? {} : { push })} />
+      <Frame
+        door={door}
+        {...(updates === undefined ? {} : { updates })}
+        {...(notifications === undefined ? {} : { notifications })}
+        {...(push === undefined ? {} : { push })}
+      />
     </OmfpProvider>
   );
 }
 
 function openHost(token: string): { host: OmfpHost; client: Client } {
-  const client = connect({ connector: webSocketConnector(socketUrl()), token, client: CLIENT_NAME });
+  const client = connect({
+    connector: webSocketConnector(socketUrl()),
+    token,
+    client: CLIENT_NAME,
+    liveness: MOBILE_LIVENESS,
+  });
+  // For the page's life, as the client is.
+  onWake({ window, document }, () => client.wake());
   const storage = pageStorage();
-  // `#thread=`, `#workspace=`, `#view=`, `#prompt=`: what the window opens on (`omfp desktop`, UI-214, UI-218); a
+  // `#thread=`, `#workspace=`, `#view=`, `#prompt=`, `#modus=`: what the window opens on (`omfp desktop`, UI-214, UI-218); a
   // view's app (`/app/<workspace>/<view>`, `?full=1` for a full one) opens on its view at every load (UI-1008, UI-1021).
   const launch = takeLaunch({ location: window.location, history: window.history });
   const app = appRoute(window.location.pathname, window.location.search);
@@ -129,9 +146,10 @@ function openHost(token: string): { host: OmfpHost; client: Client } {
     ...(storage === undefined ? {} : { storage }),
     ...(app?.standalone === true ? { standaloneApp: app } : {}),
     importer: async (url) => {
-      // A stale tab may still have the previous alias in memory after another tab changes the login.
-      if (url.startsWith(OFFLINE_WIDGET_PREFIX) && storage?.getItem(TOKEN_KEY) !== token) {
-        throw new Error("Offline widget is no longer available for this login");
+      // A stale tab may still have the previous alias in memory after another tab changes the login, and environments
+      // without a service worker (such as WKWebView) cannot serve offline aliases locally (UI-1981).
+      if (url.startsWith(OFFLINE_WIDGET_PREFIX) && (worker === undefined || storage?.getItem(TOKEN_KEY) !== token)) {
+        throw new Error("Offline widget is not available");
       }
       return importWidget(url);
     },
@@ -144,6 +162,7 @@ function openHost(token: string): { host: OmfpHost; client: Client } {
           },
         }),
   });
+  openModus(host, { launch: launch?.modus, app: app?.view, session: window.sessionStorage });
   if (app !== undefined) {
     openApp(host, app);
   } else if (new URLSearchParams(window.location.search).get("standalone") === "1") {
@@ -153,13 +172,14 @@ function openHost(token: string): { host: OmfpHost; client: Client } {
     // Without a thread or workspace to launch on, the window opens where the last one was (UI-1102); a view's app
     // never moves it.
     if (launch?.thread === undefined && launch?.workspace === undefined) {
-      restorePlace(host);
+      restorePlace(host, window.sessionStorage);
     }
     if (launch !== undefined) {
       applyLaunch(host, launch);
     }
-    followPlace(host);
+    followPlace(host, window.sessionStorage, (place) => tellPlace(window, place));
   }
+  restoreDrafts(host, window.sessionStorage);
   return { host, client };
 }
 
@@ -178,5 +198,15 @@ const worker = gallery
       desktop: hasNativeWebViews(),
     });
 const notifications = gallery ? undefined : browserNotifications(worker);
+const door = browserDoor({ location: window.location, fetch: (url, init) => window.fetch(url, init) });
 const push = browserPush(worker, pageStorage());
+const updates = gallery
+  ? undefined
+  : browserUpdates({
+      document,
+      location: window.location,
+      history: window.history,
+      storage: window.sessionStorage,
+      takeOver: () => worker?.takeOver() ?? Promise.resolve(),
+    });
 createRoot(container).render(gallery ? <Gallery search={window.location.search} /> : <Root />);

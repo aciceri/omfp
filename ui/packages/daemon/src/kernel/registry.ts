@@ -34,6 +34,9 @@ export class Methods implements MethodRegistry {
   readonly #handlers = new Map<string, MethodHandler>();
   readonly #called = new Set<CalledListener>();
 
+  /** `log` hears of a method that failed on a defect, the one place every caller's call passes (DMN-1721). */
+  constructor(private readonly log: (line: string) => void) {}
+
   define(name: string, handler: MethodHandler): void {
     if (this.#handlers.has(name)) throw new Error(`method ${name} is already defined`);
     this.#handlers.set(name, handler);
@@ -76,6 +79,12 @@ export class Methods implements MethodRegistry {
         const failure = failureOf(error);
         endSpan(span, failure);
         countError("rpc", failure.code);
+        // A refusal is an answer; anything else thrown is a defect, and this is where its trace still exists. The
+        // message goes first, by itself: not every runtime's trace repeats it.
+        if (!(error instanceof RpcFailure)) {
+          const trace = error instanceof Error && error.stack !== undefined ? `\n${error.stack}` : "";
+          this.log(`${name} failed on a defect: ${String(error)}${trace}`.slice(0, 4_000));
+        }
         for (const listener of [...this.#called]) listener(name, params, call, error);
         throw error;
       }

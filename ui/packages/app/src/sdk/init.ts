@@ -27,7 +27,7 @@ import type { OmfpHost, SdkClient } from "./host.tsx";
 import { type InitFile, InitViews } from "./init-views.ts";
 import { type JobActions, jobActions } from "./jobs.ts";
 import { callUser, callWorkspace } from "./methods.ts";
-import { classifyModule, type Importer, type WidgetLoadError } from "./modules.ts";
+import { classifyModule, type Importer, retryModuleUrl, type WidgetLoadError } from "./modules.ts";
 import { type NotifyRequest, sendNotify } from "./notify.ts";
 
 const text = strings.init;
@@ -279,6 +279,7 @@ export class InitFiles {
   readonly #errors: Record<InitFile, string | undefined> = { user: undefined, workspace: undefined };
   /** The latest failure of each file's transforms, computed with the views. */
   #transformErrors: Record<InitFile, string | undefined> = { user: undefined, workspace: undefined };
+  readonly #attempts = new Map<string, number>();
   #context: InitContext = NO_CONTEXT;
   #queue: Promise<void> = Promise.resolve();
   #snapshot: InitSnapshot = EMPTY;
@@ -303,8 +304,13 @@ export class InitFiles {
    * Makes `url` (`undefined`: none) the module of `file`, for `workspaceId` (the workspace's file): unless it already
    * is, the current run is cleaned up and the new module imported and run. Loads run one at a time, in call order.
    */
-  load(file: InitFile, url: string | undefined, workspaceId?: string): Promise<void> {
-    return this.#enqueue(() => this.#load(file, url, workspaceId, false));
+  load(
+    file: InitFile,
+    url: string | undefined,
+    workspaceId?: string,
+    options?: { readonly suppressImportError?: () => boolean | Promise<boolean> },
+  ): Promise<void> {
+    return this.#enqueue(() => this.#load(file, url, workspaceId, false, options?.suppressImportError));
   }
 
   /**
@@ -376,7 +382,13 @@ export class InitFiles {
     }
   }
 
-  async #load(file: InitFile, url: string | undefined, workspaceId: string | undefined, again: boolean): Promise<void> {
+  async #load(
+    file: InitFile,
+    url: string | undefined,
+    workspaceId: string | undefined,
+    again: boolean,
+    suppressImportError?: () => boolean | Promise<boolean>,
+  ): Promise<void> {
     const current = this.#runs[file];
     if (current.url === url && current.workspaceId === workspaceId && !again) {
       return;
@@ -391,9 +403,17 @@ export class InitFiles {
       return;
     }
     let scope: unknown;
+    const scopeAttempt = this.#attempts.get(url) ?? 0;
     try {
-      scope = await this.#importer(url);
+      scope = await this.#importer(retryModuleUrl(url, scopeAttempt));
     } catch (error) {
+      this.#attempts.set(url, scopeAttempt + 1);
+      if (suppressImportError !== undefined && (await suppressImportError())) {
+        run.live = false;
+        this.#runs[file] = newRun(file, undefined, workspaceId);
+        this.#changed();
+        return;
+      }
       this.#errors[file] = text.load(errorMessage(error));
       this.#changed();
       return;
@@ -413,9 +433,18 @@ export class InitFiles {
     for (const { file: name, url: entry } of entries) {
       const module = this.#module(run, name);
       let imported: unknown;
+      const entryAttempt = this.#attempts.get(entry) ?? 0;
       try {
-        imported = await this.#importer(entry);
+        imported = await this.#importer(retryModuleUrl(entry, entryAttempt));
       } catch (error) {
+        this.#attempts.set(entry, entryAttempt + 1);
+        if (suppressImportError !== undefined && (await suppressImportError())) {
+          run.live = false;
+          this.#dispose(run);
+          this.#runs[file] = newRun(file, undefined, workspaceId);
+          this.#changed();
+          return;
+        }
         this.#fail(module, text.load(errorMessage(error)));
         continue;
       }

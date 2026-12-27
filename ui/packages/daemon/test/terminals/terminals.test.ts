@@ -257,7 +257,7 @@ async function agentSaid<T>(threadId: string, marker: string): Promise<T> {
     if (!text.includes('"message_end"') || !text.includes('"role":"assistant"') || !text.includes(marker)) {
       return undefined;
     }
-    const event = frame.event as { event: { message: { content: { text: string }[] } } };
+    const event = frame.event as { event: { message: { content: readonly { text: string }[] } } };
     return event.event.message.content[0]?.text;
   };
   const frame = await socket.next(`thread ${threadId} to say ${marker}`, (frame) => said(frame) !== undefined);

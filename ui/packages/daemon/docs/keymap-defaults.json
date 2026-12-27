@@ -3,6 +3,41 @@
     "core": [
       {
         "mode": "normal",
+        "keys": "Ctrl-k",
+        "command": "palette.open"
+      },
+      {
+        "mode": "normal",
+        "keys": "Meta-k",
+        "command": "palette.open"
+      },
+      {
+        "mode": "normal",
+        "keys": "Meta-Shift-p",
+        "command": "palette.open"
+      },
+      {
+        "mode": "normal",
+        "keys": "Ctrl-Shift-p",
+        "command": "palette.open"
+      },
+      {
+        "mode": "insert",
+        "keys": "Meta-k",
+        "command": "palette.open"
+      },
+      {
+        "mode": "insert",
+        "keys": "Meta-Shift-p",
+        "command": "palette.open"
+      },
+      {
+        "mode": "insert",
+        "keys": "Ctrl-Shift-p",
+        "command": "palette.open"
+      },
+      {
+        "mode": "normal",
         "keys": ":",
         "command": "cmdline.open"
       },
@@ -30,6 +65,36 @@
         "mode": "insert",
         "keys": "Ctrl-c",
         "command": "composer.interrupt"
+      },
+      {
+        "mode": "insert",
+        "keys": "Enter",
+        "command": "composer.send"
+      },
+      {
+        "mode": "insert",
+        "keys": "Ctrl-Enter",
+        "command": "composer.queue"
+      },
+      {
+        "mode": "insert",
+        "keys": "Meta-Enter",
+        "command": "composer.queue"
+      },
+      {
+        "mode": "insert",
+        "keys": "Shift-Enter",
+        "command": "composer.queue"
+      },
+      {
+        "mode": "insert",
+        "keys": "Ctrl-q",
+        "command": "composer.queue"
+      },
+      {
+        "mode": "insert",
+        "keys": "Alt-Enter",
+        "command": "composer.newline"
       },
       {
         "mode": "normal",
@@ -265,6 +330,21 @@
       },
       {
         "mode": "normal",
+        "keys": "Space Z",
+        "command": "window.zen"
+      },
+      {
+        "mode": "normal",
+        "keys": "Alt-z",
+        "command": "window.zen"
+      },
+      {
+        "mode": "insert",
+        "keys": "Alt-z",
+        "command": "window.zen"
+      },
+      {
+        "mode": "normal",
         "keys": "Space :",
         "command": "cmdline.open"
       },
@@ -468,14 +548,14 @@
   "commands": [
     {
       "id": "auth.login",
-      "title": "Log in to a provider (:login [<provider>]; without one, pick it)",
+      "title": "Log in to a Pi provider (:login [<provider>])",
       "aliases": [
         "login"
       ]
     },
     {
       "id": "auth.logout",
-      "title": "Log out of a provider (:logout <provider>)",
+      "title": "Log out of a Pi provider (:logout <provider>)",
       "aliases": [
         "logout"
       ]
@@ -569,6 +649,18 @@
       "scope": "composer"
     },
     {
+      "id": "composer.newline",
+      "title": "Insert a new line",
+      "aliases": [],
+      "scope": "composer"
+    },
+    {
+      "id": "composer.queue",
+      "title": "Queue a follow-up while busy (send while idle)",
+      "aliases": [],
+      "scope": "composer"
+    },
+    {
       "id": "composer.restore",
       "title": "Restore this thread's last Ctrl-C-cleared draft, including images and pastes (normal-mode u)",
       "aliases": []
@@ -576,6 +668,12 @@
     {
       "id": "composer.selectAll",
       "title": "Select the whole draft",
+      "aliases": [],
+      "scope": "composer"
+    },
+    {
+      "id": "composer.send",
+      "title": "Send message (steer while busy)",
       "aliases": [],
       "scope": "composer"
     },
@@ -773,6 +871,27 @@
       ]
     },
     {
+      "id": "overlay.history",
+      "title": "Workspace changes",
+      "aliases": [
+        "changes"
+      ]
+    },
+    {
+      "id": "palette.customize",
+      "title": "Customize palette and shortcuts",
+      "aliases": [
+        "shortcuts"
+      ]
+    },
+    {
+      "id": "palette.open",
+      "title": "Command palette",
+      "aliases": [
+        "palette"
+      ]
+    },
+    {
       "id": "pane.down",
       "title": "Focus the pane below",
       "aliases": []
@@ -800,6 +919,21 @@
       ]
     },
     {
+      "id": "side.toggle",
+      "title": "Hide panel",
+      "aliases": [
+        "side"
+      ],
+      "description": "Hide or show the side panel"
+    },
+    {
+      "id": "swarm.open",
+      "title": "Open swarms and recent runs",
+      "aliases": [
+        "swarm"
+      ]
+    },
+    {
       "id": "tab.next",
       "title": "Next tab of the focused tabs",
       "aliases": []
@@ -813,6 +947,13 @@
       "id": "thread.abort",
       "title": "Interrupt the agent",
       "aliases": []
+    },
+    {
+      "id": "thread.access",
+      "title": "Access and account",
+      "aliases": [
+        "access"
+      ]
     },
     {
       "id": "thread.approvals",
@@ -925,6 +1066,14 @@
       ]
     },
     {
+      "id": "thread.openWindow",
+      "title": "Open the thread in a new window",
+      "aliases": [
+        "openwindow"
+      ],
+      "description": "Opens the selected thread in a window of its own, beside this one: a browser tab, a desktop window, or on an iPad another window of the app."
+    },
+    {
       "id": "thread.pickModel",
       "title": "Pick the thread's model (opens the header's model list)",
       "aliases": [
@@ -976,11 +1125,36 @@
       ]
     },
     {
+      "id": "thread.tag",
+      "title": "Tag thread (:tag <tag>…)",
+      "aliases": [
+        "tag"
+      ],
+      "description": "Adds tags to the selected thread. Find tagged threads with #tag in the search."
+    },
+    {
       "id": "thread.unarchive",
       "title": "Unarchive the thread",
       "aliases": [
         "unarchive"
       ]
+    },
+    {
+      "id": "thread.untag",
+      "title": "Remove tags from thread (:untag <tag>…)",
+      "aliases": [
+        "untag"
+      ],
+      "description": "Removes tags from the selected thread."
+    },
+    {
+      "id": "threads.backlog",
+      "title": "Show chats falling behind / queued",
+      "aliases": [
+        "backlog",
+        "lagging"
+      ],
+      "description": "Lists every chat with queued messages, ranking chats that process messages slower than they get enqueued first."
     },
     {
       "id": "threads.collapse",
@@ -1106,6 +1280,14 @@
       "aliases": [
         "theme"
       ]
+    },
+    {
+      "id": "window.zen",
+      "title": "Enter Zen mode",
+      "aliases": [
+        "zen"
+      ],
+      "description": "Hide surrounding chrome so only the conversation fills the window (:zen [on|off])"
     },
     {
       "id": "workspace.new",

@@ -1,6 +1,6 @@
 // What a workspace's `.omfp/init.ts` declares, used from the window: a key binding running a window command, a
 // command job run from its row with its output, a file edited and saved (and a stale save shown as a conflict),
-// and a thread renamed and archived from its header.
+// the canvas during an init reload (DMN-1918), and a thread renamed and archived from its header.
 
 import { afterEach, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -50,6 +50,60 @@ test(
     await journey.click(`${run} [data-testid=job-run-output-toggle]`);
     await journey.element(`${run} [data-testid=job-run-output]`, "hello-from-job");
     await journey.screenshot("ran");
+  },
+  JOURNEY_MS,
+);
+
+// spec: DMN-974, DMN-1290, DMN-1918, UI-1000, UI-1120
+test(
+  "a window opened during a flavor reload can still load its canvas",
+  async () => {
+    const journey = await start("canvas-reload", { folders: ["alpha"] });
+    const canvas = "[data-testid=canvas]";
+    await journey.element(canvas);
+    const ready = join(journey.dir, "loading");
+    const resume = join(journey.dir, "resume");
+    // Pause both hosts between disposing the old flavor and registering its replacement.
+    writeFileSync(
+      join(journey.dir, "config", "init.ts"),
+      `import flavor from "@omfp/flavor";
+import { appendFileSync, existsSync, watch } from "node:fs";
+export default async (ctx) => {
+  await new Promise(resolve => {
+    const resume = ${JSON.stringify(resume)};
+    const check = () => {
+      if (existsSync(resume)) {
+        watcher.close();
+        resolve();
+      }
+    };
+    const watcher = watch(${JSON.stringify(journey.dir)}, check);
+    appendFileSync(${JSON.stringify(ready)}, ".");
+    check();
+  });
+  ctx.plugin(flavor);
+};\n`,
+    );
+    const openDuringReload = async () => {
+      await journey.untilFile(ready, "..");
+      await journey.session.navigate("about:blank");
+      await journey.session.navigate(`${journey.origin}/#workspace=alpha`);
+      await journey.element("[data-views=daemon] [data-testid=view]");
+      await journey.gone("[data-testid=connection-banner]");
+      const panel = '[data-views=daemon] [data-testid=view] [data-widget="omfp:canvas"]';
+      expect(await journey.texts(panel)).toHaveLength(1);
+      await journey.element(`${panel} :is(${canvas}, [data-testid=widget-error])`);
+      await journey.screenshot("during");
+      expect(await journey.texts(`${panel} ${canvas}`)).toHaveLength(1);
+    };
+    const results = await Promise.allSettled([
+      journey.call("workspaces.reload_init", {}),
+      openDuringReload().finally(() => writeFileSync(resume, "")),
+    ]);
+    const errors = results.flatMap((result) => (result.status === "rejected" ? [result.reason] : []));
+    if (errors.length > 0) throw new AggregateError(errors, "The canvas must load while both hosts reload");
+    await journey.element(canvas);
+    await journey.screenshot("after");
   },
   JOURNEY_MS,
 );

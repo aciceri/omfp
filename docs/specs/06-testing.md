@@ -1,5 +1,7 @@
 # 06 — Testing strategy (TDD)
 
+AI-assisted updates to swarm testing by OpenAI Codex (GPT-6). Reasoning effort unavailable.
+
 Test-driven development stays the default way of working (D-38): every requirement has an ID, and code exists because
 a test citing that ID asked for it. All tests are `bun test` files; no Rust is involved.
 
@@ -83,8 +85,16 @@ written, and workers the tests start load the mutant too), and fails on a mutant
 
 | ID | Requirement |
 | --- | --- |
+| TST-133 | The host supervisor's restart budget MUST be tested by generated histories of calls, crashes, stops and passing time on real workers, compared after every command with a model that only counts the restarts within the window; a failure MUST name its seed and the history that led to it. |
 | TST-120 | `just test-ts` MUST run every TypeScript test once with coverage and gate the lines covered (`just cov`, summary in `target/bun-coverage/gate.txt`): ≥ 96% for the reducer (`packages/core/src`), ≥ 94% for the view models (`packages/app/src/vm`), ≥ 91% for the client (`packages/client/src`), ≥ 86% for the dev tools (`packages/devtools/src`), ≥ 83% for the daemon (`packages/daemon/src`); a folder no covered file lies under fails. |
 | TST-121 | `just mutants-gate` MUST mutate the reducer, the kernel–host RPC, the event log, the method registry, the host supervisor, approvals (thread host and kernel sides), the workspace files (`files.ts`, `select.ts`) and the job scheduler (`cron.ts`, `clock.ts`, `declared.ts`) against their tests and fail when a module's share of killed mutants (a timeout counts as killed) falls under its floor (`packages/devtools/src/mutate-gate.ts`, report in `target/mutants.txt`); floors only go up, to 100% (no surviving mutant). `just mutants-gate-shard <i> <n>` MUST run the same gate on the `i`-th of `n` disjoint shares of those modules, which together are all of them, balanced by each module's run time in CI (report in `target/mutants-<i>-of-<n>.txt`); CI runs the gate as the `mutants` job's matrix of shards `1` to `n`, every shard to its end (`fail-fast: false`). |
+| TST-134 | Before any mutant of a module runs, the mutation tester MUST run the module's unmutated tests once in each of its jobs, all at once, and give no outcomes when one of those runs fails, which fails the module in the gate: tests that fail under the load the mutants run in would count as a kill of every mutant. A mutant's time limit comes from the slowest of those runs. |
+| TST-135 | A mutant's run MUST end at its first failing test (`bun test --bail`): a mutant that one test fails and another would wait on is killed, not timed out. The gate's report MUST give, for each module, the mutants a failing test killed, those whose run was stopped at its time limit and the survivors apart. |
+| TST-136 | The mutation gate MUST exercise swarm scheduling and control decisions. Each module has a 100% floor. Any surviving change fails its shard. Report timeouts separately as in TST-135. |
+| TST-137 | The mutation commands MUST reject invalid job counts, time limits and shard coordinates before running any test or reporting a score. A job count must be a positive safe integer. Time limits must fit the timer, with zero selecting the automatic limit. A completed run MUST have one outcome per mutant. |
+| TST-138 | Keep the chosen tests and thresholds fixed from admission to the final score. A gate MAY run a focused test first. Every clean job MUST pass both that test and the unchanged full selection. A mutant can survive only by passing both under one time limit. A failure in the first test ends that mutant's run. |
+| TST-139 | A Pi thread test sandbox MUST discover user skills in its temporary home and restore the caller’s home on disposal. The developer’s installed skills MUST NOT affect the expected commands. |
+| TST-140 | The mutation gate MUST exercise native tool approvals, including ACP option selection, supervised refusals and unattended decisions. Any surviving change fails its shard. Report timeouts separately as in TST-135. |
 
 ## Continuous integration
 
@@ -95,7 +105,7 @@ GitHub Actions (`.github/workflows/ci.yml`) runs each recipe of `just ci` as its
 | --- | --- |
 | TST-070 | CI MUST run on pushes to `master` and on pull requests; each recipe job sets up the dev shell and runs only `nix develop -c just <recipe>`, or, for the mutation gate, one shard of a matrix of all of them (TST-121); together the jobs run every recipe `just ci` depends on and none it does not. `just check-workflow` checks this against `just --dump`. Blocking jobs and their recipe steps MUST NOT skip execution or mask failure. |
 | TST-071 | The workflow and its local action MUST pass `actionlint` (in the dev shell, run by `just check-workflow`), and every action MUST be pinned by a major tag or a commit SHA, on a maintained release. |
-| TST-072 | Caches: the Nix store comes from the `omfp` Cachix cache (ENV-034), filled by pushes to `master` and, on pull requests from this repository, by the `dev-shell` job alone; every job hands the dev-shell action the Cachix token. `just check-workflow` checks these rules. |
+| TST-072 | Caches: the Nix store comes from the `omfp` Cachix cache (ENV-085), filled by pushes to `master` and, on pull requests from this repository, by the `dev-shell` job alone; every job hands the dev-shell action the Cachix token. `just check-workflow` checks these rules. |
 | TST-073 | The e2e and desktop jobs MUST build their own web bundle (`with-web-bundle`, TST-074) and wait for no job but `dev-shell`: no `OMFP_WEB_BUNDLE`, no artifact. |
 | TST-075 | Disk: every recipe job on a Linux runner MUST pool the runner's disk into a Btrfs `/nix` with `wimpysworld/nothing-but-nix` before installing Nix, build in `/nix/build`, and keep `target/` and `CARGO_HOME` on that volume; the e2e browsers read only the dev shell's fonts (`OMFP_E2E_FONTCONFIG_FILE`). Cachix pushes each path as soon as it is built, and a failed download falls back to building (`fallback = true`). |
 | TST-076 | The `dev-shell` job MUST only set up the dev shell (no recipe), and every other Linux recipe job MUST `needs:` it, so a cold Cachix cache builds the Linux dev shell once per run instead of in every job; the aggregate `required CI` job runs directly on the runner after its dependencies. The dev-shell action MUST put `CARGO_HOME` on the Nix volume (`/var/tmp/nothing-but-nix`, TST-075). `just check-workflow` checks both. |

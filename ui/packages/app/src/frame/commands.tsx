@@ -36,10 +36,13 @@ import {
   useThreadActions,
   useWindowState,
 } from "../sdk/index.ts";
+import { iosApp } from "../sdk/ios-app.ts";
 import { HIDDEN_TABS, SHOWN_VIEW, WORKSPACE_APP } from "../sdk/keys.ts";
+import { threadLaunchPath } from "../sdk/thread-link.tsx";
 import { strings } from "../strings/index.ts";
 import { applyUserTheme, effectiveTheme, THEME_ATTRIBUTE, userTheme } from "../theme/theme.ts";
 import { hiddenIn, hiddenKey, withShown } from "../vm/hidden-tabs.ts";
+import { tagLabel } from "../vm/tags.ts";
 import { displayTitle, isArchived, nextNeedingAttention, spawnerOf } from "../vm/threads.ts";
 import { DENSITIES, parseSet, parseTheme, SET_KEYS, themeArgs } from "./set.ts";
 
@@ -90,8 +93,12 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
   const [workspaceApp] = useWindowState(WORKSPACE_APP);
   const standalone = workspaceApp !== undefined;
   const summary = () => (selected === undefined ? undefined : host.frames.getSnapshot().index.threads.get(selected));
-  const live = () => {
+  const independent = () => {
     const thread = summary();
+    return thread?.swarmId ? undefined : thread;
+  };
+  const live = () => {
+    const thread = independent();
     return thread !== undefined && !isArchived(thread);
   };
   const onSelected = (run: (threadId: string) => unknown) => () => {
@@ -304,6 +311,17 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
     run: onTarget(actions.unarchive),
   });
   useCommand({
+    id: "thread.openWindow",
+    title: titles.openWindow,
+    description: titles.openWindowDescription,
+    aliases: ["openwindow"],
+    // An iPhone's app has one window.
+    enabled: (args) => targetSummary(args) !== undefined && iosApp(window)?.windows !== false,
+    run: onTarget((threadId) =>
+      window.open(new URL(threadLaunchPath(threadId), window.location.href), "_blank", "noopener"),
+    ),
+  });
+  useCommand({
     id: "thread.delete",
     title: titles.delete,
     description: titles.deleteDescription,
@@ -321,13 +339,56 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
         args.length > 0 ? actions.rename(threadId, args.join(" ")) : host.window.set(RENAMING_THREAD, threadId),
       )(),
   });
+  // `:tag <tag>…` and `:untag <tag>…` (UI-2080): without a tag they open the `:` line to type one.
+  const canTag = () => supports(host, "threads.tag") && summary() !== undefined;
+  const onTags = (command: "tag" | "untag") => (args: readonly string[]) => {
+    if (args.length === 0) {
+      host.commands.run("cmdline.open", [command]);
+      return;
+    }
+    onSelected(async (threadId) => {
+      try {
+        const { tags = [] } = await host.client.call("threads.tag", {
+          threadId,
+          [command === "tag" ? "add" : "remove"]: args,
+        });
+        reportSuccess(host, tags.length === 0 ? strings.shell.tags.none : strings.shell.tags.now(tagLabel(tags)));
+      } catch (error) {
+        reportError(host, error);
+      }
+    })();
+  };
+  useCommand({
+    id: "thread.tag",
+    title: titles.tag,
+    description: titles.tagDescription,
+    aliases: ["tag"],
+    enabled: canTag,
+    freeArgs: true,
+    args: (before) => {
+      const taken = new Set([...(summary()?.tags ?? []), ...before]);
+      const known = [...host.frames.getSnapshot().index.threads.values()].flatMap((thread) => thread.tags ?? []);
+      return [...new Set(known)].filter((tag) => !taken.has(tag)).sort();
+    },
+    run: onTags("tag"),
+  });
+  useCommand({
+    id: "thread.untag",
+    title: titles.untag,
+    description: titles.untagDescription,
+    aliases: ["untag"],
+    enabled: () => canTag() && (summary()?.tags?.length ?? 0) > 0,
+    freeArgs: true,
+    args: (before) => (summary()?.tags ?? []).filter((tag) => !before.includes(tag)),
+    run: onTags("untag"),
+  });
   // `:approvals [mode]` (UI-1050): without a mode it says the selected thread's, with one it sets it.
   useCommand({
     id: "thread.approvals",
     title: titles.approvals,
     description: titles.approvalsDescription,
     aliases: ["approvals"],
-    enabled: live,
+    enabled: () => live() && summary()?.harness === undefined,
     args: (before) => (before.length === 0 ? [...APPROVAL_MODES] : []),
     run: ([mode] = []) =>
       onSelected(async (threadId) => {
@@ -353,7 +414,7 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
     title: titles.stop,
     description: titles.stopDescription,
     aliases: ["stop"],
-    enabled: () => ["running", "starting"].includes(summary()?.process.state ?? ""),
+    enabled: () => ["running", "starting"].includes(independent()?.process.state ?? ""),
     run: onSelected(actions.stop),
   });
   useCommand({
@@ -362,7 +423,7 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
     aliases: ["stop!"],
     // Offered when the selected thread spawned threads (UI-242).
     enabled: () =>
-      selected !== undefined &&
+      independent() !== undefined &&
       [...host.frames.getSnapshot().index.threads.values()].some((thread) => spawnerOf(thread) === selected),
     run: onSelected(async (threadId) => {
       try {
@@ -379,7 +440,7 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
     id: "thread.restart",
     title: titles.restart,
     aliases: ["restart"],
-    enabled: () => ["stopped", "failed"].includes(summary()?.process.state ?? ""),
+    enabled: () => ["stopped", "failed"].includes(independent()?.process.state ?? ""),
     run: onSelected(actions.restart),
   });
   // `:resume` (UI-934): the Resume of the chat's notice of a turn a daemon restart interrupted (UI-932).
@@ -388,7 +449,7 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
     title: titles.resume,
     description: titles.resumeDescription,
     aliases: ["resume"],
-    enabled: () => summary()?.interruptedAt != null,
+    enabled: () => independent()?.interruptedAt != null,
     run: onSelected(actions.resume),
   });
   // The whole conversation; the transcript's `:copy` copies its focused message (UI-790, UI-791).
@@ -414,7 +475,7 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
     title: titles.compact,
     description: titles.compactDescription,
     aliases: ["compact"],
-    enabled: () => live() && supports(host, "thread.compact"),
+    enabled: () => live() && supports(host, "thread.compact", selected),
     run: (args) => onSelected((threadId) => actions.compact(threadId, args.join(" ")))(),
   });
   useCommand({

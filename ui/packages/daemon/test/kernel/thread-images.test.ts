@@ -53,6 +53,37 @@ const message = (data: string, mimeType = "image/png") => ({
   content: [{ type: "image", mimeType, data }],
 });
 
+// spec: DMN-1697, PRT-020
+test("a history reads replay only for retained images, whose bytes cannot change under the original URL", () => {
+  const images = new ThreadImages("/images/key/t1");
+  const state = emptyThreadState();
+  let reads = 0;
+  const log = {
+    state,
+    visitRetained() {
+      reads++;
+    },
+  };
+  images.retain(log, "history");
+  expect(reads).toBe(0);
+  const event = images.externalize({
+    kind: "pi",
+    event: { type: "message_end", message: message(DATA) },
+  } as ThreadEvent);
+  const held = images.get(HASH);
+  if (!held) throw new Error("The topic must retain the image while a client can replay it.");
+  expect(Reflect.set(held, "data", "other")).toBe(false);
+  expect(Reflect.set(held, "mimeType", "text/plain")).toBe(false);
+  images.retain(log, "pi");
+  expect(reads).toBe(0);
+  images.retain({ state, visitRetained: (visit) => visit(event) }, "history");
+  expect(images.get(HASH)).toEqual({ data: DATA, mimeType: "image/png" });
+  images.retain(log, "history");
+  expect(reads).toBe(1);
+  expect(images.get(HASH)).toBeUndefined();
+  expect(held.data).toBe(DATA);
+});
+
 // spec: DMN-1697
 test("an event without images is the same object; a legacy reference or malformed data stays as it is", () => {
   const images = new ThreadImages("/images/key/t1");
@@ -110,7 +141,7 @@ test("after a history the images its state still shows stay, a kept call's neste
   // A history with the parent's call but without the user's image.
   const history = { kind: "history", session: { session_id: "s", resumed: true }, messages: [call] } as ThreadEvent;
   state = push(state, history);
-  images.retain(state);
+  images.retain({ state, visitRetained() {} }, history.kind);
   expect(JSON.stringify(state.tools)).toContain(URL);
   expect(images.get(HASH)?.data).toBe(DATA);
   expect(images.size).toBe(1);
@@ -125,7 +156,7 @@ test("a tool's successive image previews are not kept once neither the state nor
   const push = (event: ThreadEvent) => {
     log.push(images.externalize(event));
     // As the thread does (`ThreadRuntime.push`).
-    if (images.due) images.retain([log.state, log.tail]);
+    images.retain(log, event.kind);
   };
   push({
     kind: "pi",

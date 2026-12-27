@@ -11,7 +11,7 @@
 
 import { mkdirSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
-import type { ThreadEvent } from "@omfp/core";
+import { type ThreadEvent, type ThreadUpdate, updateOf } from "@omfp/core";
 import type {
   JobDefinition,
   JobPrompt,
@@ -41,6 +41,7 @@ import {
 import { RpcFailure } from "../rpc.ts";
 import { voiceLogTurns } from "../voice-log.ts";
 import { checkModelProvider, type ModelProviderDefinition } from "./model-providers.ts";
+import { checkModus, type ModusSpec } from "./modi.ts";
 import { type AgentReader, type AgentReaderDefinition, checkReader } from "./readers.ts";
 import {
   AGENTS_KEY,
@@ -55,7 +56,7 @@ import {
 import { currentJobCallSignal } from "./runs.ts";
 import { checkSearchProvider, type SearchProvider, type SearchProviderDefinition } from "./search-providers.ts";
 import { checkSettings, type DeclaredSettings, type SettingsDeclaration } from "./settings.ts";
-import { type AgentTool, type AgentToolDefinition, checkTool } from "./tools.ts";
+import { type AgentToolDefinition, declaredTool } from "./tools.ts";
 import { type AgentUri, type AgentUriDefinition, checkUri } from "./uris.ts";
 import type { VcsProvider } from "./vcs.ts";
 
@@ -91,6 +92,8 @@ declare module "cordis" {
     auth: AuthService;
     /** Declares chat-model providers from the user's init file. */
     models: ModelsService;
+    /** Ways of working a window switches between (D-42). */
+    modi: ModiService;
     /** Declares settings (DMN-1203). */
     settings: SettingsFunction;
     /**
@@ -374,13 +377,8 @@ export class AgentsService extends DeclaringService {
    * the workspace's tools when their session starts; disposing the declaration aborts its running calls.
    */
   tool<T extends TSchema>(definition: AgentToolDefinition<T>): () => Promise<void> {
-    const declared = checkTool(definition as AgentToolDefinition);
-    const tool: AgentTool = {
-      declared,
-      run: definition.run as AgentTool["run"],
-      readOnly: typeof definition.readOnly === "function" ? (definition.readOnly as AgentTool["readOnly"]) : undefined,
-      runs: new Set(),
-    };
+    const tool = declaredTool(definition);
+    const { declared } = tool;
     const origin = this.origin();
     return this.ctx.effect(() => {
       const remove = this.registrar.declarations.tools.add(declared.name, tool, origin.label);
@@ -530,6 +528,32 @@ export class SettingsService extends DeclaringService {
   }
 }
 
+/** `ctx.modi`: ways of working, daemon-wide (D-42). */
+export class ModiService extends DeclaringService {
+  constructor(
+    ctx: Context,
+    registrar: Registrar,
+    private readonly daemonWide: (origin: string) => boolean,
+    private readonly userHost: boolean,
+  ) {
+    super(ctx, "modi", registrar);
+  }
+
+  /** Defines modus `id` until the declaring plugin is disposed or the returned function is called. */
+  define(id: string, spec: ModusSpec): () => Promise<void> {
+    const origin = this.origin();
+    if (!this.daemonWide(origin.label)) {
+      throw new TypeError(
+        `modi.define(${id}): a modus is the same in every workspace, declare it in the user's init.ts. A workspace's own views are ctx.views.define's`,
+      );
+    }
+    const checked = checkModus(id, plain(spec, `modi.define(${id})`));
+    // The user's init file also runs in every workspace host, where nothing reads them.
+    if (!this.userHost) return async () => {};
+    return this.record(this.registrar.declarations.modi, id, checked, `modi.define(${id})`, origin);
+  }
+}
+
 /** `ctx.models`: daemon-wide providers of OpenAI Chat Completions models. */
 export class ModelsService extends DeclaringService {
   constructor(
@@ -537,6 +561,7 @@ export class ModelsService extends DeclaringService {
     registrar: Registrar,
     private readonly daemonWide: (origin: string) => boolean,
     private readonly userHost: boolean,
+    private readonly enabled: boolean,
   ) {
     super(ctx, "models", registrar);
   }
@@ -547,6 +572,7 @@ export class ModelsService extends DeclaringService {
     if (!isAbsolute(origin.label) || !this.daemonWide(origin.label)) {
       throw new TypeError("models.defineProvider: declare model providers in the user's init.ts");
     }
+    if (!this.enabled) return async () => {};
     const checked = checkModelProvider(id, definition);
     // The user's init also runs in workspace hosts, including the throwaway one used to check it.
     if (!this.userHost) return async () => {};
@@ -672,8 +698,20 @@ export class ThreadsService extends Service {
    * disposed; rejects `not_found` for an unknown thread. A workspace host follows its own workspace's threads only
    * (`unauthorized`).
    */
-  async follow(threadId: string, listener: (event: ThreadEvent) => void): Promise<FollowedThreadHandle> {
-    if (typeof listener !== "function") throw new TypeError(`threads.follow(${threadId}): the listener is no function`);
+  follow(threadId: string, listener: (event: ThreadEvent) => void): Promise<FollowedThreadHandle>;
+  follow(
+    threadId: string,
+    listener: (event: ThreadUpdate) => void,
+    options: { readonly version: 2 },
+  ): Promise<FollowedThreadHandle>;
+  async follow(
+    threadId: string,
+    ...args: [(event: ThreadEvent) => void] | [(event: ThreadUpdate) => void, { readonly version: 2 }]
+  ): Promise<FollowedThreadHandle> {
+    if (args.length !== 1 && (args.length !== 2 || args[1]?.version !== 2))
+      throw new TypeError("threads.follow supports the original events or version 2. No listener was installed.");
+    const listener: (event: ThreadEvent) => void = args.length === 1 ? args[0] : (event) => args[0](updateOf(event));
+    if (typeof args[0] !== "function") throw new TypeError(`threads.follow(${threadId}): the listener is no function`);
     const followId = `f${++this.counter.count}`;
     this.follows.set(followId, listener);
     const stop = this.ctx.effect(
@@ -730,7 +768,7 @@ export class AuthService extends Service {
   constructor(
     ctx: Context,
     private readonly kernel: HostKernel,
-    private readonly agentDir: string,
+    private readonly agentDir: string | undefined,
   ) {
     super(ctx, "auth");
   }
@@ -747,13 +785,16 @@ export class AuthService extends Service {
 
   /** A cancellable hosted lookup using daemon auth, without opening or consulting a thread (DMN-1624). */
   async voiceSearch(query: string, signal: AbortSignal, onSources?: () => void): Promise<string> {
+    const agentDir = this.agentDir;
+    if (!agentDir)
+      throw new Error("Voice search requires the Pi model runtime. No lookup started. Enable Pi to use voice search.");
     const { voiceSearch } = await import("../pi/features/web-search.ts");
     return voiceSearch(
       query,
       signal,
       async () => {
         const { createModelRuntime } = await import("../pi/models.ts");
-        return createModelRuntime(this.agentDir);
+        return createModelRuntime(agentDir);
       },
       onSources,
     );
@@ -774,6 +815,7 @@ export function provideServices(
     workspace,
     kernel,
     auth,
+    models = true,
     daemonWide,
     pluginsDir,
   }: {
@@ -781,7 +823,8 @@ export function provideServices(
     /** The host's calls to the kernel. */
     kernel: HostKernel;
     /** Only the user host provides auth, with the daemon's pi credentials. */
-    auth: false | { agentDir: string };
+    auth: false | { agentDir: string | undefined };
+    models?: boolean;
     daemonWide: (origin: string) => boolean;
     /** The folder of the plugins' `ctx.dataDir`s. */
     pluginsDir: string;
@@ -803,7 +846,8 @@ export function provideServices(
   new ShellService(root, registrar);
   new McpService(root, registrar);
   new SettingsService(root, registrar, daemonWide);
-  new ModelsService(root, registrar, daemonWide, workspace === undefined);
+  new ModiService(root, registrar, daemonWide, workspace === undefined);
+  new ModelsService(root, registrar, daemonWide, workspace === undefined, models);
   new CallService(root, (method, params) => kernel(KernelMethodsForHosts.call, { method, params }));
   if (workspace !== undefined) new OmfpService(root, workspace.workspaceId, workspace.path);
   if (auth) new AuthService(root, kernel, auth.agentDir);

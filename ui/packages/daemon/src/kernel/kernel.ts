@@ -12,9 +12,9 @@ import { mkdirSync, realpathSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { ThreadEvent } from "@omfp/core";
 import type { IndexEvent, IndexSnapshot, Settings, Theme, ThreadSummary, Workspace } from "@omfp/protocol";
-import { type KernelCall, KernelMethodsForHosts, type ModelChoice, type ThreadInit } from "../contracts.ts";
-import { HostStandby } from "../host-standby.ts";
-import { narrowTools } from "../pi/tool-names.ts";
+import { type Harnesses, narrowTools } from "../agent/harness.ts";
+import { readRequest } from "../capability.ts";
+import { KernelMethodsForHosts, KernelRequests } from "../contracts.ts";
 import { RpcFailure } from "../rpc.ts";
 import { TelemetryHub } from "../telemetry/hosts.ts";
 import type { TelemetryVersions } from "../telemetry/sdk.ts";
@@ -37,13 +37,14 @@ import type {
 } from "./context.ts";
 import type { DaemonOptions } from "./daemon.ts";
 import type { EventLog } from "./event-log.ts";
-import { ulid, workspaceId } from "./ids.ts";
+import { ulid, validThreadId, workspaceId } from "./ids.ts";
 import { checkWorkspaceCall } from "./principals.ts";
 import { Methods, Topics } from "./registry.ts";
 import { Routes } from "./routes.ts";
 import { Store, type ThreadRow, type WorkspaceRow } from "./store.ts";
 import { ThreadRuntime } from "./threads.ts";
 import { UserHostRuntime } from "./user-host.ts";
+import { WebBundles } from "./web.ts";
 import { Windows } from "./windows.ts";
 import { type HostTiming, topLevelFolders, uniqueName, WorkspaceRuntime } from "./workspaces.ts";
 
@@ -88,9 +89,8 @@ export interface KernelOptions {
   paths: KernelPaths;
   /** Workspace folders besides the workspaces root's, in the left column's order. */
   workspaces: string[];
-  /** The model of every thread; without one, threads cannot start. */
-  model: ModelChoice | undefined;
-  threadHost: URL | string;
+  /** Install adapters for this kernel. Workers receive only the fields of their own harness (ARC-014). */
+  agents(k: KernelContext, deadlineMs: number): Harnesses;
   workspaceHost: URL | string;
   /** The user host's module (DMN-1272). */
   userHost: URL | string;
@@ -98,9 +98,17 @@ export interface KernelOptions {
   log: (line: string) => void;
 }
 
+/** Adds `listener` to `listeners`; what it answers removes it again. */
+function listening<Listener>(listeners: Set<Listener>, listener: Listener): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
 /** One running kernel. */
 export class Kernel implements KernelContext {
-  readonly methods = new Methods();
+  readonly methods = new Methods((line) => this.log(line));
   readonly windows = new Windows();
   readonly http = new Routes();
   readonly topics = new Topics((name, frame) => this.windows.transient(name, frame));
@@ -112,6 +120,8 @@ export class Kernel implements KernelContext {
   readonly hosts = new HostHandlerTable();
   /** The telemetry of the kernel and its hosts (DMN-1260); export failures go to the daemon's log only. */
   readonly telemetry: TelemetryHub;
+  readonly web: WebBundles;
+  readonly busy = new Set<() => boolean>();
   readonly paths: KernelPaths;
   readonly options: Readonly<DaemonOptions>;
   readonly #store: Store;
@@ -125,13 +135,11 @@ export class Kernel implements KernelContext {
   readonly #stoppedListeners = new Set<(thread: ThreadRuntime, how: ThreadStop) => void>();
   /** Summary fields of features (`ThreadRegistry.extend`). */
   readonly #summaryParts: ((thread: ThreadRuntime) => Partial<ThreadSummary>)[] = [];
-  /** Host init fields of features (`ThreadRegistry.extendInit`). */
-  readonly #initParts: ((thread: ThreadRuntime) => Partial<ThreadInit>)[] = [];
   readonly #noticeListeners = new Set<(workspace: WorkspaceRuntime, name: string, payload: unknown) => void>();
   readonly #hostExitListeners = new Set<(workspace: WorkspaceRuntime) => void>();
   readonly #hostStartListeners = new Set<(workspace: WorkspaceRuntime) => void>();
   readonly #stopListeners: (() => void | Promise<void>)[] = [];
-  readonly #threadStandby: HostStandby;
+  readonly #agents: Harnesses;
   /** A plugin awaiting its kernel call can be the init that a cold thread start would wait for. */
   readonly #pluginCall = new AsyncLocalStorage<{ pending: boolean }>();
   #started = false;
@@ -140,15 +148,15 @@ export class Kernel implements KernelContext {
     this.telemetry = new TelemetryHub(config.versions, (line) => config.log(line));
     this.paths = config.paths;
     this.options = config.daemon;
-    this.#threadStandby = new HostStandby(config.threadHost, config.timing.deadlineMs);
-    mkdirSync(join(config.paths.dataDir, "pi-agent"), { recursive: true });
+    this.web = new WebBundles(config.daemon.webDir);
+    this.#agents = config.agents(this, config.timing.deadlineMs);
     this.#store = new Store(join(config.paths.dataDir, "omfp.sqlite"));
     this.store = this.#store;
     this.index = this.#indexTopic();
     this.threads = this.#threadRegistry();
     this.workspaces = this.#workspaceRegistry();
     this.hosts.handle(KernelMethodsForHosts.call, (from, params) => {
-      const { method, params: callParams } = params as KernelCall;
+      const { method, params: callParams } = readRequest(KernelRequests.call, params);
       checkWorkspaceCall(method);
       const scope = { pending: true };
       return this.#pluginCall.run(scope, async () => {
@@ -164,6 +172,7 @@ export class Kernel implements KernelContext {
       entry: config.userHost,
       timing: config.timing,
       dataDir: config.paths.dataDir,
+      ...(this.#agents.agentDir !== undefined && { agentDir: this.#agents.agentDir }),
       handlers: this.hosts,
       log: (line) => this.log(line),
       telemetry: this.telemetry,
@@ -219,12 +228,12 @@ export class Kernel implements KernelContext {
 
   /** Applies the user's current declaration, including init reloads and a user host going away (DMN-1447). */
   #configureThreadStandby(): void {
-    if (!this.#started) return;
+    if (!this.#started || !this.#agents.standby) return;
     const settings = this.user.registry.settings.reduce<DeclaredSettings>(
       (all, { declared }) => mergeSettings(all, declared),
       {},
     );
-    void this.#threadStandby.setEnabled(settings.threads?.prewarm === 1);
+    void this.#agents.standby.setEnabled(settings.threads?.prewarm === 1);
   }
 
   /**
@@ -235,7 +244,7 @@ export class Kernel implements KernelContext {
    */
   async stop(): Promise<void> {
     this.#started = false;
-    void this.#threadStandby.setEnabled(false);
+    void this.#agents.standby?.setEnabled(false);
     await Promise.all([
       this.user.stopping(STOPPING_MS),
       ...[...this.#workspaces.values()].map((workspace) => workspace.stopping(STOPPING_MS)),
@@ -293,9 +302,11 @@ export class Kernel implements KernelContext {
       row.name !== null && !this.#nameTaken(row.name) ? row.name : uniqueName(basename(row.path), this.#nameTaken);
     const workspace = new WorkspaceRuntime(row, name, this.#workspaces.size, {
       entry: this.config.workspaceHost,
+      ...(this.web.dir !== undefined && { webDir: this.web.dir }),
       timing: this.config.timing,
       dataDir: this.paths.dataDir,
       userInit: this.paths.userInit,
+      models: this.#agents.agentDir !== undefined,
       log: (line) => this.log(line),
       telemetry: this.telemetry,
       handlers: this.hosts,
@@ -346,17 +357,14 @@ export class Kernel implements KernelContext {
   #thread(row: ThreadRow, workspace: WorkspaceRuntime): ThreadRuntime {
     return new ThreadRuntime(row, {
       dataDir: this.paths.dataDir,
-      model: this.config.model,
+      harness: this.#agents.select(row, row.swarmId ? undefined : workspace.path),
       imageBase: this.http.imageBase,
-      entry: this.config.threadHost,
       timing: this.config.timing,
-      standby: this.#threadStandby,
       workspace,
       log: (line) => this.log(line),
       telemetry: this.telemetry,
       now: () => this.options.clock?.now() ?? Date.now(),
       parts: (thread) => Object.assign({}, ...this.#summaryParts.map((part) => part(thread))),
-      initParts: (thread) => Object.assign({}, ...this.#initParts.map((part) => part(thread))),
       readyForHost: async () => {
         if (this.#pluginCall.getStore()?.pending !== true) await this.user.ready();
       },
@@ -369,23 +377,19 @@ export class Kernel implements KernelContext {
         const own = this.#threadEventListeners.get(thread.id);
         if (own !== undefined) for (const listener of own) listener(event, thread);
       },
-      callKernel: (thread, method, params) => {
-        const call: CallContext = {
-          client: `thread/${thread.id}`,
-          connection: null,
-          principal: { kind: "agent", threadId: thread.id },
-        };
-        return this.methods.call(method, params, call);
-      },
     });
   }
 
   /** The threads of a workspace, by their place (then oldest first). */
-  #threadIds(workspaceId: string): string[] {
+  #orderedThreads(workspaceId: string): ThreadRuntime[] {
     return [...this.#threads.values()]
       .filter((thread) => thread.row.workspaceId === workspaceId)
-      .sort((a, b) => a.row.position - b.row.position || a.row.createdAt - b.row.createdAt)
-      .map((thread) => thread.id);
+      .sort((a, b) => a.row.position - b.row.position || a.row.createdAt - b.row.createdAt);
+  }
+
+  /** The thread ids of a workspace, by their place (then oldest first). */
+  #threadIds(workspaceId: string): string[] {
+    return this.#orderedThreads(workspaceId).map((thread) => thread.id);
   }
 
   #snapshot(): IndexSnapshot {
@@ -399,6 +403,7 @@ export class Kernel implements KernelContext {
       widgets: [],
       models: null,
       login: null,
+      release: null,
     };
   }
 
@@ -435,31 +440,57 @@ export class Kernel implements KernelContext {
         const title = spec.title?.trim() ?? "";
         const parent = spec.parent === undefined ? undefined : this.threads.require(spec.parent.threadId);
         const now = Date.now();
+        const id = spec.reservation?.threadId ?? ulid(now);
+        if (spec.reservation && (!validThreadId(id) || this.#threads.has(id)))
+          throw new RpcFailure(
+            "conflict",
+            "The reserved thread ID is invalid or in use. No thread was created. Check its owner.",
+          );
+        const existing = this.#orderedThreads(workspace.id);
         const row: ThreadRow = {
-          id: ulid(now),
+          id,
+          ...(spec.reservation && { swarmId: spec.reservation.runId }),
+          ...(spec.harness && { harness: spec.harness }),
           workspaceId: workspace.id,
           // Untitled until its first admitted message names it (DMN-1070).
           title,
           titleSource: title === "" ? "placeholder" : "set",
           client: spec.client,
-          createdBy: spec.createdBy ?? { kind: "user" },
+          createdBy: Object.freeze(spec.createdBy ? { ...spec.createdBy } : { kind: "user" as const }),
           createdAt: now,
           updatedAt: now,
-          position: this.#threadIds(workspace.id).length,
+          position: existing.length,
           archivedAt: null,
           interruptedAt: null,
-          forkedFrom: spec.forkedFrom ?? null,
+          forkedFrom: spec.forkedFrom ? Object.freeze({ ...spec.forkedFrom }) : null,
           parentThreadId: parent?.id ?? null,
           readOnly: parent !== undefined && spec.parent?.readOnly === true,
           depth: parent === undefined ? 0 : parent.row.depth + 1,
           tools: narrowTools(spec.tools ?? null, parent?.row.tools ?? null),
           ephemeral: spec.ephemeral === true,
         };
-        this.#store.insertThread(row);
+        const top = promotesToTop(row);
+        if (top) row.position = 0;
         const thread = this.#thread(row, workspace);
+        thread.initialize();
+        this.#store.insertThread(row);
         this.#threads.set(row.id, thread);
+        if (top) {
+          existing.forEach((sibling, index) => {
+            const position = index + 1;
+            if (sibling.row.position !== position) {
+              sibling.row.position = position;
+              this.#store.updateThread(sibling.row);
+              this.index.upsertThread(sibling.summary());
+            }
+          });
+        }
         this.index.upsertThread(thread.summary());
-        this.index.upsertWorkspace(this.workspaces.dto(workspace));
+        if (top && workspace.position !== 0) {
+          this.#place([workspace, ...this.#ordered().filter((other) => other !== workspace)]);
+        } else {
+          this.index.upsertWorkspace(this.workspaces.dto(workspace));
+        }
         return thread;
       },
       remove: (id) => {
@@ -504,17 +535,9 @@ export class Kernel implements KernelContext {
         }
         return visited.map((thread) => thread.id);
       },
-      onStopped: (listener) => {
-        this.#stoppedListeners.add(listener);
-        return () => {
-          this.#stoppedListeners.delete(listener);
-        };
-      },
+      onStopped: (listener) => listening(this.#stoppedListeners, listener),
       extend: (part) => {
         this.#summaryParts.push(part);
-      },
-      extendInit: (part) => {
-        this.#initParts.push(part);
       },
       publish: (id) => this.index.upsertThread(this.threads.require(id).summary()),
       update: (id, patch) => {
@@ -525,6 +548,28 @@ export class Kernel implements KernelContext {
         this.index.upsertThread(thread.summary());
         if (moved) this.index.upsertWorkspace(this.workspaces.dto(thread.workspace));
         return thread;
+      },
+      promote: (id) => {
+        const thread = this.threads.require(id);
+        if (!promotesToTop(thread.row)) return;
+        const workspace = thread.workspace;
+        let threadMoved = false;
+        if (thread.row.position !== 0) {
+          const order = [thread, ...this.#orderedThreads(workspace.id).filter((sibling) => sibling !== thread)];
+          order.forEach((entry, position) => {
+            if (entry.row.position !== position) {
+              entry.row.position = position;
+              this.#store.updateThread(entry.row);
+              this.index.upsertThread(entry.summary());
+              threadMoved = true;
+            }
+          });
+        }
+        if (workspace.position !== 0) {
+          this.#place([workspace, ...this.#ordered().filter((other) => other !== workspace)]);
+        } else if (threadMoved) {
+          this.index.upsertWorkspace(this.workspaces.dto(workspace));
+        }
       },
       move: (id, workspaceId, position) => {
         const thread = this.threads.require(id);
@@ -538,12 +583,7 @@ export class Kernel implements KernelContext {
         if (target !== source) this.index.upsertWorkspace(this.workspaces.dto(target));
         return thread;
       },
-      onEvent: (listener) => {
-        this.#threadListeners.add(listener);
-        return () => {
-          this.#threadListeners.delete(listener);
-        };
-      },
+      onEvent: (listener) => listening(this.#threadListeners, listener),
       onThreadEvent: (threadId, listener) => {
         let listeners = this.#threadEventListeners.get(threadId);
         if (listeners === undefined) {
@@ -636,33 +676,18 @@ export class Kernel implements KernelContext {
       },
       publish: (id) => this.index.upsertWorkspace(registry.dto(registry.require(id))),
       call: (id, method, params, deadlineMs) => registry.require(id).callHost(method, params, deadlineMs),
-      onNotice: (listener) => {
-        this.#noticeListeners.add(listener);
-        return () => {
-          this.#noticeListeners.delete(listener);
-        };
-      },
-      onRemoved: (listener) => {
-        removedListeners.add(listener);
-        return () => {
-          removedListeners.delete(listener);
-        };
-      },
-      onHostExited: (listener) => {
-        this.#hostExitListeners.add(listener);
-        return () => {
-          this.#hostExitListeners.delete(listener);
-        };
-      },
-      onHostStarted: (listener) => {
-        this.#hostStartListeners.add(listener);
-        return () => {
-          this.#hostStartListeners.delete(listener);
-        };
-      },
+      onNotice: (listener) => listening(this.#noticeListeners, listener),
+      onRemoved: (listener) => listening(removedListeners, listener),
+      onHostExited: (listener) => listening(this.#hostExitListeners, listener),
+      onHostStarted: (listener) => listening(this.#hostStartListeners, listener),
     };
     return registry;
   }
+}
+
+/** Whether `row` is a top-level active chat that pops itself and its workspace to the top (DMN-1922). */
+function promotesToTop(row: ThreadRow): boolean {
+  return row.parentThreadId === null && row.archivedAt === null && !row.ephemeral && row.createdBy.kind !== "job";
 }
 
 /** The absolute, resolved path of a workspace folder; throws unless it is a directory. */
@@ -695,6 +720,8 @@ function applyIndex(state: IndexSnapshot, event: IndexEvent): IndexSnapshot {
       return { ...state, models: event.models };
     case "login_changed":
       return { ...state, login: event.login ?? null };
+    case "release_changed":
+      return { ...state, release: event.release };
   }
 }
 

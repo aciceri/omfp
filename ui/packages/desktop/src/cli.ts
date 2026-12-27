@@ -8,6 +8,7 @@
  *   `--connect` (M7), optionally on a persistent standalone view (UI-1701);
  * - `omfp theme set <file>` sets the UI theme of a running daemon (UI-091);
  * - `omfp call <method> [<params>]` calls one protocol method and prints its result (`call.ts`, DMN-1300).
+ * - `omfp evolve [<checkout>]` turns edited sources into the running version, `--undo` goes back (`evolve.ts`, D-41).
  *
  * The desktop shell is an Electron app (`ui/packages/desktop`, `src/shell/main.ts`): `OMFP_ELECTRON`, else
  * `electron` on `PATH`, runs it, given this folder as its app; with `OMFP_ELECTRON_PACKAGED=1` (the release packages,
@@ -19,16 +20,19 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { CALL_USAGE, call } from "./call.ts";
 import { currentProgram, note } from "./daemon.ts";
+import { EVOLVE_USAGE, type EvolveCommand, runEvolve } from "./evolve.ts";
 import { resolveTarget, setTheme } from "./remote.ts";
 import { version } from "./version.ts";
 
 const USAGE = `usage: omfp daemon [--tray] [<daemon args>]
+       omfp daemon --help
        omfp desktop [--connect <url>] [--token <token>] [--data-dir <dir>] [--thread <id> | --workspace <ws>
-                    [--prompt <text>]] [--view <id>] [-- <daemon args>]
+                    [--prompt <text>]] [--view <id>] [--modus <id>] [-- <daemon args>]
        omfp desktop [--connect <url>] [--token <token>] [--data-dir <dir>]
                     --standalone --workspace <ws> --view <id> [-- <daemon args>]
        omfp theme set <file> [--daemon <url>] [--token <token>] [--data-dir <dir>]
        ${CALL_USAGE.replace("usage: ", "")}
+       ${EVOLVE_USAGE}
        omfp --version`;
 
 /**
@@ -101,13 +105,25 @@ async function themeSet(args: string[]): Promise<number> {
   return 0;
 }
 
+async function evolveCommand(args: string[]): Promise<number> {
+  const [title, afterTitle] = take(args, "title");
+  const [daemon, afterDaemon] = take(afterTitle, "daemon");
+  const [token, afterToken] = take(afterDaemon, "token");
+  const [dataDir, rest] = take(afterToken, "data-dir");
+  const modes = rest.filter((arg) => arg.startsWith("--"));
+  const [checkout, ...extra] = rest.filter((arg) => !arg.startsWith("--"));
+  const mode = { "--check": "check", "--undo": "undo", "--list": "list", "": "apply" }[modes[0] ?? ""];
+  if (mode === undefined || modes.length > 1 || extra.length > 0) throw new Error(USAGE);
+  return runEvolve({ checkout, title, mode: mode as EvolveCommand["mode"], daemon, token, dataDir });
+}
+
 export async function main(argv: string[]): Promise<number> {
   const [command, ...args] = argv;
   switch (command) {
     case "daemon": {
       const tray = args.includes("--tray");
       const daemonArgs = args.filter((arg) => arg !== "--tray");
-      if (!tray) return run(currentProgram(), daemonArgs);
+      if (!tray || daemonArgs.includes("--help") || daemonArgs.includes("-h")) return run(currentProgram(), daemonArgs);
       const [electron, shellArgs] = shellCommand("tray", daemonArgs);
       return run(electron, shellArgs, { ...process.env, OMFP_DAEMON_BIN: currentProgram() });
     }
@@ -122,6 +138,8 @@ export async function main(argv: string[]): Promise<number> {
     }
     case "call":
       return call(args);
+    case "evolve":
+      return evolveCommand(args);
     case "--version":
     case "-V":
       console.log(`omfp ${version()}`);

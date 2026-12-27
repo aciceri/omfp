@@ -1,6 +1,7 @@
 /**
  * Workspace files: read and write the working copy, delegate provider-aware search, base snapshots and path
- * completion to the declaring host, and serve raw bytes (DMN-090, DMN-250, DMN-1470..DMN-1475).
+ * completion to the declaring host, serve raw bytes and take the files a window attaches (DMN-090, DMN-250,
+ * DMN-1470..DMN-1475, DMN-2093).
  */
 
 import { homedir } from "node:os";
@@ -14,6 +15,7 @@ import { complete } from "./files/complete.ts";
 import { type BaseLookup, readFile, writeFile } from "./files/files.ts";
 import { findFile, namedFiles } from "./files/find.ts";
 import { type RawBase, serveRaw } from "./files/raw.ts";
+import { receiveUpload } from "./files/upload.ts";
 
 /** Wait for the init declarations before serving a client, but not when init code itself is the caller. */
 async function hasProviders(workspace: WorkspaceRuntime, caller?: Principal): Promise<boolean> {
@@ -125,12 +127,14 @@ export function install(k: KernelContext): void {
     return { entries: await complete(path, homedir()) };
   });
 
-  k.http.route(k.http.fileBase, (request, rest) =>
-    serveRaw(request, rest, (id) => {
+  k.http.route(k.http.fileBase, (request, rest) => {
+    if (request.method === "PUT" && k.workspaces.get(rest) !== undefined)
+      return receiveUpload(request, k.paths.dataDir);
+    return serveRaw(request, rest, (id) => {
       const workspace = k.workspaces.get(id);
       return workspace === undefined
         ? undefined
         : { folder: workspace.row.path, base: (full, keep) => rawBase(workspace, full, keep) };
-    }),
-  );
+    });
+  });
 }

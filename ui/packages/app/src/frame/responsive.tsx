@@ -26,7 +26,6 @@ import { SIDE_COLLAPSED, withSide } from "../view/side.ts";
 import { LEFT_WIDTH, resizeLeft } from "../view/sizes.ts";
 import { Resizer } from "../view/splitter.tsx";
 import { threadMark } from "../vm/threads.ts";
-import { CommandsSheet } from "./commands-sheet.tsx";
 import {
   type Breakpoint,
   breakpointOf,
@@ -41,6 +40,7 @@ import {
   type WorkspaceView,
   withViewColumn,
 } from "./responsive.ts";
+import { followVisualViewport } from "./visual-viewport.ts";
 
 const text = strings.shell.responsive;
 
@@ -270,20 +270,24 @@ export function ShowThreadsButton(): ReactNode {
   );
 }
 
-/** Hide panel / Show panel, at the mode line's end while the view has a side panel `panel` ({@link sideKey}), outside
- * a phone (UI-1001). */
-export function SidePanelButton({ panel }: { panel: string }): ReactNode {
+/** Toggles the view's side panel `panel` ({@link sideKey}) from the command palette or `:side` (UI-1001, UI-1985),
+ * keeping rarely-clicked chrome off the mode line. */
+export function SidePanelCommand({ panel }: { panel: string | undefined }): ReactNode {
   const [collapsed, setCollapsed] = useWindowState(SIDE_COLLAPSED);
-  const hidden = collapsed.includes(panel);
-  return (
-    <ModeButton
-      label={hidden ? text.showPanel : text.hidePanel}
-      icon={hidden ? "panel-right-open" : "panel-right-close"}
-      data-testid="side-toggle"
-      data-collapsed={hidden || undefined}
-      onPress={() => setCollapsed((list) => withSide(list, panel, !hidden))}
-    />
-  );
+  const hidden = panel !== undefined && collapsed.includes(panel);
+  useCommand({
+    id: "side.toggle",
+    aliases: ["side"],
+    title: hidden ? text.showPanel : text.hidePanel,
+    description: strings.shell.commands.toggleSide,
+    enabled: () => panel !== undefined,
+    run: () => {
+      if (panel !== undefined) {
+        setCollapsed((list) => withSide(list, panel, !hidden));
+      }
+    },
+  });
+  return null;
 }
 
 /** The strip of a narrow frame (UI-201): brand, toggle, and the threads needing the user or running. */
@@ -331,7 +335,7 @@ export function PhoneBar({
 }): ReactNode {
   const [open, setOpen] = useWindowState(LEFT_OPEN);
   const [area, setArea] = useWindowState(MOBILE_AREA);
-  const [commands, setCommands] = useState(false);
+  const { commands } = useHost();
   const areas: ShellArea[] = threads ? ["threads", "chat"] : ["chat"];
   if (side) areas.push("side");
   const select = (id: ShellArea) => {
@@ -349,11 +353,12 @@ export function PhoneBar({
         areas,
         selected: open && threads ? "threads" : side ? area : "chat",
         select,
-        openCommands: () => setCommands(true),
+        openCommands: () => {
+          commands.run("palette.open", ["touch"]);
+        },
       }}
     >
       <div {...{ [DRAWER_CONTROL]: "" }}>{children}</div>
-      {commands && <CommandsSheet onClose={() => setCommands(false)} />}
     </PhoneAreasScope>
   );
 }
@@ -408,23 +413,13 @@ export function useFrameBreakpoint(app: RefObject<Element | null>): Breakpoint {
 }
 
 /**
- * On a phone or any touch screen, the app is as tall as the visual viewport (`--vvh` on `<html>`, a runtime value, not
- * a theme token), so the composer stays above the on-screen keyboard (UI-205, UI-414); elsewhere it fills the window.
+ * On a phone or any touch screen, the app stays in the visual viewport (visual-viewport.ts), so the composer stays above
+ * the on-screen keyboard (UI-205, UI-414); elsewhere it fills the window.
  */
 export function useVisualViewport(breakpoint: Breakpoint): void {
   const follow = useMediaQuery(COARSE_POINTER) || breakpoint === "mobile";
   useEffect(() => {
     const viewport = window.visualViewport;
-    const root = document.documentElement;
-    if (!follow || viewport === null || viewport === undefined) {
-      return;
-    }
-    const update = () => root.style.setProperty("--vvh", `${viewport.height}px`);
-    update();
-    viewport.addEventListener("resize", update);
-    return () => {
-      viewport.removeEventListener("resize", update);
-      root.style.removeProperty("--vvh");
-    };
+    return follow && viewport ? followVisualViewport(viewport) : undefined;
   }, [follow]);
 }

@@ -94,6 +94,7 @@ export class Connection implements WindowLink {
   /** The `system.hello` client name, once authenticated. */
   #client: string | undefined;
   #imageUrls = false;
+  #agentErrors = false;
   #helloTimer: ReturnType<typeof setTimeout> | undefined;
   #closed = false;
   /** Live subscriptions by topic. */
@@ -212,6 +213,7 @@ export class Connection implements WindowLink {
       token = params.string("token");
       client = params.string("client");
       this.#imageUrls = params.optionalBoolean("imageUrls") ?? false;
+      this.#agentErrors = params.raw("agentVersion") === 1;
       const version = params.raw("protocol");
       if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 0) throw new Error();
       protocol = version;
@@ -420,7 +422,12 @@ export class Connection implements WindowLink {
 
   #respond(id: string, outcome: { result: unknown } | { error: ErrorBody }): void {
     if (this.#closed) return;
-    this.#write(this.#responseText(id, outcome), true);
+    // Older v1 clients close on an unknown code. Keep the same explanation and recovery.
+    const wire =
+      !this.#agentErrors && "error" in outcome && outcome.error.code === "unsupported"
+        ? { error: { ...outcome.error, code: "omp_error" as const } }
+        : outcome;
+    this.#write(this.#responseText(id, wire), true);
   }
 
   #responseText(

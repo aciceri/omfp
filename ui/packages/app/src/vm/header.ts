@@ -4,13 +4,143 @@
  * state (UI-026); the saved model a failed start could not use (UI-751); an approval mode other than `yolo` (UI-1052).
  */
 
-import type { ThreadState } from "@omfp/core";
+import { decode, type ThreadState } from "@omfp/core";
 import { compactNumber } from "@omfp/kit";
-import type { AvailableModel, ThreadSession, ThreadSummary } from "@omfp/protocol";
+import {
+  type AvailableModel,
+  CreatedBy,
+  type Handoff,
+  HarnessCatalog,
+  HarnessIdentity,
+  ProfileName,
+  type ThreadSession,
+  type ThreadSummary,
+} from "@omfp/protocol";
 import { isObject } from "../sdk/json.ts";
 import { strings } from "../strings/index.ts";
 import { needsLogin } from "./login.ts";
 import { displayTitle, isArchived, type ThreadStatus, threadStatus } from "./threads.ts";
+
+/** UI-1754, UI-1761. Copy only finished chat text, never the serialized transcript used for replay.
+ * Capture the chosen suffix on the click. A later model reply cannot change the approved text. */
+export function handoffExcerpt(entries: ThreadState["transcript"], range: "last" | "recent" | "reply") {
+  let left = 60_000,
+    shortened = false;
+  const messages: string[] = [];
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const message = entries[i]?.message;
+    if (!message || (message.role !== "user" && message.role !== "assistant")) continue;
+    if (
+      message.role === "assistant" &&
+      (message.stopReason === "error" ||
+        message.stopReason === "pending" ||
+        message.stopReason === "aborted" ||
+        message.stopReason === "deferred")
+    )
+      continue;
+    const user = message.role === "user";
+    if (user && range === "reply") break;
+    const content: unknown = message.content;
+    const body =
+      typeof content === "string" && user
+        ? content
+        : Array.isArray(content)
+          ? content
+              .flatMap((part: unknown) =>
+                isObject(part) && part.type === "text" && typeof part.text === "string" ? [part.text] : [],
+              )
+              .join("\n")
+          : "";
+    if (body.trim()) {
+      const label = user ? strings.chat.roleUser : strings.chat.roleAssistant;
+      const room = left - label.length - 1 - (messages.length ? 2 : 0);
+      if (messages.length >= 20 || room < 2) {
+        shortened = true;
+        break;
+      }
+      const start = Math.max(0, body.length - room);
+      const next = start && body.charCodeAt(start) >= 0xdc00 && body.charCodeAt(start) <= 0xdfff ? start + 1 : start;
+      messages.push(`${label}\n${body.slice(next)}`);
+      if (start) {
+        shortened = true;
+        break;
+      }
+      if (range === "reply") break;
+      left = room - body.length;
+    }
+    if (user && range === "last") break;
+  }
+  return Object.freeze({ text: messages.reverse().join("\n\n"), shortened });
+}
+
+/** Reject an incomplete profile rather than displaying it as an account choice (PRT-639). */
+export function decodeHarnesses(value: unknown) {
+  const catalog = decode.decodeOrUndefined(HarnessCatalog, value);
+  if (!catalog) return;
+  const offers = new Set(catalog.profiles.map((p) => p.offer));
+  if (offers.size !== catalog.profiles.length) return;
+  for (const profile of catalog.profiles) {
+    Object.freeze(profile.identity);
+    Object.freeze(profile);
+  }
+  Object.freeze(catalog.profiles);
+  return Object.freeze(catalog);
+}
+
+/** The account the owner's configuration starts a new chat on (UI-2050). */
+export function defaultHarness(catalog: HarnessCatalog | undefined) {
+  return catalog?.profiles.find((p) => p.offer === catalog.defaultOffer);
+}
+
+/** A new writable thread on the selected account. A source exists only for a handoff (UI-1739, UI-1749). */
+export function createdThreadId(
+  value: unknown,
+  workspaceId: string,
+  expected: HarnessIdentity | undefined,
+  source?: string,
+) {
+  if (
+    !isObject(value) ||
+    value.workspaceId !== workspaceId ||
+    !isObject(value.provenance) ||
+    value.id === source ||
+    value.parentThreadId != null ||
+    value.forkedFrom != null ||
+    value.swarmId !== undefined ||
+    value.archivedAt != null ||
+    (value.readOnly !== undefined && value.readOnly !== false) ||
+    (value.ephemeral !== undefined && value.ephemeral !== false)
+  )
+    return;
+  const by = decode.decodeOrUndefined(CreatedBy, value.provenance.createdBy);
+  if (by?.kind !== "user" || by.handoffFrom !== source) return;
+  if (expected) {
+    const received = decode.decodeOrUndefined(HarnessIdentity, value.harness);
+    if (!received || JSON.stringify(received) !== JSON.stringify(HarnessIdentity(expected))) return;
+  } else if (value.harness !== undefined) return;
+  return decode.decodeOrUndefined(ProfileName, value.id);
+}
+
+export function handoffThreadId(
+  value: unknown,
+  request: Handoff | Omit<Handoff, "sourceThreadId">,
+  expected: HarnessIdentity | undefined,
+) {
+  if (request.offer === "pi") {
+    if (
+      expected ||
+      !isObject(value) ||
+      (value.approvalMode ?? "yolo") !== (request.access === "full" ? "yolo" : "always-ask")
+    )
+      return;
+  } else if (expected?.access !== request.access) return;
+  return createdThreadId(
+    value,
+    request.workspaceId,
+    expected,
+    "sourceThreadId" in request ? request.sourceThreadId : undefined,
+  );
+}
 
 /** A model as `thread.models` and `thread.state` describe it (the fields the header uses). */
 export type ModelInfo = Readonly<AvailableModel>;
@@ -54,6 +184,50 @@ export interface ModelOption {
   readonly note?: string;
   readonly rank?: number;
   readonly unavailable?: true;
+  /** What the model is for. */
+  readonly description?: string;
+  /** The efforts it takes, weakest first; absent when there is none to choose or its harness does not say. */
+  readonly thinkingLevels?: readonly string[];
+  readonly defaultThinkingLevel?: string;
+  /** What the account runs when no model was chosen. */
+  readonly isDefault?: true;
+  /** Behind `Show more` (UI-2053). */
+  readonly older?: true;
+}
+
+/** A model (`provider/id`) and an effort as chosen; an absent one is the account's own default. */
+export interface ModelChoice {
+  readonly model?: string;
+  readonly thinkingLevel?: string;
+}
+
+/** The stored choices of {@link ModelChoice} by account; malformed ones are dropped. */
+export function decodeModelChoices(stored: unknown): Readonly<Record<string, ModelChoice>> | undefined {
+  const kept = record(stored);
+  if (kept === undefined || Array.isArray(stored)) return undefined;
+  return Object.fromEntries(
+    Object.entries(kept).flatMap(([account, value]) => {
+      const { model, thinkingLevel } = record(value) ?? {};
+      const choice: ModelChoice = {
+        ...(typeof model === "string" && splitModel(model) !== undefined ? { model } : {}),
+        ...(typeof thinkingLevel === "string" && thinkingLevel !== "" ? { thinkingLevel } : {}),
+      };
+      return Object.keys(choice).length === 0 ? [] : [[account, choice]];
+    }),
+  );
+}
+
+/** The efforts to offer beside `model`: its own, else those its session reported; with none, none (UI-2053). */
+export function effortLevels(model: ModelOption | undefined, reported: readonly string[]): readonly string[] {
+  return model?.thinkingLevels ?? reported;
+}
+
+/** `choice` with its model changed to `model`: the effort stays only if that model takes it (UI-2053). */
+export function withModel(choice: ModelChoice, model: ModelOption): ModelChoice {
+  const { thinkingLevel } = choice;
+  const kept =
+    thinkingLevel !== undefined && (model.thinkingLevels === undefined || model.thinkingLevels.includes(thinkingLevel));
+  return { model: model.value, ...(kept ? { thinkingLevel } : {}) };
 }
 
 /** What the process can do next: stop a running or starting one, restart a stopped or failed one. */
@@ -183,6 +357,11 @@ export function modelOption(model: ModelInfo): ModelOption {
     name: model.name,
     ...(model.label === undefined ? {} : { note: model.label }),
     ...(model.rank === undefined ? {} : { rank: model.rank }),
+    ...(model.description === undefined ? {} : { description: model.description }),
+    ...(model.thinkingLevels === undefined ? {} : { thinkingLevels: model.thinkingLevels }),
+    ...(model.defaultThinkingLevel === undefined ? {} : { defaultThinkingLevel: model.defaultThinkingLevel }),
+    ...(model.isDefault ? { isDefault: true as const } : {}),
+    ...(model.older ? { older: true as const } : {}),
   };
 }
 
@@ -369,7 +548,8 @@ export function decodeSession(result: unknown): SessionDetails {
 
 function decodeModel(value: unknown): ModelInfo | undefined {
   const model = record(value);
-  const { id, name, provider, label, rank } = model ?? {};
+  const { id, name, provider, label, rank, description, thinkingLevels, defaultThinkingLevel, isDefault, older } =
+    model ?? {};
   return typeof id === "string" && typeof name === "string" && typeof provider === "string"
     ? {
         id,
@@ -377,6 +557,13 @@ function decodeModel(value: unknown): ModelInfo | undefined {
         provider,
         ...(typeof label === "string" && label.trim() !== "" ? { label } : {}),
         ...(typeof rank === "number" && Number.isFinite(rank) ? { rank } : {}),
+        ...(typeof description === "string" && description.trim() !== "" ? { description } : {}),
+        ...(Array.isArray(thinkingLevels)
+          ? { thinkingLevels: thinkingLevels.filter((level): level is string => typeof level === "string") }
+          : {}),
+        ...(typeof defaultThinkingLevel === "string" ? { defaultThinkingLevel } : {}),
+        ...(isDefault === true ? { isDefault } : {}),
+        ...(older === true ? { older } : {}),
       }
     : undefined;
 }

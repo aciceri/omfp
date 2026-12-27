@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { INDEX_TOPIC, threadTopic } from "@omfp/protocol";
 import { CallError, type Client } from "../../../client/src/index.ts";
 import { deleteExpired, forkTitle } from "../../src/features/threads/manage.ts";
+import { admitMessage } from "../../src/features/threads.ts";
 import { titledThreads } from "../../src/features/titles.ts";
 import { until, within } from "../kernel/support.ts";
 import { cleanup, client, messageEntry, started, workspaceIds, writeSession } from "./support.ts";
@@ -184,8 +185,9 @@ test("threads.reorder moves a thread within its workspace and into another one",
       .sort((x, y) => x.row.position - y.row.position)
       .map((thread) => thread.row.title);
 
-  await user.call("threads.reorder", { threadId: c, beforeId: a });
-  expect(order(alpha)).toEqual(["c", "a", "b"]);
+  expect(order(alpha)).toEqual(["c", "b", "a"]);
+  await user.call("threads.reorder", { threadId: a, beforeId: c });
+  expect(order(alpha)).toEqual(["a", "c", "b"]);
   await user.call("threads.reorder", { threadId: c });
   expect(order(alpha)).toEqual(["a", "b", "c"]);
   await user.call("threads.reorder", { threadId: b, workspaceId: beta });
@@ -201,6 +203,119 @@ test("threads.reorder moves a thread within its workspace and into another one",
 
   expect(await failure(user.call("threads.reorder", { threadId: a, beforeId: a }))).toBe("bad_request");
   expect(await failure(user.call("threads.reorder", { threadId: a, beforeId: "nope" }))).toBe("not_found");
+});
+
+// spec: DMN-1922
+test("most recent chat creation, prompt and turn settlement pop thread and workspace to top while keeping manual reorder", async () => {
+  const { test: daemon, kernel } = await started();
+  const user = client(daemon);
+  const [alpha, beta] = await workspaceIds(user);
+  if (alpha === undefined || beta === undefined) throw new Error("two workspaces expected");
+
+  const workspaceOrder = async () => (await user.call("workspaces.list", {})).workspaces.map((w) => w.id);
+  const threadOrder = (workspaceId: string) =>
+    kernel.threads
+      .list()
+      .filter((t) => t.row.workspaceId === workspaceId)
+      .sort((x, y) => x.row.position - y.row.position)
+      .map((t) => t.id);
+
+  // Creating chats pops the thread and its workspace to position 0.
+  const a1 = await user.call("threads.create", { workspace: { id: alpha }, title: "a1" });
+  const a2 = await user.call("threads.create", { workspace: { id: alpha }, title: "a2" });
+  expect(threadOrder(alpha)).toEqual([a2.id, a1.id]);
+  expect(await workspaceOrder()).toEqual([alpha, beta]);
+
+  const b1 = await user.call("threads.create", { workspace: { id: beta }, title: "b1" });
+  expect(await workspaceOrder()).toEqual([beta, alpha]);
+
+  // Ephemeral, job and child threads do not hijack workspace order.
+  await user.call("threads.create", { workspace: { id: alpha }, title: "temp", ephemeral: true });
+  expect(await workspaceOrder()).toEqual([beta, alpha]);
+  kernel.threads.create({
+    workspaceId: alpha,
+    title: "nightly",
+    client: "job",
+    createdBy: { kind: "job", job: "nightly" },
+  });
+  expect(await workspaceOrder()).toEqual([beta, alpha]);
+  kernel.threads.create({
+    workspaceId: alpha,
+    title: "child",
+    client: "agent",
+    createdBy: { kind: "thread", threadId: a1.id },
+    parent: { threadId: a1.id, readOnly: true },
+  });
+  expect(await workspaceOrder()).toEqual([beta, alpha]);
+
+  // Prompting an older thread in another workspace pops both the thread and its workspace to position 0.
+  user.subscribe(threadTopic(a1.id));
+  await user.call("thread.prompt", { threadId: a1.id, text: "wake alpha" });
+  await until(
+    user,
+    "a1 settled",
+    (model) => (model.thread(a1.id)?.state.transcript.length ?? 0) >= 2 && model.thread(a1.id)?.state.settled === true,
+  );
+  expect(threadOrder(alpha)[0]).toBe(a1.id);
+  expect(await workspaceOrder()).toEqual([alpha, beta]);
+
+  // Manual reorder still works.
+  await user.call("workspaces.reorder", { workspaceId: beta, beforeId: alpha });
+  expect(await workspaceOrder()).toEqual([beta, alpha]);
+  await user.call("threads.reorder", { threadId: a2.id, beforeId: a1.id });
+  expect(threadOrder(alpha).slice(0, 2)).toEqual([a2.id, a1.id]);
+
+  // Aborted settlement does not promote; a non-aborted agent_settled updates updatedAt and pops to top.
+  const b1Runtime = kernel.threads.require(b1.id);
+  const a1Runtime = kernel.threads.require(a1.id);
+  const beforeAborted = a1Runtime.row.updatedAt;
+  a1Runtime.push({ kind: "pi", event: { type: "agent_settled", aborted: true } });
+  expect(a1Runtime.row.updatedAt).toBe(beforeAborted);
+  expect(await workspaceOrder()).toEqual([beta, alpha]);
+  expect(threadOrder(alpha).slice(0, 2)).toEqual([a2.id, a1.id]);
+
+  a1Runtime.push({ kind: "pi", event: { type: "agent_settled", aborted: false } });
+  expect(await workspaceOrder()).toEqual([alpha, beta]);
+  expect(threadOrder(alpha)[0]).toBe(a1.id);
+
+  b1Runtime.push({ kind: "pi", event: { type: "agent_settled", aborted: false } });
+  expect(await workspaceOrder()).toEqual([beta, alpha]);
+
+  // Native provider harness chats (Claude, Codex, Antigravity) also pop themselves and their workspace to top.
+  const native = kernel.threads.create({
+    workspaceId: alpha,
+    title: "claude-chat",
+    client: "test",
+    harness: {
+      version: 1,
+      revision: "e".repeat(64),
+      identity: {
+        kind: "claude",
+        node: "local",
+        id: "a",
+        account: "office",
+        access: "full",
+        tools: "omfp",
+        checksLogin: true,
+      },
+    },
+  });
+  expect(await workspaceOrder()).toEqual([alpha, beta]);
+  expect(threadOrder(alpha)[0]).toBe(native.id);
+
+  // Move beta back on top, then admit a message on the native chat and verify it pops back to top.
+  admitMessage(kernel, b1Runtime, "ping beta");
+  expect(await workspaceOrder()).toEqual([beta, alpha]);
+  admitMessage(kernel, native, "ping claude");
+  expect(await workspaceOrder()).toEqual([alpha, beta]);
+  expect(threadOrder(alpha)[0]).toBe(native.id);
+
+  // Move beta back on top, then settle a turn on the native chat and verify it pops back to top.
+  b1Runtime.push({ kind: "pi", event: { type: "agent_settled", aborted: false } });
+  expect(await workspaceOrder()).toEqual([beta, alpha]);
+  native.push({ kind: "pi", event: { type: "agent_settled", aborted: false } });
+  expect(await workspaceOrder()).toEqual([alpha, beta]);
+  expect(threadOrder(alpha)[0]).toBe(native.id);
 });
 
 // spec: DMN-076

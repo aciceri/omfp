@@ -8,6 +8,7 @@ import {
   NOTIFICATION_ICON,
   type PressedNotification,
   parsePushMessage,
+  TAKE_OVER,
   type WorkerClient,
   type WorkerScope,
 } from "../src/sw.ts";
@@ -233,4 +234,21 @@ describe("the service worker", () => {
     expect(chooseClient(all, "/#thread=t1", ORIGIN)?.url).toBe(`${ORIGIN}/app/Home/web?name=Web&full=1`);
     expect(chooseClient(clients(["/app/Home/web?name=Web", "/kit"]), undefined, ORIGIN)).toBeUndefined();
   });
+});
+
+// spec: UI-1871
+test("a waiting worker takes over when a window of the app asks before its reload", async () => {
+  const shell = {
+    warm: async () => true,
+    clean: async () => {},
+    hasPreviousRelease: async () => true,
+    respond: () => undefined,
+    capture: async () => {},
+  };
+  const { fire, skipped } = fakeScope([], shell, true);
+  await fire("install", {});
+  await fire("message", { origin: "https://other.example", data: { type: TAKE_OVER } });
+  expect(skipped()).toBe(0);
+  await fire("message", { origin: ORIGIN, data: { type: TAKE_OVER } });
+  expect(skipped()).toBe(1);
 });

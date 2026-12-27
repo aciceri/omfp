@@ -8,16 +8,14 @@ import type { ThreadEvent } from "@omfp/core";
 import type {
   ErrorBody,
   IndexEvent,
-  JobEvent,
-  JobsEvent,
   MethodName,
   ParamsOf,
-  TerminalEvent,
   Topic,
   TransientEvent,
   ViewsEvent,
   WindowRequest,
 } from "./generated.ts";
+import type { JobEvent, JobsEvent, TerminalEvent } from "./jobs.ts";
 
 /** A client request (PRT-010); `id` is chosen by the client, unique per connection, and echoed by the response. */
 export type Request<M extends MethodName = MethodName> = {
@@ -32,6 +30,12 @@ export type FailureResponse = { type: "response"; id: string; ok: false; error: 
 
 /** The answer to a request. */
 export type Response = SuccessResponse | FailureResponse;
+
+/**
+ * The `details` of an error for a request that was passed on and not answered (its host answered too late, or went
+ * away): what it asked for may have been done all the same (PRT-635).
+ */
+export const EFFECT_UNKNOWN = { effect: "unknown" } as const;
 
 /** The `event` of an event frame; its kind follows from the topic. */
 export type TopicEvent = IndexEvent | ThreadEvent | ViewsEvent | JobEvent | JobsEvent | TerminalEvent;

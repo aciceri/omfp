@@ -16,13 +16,14 @@
  */
 
 import { timingSafeEqual } from "node:crypto";
-import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { adapters } from "../adapters.ts";
 import type { ModelChoice } from "../contracts.ts";
+import { MAX_UPLOAD_BYTES, UPLOAD_IDLE_S } from "../features/files/upload.ts";
 import { FEATURES } from "../features/index.ts";
 import type { Clock } from "../features/jobs/clock.ts";
+import type { Launched } from "../releases/child.ts";
 import type { TelemetryVersions } from "../telemetry/sdk.ts";
+import { daemonVersions, hasPi } from "../versions.ts";
 import { CdpRelay } from "./cdp-relay.ts";
 import { CLOSE_GOING_AWAY, Connection, type ConnectionContext, type SocketData } from "./connection.ts";
 import type { Feature } from "./context.ts";
@@ -45,12 +46,15 @@ const SOCKET_BACKPRESSURE_BYTES = 2 ** 31 - 1;
 /** Connections that may wait for their `system.hello` at once; further upgrades get `503` (PRT-001). */
 const UNAUTHENTICATED_CONNECTIONS = 64;
 
+/** Longer than Antigravity's 30 s `session/resume` timeout, for cold native CLI startups across daemon restarts. */
+export const NATIVE_INIT_DEADLINE_MS = 35_000;
 /** Longer than pi-ai's 15 s for an OAuth refresh already started, which a thread host's drain waits for (DMN-1710). */
 export const DRAIN_MS = 20_000;
 /** How long a graceful stop may take before the process exits anyway: past a thread host's drain (DMN-1713). */
 export const STOP_GRACE_MS = 25_000;
 const DEFAULT_TIMING: HostTiming = {
   deadlineMs: 10_000,
+  nativeInitDeadlineMs: NATIVE_INIT_DEADLINE_MS,
   drainMs: DRAIN_MS,
   heartbeatMs: 2_000,
   maxRestarts: 3,
@@ -85,7 +89,9 @@ export interface DaemonOptions {
    * (its daemon-wide settings, DMN-1272); default: none.
    */
   userInit?: string;
-  /** The model of every thread; without one, threads cannot start. */
+  /** Omit Pi, including model, credential and prewarm services. Defaults to whether its packages are installed. */
+  pi?: boolean;
+  /** The model of Pi threads. Native threads use their own profile. */
   model?: ModelChoice;
   /** The thread host's module; default `src/hosts/thread.ts`. Tests pass a fake. */
   threadHost?: URL | string;
@@ -115,6 +121,8 @@ export interface DaemonOptions {
    * `features/lifecycle.ts`); default 15 minutes, `0` never stops one.
    */
   idleTimeoutMs?: number;
+  /** What its launcher (`launch.ts`) told it and how to be started again; default: it cannot update itself (D-41). */
+  releases?: { readonly launched: Launched; readonly restart: () => void };
 }
 
 /** A running daemon. */
@@ -129,26 +137,19 @@ export interface Daemon {
   stop(): Promise<void>;
 }
 
-/** The versions shared by the protocol and all telemetry providers. */
-export async function daemonVersions(): Promise<TelemetryVersions> {
-  const [daemonVersion, piVersion] = await Promise.all([
-    // The workspace version (ui/package.json, ENV-071), not the daemon package's own.
-    manifest(new URL("../../../../package.json", import.meta.url)).then(({ version }) => version),
-    installedVersion("@earendil-works/pi-coding-agent"),
-  ]);
-  return { daemonVersion, piVersion };
-}
-
 /** Starts a daemon. */
 export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   const token = options.token ?? secret();
-  const versions = await daemonVersions();
+  const pi = options.pi !== false && hasPi();
+  if (!pi && options.pi === true)
+    throw new Error("Pi was requested but its packages are missing. No daemon started. Install Pi or choose --no-pi.");
+  const versions = await daemonVersions(pi);
   // One daemon per data directory (DMN-936): claimed before the store opens or any feature recovers state.
   const claim = claimDataDir(options.dataDir);
   let kernel: Kernel | undefined;
   try {
     kernel = new Kernel({
-      daemon: options,
+      daemon: { ...options, pi },
       versions,
       paths: {
         dataDir: options.dataDir,
@@ -157,14 +158,15 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         configDir: options.configDir,
       },
       workspaces: options.workspaces ?? [],
-      model: options.model,
-      threadHost: options.threadHost ?? new URL("../hosts/thread.ts", import.meta.url),
+      agents: adapters,
       workspaceHost: options.workspaceHost ?? new URL("../hosts/workspace.ts", import.meta.url),
       userHost: options.userHost ?? new URL("../hosts/user.ts", import.meta.url),
       timing: {
         ...DEFAULT_TIMING,
         ...options.timing,
-        // A caller's own deadline (a test's) bounds its drains too, unless it names a drain.
+        // A caller's own deadline (a test's) bounds its native init and drains too, unless it names them.
+        nativeInitDeadlineMs:
+          options.timing?.nativeInitDeadlineMs ?? options.timing?.deadlineMs ?? NATIVE_INIT_DEADLINE_MS,
         drainMs: options.timing?.drainMs ?? options.timing?.deadlineMs ?? DRAIN_MS,
       },
       log: options.log ?? (() => {}),
@@ -230,10 +232,10 @@ function serve(
   };
   let stopping: Promise<void> | undefined;
   const open = new Set<Connection>();
-  const webDir = options.webDir;
   const server = Bun.serve<SocketData>({
     hostname: options.hostname ?? "127.0.0.1",
     port: options.port ?? 0,
+    maxRequestBodySize: MAX_UPLOAD_BYTES,
     fetch(request, server) {
       if (stopping !== undefined) return new Response("the daemon is shutting down", { status: 503 });
       // Only its own host names (DMN-935): a rebound name reaches nothing, not even a pre-login slot.
@@ -255,8 +257,9 @@ function serve(
         return undefined;
       }
       if (pathname !== "/api/ws") {
+        if (request.method === "PUT") server.timeout(request, UPLOAD_IDLE_S);
         const routed = kernel.http.serve(request);
-        if (routed === undefined) return serveHttp(request, webDir);
+        if (routed === undefined) return serveHttp(request, kernel.web);
         return routed.catch((error: unknown) => {
           kernel.log(`${pathname}: ${error instanceof Error ? error.message : String(error)}`);
           return new Response("internal error", { status: 500 });
@@ -339,27 +342,4 @@ function serve(
       return stopping;
     },
   };
-}
-
-/** The `name` and `version` of a `package.json`. */
-async function manifest(file: URL | string): Promise<{ name: unknown; version: string }> {
-  const value: unknown = await Bun.file(file).json();
-  const { name, version } = typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
-  if (typeof version !== "string") throw new Error(`${String(file)} has no version`);
-  return { name, version };
-}
-
-/** The version of the installed package `name`: its `package.json` is the nearest one above its entry point. */
-async function installedVersion(name: string): Promise<string> {
-  let dir = dirname(fileURLToPath(import.meta.resolve(name)));
-  for (;;) {
-    const file = join(dir, "package.json");
-    if (existsSync(file)) {
-      const found = await manifest(file).catch(() => undefined);
-      if (found?.name === name) return found.version;
-    }
-    const parent = dirname(dir);
-    if (parent === dir) throw new Error(`no package.json of ${name}`);
-    dir = parent;
-  }
 }

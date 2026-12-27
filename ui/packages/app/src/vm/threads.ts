@@ -8,6 +8,7 @@ import type { ThreadState as MarkState } from "@omfp/kit";
 import type { CreateWorkspaceParams, ThreadSummary, Workspace } from "@omfp/protocol";
 import { strings } from "../strings/index.ts";
 import type { AgentJobRow } from "./agent-jobs.ts";
+import { hasTags, parseTagQuery } from "./tags.ts";
 
 /** What a thread's badge says; also its `data-status` token. */
 export type ThreadStatus = "awaiting" | "failed" | "running" | "starting" | "idle" | "stopped";
@@ -53,19 +54,21 @@ export function displayTitle(thread: Pick<ThreadSummary, "title">): string {
   return thread.title.trim() === "" ? strings.shell.untitled : thread.title;
 }
 
-/** The filter of the column (UI-022, UI-240): the query, what `threads.search` found for it, and a spawned tree. */
+/** The filter of the column (UI-022, UI-240, UI-2117): the query, what `threads.search` found for it, a spawned tree, and lagging-only. */
 export interface ThreadFilter {
   readonly query: string;
   /** Snippet by thread id of the conversation matches of `query` (DMN-076); empty while unknown. */
   readonly conversation: ReadonlyMap<string, string>;
   /** Only these threads: the spawned tree of the "spawned by" filter (UI-240). */
   readonly spawned?: ReadonlySet<string>;
+  /** Only threads whose queue is currently falling behind (`queue.lagging`, UI-2117). */
+  readonly laggingOnly?: boolean;
 }
 
-/** A query is typed or a spawned tree is chosen: sections without matching threads are hidden and collapsed ones are
- * shown. */
+/** A query is typed, a spawned tree is chosen, or lagging-only is active: sections without matching threads are hidden
+ * and collapsed ones are shown. */
 export function isFiltering(filter: ThreadFilter): boolean {
-  return filter.query.trim() !== "" || filter.spawned !== undefined;
+  return filter.query.trim() !== "" || filter.spawned !== undefined || filter.laggingOnly === true;
 }
 
 /** `query` (case-insensitive) is in the title, the workspace's name or one of its top-level folders' names. */
@@ -87,10 +90,15 @@ function matchesFilter(thread: ThreadSummary, workspace: Workspace | undefined, 
   if (filter.spawned !== undefined && !filter.spawned.has(thread.id)) {
     return false;
   }
-  return (
-    matchesLocally(thread, workspace, filter.query) ||
-    (filter.query.trim() !== "" && filter.conversation.has(thread.id))
-  );
+  if (filter.laggingOnly === true && thread.queue?.lagging !== true) {
+    return false;
+  }
+  const tagged = parseTagQuery(filter.query);
+  if (tagged !== undefined && !hasTags(thread, tagged.tags)) {
+    return false;
+  }
+  const words = tagged?.words ?? filter.query;
+  return matchesLocally(thread, workspace, words) || (words.trim() !== "" && filter.conversation.has(thread.id));
 }
 
 /** The thread whose agent created `thread` (AGT-070), if an agent did. */
@@ -615,8 +623,9 @@ function compare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-/** Where a forked thread comes from, as its header and row show it (UI-664, UI-665). */
+/** Where a fork or a handoff comes from, as its header and row show it (UI-664, UI-665, UI-1739). */
 export interface ForkLineage {
+  readonly handoff?: true;
   readonly sourceId: string;
   /** The source's title now, else the one it had when it was forked (a deleted source). */
   readonly sourceTitle: string;
@@ -649,11 +658,24 @@ export function threadTools(thread: {
   return { tools, label: text.label(tools.length), tip: text.tip(tools) };
 }
 
-/** The lineage of `thread`, `undefined` when it is no fork (PRT-401). */
+/** A local handoff link discloses no stored title when its source is gone. */
 export function forkLineage(
-  thread: Pick<ThreadSummary, "forkedFrom">,
+  thread: Pick<ThreadSummary, "forkedFrom"> & Partial<Pick<ThreadSummary, "provenance">>,
   threads: ReadonlyMap<string, Pick<ThreadSummary, "title">>,
 ): ForkLineage | undefined {
+  const who = thread.provenance?.createdBy;
+  if (who?.kind === "user" && who.handoffFrom) {
+    const source = threads.get(who.handoffFrom);
+    const sourceTitle = source ? displayTitle(source) : strings.shell.handoff.missing;
+    return Object.freeze({
+      handoff: true,
+      sourceId: who.handoffFrom,
+      sourceTitle,
+      sourceExists: !!source,
+      message: undefined,
+      label: strings.shell.handoff.lineage(sourceTitle),
+    });
+  }
   const origin = thread.forkedFrom;
   if (origin === undefined || origin === null) {
     return undefined;

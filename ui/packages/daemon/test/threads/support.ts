@@ -16,10 +16,10 @@ export const clients: Client[] = [];
 /** Stops every daemon and client of the test; call it in `afterEach`. */
 export async function cleanup(): Promise<void> {
   for (const client of clients.splice(0)) client.close();
-  for (const test of running.splice(0)) {
-    await test.stop();
-    removeDir(test);
-  }
+  // A restarted daemon still owns the original daemon's SQLite files until both have stopped.
+  const daemons = running.splice(0);
+  for (const test of daemons) await test.stop();
+  for (const test of daemons) removeDir(test);
 }
 
 /** A daemon with the fake hosts (unless `overrides` says otherwise) and its kernel. */

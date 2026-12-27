@@ -34,6 +34,7 @@ import {
   useUrlActions,
 } from "omfp/sdk";
 import { memo, type ReactNode, useCallback } from "react";
+import { ActivityStrip } from "./activity.tsx";
 import { useImageViewer } from "./image-viewer.tsx";
 import { useExpanded, useObserved, useObservedElapsed } from "./state.ts";
 import { fileTarget, ToolBody, ToolImages, ToolSubject } from "./tool-cards.tsx";
@@ -51,6 +52,7 @@ export function MessageRow({
   streaming,
   continues,
   turn = "past",
+  sending = false,
   actions,
 }: {
   threadId: string;
@@ -59,6 +61,8 @@ export function MessageRow({
   streaming: boolean;
   continues: boolean;
   turn?: Turn;
+  /** Sent from this window and not accepted yet (UI-1979). */
+  sending?: boolean;
   actions?: ReactNode;
 }) {
   const name = (
@@ -67,6 +71,11 @@ export function MessageRow({
       {view.steering && (
         <span className="omfp-message__tag" data-testid="steering-mark">
           {text.steeringMark}
+        </span>
+      )}
+      {sending && (
+        <span className="omfp-message__tag" data-testid="sending-mark">
+          {text.composer.sending(1)}
         </span>
       )}
     </>
@@ -137,6 +146,8 @@ export function blockCardKey(cardKey: string, block: Block, index: number): stri
       return toolCardKey(cardKey, block.card.toolCallId, `${cardKey}/${index}`);
     case "readGroup":
       return `${cardKey}/reads/${block.cards[0]?.toolCallId ?? index}`;
+    case "omfpGroup":
+      return `${cardKey}/omfp/${block.cards[0]?.toolCallId ?? index}`;
     default:
       return `${cardKey}/${index}`;
   }
@@ -208,6 +219,10 @@ const BlockView = memo(function BlockView({
       return <ToolCardView threadId={threadId} cardKey={cardKey} card={block.card} turn={turn} />;
     case "readGroup":
       return <ReadGroupView threadId={threadId} rowKey={rowKey} cardKey={cardKey} group={block} />;
+    case "omfpGroup":
+      return <OmfpCalls threadId={threadId} rowKey={rowKey} cardKey={cardKey} group={block} />;
+    case "activity":
+      return <ActivityStrip key={block.cards[0]?.toolCallId} cards={block.cards} />;
     case "record":
       return <RecordBlock cardKey={cardKey} summary={block.summary} json={block.json} />;
   }
@@ -402,6 +417,47 @@ export function ToolCardView({
       </ToolCard>
       {card.images.length > 0 && <ToolImages card={card} />}
     </div>
+  );
+}
+
+/** Count completed calls, never infer edits or tool arguments from a native receipt (UI-1796). */
+function OmfpCalls({
+  threadId,
+  rowKey,
+  cardKey,
+  group,
+}: {
+  readonly threadId: string;
+  readonly rowKey: string;
+  readonly cardKey: string;
+  readonly group: Extract<Block, { type: "omfpGroup" }>;
+}) {
+  const [expanded, setExpanded] = useExpanded(cardKey, false);
+  const label = text.tool.calls(group.cards.length, text.tool.channels[group.source]);
+  return (
+    <ToolCard
+      name="OMFP"
+      arg={label}
+      meta={<Icon name={expanded ? "chevron-down" : "chevron-right"} />}
+      aria-label={`OMFP · ${label}`}
+      status="done"
+      expanded={expanded}
+      onExpandedChange={setExpanded}
+      headTestId="omfp-calls-toggle"
+    >
+      <ul className="omfp-calls__list">
+        {expanded &&
+          group.cards.map((card, index) => (
+            <li key={card.toolCallId}>
+              <ToolCardView
+                threadId={threadId}
+                cardKey={toolCardKey(rowKey, card.toolCallId, `${cardKey}/${index}`)}
+                card={card}
+              />
+            </li>
+          ))}
+      </ul>
+    </ToolCard>
   );
 }
 

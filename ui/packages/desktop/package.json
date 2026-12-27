@@ -12,6 +12,6 @@
     "@omfp/protocol": "workspace:*"
   },
   "devDependencies": {
-    "electron": "45.4.1"
+    "electron": "45.8.2"
   }
 }

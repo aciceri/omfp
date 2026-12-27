@@ -4,6 +4,7 @@ import {
   ActionRow,
   AreaBar,
   type AreaItem,
+  Badge,
   Brand,
   Button,
   CommandItem,
@@ -285,11 +286,19 @@ export function LeftColumn() {
           current
           currentLabel="current"
           toggleLabel="Collapse omfp"
+          primaryAction={<IconButton label="New thread in omfp" icon={<Icon name="plus" />} />}
           actions={<HeadActions name="omfp" />}
         >
           <RowList>
             <ThreadRow {...ROW} state="idle" stateLabel="idle" title="Idle thread" meta="3d" />
-            <ThreadRow {...ROW} state="running" stateLabel="running" title="Running thread" meta="now" />
+            <ThreadRow
+              {...ROW}
+              state="running"
+              stateLabel="running"
+              title="Running thread"
+              badge={<Badge tone="warning">8 behind</Badge>}
+              meta="now"
+            />
             <ThreadRow {...ROW} state="awaiting" stateLabel="awaiting input" title="Awaiting the user" meta="2m" />
             <ThreadRow {...ROW} state="failed" stateLabel="failed" title="Failed thread" meta="1h" />
             <ThreadRow {...ROW} state="unread" stateLabel="idle" title="Unread reply" meta="5m" unread />
@@ -341,7 +350,6 @@ export function LeftColumn() {
             />
             <ThreadRow state="idle" title="Untitled" placeholder meta="draft" onSelect={() => undefined} />
           </RowList>
-          <ActionRow icon="plus">thread</ActionRow>
           <ToggleRow
             expanded
             end={
@@ -391,6 +399,7 @@ export function LeftColumn() {
           count={2}
           expanded={false}
           toggleLabel="Expand dotfiles"
+          primaryAction={<IconButton label="New thread in dotfiles" icon={<Icon name="plus" />} />}
           actions={<HeadActions name="dotfiles" />}
           headClassName="is-hover"
         />
@@ -400,6 +409,7 @@ export function LeftColumn() {
           count={0}
           expanded
           toggleLabel="Collapse notes"
+          primaryAction={<IconButton label="New thread in notes" icon={<Icon name="plus" />} />}
           actions={<HeadActions name="notes" />}
           headClassName="is-focus"
         >
@@ -408,9 +418,9 @@ export function LeftColumn() {
               <HintRow>No threads · spc n starts one</HintRow>
             </li>
           </RowList>
-          <ActionRow icon="plus">thread</ActionRow>
           <ToggleRow expanded={false}>Archived (2)</ToggleRow>
         </WorkspaceSection>
+        <ActionRow icon="plus">workspace</ActionRow>
       </div>
     </Section>
   );

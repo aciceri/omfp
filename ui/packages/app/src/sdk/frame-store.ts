@@ -39,12 +39,51 @@ export interface Snapshot {
   readonly topics: readonly TopicState[];
 }
 
-/** Runs `commit` before the next paint: `requestAnimationFrame` in the browser, a manual queue in tests. */
-export type FrameScheduler = (commit: () => void) => void;
+/** A pending wake belongs to one run of the store. A manual scheduler can ignore the optional cancellation. */
+export type FrameScheduler = (commit: () => void, signal?: AbortSignal) => void;
+type ScheduleWake = (wake: () => void) => () => void;
 
-export const animationFrame: FrameScheduler = (commit) => {
-  requestAnimationFrame(() => commit());
+/** Some renderers suspend paint while hidden. Move just the pending wake between clocks (UI-1794). */
+export function visibilityFrames(
+  page: EventTarget & { readonly hidden: boolean },
+  paint: ScheduleWake,
+  delay: ScheduleWake,
+): FrameScheduler {
+  return (commit, signal) => {
+    if (signal?.aborted) return;
+    let cancel: (() => void) | undefined;
+    function stop(): void {
+      page.removeEventListener("visibilitychange", arm);
+      signal?.removeEventListener("abort", stop);
+      cancel?.();
+      cancel = undefined;
+    }
+    function arm(): void {
+      cancel?.();
+      const wake = () => {
+        if (cancel !== release) return;
+        stop();
+        commit();
+      };
+      const release = (page.hidden ? delay : paint)(wake);
+      cancel = release;
+    }
+    page.addEventListener("visibilitychange", arm);
+    signal?.addEventListener("abort", stop);
+    arm();
+  };
+}
+
+const paint: ScheduleWake = (wake) => {
+  const id = requestAnimationFrame(wake);
+  return () => cancelAnimationFrame(id);
 };
+const hiddenTick: ScheduleWake = (wake) => {
+  const id = setTimeout(wake, 250);
+  return () => clearTimeout(id);
+};
+export const animationFrame: FrameScheduler = (commit, signal) =>
+  visibilityFrames(document, paint, hiddenTick)(commit, signal);
 
 function capture(model: ModelView, dirty: Dirty, frame: number): Snapshot {
   return {
@@ -69,11 +108,14 @@ export class FrameStore {
   readonly #schedule: FrameScheduler;
   readonly #listeners = new Set<() => void>();
   #snapshot: Snapshot;
-  #running = false;
+  readonly #changes: ReturnType<ModelSource["changes"]>;
+  #running: AbortController | undefined;
+  #waiting = false;
 
   constructor(source: ModelSource, schedule: FrameScheduler = animationFrame) {
     this.#source = source;
     this.#schedule = schedule;
+    this.#changes = source.changes();
     this.#snapshot = capture(source.model, source.takeDirty(), 0);
   }
 
@@ -93,12 +135,13 @@ export class FrameStore {
     if (this.#running) {
       return;
     }
-    this.#running = true;
-    void this.#loop(this.#source.changes());
+    this.#running = new AbortController();
+    this.#advance();
   }
 
   stop(): void {
-    this.#running = false;
+    this.#running?.abort();
+    this.#running = undefined;
   }
 
   /** Takes a snapshot of the model now and wakes subscribers when anything changed since the last one. */
@@ -114,17 +157,22 @@ export class FrameStore {
     }
   }
 
-  async #loop(changes: { next(): Promise<void> }): Promise<void> {
-    while (this.#running) {
-      await changes.next();
-      const frame = Promise.withResolvers<void>();
-      this.#schedule(() => {
-        if (this.#running) {
-          this.commit();
-        }
-        frame.resolve();
+  /** One outstanding change subscription survives a stop/start. A queued commit does not. */
+  #advance(): void {
+    const run = this.#running;
+    if (!run || this.#waiting) return;
+    if (this.#source.model.revision === this.#snapshot.revision) {
+      this.#waiting = true;
+      void this.#changes.next().then(() => {
+        this.#waiting = false;
+        this.#advance();
       });
-      await frame.promise;
+      return;
     }
+    this.#schedule(() => {
+      if (run.signal.aborted) return;
+      this.commit();
+      if (!run.signal.aborted) this.#advance();
+    }, run.signal);
   }
 }

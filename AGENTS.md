@@ -1,15 +1,15 @@
 # AGENTS.md
 
-Guidance for coding agents working on **omfp**, a GUI client (web + desktop) for the pi coding agent
-(`@earendil-works/pi-coding-agent`). The daemon is TypeScript on Bun (`ui/packages/daemon`): a **kernel** (HTTP and
-WebSocket server, method router, registries, SQLite store, supervisor) runs no agent or user code and supervises
-**hosts**, Bun workers it kills and restarts in milliseconds: one per thread holding its pi session in process, one per
-workspace running its `.omfp/init.ts` and live evals as cordis plugins (D-23, D-24, D-29). The daemon discovers workspaces from the visible directories directly under
+Guidance for coding agents working on **omfp**, a programmable workspace for Pi, Codex, Claude Code and Antigravity
+on the web and desktop. The TypeScript daemon on Bun (`ui/packages/daemon`) keeps HTTP, WebSocket, routing,
+registries, SQLite and supervision in the **kernel**. It runs no agent or workspace code. A supervised
+**host** holds one running thread's chosen harness. A workspace host runs its `.omfp/init.ts` and live evals
+as cordis plugins (D-23, D-24, D-29). The daemon discovers workspaces from the visible directories directly under
 `--home` (default `~/.omfp`) and explicit `--workspace` paths. A workspace's optional `.omfp/init.ts` declares its
 customizations (D-28, DMN-1271). The `omfp` command and the desktop shell are TypeScript too (`ui/packages/desktop`: `omfp
 daemon`, `omfp desktop` on Electron, the tray, `omfp theme set`, D-25). The UI is
-TypeScript/React built and tested with Bun. Direction (D-17): agents get full access to the protocol and build widgets
-in JavaScript; never design something only the human UI can reach.
+TypeScript/React built and tested with Bun. Keep workflows programmable through the protocol and JavaScript
+widgets. D-17 records which actions require the user to select accounts, access and limits.
 
 ## Read first
 
@@ -69,12 +69,16 @@ Every module starts with a header comment saying what it does and which requirem
 | --- | --- |
 | `ui/packages/daemon/src/kernel` | The kernel: server, connections, method and topic registries, store, `system.hello` |
 | `ui/packages/daemon/src/supervisor.ts`, `src/hosts` | Supervised workers (deadlines, heartbeats, restarts) and the thread and workspace hosts |
-| `ui/packages/daemon/src/pi` | The pi session of a thread: adapter, models, faux provider, thread features |
+| `ui/packages/daemon/src/agent` | Shared conversation, optional operations and the methods each host offers |
+| `ui/packages/daemon/src/pi` | Pi adapter, models, faux provider, thread features |
+| `ui/packages/daemon/src/native` | Local profiles, Codex app-server, Claude Agent SDK, durable sessions and the optional tool bridge |
+| `ui/packages/daemon/src/handoff` | Project pairing and reviewed drafts between machines, independent of remote workers |
+| `ui/packages/daemon/src/swarm`, `src/peer` | Scheduling, durable receipts, checked Git delivery and peer enrollment |
 | `ui/packages/daemon/src/workspace` | `init.ts` loading (rewrites `@omfp/…` and relative imports), registry, cordis services (`ctx.views`, `ctx.widgets`, `ctx.jobs`, `ctx.keys`, …), live eval |
 | `ui/packages/daemon/src/features` | Kernel features: threads, workspaces, views, widgets, jobs, auth, MCP, terminals, push, agent tools (`agents/`) |
 | `ui/packages/daemon/{docs,agents}` | `omfp://docs/…` pages and the bundled agent kinds of `task` |
 | `ui/packages/daemon/test` | Daemon tests; `fake-llm/` the scripted OpenAI-compatible server, `contract/` the L3 tests |
-| `ui/packages/{protocol,core,client}` | Protocol types, the reducer on pi events, the client (transport, session, model) |
+| `ui/packages/{protocol,core,client}` | Protocol types, the reducer on thread events, the client (transport, session, model) |
 | `ui/packages/kit` | React Aria components, tokens, themes, fonts |
 | `ui/packages/app` | The web app: shell, frame, views, view models, built-in widgets (value imports only from `react`, `omfp/sdk`, `omfp/kit`, so each folder can be copied) |
 | `ui/packages/devtools` | `spec-trace`, the mutator and its gate, coverage gate |

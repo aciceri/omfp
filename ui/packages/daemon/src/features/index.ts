@@ -19,6 +19,7 @@ import * as lifecycle from "./lifecycle.ts";
 import * as mcp from "./mcp.ts";
 import * as pluginHosts from "./plugin-hosts.ts";
 import * as push from "./push.ts";
+import * as releases from "./releases.ts";
 import * as search from "./search.ts";
 import * as settings from "./settings.ts";
 import * as subagents from "./subagents.ts";
@@ -56,4 +57,5 @@ export const FEATURES: readonly Feature[] = [
   interactions,
   lifecycle,
   ephemeral,
+  releases,
 ];

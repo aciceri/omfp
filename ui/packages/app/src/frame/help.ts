@@ -10,7 +10,6 @@
 import { type Binding, keyLabel, type Mode } from "../keymap/keymap.ts";
 import type { Command } from "../sdk/index.ts";
 import { strings } from "../strings/index.ts";
-import { queueKeys } from "../vm/composer.ts";
 import { rawPasteKeys } from "../vm/paste.ts";
 import { unique } from "./cmdline.ts";
 
@@ -58,6 +57,7 @@ const DESCRIPTIONS: Readonly<Record<string, string>> = {
   "nav.halfUp": commandTitles.halfUp,
   "nav.search": commandTitles.search,
   "threads.pick": commandTitles.pickThread,
+  "threads.backlog": commandTitles.backlogDescription,
   "nav.delete": commandTitles.deleteFocused,
   "nav.toggleSection": commandTitles.toggleSection,
   "threads.moveUp": commandTitles.moveUp,
@@ -69,12 +69,16 @@ const DESCRIPTIONS: Readonly<Record<string, string>> = {
   "menu.open": commandTitles.menu,
   "notice.open": strings.shell.notices.open,
   "composer.focus": composer.focus,
+  "composer.send": composer.sendCommand,
+  "composer.queue": composer.queueCommand,
+  "composer.newline": composer.newlineCommand,
   "composer.interrupt": composer.interruptCommand,
   "composer.restore": composer.restoreCommand,
   ...composer.lineKeys,
   "focus.leave": composer.leave,
   "thread.abort": composer.abortCommand,
   "cmdline.open": commandTitles.cmdline,
+  "palette.open": strings.shell.palette.title,
   "help.open": commandTitles.help,
   "help.describeKey": strings.init.describe.key,
   "help.describeCommand": strings.init.describe.command,
@@ -99,8 +103,11 @@ const DESCRIPTIONS: Readonly<Record<string, string>> = {
   "workspace.rescan": commandTitles.rescan,
   "workspace.reloadInit": commandTitles.reloadInit,
   "thread.rename": commandTitles.rename,
+  "thread.tag": commandTitles.tag,
+  "thread.untag": commandTitles.untag,
   "thread.archive": commandTitles.archive,
   "thread.unarchive": commandTitles.unarchive,
+  "thread.openWindow": commandTitles.openWindow,
   "thread.delete": commandTitles.delete,
   "thread.stop": commandTitles.stop,
   "thread.stopSpawned": commandTitles.stopSpawned,
@@ -112,7 +119,9 @@ const DESCRIPTIONS: Readonly<Record<string, string>> = {
   "thread.compact": commandTitles.compact,
   "threads.toggle": commandTitles.toggleThreads,
   "threads.collapse": commandTitles.collapseThreads,
+  "side.toggle": commandTitles.toggleSide,
   "window.theme": commandTitles.theme,
+  "window.zen": strings.shell.zen.description,
   "density.set": commandTitles.density,
   "settings.set": commandTitles.set,
   "view.switch": commandTitles.view,
@@ -141,14 +150,8 @@ export function builtinDescription(id: string): string | undefined {
 
 const keys = text.keys;
 
-/** Keys the composer handles itself (UI-060, UI-061, UI-176). */
+/** Keys the composer handles itself (UI-060, UI-176). */
 const COMPOSER_KEYS: readonly HelpRow[] = [
-  { keys: [keyLabel("Enter")], description: keys.send },
-  {
-    keys: [keyLabel(queueKeys()), keyLabel("Shift-Enter"), keyLabel("Ctrl-q")],
-    description: keys.queue,
-  },
-  { keys: [keyLabel("Alt-Enter")], description: keys.newline },
   { keys: [keyLabel("Tab")], description: keys.complete },
   { keys: [keyLabel("ArrowRight")], description: keys.acceptWord },
   { keys: [keyLabel(rawPasteKeys())], description: keys.pasteRaw },
@@ -243,8 +246,9 @@ export function helpSections(bindings: readonly Binding[], commands: readonly Co
     insert: (binding) => registered(commands, binding.command, ["composer", undefined]) ?? fallback(binding),
     cmdline: (binding) => registered(commands, binding.command, [undefined]) ?? fallback(binding),
   };
-  const workspace = bindings.filter((binding) => binding.source === "workspace");
-  const shared = bindings.filter((binding) => binding.source !== "workspace");
+  const local = (b: Binding) => b.source === "workspace" || b.source === "palette";
+  const workspace = bindings.filter(local);
+  const shared = bindings.filter((binding) => !local(binding));
   const workspaceRows = (["normal", "threads", "view", "insert", "cmdline"] as const).flatMap((mode) =>
     bindingRows(workspace, mode, (binding) =>
       mode === "normal" ? describeIn.normal(binding) : keyStrings.help.inMode(describeIn[mode](binding), mode),

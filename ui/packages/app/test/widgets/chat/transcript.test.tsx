@@ -18,6 +18,7 @@ import {
 } from "../../../src/sdk/index.ts";
 import { TranscriptWidget } from "../../../src/widgets/chat/index.ts";
 import { renderWithHost } from "../../support/host.tsx";
+import { installResizeObserver, resize } from "../../support/resize.ts";
 import { fixtureEvents, isEvent } from "./fixtures.ts";
 import { ManualClock, renderThread, THREAD } from "./harness.tsx";
 import { fakeLayout, LIST_TOP, pagedLayout } from "./layout.ts";
@@ -816,10 +817,12 @@ describe("transcript", () => {
     expect(element.dataset.pinned).toBe("true");
     fireEvent.wheel(element, { deltaY: -100 });
     expect(element.dataset.pinned).toBe("false");
+    scrollTo(element, 3000, 5000);
     scrollTo(element, 4400, 5000);
     expect(element.dataset.pinned).toBe("true");
     fireEvent.keyDown(element, { key: "ArrowUp" });
     expect(element.dataset.pinned).toBe("false");
+    scrollTo(element, 3000, 5000);
     scrollTo(element, 4400, 5000);
     expect(element.dataset.pinned).toBe("true");
     // A move up with no input event (WebKitGTK's scrollbar), however small: unpinned.
@@ -865,6 +868,150 @@ describe("transcript", () => {
     expect([element.scrollTop, element.dataset.pinned]).toEqual([4395, "false"]);
     fireEvent.scroll(element);
     expect([element.scrollTop, element.dataset.pinned]).toEqual([4395, "false"]);
+  });
+
+  // spec: UI-042
+  test("slow 1 px upward scrolls without wheel unpin instead of snapping back to the bottom", () => {
+    const restore = pagedLayout(() => 100);
+    try {
+      const { client, flush } = renderThread(<TranscriptWidget />, longHistory(50));
+      const element = transcript();
+      fireEvent.scroll(element);
+      const bottom = element.scrollTop;
+      expect(element.dataset.pinned).toBe("true");
+      element.scrollTop = bottom - 1;
+      fireEvent.scroll(element);
+      element.scrollTop = bottom - 2;
+      fireEvent.scroll(element);
+      expect([element.scrollTop, element.dataset.pinned]).toEqual([bottom - 2, "false"]);
+      client.thread(THREAD, longHistory(51));
+      flush();
+      expect([element.scrollTop, element.dataset.pinned]).toEqual([bottom - 2, "false"]);
+    } finally {
+      restore();
+    }
+  });
+
+  // spec: UI-042
+  test("dragging a touch down on the transcript unpins at once so streaming never pulls it back", () => {
+    const restore = pagedLayout(() => 100);
+    try {
+      const { client, flush } = renderThread(<TranscriptWidget />, longHistory(50));
+      const element = transcript();
+      fireEvent.scroll(element);
+      const bottom = element.scrollTop;
+      expect(element.dataset.pinned).toBe("true");
+      const row = within(element).getAllByTestId("transcript-item")[0] ?? element;
+      fireEvent.touchStart(row, { touches: [{ clientY: 300 }] });
+      fireEvent.touchMove(row, { touches: [{ clientY: 312 }] });
+      expect(element.dataset.pinned).toBe("false");
+      client.thread(THREAD, longHistory(51));
+      flush();
+      expect([element.scrollTop, element.dataset.pinned]).toEqual([bottom, "false"]);
+      fireEvent.touchEnd(row);
+    } finally {
+      restore();
+    }
+  });
+
+  // spec: UI-042
+  test("shrinking content clamping an unpinned transcript to the end keeps it unpinned when new content arrives", () => {
+    const { client, flush } = renderThread(<TranscriptWidget />, longHistory(50));
+    const element = transcript();
+    scrollTo(element, 4400, 5000);
+    fireEvent.wheel(element, { deltaY: -120 });
+    scrollTo(element, 4250, 5000);
+    expect(element.dataset.pinned).toBe("false");
+    // A live tool card collapses or folds below the viewport, clamping scrollTop to the shorter end.
+    scrollTo(element, 4100, 4700);
+    expect(element.dataset.pinned).toBe("false");
+    // The next message arrives: the view stays where the user was instead of jumping to the bottom.
+    Object.defineProperty(element, "scrollHeight", { configurable: true, value: 5300 });
+    client.thread(THREAD, longHistory(51));
+    flush();
+    expect([element.scrollTop, element.dataset.pinned]).toEqual([4100, "false"]);
+  });
+
+  // spec: UI-042
+  test("switching threads keeps only actually measured row sizes so unmeasured history stays uncached", () => {
+    const { client, flush, host } = renderThread(<TranscriptWidget />, longHistory(50));
+    // Switch away and back without having scrolled through the earlier rows.
+    act(() => host.window.set(SELECTED_THREAD, "02T"));
+    client.thread("02T", longHistory(3));
+    flush();
+    const saved = host.window.entries("chat/measurements/").find(([name]) => name.endsWith(THREAD))?.[1];
+    expect(Array.isArray(saved)).toBe(true);
+    expect((saved as readonly unknown[]).length).toBeLessThan(30);
+  });
+
+  // spec: UI-042
+  test("folding a row above an unpinned viewport keeps the visible message anchored at the same screen offset", () => {
+    const restore = pagedLayout(() => 100);
+    try {
+      const bareCall = (id: string) => ({
+        role: "assistant" as const,
+        content: [{ type: "toolCall" as const, id, name: "antigravity.read" }],
+      });
+      const bareResult = (id: string) => ({
+        role: "toolResult" as const,
+        toolCallId: id,
+        toolName: "antigravity.read",
+        content: [{ type: "text" as const, text: "completed" }],
+        isError: false,
+      });
+      const initial: ThreadEvent[] = [
+        {
+          kind: "history",
+          session: { session_id: "s", resumed: true },
+          messages: [
+            ...Array.from({ length: 8 }, (_, index) => ({ role: "user" as const, content: `early ${index}` })),
+            bareCall("c1"),
+            bareResult("c1"),
+            bareCall("c2"), // still running -> its own row until its result arrives
+            ...Array.from({ length: 12 }, (_, index) => ({ role: "user" as const, content: `later ${index}` })),
+          ],
+        },
+      ];
+      const { client, flush } = renderThread(<TranscriptWidget />, initial);
+      const element = transcript();
+      // Scroll up to look at `later 2` (below the two bare native calls).
+      fireEvent.wheel(element, { deltaY: -120 });
+      element.scrollTop = 1200;
+      fireEvent.scroll(element);
+      expect(element.dataset.pinned).toBe("false");
+      const targetBefore = screen.getByText("later 2").closest<HTMLElement>("[data-testid=transcript-item]");
+      if (targetBefore === null) throw new Error("expected later 2 to be rendered");
+      const key = targetBefore.dataset.key;
+      const topBefore = targetBefore.getBoundingClientRect().top;
+      // Now c2 finishes and folds into c1's activity strip, removing a row above `later 2`.
+      client.thread(THREAD, [...initial, { kind: "pi", event: { type: "message_end", message: bareResult("c2") } }]);
+      flush();
+      const targetAfter = element.querySelector<HTMLElement>(`[data-key="${key}"]`);
+      if (targetAfter === null) throw new Error("expected later 2 to stay rendered");
+      expect(targetAfter.getBoundingClientRect().top).toBe(topBefore);
+      expect(element.dataset.pinned).toBe("false");
+    } finally {
+      restore();
+    }
+  });
+
+  // spec: UI-1866
+  test("a view at its end stays there when a phone's keyboard takes a part of its height; one scrolled up stays put", () => {
+    const restore = installResizeObserver();
+    try {
+      renderThread(<TranscriptWidget />, longHistory(50));
+      const element = transcript();
+      scrollTo(element, 4400, 5000);
+      Object.defineProperty(element, "clientHeight", { configurable: true, value: 139 });
+      resize(element, 402);
+      expect([element.scrollTop, element.dataset.pinned]).toEqual([5000, "true"]);
+      fireEvent.wheel(element, { deltaY: -120 });
+      scrollTo(element, 2000, 5000);
+      resize(element, 402);
+      expect([element.scrollTop, element.dataset.pinned]).toEqual([2000, "false"]);
+    } finally {
+      restore();
+    }
   });
 
   // spec: UI-044
@@ -1230,6 +1377,345 @@ describe("transcript", () => {
     expect(screen.getAllByTestId("message").length).toBe(3);
     expect(client.subscribed.filter((topic) => topic === `thread/${THREAD}`).length).toBe(1);
   });
+});
+
+/** Match the native journal. Live execution frames may also supply a command or output. */
+function activityHistory(): ThreadEvent {
+  const calls = [
+    ["read", 1],
+    ["execute", 1000],
+    ["edit", 1001],
+    ["read", 0],
+    ["other", 60_001],
+    ["read", undefined],
+    ["execute", 10_800_000],
+  ] as const;
+  return {
+    kind: "history",
+    session: { session_id: "original", resumed: true },
+    messages: calls.flatMap(([kind, duration], index) => {
+      const id = `a${index}`;
+      const name = `antigravity.${kind}`;
+      return [
+        {
+          role: "assistant" as const,
+          content: [{ type: "toolCall" as const, id, name }],
+          stopReason: "toolUse" as const,
+          timestamp: 1000,
+        },
+        {
+          role: "toolResult" as const,
+          toolName: name,
+          toolCallId: id,
+          isError: false,
+          content: [{ type: "text" as const, text: "completed" }],
+          ...(duration === undefined ? {} : { timestamp: 1000 + duration }),
+        },
+      ];
+    }),
+  };
+}
+
+// spec: UI-1989, UI-1990, UI-1991
+test("one mark per status-only call, whole-second widths, stable colors and no tool cards after reopening", () => {
+  const open = () => {
+    renderThread(<TranscriptWidget />, [activityHistory()]);
+    expect(screen.queryAllByTestId("tool-card")).toHaveLength(0);
+    const strip = screen.getByRole("listbox", { name: "7 completed tools" });
+    const marks = within(strip).getAllByRole("option");
+    expect(marks.map((mark) => mark.style.getPropertyValue("--omfp-activity-seconds"))).toEqual([
+      "1",
+      "1",
+      "2",
+      "1",
+      "61",
+      "1",
+      "10800",
+    ]);
+    expect(marks.map((mark) => mark.childElementCount)).toEqual([0, 0, 0, 0, 0, 0, 0]);
+    return marks.map((mark) => mark.dataset.ink);
+  };
+  const inks = open();
+  expect(inks).toEqual(["7", "6", "4", "7", "2", "7", "6"]);
+  expect(new Set(inks.slice(0, 3)).size).toBe(3);
+  expect(inks[0]).toBe(inks[3]);
+  expect(inks[1]).toBe(inks[6]);
+  cleanup();
+  expect(open()).toEqual(inks);
+});
+
+// spec: UI-1990
+test("stable colors separate common Codex and Claude tools, even when adjacent calls have unrelated IDs", () => {
+  const names = [
+    "codex.commandExecution",
+    "codex.fileChange",
+    "codex.omfp_catalog",
+    "codex.omfp_call",
+    "claude.Read",
+    "claude.Edit",
+    "claude.Bash",
+  ];
+  renderThread(<TranscriptWidget />, [
+    {
+      kind: "history",
+      session: { session_id: "same-tools", resumed: true },
+      messages: names.flatMap((name, i) => {
+        const id = String(91 - i);
+        return [
+          {
+            role: "assistant" as const,
+            stopReason: "toolUse" as const,
+            content: [{ type: "toolCall" as const, id, name }],
+          },
+          {
+            role: "toolResult" as const,
+            toolName: name,
+            toolCallId: id,
+            isError: false,
+            content: [{ type: "text" as const, text: "completed" }],
+          },
+        ];
+      }),
+    },
+  ]);
+  expect(screen.getAllByRole("option").map((mark) => mark.dataset.ink)).toEqual(["4", "3", "2", "0", "7", "6", "5"]);
+});
+
+// spec: UI-1990, UI-1991, UI-1782
+test("inspect the tiny marks by hover, one keyboard stop and touch without adding rows", async () => {
+  renderThread(<TranscriptWidget />, [activityHistory()]);
+  const strip = screen.getByRole("listbox", { name: "7 completed tools" });
+  const [first, second, , , , unknown] = within(strip).getAllByRole("option");
+  if (!first || !second || !unknown) throw new Error("Missing completed tool marks");
+  expect(strip.tabIndex).toBe(0);
+  expect(first.tabIndex).toBe(-1);
+  expect(first.getAttribute("aria-label")).toContain("antigravity.read");
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  await userEvent.hover(first);
+  expect(screen.getByRole("tooltip").textContent).toContain("1 ms");
+  await userEvent.hover(second);
+  expect(screen.getByRole("tooltip").textContent).toContain("antigravity.execute");
+  await userEvent.unhover(second);
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  act(() => strip.focus());
+  fireEvent.keyDown(strip, { key: "Home" });
+  expect(strip.getAttribute("aria-activedescendant")).toBe(first.id);
+  fireEvent.keyDown(strip, { key: "ArrowRight" });
+  expect(strip.getAttribute("aria-activedescendant")).toBe(second.id);
+  expect(screen.getByRole("tooltip").textContent).toContain("2 of 7");
+  fireEvent.keyDown(strip, { key: "End" });
+  fireEvent.keyDown(strip, { key: "ArrowLeft" });
+  expect(screen.getByRole("tooltip").textContent).toContain("Duration unavailable");
+  fireEvent.keyDown(strip, { key: "Escape" });
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  fireEvent.pointerDown(unknown, { pointerType: "touch" });
+  expect(screen.getByRole("tooltip").textContent).toContain("6 of 7");
+  act(() => strip.blur());
+  expect(screen.queryByRole("tooltip")).toBeNull();
+  expect(screen.queryAllByTestId("tool-card")).toHaveLength(0);
+});
+
+// spec: UI-1991
+test("a tap beside the marks names the nearest one, and a finger moved along the strip names them in turn", () => {
+  renderThread(<TranscriptWidget />, [activityHistory()]);
+  const strip = screen.getByRole("listbox", { name: "7 completed tools" });
+  // Two lines of four and three marks, 4 px each, 2 px apart.
+  for (const [i, mark] of within(strip).getAllByRole("option").entries()) {
+    const line = Math.floor(i / 4);
+    mark.getBoundingClientRect = () => new DOMRect((i % 4) * 4, 10 + line * 6, 4, 4);
+  }
+  const at = (type: "pointerDown" | "pointerMove", clientX: number, clientY: number) => {
+    fireEvent[type](strip, { pointerType: "touch", clientX, clientY });
+    return screen.getByRole("tooltip").textContent;
+  };
+  expect(at("pointerDown", 5, 0)).toContain("2 of 7");
+  expect(at("pointerMove", 14, 2)).toContain("4 of 7");
+  expect(at("pointerMove", 1, 30)).toContain("5 of 7");
+  expect(at("pointerDown", 40, 20)).toContain("7 of 7");
+});
+
+// spec: UI-1989, UI-1990, UI-1991
+test("bare failed native tools join the strip as a cross in the tool color and identify their failure", async () => {
+  renderThread(<TranscriptWidget />, [
+    {
+      kind: "history",
+      session: { session_id: "bare-failure", resumed: true },
+      messages: [
+        {
+          role: "assistant",
+          stopReason: "toolUse",
+          timestamp: 1000,
+          content: [{ type: "toolCall", id: "ok1", name: "antigravity.read" }],
+        },
+        {
+          role: "toolResult",
+          toolCallId: "ok1",
+          toolName: "antigravity.read",
+          timestamp: 1500,
+          isError: false,
+          content: [{ type: "text", text: "completed" }],
+        },
+        {
+          role: "assistant",
+          stopReason: "toolUse",
+          timestamp: 2000,
+          content: [{ type: "toolCall", id: "fail1", name: "antigravity.execute" }],
+        },
+        {
+          role: "toolResult",
+          toolCallId: "fail1",
+          toolName: "antigravity.execute",
+          timestamp: 17_600,
+          isError: true,
+          content: [{ type: "text", text: "failed" }],
+        },
+        {
+          role: "assistant",
+          stopReason: "toolUse",
+          timestamp: 18_000,
+          content: [{ type: "toolCall", id: "ok2", name: "antigravity.edit" }],
+        },
+        {
+          role: "toolResult",
+          toolCallId: "ok2",
+          toolName: "antigravity.edit",
+          timestamp: 18_200,
+          isError: false,
+          content: [{ type: "text", text: "completed" }],
+        },
+      ],
+    },
+  ]);
+  expect(screen.queryAllByTestId("tool-card")).toHaveLength(0);
+  const strip = screen.getByRole("listbox", { name: "3 tools, 1 failed" });
+  const marks = within(strip).getAllByRole("option");
+  expect(
+    marks.map((m) => [m.dataset.outcome, m.dataset.ink, m.style.getPropertyValue("--omfp-activity-seconds")]),
+  ).toEqual([
+    ["completed", "7", "1"],
+    ["failed", "6", "16"],
+    ["completed", "4", "1"],
+  ]);
+  const failedMark = marks[1];
+  if (!failedMark) throw new Error("Missing failed mark");
+  const cross = failedMark.querySelector("svg.omfp-tool-strip__cross");
+  expect(cross).not.toBeNull();
+  expect(failedMark.getAttribute("aria-label")).toBe("antigravity.execute · failed · 15.6 s · 2 of 3");
+  // Tapping directly on the cross SVG inside the mark still identifies that mark.
+  if (cross) fireEvent.pointerDown(cross, { pointerType: "touch" });
+  expect(screen.getByRole("tooltip").textContent).toBe("antigravity.execute · failed · 15.6 s · 2 of 3");
+});
+
+// spec: UI-1989, UI-052, UI-695
+test("retain a live command, live output, a failure with context, and a pending native tool beside a strip", () => {
+  const name = "antigravity.execute";
+  const begin = (id: string): ThreadEvent => ({
+    kind: "pi",
+    event: {
+      type: "message_end",
+      message: { role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id, name }] },
+    },
+  });
+  const end = (id: string, isError = false, text?: string): ThreadEvent => ({
+    kind: "pi",
+    event: {
+      type: "message_end",
+      message: {
+        role: "toolResult",
+        toolCallId: id,
+        toolName: name,
+        isError,
+        content: [{ type: "text", text: text ?? (isError ? "failed" : "completed") }],
+      },
+    },
+  });
+  renderThread(<TranscriptWidget />, [
+    begin("empty"),
+    end("empty"),
+    begin("cmd"),
+    {
+      kind: "pi",
+      event: { type: "tool_execution_start", toolName: name, toolCallId: "cmd", args: { command: "pwd" } },
+    },
+    end("cmd"),
+    begin("text"),
+    {
+      kind: "pi",
+      event: {
+        type: "tool_execution_end",
+        toolName: name,
+        toolCallId: "text",
+        isError: false,
+        result: { content: [{ type: "text", text: "Additional output" }] },
+      },
+    },
+    end("text"),
+    begin("bare-failed"),
+    end("bare-failed", true),
+    begin("failed-info"),
+    end("failed-info", true, "permission denied"),
+    begin("pending"),
+  ]);
+  expect(screen.getAllByRole("option")).toHaveLength(2);
+  expect(screen.getByRole("listbox", { name: "1 failed tool" })).toBeTruthy();
+  expect(screen.getAllByTestId("tool-card").map((c) => c.dataset.call)).toEqual([
+    "cmd",
+    "text",
+    "failed-info",
+    "pending",
+  ]);
+  expect(screen.getByTestId("tool-result").textContent).toBe("permission denied");
+});
+
+// spec: UI-1796, UI-1782, UI-052
+test("one row for five successful OMFP calls opens the original cards and never hides the next failure", async () => {
+  const names = ["codex.omfp_catalog", ...Array<string>(5).fill("codex.omfp_call")];
+  renderThread(<TranscriptWidget />, [
+    {
+      kind: "history",
+      session: { session_id: "s", resumed: true },
+      messages: [
+        { role: "user", content: "Update my panel" },
+        ...names.flatMap((name, i) => [
+          {
+            role: "assistant" as const,
+            stopReason: "toolUse" as const,
+            content: [{ type: "toolCall" as const, id: `c${i}`, name }],
+          },
+          {
+            role: "toolResult" as const,
+            toolCallId: `c${i}`,
+            toolName: name,
+            isError: i === 5,
+            content: [{ type: "text" as const, text: i === 5 ? "Failed to confirm" : `Saved result ${i}` }],
+          },
+        ]),
+        { role: "assistant", content: [{ type: "text", text: "Review the result." }] },
+      ],
+    },
+  ]);
+  const toggle = screen.getByTestId("omfp-calls-toggle");
+  expect(toggle.textContent).toContain("5 calls");
+  expect(toggle.textContent).toContain("Codex");
+  expect(toggle.querySelector("[data-icon=chevron-right]")).not.toBeNull();
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(screen.getAllByTestId("tool-card")).toHaveLength(1);
+  const failure = screen.getByTestId("tool-card");
+  expect(failure.dataset.status).toBe("failed");
+  expect(within(failure).getByTestId("tool-result").textContent).toBe("Failed to confirm");
+  await userEvent.click(toggle);
+  expect(toggle.querySelector("[data-icon=chevron-down]")).not.toBeNull();
+  const cards = screen.getAllByTestId("tool-card");
+  expect(cards.map((c) => c.dataset.call)).toEqual(["c0", "c1", "c2", "c3", "c4", "c5"]);
+  const second = cards[1];
+  if (!second) throw new Error("Missing first OMFP call after the catalog");
+  await userEvent.click(within(second).getByTestId("toggle"));
+  expect(within(second).getByTestId("tool-result").textContent).toBe("Saved result 1");
+  await userEvent.click(toggle);
+  expect(screen.queryByText("Saved result 1")).toBeNull();
+  await userEvent.click(toggle);
+  expect(screen.getByText("Saved result 1")).toBeDefined();
+  expect(screen.getByText("Failed to confirm").closest("[data-testid=tool-card]")).toBe(failure);
 });
 
 describe("read groups", () => {

@@ -3,7 +3,7 @@
  * `auth.login_cancel`, `auth.logout`, and the models of a thread (`thread.models`,
  * `thread.set_model`, `thread.thinking_levels`, `thread.set_thinking`, `auth/models.ts`). Credentials are omfp's own,
  * `<data>/pi-agent/auth.json` in pi's format (`pi/models.ts`); pi's own `~/.pi/agent` is never touched. Logins run
- * pi-ai's OAuth flows in the daemon, their steps shown by a window (`auth/login.ts`). Every operation builds a fresh runtime (a few milliseconds), so each reads the
+ * pi-ai's OAuth flows in the daemon or ask for an API key, their steps shown by a window (`auth/login.ts`). Every operation builds a fresh runtime (a few milliseconds), so each reads the
  * credentials file as it is now.
  */
 
@@ -13,10 +13,11 @@ import type { KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
 import { authFile, createModelRuntime, usableModels } from "../pi/models.ts";
 import { RpcFailure } from "../rpc.ts";
-import { Logins } from "./auth/login.ts";
+import { Logins, loginMethods } from "./auth/login.ts";
 import { installThreadModels, modelDeclarationsReady } from "./auth/models.ts";
 
 export function install(k: KernelContext): void {
+  if (k.options.pi === false) return;
   const agentDir = join(k.paths.dataDir, "pi-agent");
   const runtime = () => createModelRuntime(agentDir, k.user.registry.modelProviders);
   /** A daemon started with `--faux` has that scripted model, usable without credentials. */
@@ -36,14 +37,14 @@ export function install(k: KernelContext): void {
 
   k.methods.define("auth.providers", async (): Promise<AuthProviders> => {
     const models = await runtime();
-    const providers = models.getProviders().filter((provider) => provider.auth.oauth !== undefined);
     return {
       providers: await Promise.all(
-        providers.map(async (provider) => ({
-          id: provider.id,
-          name: provider.auth.oauth?.name ?? provider.name,
+        [...loginMethods(models)].map(async ([id, { name, keyName }]) => ({
+          id,
+          name,
+          ...(keyName === undefined ? {} : { keyName }),
           available: true,
-          authenticated: (await models.checkAuth(provider.id)) !== undefined,
+          authenticated: (await models.checkAuth(id)) !== undefined,
         })),
       ),
     };

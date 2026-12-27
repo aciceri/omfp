@@ -1,5 +1,6 @@
 /** The gallery's chat (UI-173): the transcript and composers. */
 import {
+  Badge,
   Button,
   ChatHeader,
   ChatTitle,
@@ -141,7 +142,15 @@ export function Composers() {
       </div>
       <div className="omfp-gallery__pair">
         <div className="omfp-gallery__stack">
-          <QueueList aria-label="Queued messages">
+          <QueueList
+            aria-label="Queued messages"
+            summary={
+              <>
+                <Badge tone="warning">3 queued · falling behind</Badge>
+                <span>5 in / 2 out</span>
+              </>
+            }
+          >
             <QueueChip kind="follow-up" onPromote={() => undefined} onRemove={() => undefined}>
               and a follow-up after that
             </QueueChip>

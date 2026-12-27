@@ -5,26 +5,8 @@
  * `closed`) become the caller's code. Also the small param checks of the methods, answering `bad_request`.
  */
 
-import type { ErrorBody, ErrorCode } from "@omfp/protocol";
+import { type ErrorBody, type ErrorCode, isErrorCode } from "@omfp/protocol";
 import { RpcFailure } from "../rpc.ts";
-
-const ERROR_CODES: Record<ErrorCode, true> = {
-  unauthorized: true,
-  bad_request: true,
-  not_found: true,
-  conflict: true,
-  already_resolved: true,
-  limit_reached: true,
-  version_mismatch: true,
-  thread_failed: true,
-  git_error: true,
-  internal: true,
-  omp_error: true,
-};
-
-function isErrorCode(code: string): code is ErrorCode {
-  return Object.hasOwn(ERROR_CODES, code);
-}
 
 /**
  * An error answered with exactly this body, `details` included (e.g. the thread a failed first prompt created). It is
@@ -52,8 +34,10 @@ export function toErrorBody(error: unknown): ErrorBody {
 
 /** A failure of a host call as an error of the protocol: protocol codes pass, the supervisor's become `code`. */
 export function hostFailure(error: unknown, code: ErrorCode): RpcFailure {
-  if (error instanceof RpcFailure && isErrorCode(error.code)) return error;
-  return new RpcFailure(code, error instanceof Error ? error.message : String(error));
+  if (!(error instanceof RpcFailure))
+    return new RpcFailure(code, error instanceof Error ? error.message : String(error));
+  // The supervisor's own failure keeps its details: whether what was asked may have been done (PRT-635).
+  return isErrorCode(error.code) ? error : new RpcFailure(code, error.message, error.details);
 }
 
 /** Reads the params of one method, failing with `bad_request` naming the method. */

@@ -44,7 +44,7 @@ describe("index.html", () => {
 
   // spec: UI-1008
   test("links the manifest with the very tag the daemon points at a view's app's own", () => {
-    expect(html).toContain('<link rel="manifest" href="/manifest.webmanifest">');
+    expect(html).toContain('<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">');
   });
 
   // spec: UI-091
@@ -57,10 +57,10 @@ describe("index.html", () => {
     ]).toEqual(['{"imports":{"react":"/react-1.js"}}', ["/main-1.css", "/theme.css"], "/theme.css", true]);
   });
 
-  // spec: UI-424
+  // spec: UI-424, UI-1885
   test("the viewport follows the on-screen keyboard: it resizes the layout, not only the visual viewport", () => {
     expect(head.querySelector("meta[name=viewport]")?.getAttribute("content")).toBe(
-      "width=device-width, initial-scale=1, interactive-widget=resizes-content",
+      "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, interactive-widget=resizes-content",
     );
   });
 

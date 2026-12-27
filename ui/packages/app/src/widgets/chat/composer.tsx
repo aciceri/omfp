@@ -1,17 +1,21 @@
 /**
  * `omfp:composer`: queue chips (UI-062) and the composer (UI-060..064) of the selected thread. Multi-line input with
- * image picker, paste and drop (UI-1270), a compact phone layout (UI-1271, UI-1272), large pastes as chips
- * (UI-357..UI-360), `/` command and `@` file completion (React Aria `Autocomplete` + `TextArea` + `Menu` in a non-modal
- * `Popover`, S-11, UI-732), omp's word completion as ghost text
+ * file picker, paste and drop (UI-2092), a phone layout with the saved account (UI-1271, UI-1272, UI-1762, UI-1770),
+ * large pastes as chips (UI-357..UI-360), `/` command and `@` file completion (React Aria `Autocomplete` +
+ * `TextArea` + `Menu` in a non-modal `Popover`, S-11, UI-732), omp's word completion as ghost text
  * (UI-175..UI-179), the send mode on the send button, Esc leaving the composer (never aborting), `Ctrl-C` clearing the
  * draft (restored by `u`) then aborting without restoring the queue (UI-063), `thread.abort` restoring it (the Abort
  * button, `Ctrl-C` in normal mode, UI-368), and drafts per thread. With no thread selected, the composer of the draft
- * thread (UI-023): its first message creates the thread.
+ * thread (UI-023): its first message creates the thread. Send readiness and receipts stay visible while the daemon
+ * answers and attachments load. The first receipt can carry typing focus into the new chat. Failures restore in
+ * submission order, keeping a reminder on an uncertain draft (UI-1967, UI-1968, UI-1970, UI-1973..1975).
  */
 
 import type { AvailableSlashCommand } from "@omfp/core";
+import type { HarnessIdentity } from "@omfp/protocol";
 import {
   Autocomplete,
+  Badge,
   Button,
   ComposerBar,
   ComposerHint,
@@ -27,20 +31,23 @@ import {
 import {
   activityOf,
   alternative,
+  type Binding,
   behavior,
   canAbort,
   canSendPrompt,
   commandsOf,
   complete,
+  composerCommandKeys,
+  composerQueueModifier,
   DRAFT_CREATING,
   DRAFT_MESSAGE,
+  DRAFT_READS,
   DRAFT_THREAD,
   type Draft,
   type DraftThread,
   draftKey,
   EMPTY_DRAFT,
   errorMessage,
-  expandPastes,
   FOCUS_COMPOSER,
   FRAME_LAYOUT,
   formatDuration,
@@ -49,30 +56,40 @@ import {
   interruptAction,
   isBlank,
   isBusy,
+  isSentEcho,
+  isShellWithFiles,
+  KEYMAP_BINDINGS,
   keyAction,
   keyLabel,
+  keyToken,
   MODEL_CHANGING,
   type Modifiers,
+  mayHaveRun,
   type OmfpHost,
-  queueKeys,
-  queueModifier,
+  preferredNewlineKey,
+  preferredQueueKey,
+  preferredSendKey,
+  presetOf,
+  promptText,
   rawPasteKeys,
   restoreCleared,
   restoreDraft,
   restoredImages,
   restoredTexts,
-  restoreFailedPrompt,
   SCOPE_ATTRIBUTE,
   SELECTED_THREAD,
   type SendMode,
   type SlashRoute,
   type Suggestion,
+  SWITCHER_OPEN,
+  scopesAt,
   sendMode,
   slashAction,
   slashLineCommands,
   slashSuggestions,
   strings,
   type ThreadActivity,
+  uploadFile,
   useAnnounce,
   useCall,
   useCanSendPrompt,
@@ -80,12 +97,15 @@ import {
   useComposerHeld,
   useComposerParts,
   useHost,
+  usePromptReminder,
   useReportError,
+  useSupports,
   useThread,
   useThreadActions,
   useThreadSummary,
   useWindowState,
   type WordGhost,
+  windowKey,
   withSlashCommand,
 } from "omfp/sdk";
 import {
@@ -97,21 +117,44 @@ import {
   type SyntheticEvent,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { AttachmentPicker, Attachments } from "./attachments.tsx";
 import { useCompletions } from "./completion.tsx";
 import { usePromptHistory } from "./history.ts";
 import { useLineKeys } from "./line-keys.ts";
+import { DraftSwitcher, ThreadSwitcher } from "./model.tsx";
 import { PasteChips, usePastes } from "./pastes.tsx";
+import { trackPending } from "./pending.tsx";
 import { testId, type WidgetProps } from "./props.ts";
 import { QueueChips } from "./queue.tsx";
+import { RunButton } from "./run.tsx";
+import { SendStatus, trackPrompt, useDelivery, useFirstReceipt } from "./sending.tsx";
 import { clearedDraftKey, useClock, useObservedElapsed, useSelectedThread } from "./state.ts";
-import { useCoarsePointer } from "./touch.ts";
+import { SwarmLaunch } from "./swarm.tsx";
+import { useCoarsePointer, useTouchTyping } from "./touch.ts";
 import { GhostText, useWordCompletion } from "./word-completion.tsx";
 
 const text = strings.chat.composer;
+
+function useSwarmCommand(available: boolean, open: () => void) {
+  useCommand({
+    id: "swarm.open",
+    aliases: ["swarm"],
+    title: strings.swarm.command,
+    enabled: (args) => available && !args?.length,
+    run: open,
+  });
+}
+
+function ChatSwarm({ workspaceId }: { workspaceId: string }) {
+  const [open, setOpen] = useState(false);
+  useSwarmCommand(useSupports("swarms.start"), () => setOpen(true));
+  return open ? <SwarmLaunch workspaceId={workspaceId} source="chat" close={() => setOpen(false)} /> : null;
+}
 
 export function ComposerWidget(_props: WidgetProps) {
   const { threadId, view } = useSelectedThread();
@@ -120,10 +163,19 @@ export function ComposerWidget(_props: WidgetProps) {
   const parts = useComposerParts(host.composer);
   const held = useComposerHeld(host.composer, threadId);
   const summary = useThreadSummary(threadId);
+  const [launch, setLaunch] = useState(false);
   if (threadId === undefined && draft !== undefined) {
     return (
       <div className="omfp-composer-area">
-        <DraftComposer draft={draft} />
+        <DraftComposer draft={draft} launch={() => setLaunch(true)} />
+        {launch && (
+          <SwarmLaunch
+            key={draft.workspaceId}
+            workspaceId={draft.workspaceId}
+            source="draft"
+            close={() => setLaunch(false)}
+          />
+        )}
       </div>
     );
   }
@@ -150,8 +202,15 @@ export function ComposerWidget(_props: WidgetProps) {
       {parts.map((part) =>
         part.Panel === undefined ? null : <part.Panel key={part.id} threadId={threadId} state={state} />,
       )}
-      <QueueChips threadId={threadId} state={state} />
-      {summary?.readOnly === true ? (
+      {summary && <ChatSwarm key={`swarm/${threadId}`} workspaceId={summary.workspaceId} />}
+      <QueueChips
+        threadId={threadId}
+        state={state}
+        editable={!summary?.swarmId && summary?.readOnly !== true && !held}
+      />
+      {summary?.swarmId ? (
+        <RunButton key={threadId} workspaceId={summary.workspaceId} threadId={threadId} runId={summary.swarmId} />
+      ) : summary?.readOnly === true ? (
         <ReadOnlyNote threadId={threadId} parentId={summary.parentThreadId} abortable={canAbort(state)} />
       ) : held ? (
         <ThreadAbortCommand threadId={threadId} abortable={canAbort(state)} />
@@ -178,7 +237,7 @@ function ThreadAbortCommand({ threadId, abortable }: { threadId: string; abortab
 }
 
 /**
- * In place of the composer of a read-only child (UI-1065, AGT-421): who started it, and Stop for its run; windows send
+ * In place of the composer of a read-only child (UI-1752, AGT-421): who started it, and Stop for its run; windows send
  * it nothing, its parent's agent steers it.
  */
 function ReadOnlyNote({
@@ -196,11 +255,15 @@ function ReadOnlyNote({
   return (
     <div className="omfp-composer omfp-composer--read-only" data-testid="composer-read-only">
       <span className="omfp-composer__note">
-        {text.readOnly}{" "}
+        {text.readOnly}
         {parentId === undefined ? null : (
-          <Button size="sm" variant="quiet" data-testid="read-only-parent" onPress={() => actions.select(parentId)}>
-            {parent === undefined || parent.title.trim() === "" ? parentId : parent.title}
-          </Button>
+          <>
+            {" "}
+            {text.startedBy}{" "}
+            <Button size="sm" variant="quiet" data-testid="read-only-parent" onPress={() => actions.select(parentId)}>
+              {parent === undefined || parent.title.trim() === "" ? parentId : parent.title}
+            </Button>
+          </>
         )}
       </span>
       {abortable && (
@@ -240,52 +303,57 @@ function useThreadAbort(threadId: string, abortable: boolean): () => void {
 
 /**
  * The draft thread's composer (UI-023): Enter (or the button) creates the thread with the text and the pasted or
- * dropped images (UI-060) as first message; they stay when that fails. It takes the focus whenever the draft is
+ * dropped files (UI-060, UI-2092) as first message; they stay when that fails. It takes the focus whenever the draft is
  * opened; Esc leaves it, discarding an empty draft. `@` completes the draft workspace's files (UI-732); with no
  * thread yet there are no `/` commands. The composer parts' draft buttons (the flavor's mic, UI-180) may create the
  * thread themselves; nothing is sent while a part holds the draft.
  */
-function DraftComposer({ draft }: { draft: DraftThread }) {
+function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => void }) {
+  const swarms = useSupports("swarms.start");
   const actions = useThreadActions();
   const [message, setMessage] = useWindowState(DRAFT_MESSAGE);
-  const [sending, setSending] = useState(false);
+  const checkFirst = usePromptReminder(DRAFT_MESSAGE);
+  const [reads, setReads] = useWindowState(DRAFT_READS);
   const reportError = useReportError();
   const host = useHost();
   const parts = useComposerParts(host.composer);
   const held = useComposerHeld(host.composer, undefined);
   const [creating] = useWindowState(DRAFT_CREATING);
-  const canSend = useCanSendPrompt(draft.workspaceId);
+  const destination = useSupports(draft.harness ? "harnesses.create" : "threads.create");
+  const connected = useCanSendPrompt(draft.workspaceId);
+  const canSend = connected && destination;
   /** The message is on its way: sent, taken by a part making the thread, or in a `threads.create` still pending
-   * after the part gave up. It is read-only and takes no images meanwhile. */
-  const locked = sending || creating || held;
+   * after the part gave up. It is read-only and takes no files meanwhile. */
+  const locked = creating || held;
+  useSwarmCommand(swarms && !locked, launch);
   const inputRef = useRef<HTMLTextAreaElement>(null);
-  const reads = draftReads(host);
-  const touch = useCoarsePointer();
+  const reading = reads.length > 0;
+  const blank = isBlank(message) && !reading;
+  const disabled = !canSend || locked || blank;
+  const touch = useTouchTyping();
   // A phone's composer shows no keys, even with a keyboard (UI-1273); Enter still follows the pointer (UI-421).
   const [layout] = useWindowState(FRAME_LAYOUT);
   const keyless = touch || layout === "mobile";
   const labels = strings.shell.draft;
+  const accepted = useFirstReceipt(inputRef, !keyless);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `draft` is a new object each time the draft is opened
   useEffect(() => {
-    inputRef.current?.focus();
-  }, [draft]);
+    // The open switcher changes the draft too, and keeps the focus.
+    if (!host.window.get(SWITCHER_OPEN)) inputRef.current?.focus();
+  }, [draft, host]);
+  const [switching] = useWindowState(SWITCHER_OPEN);
+  const switched = useRef(false);
+  useEffect(() => {
+    // Closing it leads back to the message (UI-1972); a touch screen would raise its keyboard for that.
+    if (switched.current && !switching && !touch) inputRef.current?.focus();
+    switched.current = switching;
+  }, [switching, touch]);
   const send = () => {
-    if (!canSendPrompt(host, draft.workspaceId) || locked || (isBlank(message) && reads.size === 0)) {
+    if (disabled || host.window.get(DRAFT_THREAD) !== draft || host.window.get(DRAFT_MESSAGE) !== message) {
       return;
     }
     word.dismiss();
-    setSending(true);
-    // Images still being read join the message before it is sent; a draft discarded meanwhile is not sent, nor is
-    // the one opened after it (the user did not submit that).
-    const watch = watchDraft(host);
-    void Promise.all(reads)
-      .then(() => (watch.gone() ? false : actions.sendDraft()))
-      .then((sent) => {
-        watch.stop();
-        if (!sent) {
-          setSending(false);
-        }
-      });
+    void actions.sendDraft(accepted);
   };
   // Esc: Insert → View (UI-095), where the view was focused last.
   const leave = () => {
@@ -296,6 +364,7 @@ function DraftComposer({ draft }: { draft: DraftThread }) {
     host.commands.run("view.focus");
   };
   useFocusCommands(inputRef, leave);
+  const composerBindings = useComposerBindings();
   const { insert, pastes, word, onSelect, keyDown, field } = useComposerInput({
     draft: message,
     setDraft: setMessage,
@@ -305,13 +374,17 @@ function DraftComposer({ draft }: { draft: DraftThread }) {
     threadId: undefined,
     touch,
     locked,
+    bindings: composerBindings.bindings,
   });
+  useComposerCommands(inputRef, pastes.onChange, () => send(), false, touch, locked);
   const attach = (files: readonly File[]) => {
-    if (locked) return;
+    if (locked || host.window.get(DRAFT_CREATING) || files.length === 0) return;
     // A read belongs to the draft it started in: once that draft is gone (sent, discarded, its workspace removed),
-    // its images join no other draft, even one opened before the read ends (a sent draft waited for them).
+    // its files join no other draft, even one opened before the read ends (a sent draft waited for them).
     const watch = watchDraft(host);
-    const read = attachImages(
+    const read = attachFiles(
+      host,
+      draft.workspaceId,
       files,
       (update) => {
         if (!watch.gone()) setMessage(update);
@@ -320,13 +393,13 @@ function DraftComposer({ draft }: { draft: DraftThread }) {
         if (!watch.gone()) reportError(error);
       },
     );
-    reads.add(read);
+    setReads((previous) => Object.freeze([...previous, read]));
     void read.then(() => {
       watch.stop();
-      reads.delete(read);
+      setReads((previous) => Object.freeze(previous.filter((pending) => pending !== read)));
     });
   };
-  const images = imageInput(attach, (event) => {
+  const dropped = fileInput(attach, (event) => {
     // A read-only field takes no paste, a large one included (it would become a chip).
     if (!locked) {
       pastes.onPaste(event);
@@ -347,37 +420,60 @@ function DraftComposer({ draft }: { draft: DraftThread }) {
         send();
       }}
       onDragOver={(event) => event.preventDefault()}
-      onDrop={images.onDrop}
+      onDrop={dropped.onDrop}
       onKeyDownCapture={(event) => keyDown(event, { busy: false, send, leave })}
     >
+      {draft.harness && (
+        <p
+          className="omfp-account"
+          data-testid="draft-account"
+          data-access={draft.harness.identity.access}
+          title={`${strings.shell.header.profileName(draft.harness.identity)} · ${strings.shell.header.profileInfo(draft.harness.identity)}`}
+        >
+          <strong>{strings.shell.header.profileName(draft.harness.identity)}</strong>{" "}
+          <span className="omfp-account__meta">{strings.shell.header.profileInfo(draft.harness.identity)}</span>
+        </p>
+      )}
+      <SendStatus
+        waiting={creating ? (reading ? labels.preparing : labels.starting) : reading ? text.reading : undefined}
+        reminder={checkFirst && !creating ? text.checkThreads : undefined}
+        notice={blank || canSend ? undefined : connected && !draft.harness ? labels.needAccount : text.unavailable}
+      />
       <KitComposer mode={insert ? "insert" : "normal"}>
         {field({
-          keys: "Enter Alt+Enter Escape Tab ArrowRight",
+          keys: composerAriaKeys(composerBindings.sendKeys, undefined, composerBindings.newlineKeys, false),
           placeholder: labels.placeholder,
-          onPaste: images.onPaste,
+          onPaste: dropped.onPaste,
         })}
-        <ComposerBar hints={keyless ? undefined : <KeyHints abortable={false} interruptHint={false} />}>
+        <ComposerBar
+          lead={<DraftSwitcher key={draft.workspaceId} draft={draft} />}
+          hints={
+            keyless ? undefined : (
+              <KeyHints
+                abortable={false}
+                interruptHint={false}
+                newlineKey={preferredNewlineKey(composerBindings.newlineKeys)}
+              />
+            )
+          }
+        >
           <AttachmentPicker disabled={locked} onFiles={attach} />
           {parts.map((part) =>
             part.DraftButton === undefined ? null : (
-              <part.DraftButton
-                key={part.id}
-                disabled={!canSend || sending || creating}
-                ready={() => Promise.all(reads)}
-              />
+              <part.DraftButton key={part.id} disabled={!canSend || creating} ready={() => Promise.all(reads)} />
             ),
           )}
           <Button
             type="submit"
-            variant="primary"
+            variant={disabled ? "secondary" : "primary"}
             size="sm"
             icon={<Icon name="arrow-up" />}
-            kbd={keyless ? undefined : keyLabel("Enter")}
+            kbd={keyless ? undefined : keyLabel(preferredSendKey(composerBindings.sendKeys))}
             data-testid="send"
             data-mode="draft"
-            isDisabled={!canSend || locked}
+            isDisabled={disabled}
           >
-            {labels.send}
+            {keyless ? labels.sendShort : labels.send}
           </Button>
         </ComposerBar>
       </KitComposer>
@@ -385,8 +481,25 @@ function DraftComposer({ draft }: { draft: DraftThread }) {
   );
 }
 
-function sendKey(mode: SendMode): string {
-  return keyLabel(mode === "follow-up" ? queueKeys() : "Enter");
+function sendKey(mode: SendMode, sendKeys?: readonly string[], queueKeyList?: readonly string[]): string {
+  return keyLabel(mode === "follow-up" ? preferredQueueKey(queueKeyList) : preferredSendKey(sendKeys));
+}
+
+function composerAriaKeys(
+  sendKeys: readonly string[] | undefined,
+  queueKeyList: readonly string[] | undefined,
+  newlineKeys: readonly string[] | undefined,
+  includeQueue: boolean,
+): string {
+  if (sendKeys === undefined && queueKeyList === undefined && newlineKeys === undefined) {
+    return includeQueue
+      ? "Enter Control+Enter Meta+Enter Shift+Enter Control+Q Alt+Enter Escape Tab ArrowRight"
+      : "Enter Alt+Enter Escape Tab ArrowRight";
+  }
+  const bound = [...(sendKeys ?? []), ...(includeQueue ? (queueKeyList ?? []) : []), ...(newlineKeys ?? [])].map(
+    ariaKeys,
+  );
+  return [...new Set([...bound, "Escape", "Tab", "ArrowRight"])].join(" ");
 }
 
 /** The key hints of the composer's bar (UI-148, UI-172); a touch screen has no such keys and shows none (UI-1273). The
@@ -395,10 +508,12 @@ function KeyHints({
   abortable,
   interruptHint,
   canRestore = false,
+  newlineKey = "Alt-Enter",
 }: {
   abortable: boolean;
   interruptHint: boolean;
   canRestore?: boolean;
+  newlineKey?: string;
 }) {
   return (
     <>
@@ -418,7 +533,7 @@ function KeyHints({
         </ComposerHint>
       )}
       <ComposerHint>
-        <Kbd>{keyLabel("Alt-Enter")}</Kbd> {text.hint.newline}
+        <Kbd>{keyLabel(newlineKey)}</Kbd> {text.hint.newline}
       </ComposerHint>
       <ComposerHint>
         <Kbd>{keyLabel("Esc")}</Kbd> {text.hint.leave}
@@ -505,10 +620,213 @@ function composerKey(
   }
 }
 
+/** How long the keyboard may go on writing a sent message back; the same words after that are the user's. */
+const ECHO_MS = 2_000;
+
+/**
+ * Keeps a touch keyboard from writing the message just sent back into the emptied field (UI-2095): call the returned
+ * function with the text taken. Any other input ends the watch. The listener is the text area's own, so it runs before
+ * React sees the change, which then finds none.
+ */
+function useSentEcho(
+  inputRef: RefObject<HTMLTextAreaElement | null>,
+  threadId: string,
+  touch: boolean,
+): (sent: string) => void {
+  const { window } = useHost();
+  const clock = useClock();
+  const watch = useRef<{ readonly sent: string; readonly since?: number } | undefined>(undefined);
+  useEffect(() => {
+    const input = inputRef.current;
+    if (input === null || !touch) return;
+    const onInput = (event: Event) => {
+      const watched = watch.current;
+      if (watched === undefined) return;
+      const since = watched.since ?? clock.now();
+      const echo =
+        window.get(draftKey(threadId)).text === "" &&
+        clock.now() - since <= ECHO_MS &&
+        isSentEcho(watched.sent, input.value, (event as InputEvent).inputType ?? "");
+      watch.current = echo ? { sent: watched.sent, since } : undefined;
+      if (echo) input.value = "";
+    };
+    input.addEventListener("input", onInput);
+    return () => input.removeEventListener("input", onInput);
+  }, [inputRef, threadId, touch, window, clock]);
+  return useCallback((sent) => {
+    watch.current = { sent };
+  }, []);
+}
+
 /** `composer.focus`, and `focus.leave` while the focus is in the composer (UI-095). */
 function useFocusCommands(inputRef: RefObject<HTMLTextAreaElement | null>, leave: () => void): void {
   useCommand({ id: "composer.focus", title: text.focus, run: () => inputRef.current?.focus() });
   useCommand({ id: "focus.leave", title: text.leave, scope: "composer", run: leave });
+}
+
+interface ActiveKey {
+  readonly key: string;
+  readonly modifiers: Modifiers;
+  readonly repeat: boolean;
+}
+
+interface ComposerCommandTarget {
+  readonly input: () => HTMLTextAreaElement | null;
+  readonly onChange: (value: string) => void;
+  readonly send: (mode: SendMode) => void;
+  readonly busy: () => boolean;
+  readonly touch: () => boolean;
+  readonly locked: () => boolean;
+  activeKey: ActiveKey | undefined;
+}
+
+const composerTargets = new Set<ComposerCommandTarget>();
+
+function focusedComposerTarget(): ComposerCommandTarget | undefined {
+  for (const target of composerTargets) {
+    const input = target.input();
+    if (input !== null && input === document.activeElement) return target;
+  }
+  return undefined;
+}
+
+function recordComposerKey(input: HTMLTextAreaElement, activeKey: ActiveKey): void {
+  for (const target of composerTargets) {
+    if (target.input() === input) {
+      target.activeKey = activeKey;
+      // A browser runs microtasks between this listener and the keymap's, which still needs the key: clear it after both.
+      setTimeout(() => {
+        if (target.activeKey === activeKey) target.activeKey = undefined;
+      }, 0);
+    }
+  }
+}
+
+/** Enter or Shift+Enter without Ctrl/Meta/Alt: stays a newline on touch screens (UI-421). */
+function isTouchNewlineEnter(active: ActiveKey | undefined): boolean {
+  return (
+    active !== undefined &&
+    active.key === "Enter" &&
+    !active.modifiers.ctrl &&
+    !active.modifiers.meta &&
+    !active.modifiers.alt
+  );
+}
+
+function isPlainCtrlQ(active: ActiveKey | undefined): boolean {
+  return (
+    active !== undefined &&
+    active.key.toLowerCase() === "q" &&
+    active.modifiers.ctrl &&
+    !active.modifiers.alt &&
+    !active.modifiers.meta &&
+    !active.modifiers.shift
+  );
+}
+
+/** Effective insert-mode bindings for `composer.send`, `composer.queue`, and `composer.newline` (UI-1987). */
+function useComposerBindings() {
+  const host = useHost();
+  const [bindings] = useWindowState(KEYMAP_BINDINGS);
+  const commands = useSyncExternalStore(
+    useCallback((listener) => host.commands.subscribe(listener), [host.commands]),
+    () => host.commands.list(),
+  );
+  if (bindings === undefined) {
+    return {
+      bindings: undefined,
+      sendKeys: undefined,
+      queueKeys: undefined,
+      newlineKeys: undefined,
+    };
+  }
+  const targets = new Map<string, string>();
+  for (const command of commands) {
+    const preset = presetOf(command);
+    if (preset !== undefined) {
+      targets.set(command.id, preset.command);
+    }
+  }
+  const targetOf = (id: string) => targets.get(id) ?? id;
+  return {
+    bindings,
+    sendKeys: composerCommandKeys(bindings, "composer.send", targetOf),
+    queueKeys: composerCommandKeys(bindings, "composer.queue", targetOf),
+    newlineKeys: composerCommandKeys(bindings, "composer.newline", targetOf),
+  };
+}
+
+/** Registers rebindable `composer.send`, `composer.queue` and `composer.newline` commands (UI-1987). */
+function useComposerCommands(
+  inputRef: RefObject<HTMLTextAreaElement | null>,
+  onChange: (value: string) => void,
+  send: (mode: SendMode) => void,
+  busy: boolean,
+  touch: boolean,
+  locked: boolean,
+): void {
+  const latest = useRef({ onChange, send, busy, touch, locked });
+  latest.current = { onChange, send, busy, touch, locked };
+  useEffect(() => {
+    const target: ComposerCommandTarget = {
+      input: () => inputRef.current,
+      onChange: (value) => latest.current.onChange(value),
+      send: (mode) => latest.current.send(mode),
+      busy: () => latest.current.busy,
+      touch: () => latest.current.touch,
+      locked: () => latest.current.locked,
+      activeKey: undefined,
+    };
+    composerTargets.add(target);
+    return () => {
+      composerTargets.delete(target);
+    };
+  }, [inputRef]);
+  useCommand({
+    id: "composer.send",
+    title: text.sendCommand,
+    scope: "composer",
+    enabled: () => {
+      const target = focusedComposerTarget();
+      if (target === undefined) return false;
+      if (target.touch() && isTouchNewlineEnter(target.activeKey)) return false;
+      return true;
+    },
+    run: () => {
+      const target = focusedComposerTarget();
+      if (target === undefined || target.activeKey?.repeat || target.locked()) return;
+      target.send(sendMode(target.busy(), false));
+    },
+  });
+  useCommand({
+    id: "composer.queue",
+    title: text.queueCommand,
+    scope: "composer",
+    enabled: () => {
+      const target = focusedComposerTarget();
+      if (target === undefined) return false;
+      if (target.touch() && isTouchNewlineEnter(target.activeKey)) return false;
+      if (!target.busy() && isPlainCtrlQ(target.activeKey)) return false;
+      return true;
+    },
+    run: () => {
+      const target = focusedComposerTarget();
+      if (target === undefined || target.activeKey?.repeat || target.locked()) return;
+      target.send(sendMode(target.busy(), true));
+    },
+  });
+  useCommand({
+    id: "composer.newline",
+    title: text.newlineCommand,
+    scope: "composer",
+    enabled: () => focusedComposerTarget() !== undefined,
+    run: () => {
+      const target = focusedComposerTarget();
+      const input = target?.input() ?? null;
+      if (target === undefined || input === null || target.locked()) return;
+      insertLineBreak(input, target.onChange);
+    },
+  });
 }
 
 interface ComposerTextAreaProps
@@ -531,7 +849,7 @@ function ComposerTextArea({ touch, keys, inputRef, onPaste, ghost, ...props }: C
         className="omfp-compose__field"
         label={text.label}
         hideLabel
-        rows={2}
+        rows={touch ? 1 : 2}
         inputRef={inputRef}
         inputProps={{
           ...testId("composer-input"),
@@ -561,23 +879,6 @@ function ariaKeys(keys: string): string {
     .join("+");
 }
 
-/** Per window, the draft thread's pasted or dropped images still being read. */
-const DRAFT_READS = new WeakMap<OmfpHost["window"], Set<Promise<void>>>();
-
-/**
- * The draft thread's images still being read in `host`'s window: a send waits for them. They belong to the draft,
- * not to its composer, which a thread switch unmounts while the draft stays (UI-064), so a send from the composer
- * mounted again still waits for them.
- */
-function draftReads(host: OmfpHost): Set<Promise<void>> {
-  let reads = DRAFT_READS.get(host.window);
-  if (reads === undefined) {
-    reads = new Set();
-    DRAFT_READS.set(host.window, reads);
-  }
-  return reads;
-}
-
 /**
  * Watches the draft thread open now (UI-023): `gone()` turns true once it is discarded (sent, Esc, its workspace
  * removed), whatever draft opens after it; `stop()` ends the watch.
@@ -593,33 +894,48 @@ function watchDraft(host: OmfpHost): { gone: () => boolean; stop: () => void } {
 }
 
 /**
- * Read and fit each image (UI-1081), keeping file order. A bad file is reported separately so the rest of the
- * selection can still be attached (UI-1270).
+ * Read and fit each image (UI-1081) and upload every other file for the agent (UI-2092), keeping file order. A bad file
+ * is reported separately so the rest of the selection can still be attached. Return false if a pending submit needs
+ * review (UI-1970).
  */
-async function attachImages(
+async function attachFiles(
+  host: OmfpHost,
+  workspaceId: string | undefined,
   files: readonly File[],
   setDraft: (update: (previous: Draft) => Draft) => void,
   reportError: (message: string) => void,
-): Promise<void> {
+): Promise<boolean> {
   const read = await Promise.all(
     files.map(async (file) => {
       if (!file.type.startsWith("image/")) {
-        reportError(text.unsupportedAttachment(file.name));
-        return undefined;
+        try {
+          if (workspaceId === undefined) throw new Error(text.upload.offline);
+          return { upload: await uploadFile(host, workspaceId, file) };
+        } catch (error) {
+          reportError(text.failedAttachment(file.name, errorMessage(error)));
+          return undefined;
+        }
       }
       try {
         const { mime, bytes } = await fitImage(file);
-        return imageAttachment(mime, bytes);
+        const image = imageAttachment(mime, bytes);
+        return image && { image };
       } catch {
         reportError(text.unreadableAttachment(file.name));
         return undefined;
       }
     }),
   );
-  const images = read.filter((image) => image !== undefined);
-  if (images.length > 0) {
-    setDraft((previous) => ({ ...previous, images: [...previous.images, ...images] }));
+  const images = read.flatMap((attached) => (attached && "image" in attached ? [attached.image] : []));
+  const uploads = read.flatMap((attached) => (attached && "upload" in attached ? [attached.upload] : []));
+  if (images.length + uploads.length > 0) {
+    setDraft((previous) => ({
+      ...previous,
+      images: [...previous.images, ...images],
+      ...(uploads.length === 0 ? {} : { files: [...(previous.files ?? []), ...uploads] }),
+    }));
   }
+  return images.length + uploads.length === files.length;
 }
 
 /** The most base64 an attached image keeps as it is: pi's own limit for a prompt's image (UI-1081). */
@@ -662,17 +978,17 @@ async function fitImage(file: File): Promise<{ mime: string; bytes: Uint8Array }
 }
 
 /**
- * Image paste and drop of a composer (UI-060): pasted or dropped files go to `attach`; any other paste goes to
+ * File paste and drop of a composer (UI-060, UI-2092): pasted or dropped files go to `attach`; any other paste goes to
  * `onTextPaste`. The thread's composer and the draft thread's (UI-023) share it.
  */
-function imageInput(
+function fileInput(
   attach: (files: readonly File[]) => void,
   onTextPaste: (event: ClipboardEvent<HTMLTextAreaElement>) => void,
 ) {
   return {
     onPaste: (event: ClipboardEvent<HTMLTextAreaElement>) => {
       const files = [...event.clipboardData.files];
-      if (files.some((file) => file.type.startsWith("image/"))) {
+      if (files.length > 0) {
         event.preventDefault();
         attach(files);
         return;
@@ -706,6 +1022,7 @@ function useComposerInput({
   onModifiers,
   onKey,
   onLineStep,
+  bindings,
 }: {
   draft: Draft;
   setDraft: (update: (previous: Draft) => Draft) => void;
@@ -725,7 +1042,10 @@ function useComposerInput({
   /** `Ctrl-p` / `Ctrl-n` at the first / last line while no suggestion shows: whether it took the key (which ends the
    * word completion, UI-177). */
   onLineStep?: (direction: "up" | "down") => boolean;
+  /** Live window keymap bindings when mounted inside the frame (UI-1987). */
+  bindings?: readonly Binding[] | undefined;
 }) {
+  const host = useHost();
   const [insert, setInsert] = useState(false);
   const pastes = usePastes(draft, setDraft, inputRef);
   const completions = useCompletions({
@@ -767,6 +1087,7 @@ function useComposerInput({
       return;
     }
     const modifiers = modifiersOf(event);
+    recordComposerKey(inputRef.current, { key: event.key, modifiers, repeat: event.repeat });
     pastes.onKeyDown(event, modifiers);
     onModifiers?.(modifiers);
     if (!locked && completions.onKeyDown(event, inputRef.current)) {
@@ -775,6 +1096,34 @@ function useComposerInput({
     if (onKey?.(event)) {
       word.dismiss();
       event.stopPropagation();
+      return;
+    }
+    if (bindings !== undefined) {
+      // Word completion ghost accept stays local to the composer (UI-176).
+      const plain = !modifiers.shift && !modifiers.alt && !modifiers.ctrl && !modifiers.meta;
+      if (word.ghost !== undefined && plain && (event.key === "Tab" || event.key === "ArrowRight")) {
+        event.stopPropagation();
+        event.preventDefault();
+        if (!locked) {
+          word.accept(event.key === "Tab", pastes.onChange);
+        }
+        return;
+      }
+      // When the completion menu is open and did not claim Enter (modified Enter or no highlighted option), run the
+      // active insert-mode binding before React Aria's Autocomplete can consume Enter (UI-1987).
+      if (completions.open && event.key === "Enter") {
+        event.stopPropagation();
+        const token = keyToken(event.nativeEvent);
+        const binding = token === undefined ? undefined : bindings.find((b) => b.mode === "insert" && b.keys === token);
+        if (binding !== undefined) {
+          const args = binding.args ?? [];
+          const command = host.commands.resolve(binding.command, scopesAt(inputRef.current), args);
+          if (command !== undefined && (binding.source !== "palette" || presetOf(command) !== undefined)) {
+            event.preventDefault();
+            void command.run(args);
+          }
+        }
+      }
       return;
     }
     composerKey(event, inputRef.current, {
@@ -795,7 +1144,7 @@ function useComposerInput({
     completions.onSelect(event);
     word.onSelect(event);
   };
-  /** The attached images, the paste chips and the text area with its suggestions. */
+  /** The attached images and files, the paste chips and the text area with its suggestions. */
   const field = ({
     keys,
     placeholder,
@@ -808,7 +1157,9 @@ function useComposerInput({
     onBlur?: () => void;
   }) => (
     <>
-      {draft.images.length > 0 && <Attachments draft={draft} setDraft={setDraft} locked={locked} />}
+      {(draft.images.length > 0 || draft.files !== undefined) && (
+        <Attachments draft={draft} setDraft={setDraft} locked={locked} />
+      )}
       {draft.pastes.length > 0 && <PasteChips draft={draft} setDraft={setDraft} inputRef={inputRef} locked={locked} />}
       <Autocomplete inputValue={draft.text} onInputChange={typed}>
         <ComposerTextArea
@@ -948,6 +1299,7 @@ export const Composer = memo(function Composer({
   const announce = useAnnounce();
   const clock = useClock();
   const [draft, setDraft] = useWindowState(draftKey(threadId));
+  const checkThread = usePromptReminder(draftKey(threadId));
   const [cleared, setCleared] = useWindowState(clearedDraftKey(threadId));
   /** When `Ctrl-C` last cleared the draft: a second press within {@link INTERRUPT_WINDOW_MS}, with no typing in
    * between, aborts (UI-063). */
@@ -958,7 +1310,7 @@ export const Composer = memo(function Composer({
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const box = useRef<HTMLFormElement>(null);
   const tight = useWidthClass(box, (width, rem) => width > 0 && width < TIGHT_BELOW_REM * rem);
-  const touch = useCoarsePointer();
+  const touch = useTouchTyping();
   // A phone's composer shows no keys, even with a keyboard (UI-1273); Enter still follows the pointer (UI-421).
   const [layout] = useWindowState(FRAME_LAYOUT);
   const keyless = touch || layout === "mobile";
@@ -972,27 +1324,38 @@ export const Composer = memo(function Composer({
         ? undefined
         : { key: shell.key, kind: "tool" as const, label: text.activity.tool(shell.command) };
   const [focusRequest, setFocusRequest] = useWindowState(FOCUS_COMPOSER);
-  // Asked to take the focus once shown, e.g. after `:notice` (UI-286).
+  // Asked to take the focus once shown, e.g. after `:notice` (UI-286) or editing a queued chip (UI-1988).
   useEffect(() => {
     if (focusRequest === threadId) {
-      inputRef.current?.focus();
+      const input = inputRef.current;
+      if (input !== null) {
+        input.focus();
+        const end = input.value.length;
+        input.setSelectionRange(end, end);
+      }
       setFocusRequest(undefined);
     }
   }, [focusRequest, threadId, setFocusRequest]);
   const mode = sendMode(busy, queueHeld);
   const other = alternative(mode);
-  const commands = useThreadCommands(threadId, known, draft.text.startsWith("/"));
+  // Native harnesses interpret their slash commands. Pi's local routes apply to its command interface only.
+  const routes = useSupports("thread.commands", threadId);
+  const commands = useThreadCommands(threadId, known, routes && draft.text.startsWith("/"));
   const history = usePromptHistory(threadId, draft, setDraft, inputRef);
   useSlashLineCommands(threadId, commands, setDraft, inputRef);
+  const summary = useThreadSummary(threadId);
+  const destination = layout === "mobile" ? summary?.harness : undefined;
+  const composerBindings = useComposerBindings();
   const { insert, pastes, word, onSelect, keyDown, field } = useComposerInput({
     draft,
     setDraft,
     inputRef,
-    commands: slashSuggestions(draft.text, commands),
-    workspaceId: useThreadSummary(threadId)?.workspaceId,
+    commands: routes ? slashSuggestions(draft.text, commands) : [],
+    workspaceId: summary?.workspaceId,
     threadId,
     onCommand: (suggestion) => setDraft((previous) => ({ ...previous, text: complete(suggestion) })),
     touch,
+    bindings: composerBindings.bindings,
     onTyped: () => {
       // Typing ends a history walk; the recalled text stays as the draft (UI-362).
       history.end();
@@ -1000,7 +1363,7 @@ export const Composer = memo(function Composer({
       lastInterrupt.current = undefined;
       setInterruptHint(false);
     },
-    onModifiers: (modifiers) => setQueueHeld(queueModifier(modifiers)),
+    onModifiers: (modifiers) => setQueueHeld(composerQueueModifier(modifiers, composerBindings.queueKeys)),
     // Up on the first line, Down on the last line: the prompt history (UI-361, UI-362).
     onKey: history.onKey,
     // `Ctrl-p` / `Ctrl-n` walk the prompt history at the first / last line (UI-760).
@@ -1009,14 +1372,23 @@ export const Composer = memo(function Composer({
 
   const actions = useThreadActions();
   const reportError = useReportError();
-  const [imageReads, setImageReads] = useState(0);
+  const readKey = useMemo(() => windowKey(`chat/fileReads/${threadId}`, 0), [threadId]);
+  const [reads, setReads] = useWindowState(readKey);
+  const workspaceId = summary?.workspaceId;
+  const [changing] = useWindowState(MODEL_CHANGING);
+  const switching = changing.includes(threadId);
+  const canSend = useCanSendPrompt();
+  const blank = isBlank(draft);
+  const disabled = !canSend || switching || reads > 0 || blank;
+  const delivery = useDelivery(threadId, blank, inputRef);
+  const watchEcho = useSentEcho(inputRef, threadId, useCoarsePointer());
   const attach = useCallback(
     (files: readonly File[]) => {
       if (files.length === 0) return;
-      setImageReads((count) => count + 1);
-      void attachImages(files, setDraft, reportError).then(() => setImageReads((count) => count - 1));
+      setReads((count) => count + 1);
+      void attachFiles(host, workspaceId, files, setDraft, reportError).then(() => setReads((count) => count - 1));
     },
-    [setDraft, reportError],
+    [host, workspaceId, setDraft, reportError, setReads],
   );
   /** Runs the omfp equivalent of omp's `/name` (UI-976). */
   const routeSlash = (name: string, route: SlashRoute) => {
@@ -1034,16 +1406,22 @@ export const Composer = memo(function Composer({
 
   const send = (chosen: SendMode) => {
     if (
+      disabled ||
+      // Two event handlers can observe one render. Take the window's current draft only once.
+      host.window.get(draftKey(threadId)) !== draft ||
+      host.window.get(readKey) > 0 ||
       !canSendPrompt(host) ||
-      imageReads > 0 ||
-      isBlank(draft) ||
       host.window.get(MODEL_CHANGING).includes(threadId)
     ) {
       return;
     }
-    const message = expandPastes(draft.text, draft.pastes).trim();
+    if (isShellWithFiles(draft)) {
+      reportError(text.shellFiles);
+      return;
+    }
+    const message = promptText(draft);
     // omp's TUI-only commands are routed to omfp's equivalents or refused, never sent (UI-976, UI-977).
-    const slash = slashAction(message, commands);
+    const slash = slashAction(routes ? message : "", commands);
     if (slash.type === "refuse") {
       reportError(slash.message);
       return;
@@ -1051,39 +1429,56 @@ export const Composer = memo(function Composer({
     history.end();
     word.dismiss();
     setDraft(EMPTY_DRAFT);
+    watchEcho(draft.text);
     if (slash.type === "route") {
       routeSlash(slash.name, slash.route);
       return;
     }
     const images = draft.images;
     const queued = behavior(chosen);
-    const sent = draft;
+    const id = crypto.randomUUID();
+    const settle = trackPrompt(host.window, threadId, id, draft);
     const ran = /^!!?\s*\S/.test(message) ? { key: `shell/${crypto.randomUUID()}`, command: message } : undefined;
     if (ran !== undefined) {
       setShell(ran);
+    } else {
+      delivery.begin();
     }
-    const ended = () => setShell((current) => (current === ran ? undefined : current));
+    const landed =
+      ran === undefined
+        ? trackPending(host, threadId, { id, text: message, images, queued: queued !== undefined })
+        : undefined;
+    const ended = (reply: "accepted" | "handled" | "refused" | "unknown") => {
+      const result = landed?.(reply) ?? reply;
+      settle(result === "handled" ? "accepted" : result);
+      if (ran === undefined) delivery.finish(result === "accepted" || result === "handled");
+      else setShell((current) => (current === ran ? undefined : current));
+      return result;
+    };
     call("thread.prompt", {
       threadId,
       text: message,
       ...(images.length === 0 ? {} : { images: [...images] }),
       ...(queued === undefined ? {} : { behavior: queued }),
     }).then(
-      () => {
-        ended();
+      ({ agentInvoked }) => {
+        ended(agentInvoked ? "accepted" : "handled");
         if (queued !== undefined) {
           announce(strings.chat.announce.queued);
         }
       },
       (error: unknown) => {
-        ended();
-        setDraft((previous) => restoreFailedPrompt(previous, sent));
-        // Why it failed, back in the draft (UI-1080); a command omp refused says which.
-        reportError(
-          slash.command === undefined
-            ? text.notSent(errorMessage(error))
-            : text.slash.failed(slash.command, errorMessage(error)),
-        );
+        const unknown = mayHaveRun(error);
+        // The conversation already has it: only the reply was lost (UI-2094).
+        if (ended(unknown ? "unknown" : "refused") === "accepted") return;
+        // Why it failed, back in the draft (UI-1080); a command omp refused says which. An answer that was lost or
+        // never came is no refusal: the message may have been sent (UI-1727).
+        const why = errorMessage(error);
+        if (unknown) {
+          reportError(text.maybeSent(why));
+        } else {
+          reportError(slash.command === undefined ? text.notSent(why) : text.slash.failed(slash.command, why));
+        }
       },
     );
   };
@@ -1139,6 +1534,7 @@ export const Composer = memo(function Composer({
   }, [clock, interruptHint]);
 
   useFocusCommands(inputRef, leave);
+  useComposerCommands(inputRef, pastes.onChange, send, busy, touch, false);
   useCommand({ id: "composer.interrupt", title: text.interruptCommand, scope: "composer", run: interrupt });
   useCommand({
     id: "composer.restore",
@@ -1152,7 +1548,7 @@ export const Composer = memo(function Composer({
     },
   });
 
-  const { onPaste, onDrop } = imageInput(attach, pastes.onPaste);
+  const { onPaste, onDrop } = fileInput(attach, pastes.onPaste);
   const placeholder =
     layout === "mobile"
       ? text.label
@@ -1180,8 +1576,25 @@ export const Composer = memo(function Composer({
       onDragOver={(event) => event.preventDefault()}
       onDrop={onDrop}
       onKeyDownCapture={(event) => keyDown(event, { busy, send, leave })}
-      onKeyUpCapture={(event) => setQueueHeld(queueModifier(modifiersOf(event)))}
+      onKeyUpCapture={(event) => setQueueHeld(composerQueueModifier(modifiersOf(event), composerBindings.queueKeys))}
     >
+      {destination && (
+        <div className="omfp-account omfp-composer__destination" data-testid="composer-account">
+          <div>
+            <strong>{strings.shell.header.profileTitle(destination)}</strong>{" "}
+            {strings.shell.header.profileLocation(destination)}
+          </div>{" "}
+          <PhoneAccess profile={destination} threadId={threadId} />
+        </div>
+      )}
+      <SendStatus
+        waiting={delivery.pending}
+        reminder={checkThread ? text.checkThread : undefined}
+        notice={
+          switching ? text.switching : reads > 0 ? text.reading : !canSend && !blank ? text.unavailable : undefined
+        }
+        sent={delivery.sent}
+      />
       {row !== undefined && (
         <ActivityRow
           threadId={threadId}
@@ -1194,7 +1607,12 @@ export const Composer = memo(function Composer({
       )}
       <KitComposer mode={insert ? "insert" : "normal"}>
         {field({
-          keys: "Enter Control+Enter Meta+Enter Shift+Enter Control+Q Alt+Enter Escape Tab ArrowRight",
+          keys: composerAriaKeys(
+            composerBindings.sendKeys,
+            composerBindings.queueKeys,
+            composerBindings.newlineKeys,
+            true,
+          ),
           placeholder,
           onPaste,
           onBlur: () => setQueueHeld(false),
@@ -1212,12 +1630,40 @@ export const Composer = memo(function Composer({
           onAbort={abort}
           onSend={sendLatest}
           onAttach={attach}
-          readingImages={imageReads > 0}
+          sendDisabled={disabled}
+          sendKeys={composerBindings.sendKeys}
+          queueKeys={composerBindings.queueKeys}
+          newlineKey={preferredNewlineKey(composerBindings.newlineKeys)}
         />
       </KitComposer>
     </form>
   );
 });
+
+/** The header command lives in the mode line on a phone. A custom layout may omit it (UI-1770). */
+function PhoneAccess({ profile, threadId }: { profile: HarnessIdentity; threadId: string }) {
+  const { commands } = useHost();
+  const available = useSyncExternalStore(
+    useCallback((changed: () => void) => commands.subscribe(changed), [commands]),
+    () => commands.resolve("thread.access", [], [threadId]) !== undefined,
+  );
+  const label = strings.shell.header.profileAccess(profile);
+  if (!available) return <Badge tone={profile.access === "full" ? "warning" : "default"}>{label}</Badge>;
+  return (
+    <Button
+      type="button"
+      size="sm"
+      aria-haspopup="dialog"
+      aria-label={`${strings.shell.handoff.access} · ${label}`}
+      data-access={profile.access}
+      data-testid="phone-access"
+      onPress={() => commands.run("thread.access", [threadId])}
+    >
+      {label}
+      <Icon name="chevron-down" />
+    </Button>
+  );
+}
 
 /** The current turn's compact, non-announcing status immediately over the text box (UI-1274). */
 function ActivityRow({
@@ -1293,7 +1739,10 @@ const ComposerActions = memo(function ComposerActions({
   onAbort,
   onSend,
   onAttach,
-  readingImages,
+  sendDisabled,
+  sendKeys,
+  queueKeys: queueKeyList,
+  newlineKey,
 }: {
   threadId: string;
   abortable: boolean;
@@ -1307,17 +1756,28 @@ const ComposerActions = memo(function ComposerActions({
   onAbort: () => void;
   onSend: (mode: SendMode) => void;
   onAttach: (files: readonly File[]) => void;
-  readingImages: boolean;
+  sendDisabled: boolean;
+  sendKeys?: readonly string[] | undefined;
+  queueKeys?: readonly string[] | undefined;
+  newlineKey: string;
 }) {
-  const [changing] = useWindowState(MODEL_CHANGING);
-  const canSend = useCanSendPrompt();
-  const sendDisabled = !canSend || readingImages || changing.includes(threadId);
   const short = keyless || tight;
   const labels = short ? text.sendShort : text.send;
+  const live = useSupports("thread.steer", threadId);
+  const summary = useThreadSummary(threadId);
+  const label = (item: SendMode) => (item === "steer" && !live ? (short ? text.nextShort : text.next) : labels[item]);
   return (
     <ComposerBar
+      lead={summary && <ThreadSwitcher summary={summary} />}
       hints={
-        keyless ? undefined : <KeyHints abortable={abortable} interruptHint={interruptHint} canRestore={canRestore} />
+        keyless ? undefined : (
+          <KeyHints
+            abortable={abortable}
+            interruptHint={interruptHint}
+            canRestore={canRestore}
+            newlineKey={newlineKey}
+          />
+        )
       }
     >
       <AttachmentPicker onFiles={onAttach} />
@@ -1326,26 +1786,26 @@ const ComposerActions = memo(function ComposerActions({
       {other !== undefined && (
         <Button
           size="sm"
-          kbd={keyless ? undefined : sendKey(other)}
+          kbd={keyless ? undefined : sendKey(other, sendKeys, queueKeyList)}
           data-testid="send-alternative"
           data-mode={other}
           isDisabled={sendDisabled}
           onPress={() => onSend(other)}
         >
-          {labels[other]}
+          {label(other)}
         </Button>
       )}
       <Button
         type="submit"
-        variant="primary"
+        variant={sendDisabled ? "secondary" : "primary"}
         size="sm"
         icon={<Icon name="arrow-up" />}
-        kbd={keyless ? undefined : sendKey(mode)}
+        kbd={keyless ? undefined : sendKey(mode, sendKeys, queueKeyList)}
         data-testid="send"
         data-mode={mode}
         isDisabled={sendDisabled}
       >
-        {labels[mode]}
+        {label(mode)}
       </Button>
     </ComposerBar>
   );

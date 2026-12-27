@@ -7,8 +7,9 @@ import { fileURLToPath } from "node:url";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import type { AvailableSlashCommand, ThreadEvent } from "@omfp/core";
+import { Sessions } from "../../src/agent/operations.ts";
+import { asking } from "../../src/capability.ts";
 import type { ThreadHostContext } from "../../src/pi/feature.ts";
-import { type SessionFacts, SessionOps } from "../../src/pi/features/session-ops/api.ts";
 import { sessionOps } from "../../src/pi/features/session-ops.ts";
 import { bindThreadSession, createThreadSession } from "../../src/pi/session.ts";
 import { Endpoint } from "../../src/rpc.ts";
@@ -52,14 +53,14 @@ async function start() {
     throw new Error(error.error);
   });
   sessionOps.attach?.(host);
-  return { session, ready, events, call: (method: string, params: unknown = null) => kernel.call(method, params) };
+  return { session, ready, events, call: asking(Sessions, (method, params) => kernel.call(method, params)) };
 }
 
 // spec: DMN-1653, DMN-1070
 test("a successful title completion is counted once after reopening, without adding a transcript message", async () => {
   const { session, call } = await start();
   await session.prompt("hello");
-  const before = (await call(SessionOps.facts)) as SessionFacts;
+  const before = await call.facts(null);
   const messages = session.messages.filter(({ role }) => role !== "system");
   expect(before.messageCount).toBe(2);
   const usage = {
@@ -72,7 +73,7 @@ test("a successful title completion is counted once after reopening, without add
   };
   // Pi's faux provider replaces cost with zero; give the completion boundary a deterministic charged reply.
   const complete = spyOn(session.modelRuntime, "completeSimple");
-  const title = () => call(SessionOps.title, { context: "hello" });
+  const title = () => call.title({ context: "hello" });
   try {
     complete.mockResolvedValue({ ...fauxAssistantMessage("No title", { stopReason: "aborted" }), usage });
     expect(await title()).toEqual({ title: null });
@@ -81,14 +82,14 @@ test("a successful title completion is counted once after reopening, without add
       usage,
     });
     await expect(title()).rejects.toThrow("no model");
-    expect(await call(SessionOps.facts)).toEqual(before);
+    expect(await call.facts(null)).toEqual(before);
 
     complete.mockResolvedValue({ ...fauxAssistantMessage("A greeting"), usage });
     expect(await title()).toEqual({ title: "A greeting" });
   } finally {
     complete.mockRestore();
   }
-  const after = (await call(SessionOps.facts)) as SessionFacts;
+  const after = await call.facts(null);
   expect(after.usage).toEqual({
     ...before.usage,
     cost: before.usage.cost + usage.cost.total,
@@ -106,7 +107,7 @@ test("a successful title completion is counted once after reopening, without add
 
   const reopened = await start();
   expect(reopened.ready.resumed).toBe(true);
-  expect(await reopened.call(SessionOps.facts)).toEqual(after);
+  expect(await reopened.call.facts(null)).toEqual(after);
   expect(reopened.session.messages.filter(({ role }) => role !== "system")).toEqual(messages);
   expect(reopened.session.sessionManager.getEntries().filter(({ type }) => type === "usage")).toEqual([
     expect.objectContaining({ kind: "title", provider: "faux", model: "faux-1", usage }),
@@ -124,7 +125,7 @@ test("a pending title does not write into a replacement session", async () => {
     return reply.promise;
   });
   try {
-    const title = call(SessionOps.title, { context: "hello" });
+    const title = call.title({ context: "hello" });
     await started.promise;
     const original = session.sessionId;
     session.sessionManager.newSession();
@@ -137,25 +138,43 @@ test("a pending title does not write into a replacement session", async () => {
   }
 });
 
-// spec: DMN-1067
+// spec: TST-139
+test("disposing a nested Pi fixture restores the original home for resource discovery", () => {
+  const inner = new PiSandbox();
+  try {
+    expect(process.env.HOME).toBe(inner.home);
+    expect(inner.home).not.toBe(sandbox.home);
+  } finally {
+    inner.dispose();
+  }
+  expect(process.env.HOME).toBe(sandbox.home);
+});
+
+// spec: DMN-1067, TST-139
 test("startup and host calls discover Pi's extension commands, prompt templates and skills", async () => {
   const { agentDir } = sandbox.init(SCRIPT);
-  const write = (path: string, body: string) => {
-    const file = join(agentDir, path);
+  const write = (path: string, body: string, base = agentDir) => {
+    const file = join(base, path);
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, body);
   };
   write("extensions/extra.ts", `export default (pi) => pi.registerCommand("extra", { handler() {} });`);
   write("prompts/review.md", "---\ndescription: Review a change\n---\nReview the current change.");
   write("skills/sample/SKILL.md", "---\nname: sample\ndescription: A sample skill\n---\nSample instructions.");
+  write(
+    ".agents/skills/personal/SKILL.md",
+    "---\nname: personal\ndescription: A local skill\n---\nTest instructions.",
+    sandbox.home,
+  );
   const expected: AvailableSlashCommand[] = [
     { name: "extra", source: "extension" },
     { name: "review", source: "prompt", description: "Review a change" },
     { name: "skill:sample", source: "skill", description: "A sample skill" },
+    { name: "skill:personal", source: "skill", description: "A local skill" },
   ];
   const { session, call, events } = await start();
   expect(events).toContainEqual({ kind: "commands", commands: expected });
-  expect(await call(SessionOps.commands)).toEqual({ commands: expected });
+  expect(await call.commands(null)).toEqual({ commands: expected });
 
   write("prompts/next.md", "---\ndescription: Another prompt\n---\nNext prompt.");
   const reloadingResources = Promise.withResolvers<void>();
@@ -170,13 +189,13 @@ test("startup and host calls discover Pi's extension commands, prompt templates 
   try {
     await reloadingResources.promise;
     // Pi has invalidated the old extension API, but the new one is not ready yet.
-    expect(await call(SessionOps.commands)).toEqual({ commands: expected });
+    expect(await call.commands(null)).toEqual({ commands: expected });
   } finally {
     resumeReload.resolve();
     await reloaded;
     paused.mockRestore();
   }
-  expect(await call(SessionOps.commands)).toEqual({
+  expect(await call.commands(null)).toEqual({
     commands: expect.arrayContaining([...expected, { name: "next", source: "prompt", description: "Another prompt" }]),
   });
 });

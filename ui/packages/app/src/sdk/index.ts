@@ -12,7 +12,7 @@
 // View models, strings and helpers the built-in widgets use (AGT-016, AGT-021): a copied built-in imports them from
 // `omfp/sdk` like any agent widget.
 export { elementScroll, useVirtualizer, type VirtualItem } from "@tanstack/react-virtual";
-export { keyLabel } from "../keymap/keymap.ts";
+export { type Binding, keyLabel, keyToken } from "../keymap/keymap.ts";
 export type { Noun } from "../strings/chat.ts";
 export { strings } from "../strings/index.ts";
 export { type AnsiRun, ansiLines, ansiRuns } from "../vm/ansi.ts";
@@ -41,10 +41,13 @@ export {
   activityOf,
   alternative,
   behavior,
+  type ComposerBinding,
   canAbort,
   commandsOf,
   complete,
   completeFile,
+  composerCommandKeys,
+  composerQueueModifier,
   type FileMention,
   fileMention,
   fileSuggestions,
@@ -54,8 +57,14 @@ export {
   interruptAction,
   isBlank,
   isBusy,
+  isSentEcho,
+  isShellWithFiles,
   keyAction,
   type Modifiers,
+  preferredNewlineKey,
+  preferredQueueKey,
+  preferredSendKey,
+  promptText,
   queueKeys,
   queueModifier,
   restoreCleared,
@@ -63,6 +72,7 @@ export {
   restoredImages,
   restoredTexts,
   restoreFailedPrompt,
+  restoreFailedPrompts,
   type SendMode,
   type Suggestion,
   sendMode,
@@ -114,14 +124,22 @@ export type {
   SwipeCard as FormCard,
   TextField as FormTextField,
 } from "../vm/form/parse.ts";
+export { canReceiveNote, handoffAddress, pairedChats, receivedHandoff, sameDraft } from "../vm/handoffs.ts";
 export {
   compactionsEnded,
   costLabel,
+  decodeHarnesses,
   decodeModels,
   decodeSession,
   decodeThinkingLevels,
+  defaultHarness,
+  effortLevels,
   type HeaderView,
+  handoffExcerpt,
+  handoffThreadId,
   headerView,
+  type ModelChoice,
+  type ModelOption,
   modelOption,
   NO_DETAILS,
   savedModel,
@@ -130,6 +148,7 @@ export {
   type ThreadCost,
   type ThreadDetails,
   threadCost,
+  withModel,
 } from "../vm/header.ts";
 export {
   type HistoryStep,
@@ -230,13 +249,28 @@ export {
   rawPasteKeys,
   removePaste,
 } from "../vm/paste.ts";
+export { landedIds, type PendingPrompt, pendingPrompt, settlePending, unlanded } from "../vm/pending.ts";
 export {
+  backlogThreads,
+  DOUBLE_TAP_MS,
+  DOUBLE_TAP_SLOP_PX,
+  formatQueueWait,
+  isDoubleTap,
+  isTapGesture,
+  laggingThreads,
   type PendingQueueOp,
+  QUEUE_SUMMARY_THRESHOLD,
   type QueueChip,
   type QueueOp,
+  queueBreakdown,
   queueChips,
+  queueDepth,
   queueOpApplied,
+  removedQueueImages,
+  restoreEditedQueueDraft,
   settleQueueOp,
+  TAP_MOVE_SLOP_PX,
+  type TapPoint,
 } from "../vm/queue.ts";
 export { ScrollIntent } from "../vm/scroll-intent.ts";
 export {
@@ -250,7 +284,21 @@ export {
   stepSearch,
 } from "../vm/search.ts";
 export { type SlashRoute, slashAction, slashLineCommands, withSlashCommand } from "../vm/slash.ts";
+export {
+  isSwarmSuspended,
+  readPlan,
+  readStartedSwarm,
+  readSwarm,
+  readSwarmAmount,
+  readSwarmList,
+  readTargets,
+  swarmRequestId,
+  swarmSpend,
+  swarmStartRefused,
+  swarmStatus,
+} from "../vm/swarm.ts";
 export type { SystemRow } from "../vm/system.ts";
+export { hasTags, parseTagQuery, type TagQuery, tagLabel } from "../vm/tags.ts";
 export {
   type ForkLineage,
   forkLineage,
@@ -287,6 +335,7 @@ export {
   type Role as MessageRole,
   type RowContent as TranscriptRowContent,
   rowContent as transcriptRowContent,
+  sentMessageView,
   startOfDay,
   transcriptOutline,
   turnOf as transcriptTurn,
@@ -303,6 +352,7 @@ export {
 export type { ThreadViewChoice, ViewChoices } from "../vm/view-choices.ts";
 export {
   arrivalScroll,
+  atBottom,
   farFromBottom,
   halfPageScrollTop,
   INITIAL_PIN,
@@ -315,6 +365,7 @@ export {
   movedUpByUser,
   type NavCommand,
   navTarget,
+  nextScrollPosition,
   type PinEvent,
   type PinState,
   pagerScroll,
@@ -327,19 +378,25 @@ export { type FolderRow, type WorkspaceRow, workspaceRow } from "../vm/workspace
 export {
   canSendPrompt,
   closeThread,
+  copyToChat,
   currentWorkspaceId,
   daemonMessage,
+  draftOn,
   errorMessage,
+  mayHaveRun,
+  rememberChoice,
   removeWorkspace,
   reportError,
   reportSuccess,
   reportTaken,
   requestLogin,
+  restorePromptDraft,
   type ThreadActions,
   threadActions,
   type UrlActions,
   useCanSendPrompt,
   useCurrentWorkspaceId,
+  usePromptReminder,
   useReportError,
   useReportSuccess,
   useThreadActions,
@@ -351,7 +408,7 @@ export { type Background, useBackground, useBackgroundBadge, useRunningInBackgro
 export { CardWidget, type CardWidgetProps, CardWidgetScope } from "./card.tsx";
 export { changeRunsKey, useChangeRuns } from "./change-runs.ts";
 export { type Clock, ClockContext, useClock, useTickingClock } from "./clock.ts";
-export { type Command, CommandRegistry, SCOPE_ATTRIBUTE, scopesAt } from "./commands.ts";
+export { type Command, CommandRegistry, presetOf, SCOPE_ATTRIBUTE, scopesAt } from "./commands.ts";
 export {
   type ComposerPart,
   type ComposerPartProps,
@@ -396,6 +453,7 @@ export {
   OPEN_FILES,
   openFile,
   type SaveResult,
+  uploadFile,
   useFile,
   useFileTabs,
   useFileUrl,
@@ -452,8 +510,10 @@ export type {
   ViewsApi,
 } from "./init.ts";
 export { Layout, type ViewEntry, type ViewOrigin, type ViewSpec } from "./init-views.ts";
+export { IOS_CHANGED, type IosApp, iosApp } from "./ios-app.ts";
 export { type JobActions, type Jobs, jobActions, useJobs } from "./jobs.ts";
 export {
+  type AttachedFile,
   AUTH_REVISION,
   CLOSE_THREAD,
   type CloseRequest,
@@ -463,6 +523,7 @@ export {
   DELETE_WORKSPACE,
   DRAFT_CREATING,
   DRAFT_MESSAGE,
+  DRAFT_READS,
   DRAFT_THREAD,
   type Draft,
   type DraftThread,
@@ -472,9 +533,14 @@ export {
   FOCUS_COMPOSER,
   FRAME_LAYOUT,
   type FrameLayout,
+  HANDOFF,
+  KEYMAP_BINDINGS,
+  LAST_MODELS,
   LOGIN,
   type LoginRequest,
   MODEL_CHANGING,
+  MODEL_REVISION,
+  NO_DEFAULT_ACCOUNT,
   OPEN_BACKGROUND_JOB,
   OPEN_JOB,
   type OpenBackgroundJobRequest,
@@ -488,6 +554,9 @@ export {
   SELECTED_THREAD,
   SUCCESSES,
   type Success,
+  SWITCHER_OPEN,
+  undecided,
+  ZEN_MODE,
 } from "./keys.ts";
 export { type Mcp, type McpOptions, mcpText, useMcp, useMcpTool } from "./mcp.ts";
 export { callUser, callWorkspace, onThreadSignal, useDeclaresMethod, useMethod } from "./methods.ts";
@@ -561,7 +630,8 @@ export {
   useTerminal,
   useToolRun,
 } from "./sources.ts";
-export { ThreadLink } from "./thread-link.tsx";
+export { useHeaderView, usePiLogin, useThreadDetails } from "./thread-details.ts";
+export { ThreadLink, threadLaunchPath } from "./thread-link.tsx";
 export {
   type TranscriptScrollListener,
   type TranscriptView,

@@ -1,32 +1,35 @@
 /**
  * Validation of what the daemon sends: server frames, the `system.hello` and `subscribe` results, and topic snapshots.
  * A value that passes has the shape of its TypeScript type down to the fields the client and the reducer branch on;
- * nested omp wire objects are left to the reducer, which accepts any JSON.
+ * nested omp wire objects are left to the reducer, which accepts any JSON. What `@omfp/protocol` says once, as a
+ * decoder with its type (jobs, runs, terminals), is decoded by it whole (PRT-637).
  */
 
-import { isObject, type ThreadEvent, type ThreadState } from "@omfp/core";
+import { decode, isObject, type ThreadEvent, type ThreadState } from "@omfp/core";
 import {
+  CreatedBy,
   type ErrorBody,
-  type ErrorCode,
+  HarnessIdentity,
   type HelloResult,
   type IndexEvent,
   type IndexSnapshot,
-  type JobEvent,
-  type JobInfo,
-  type JobState,
-  type JobsEvent,
-  type JobsState,
-  type JobView,
+  isErrorCode,
+  JobEvent,
+  JobState,
+  JobsEvent,
+  JobsState,
   type LoginActivity,
+  OverlaySnapshot,
+  PaletteSnapshot,
   type ParsedTopic,
+  ProfileName,
   parseTopic,
-  type RunInfo,
+  type ReleaseStatus,
   type ServerFrame,
   type Settings,
   type SubscribeResult,
-  type TerminalEvent,
-  type TerminalInfo,
-  type TerminalState,
+  TerminalEvent,
+  TerminalState,
   type Theme,
   type TopicEvent,
   type TransientEvent,
@@ -48,30 +51,14 @@ function valid<T>(value: T): Decoded<T> {
   return { ok: true, value };
 }
 
-const ERROR_CODES = {
-  unauthorized: true,
-  bad_request: true,
-  not_found: true,
-  conflict: true,
-  already_resolved: true,
-  limit_reached: true,
-  version_mismatch: true,
-  thread_failed: true,
-  omp_error: true,
-  git_error: true,
-  internal: true,
-} satisfies Record<ErrorCode, true>;
-
-function isErrorCode(value: unknown): value is ErrorCode {
-  return typeof value === "string" && Object.hasOwn(ERROR_CODES, value);
+/** `value` as its `shape` decodes it, or that it is not the `expected`. */
+function decoded<T>(shape: decode.Decoder<T>, value: unknown, expected: string): Decoded<T> {
+  const made = decode.decodeOrUndefined(shape, value);
+  return made === undefined ? invalid(`expected ${expected}`) : valid(made);
 }
 
 function isSeq(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
-
-function isPositiveU16(value: unknown): value is number {
-  return isSeq(value) && value > 0 && value <= 65_535;
 }
 
 function isNullish(value: unknown): value is null | undefined {
@@ -82,10 +69,6 @@ function isOptionalString(value: unknown): value is string | null | undefined {
   return isNullish(value) || typeof value === "string";
 }
 
-function isOptionalNumber(value: unknown): boolean {
-  return isNullish(value) || typeof value === "number";
-}
-
 function isNullableObject(value: unknown): boolean {
   return value === null || isObject(value);
 }
@@ -94,14 +77,61 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
-const BASE64 = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
-
-function isBase64(value: unknown): value is string {
-  return typeof value === "string" && BASE64.test(value);
-}
-
 function hasId(value: unknown): boolean {
   return isObject(value) && typeof value.id === "string";
+}
+
+function isNonNegativeInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0;
+}
+
+/** Optional live queue summary on a thread (PRT-746). */
+function isOptionalQueueSummary(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (!isObject(value)) return false;
+  if (
+    !isNonNegativeInt(value.steering) ||
+    !isNonNegativeInt(value.followUp) ||
+    value.steering + value.followUp === 0 ||
+    !isNonNegativeInt(value.enqueued) ||
+    !isNonNegativeInt(value.processed) ||
+    typeof value.oldestAt !== "number" ||
+    !Number.isFinite(value.oldestAt) ||
+    typeof value.since !== "number" ||
+    !Number.isFinite(value.since) ||
+    typeof value.lagging !== "boolean"
+  ) {
+    return false;
+  }
+  Object.freeze(value);
+  return true;
+}
+
+function hasThread(value: unknown): boolean {
+  if (!isObject(value) || typeof value.id !== "string") return false;
+  if (!isOptionalQueueSummary(value.queue)) return false;
+  const source = value.provenance;
+  if (isObject(source) && isObject(source.createdBy) && Object.hasOwn(source.createdBy, "handoffFrom")) {
+    const by = decode.decodeOrUndefined(CreatedBy, source.createdBy);
+    if (by?.kind !== "user" || !by.handoffFrom || by.handoffFrom === value.id) return false;
+    value.provenance = Object.freeze({ ...source, createdBy: Object.freeze(by) });
+  }
+  if (value.swarmId !== undefined && !decode.decodeOrUndefined(ProfileName, value.swarmId)) return false;
+  if (value.harness !== undefined) {
+    const checked = decode.decodeOrUndefined(HarnessIdentity, value.harness);
+    if (!checked || value.agentMethods === undefined) return false;
+    value.harness = Object.freeze(checked);
+  }
+  const methods = value.agentMethods;
+  if (methods === undefined) return true;
+  if (
+    !Array.isArray(methods) ||
+    methods.length > 128 ||
+    !methods.every((m: unknown) => typeof m === "string" && m.length > 0 && m.length <= 128)
+  )
+    return false;
+  Object.freeze(methods);
+  return true;
 }
 
 function decodeErrorBody(value: unknown): Decoded<ErrorBody> {
@@ -160,10 +190,16 @@ function loginActivity(value: unknown): LoginActivity | null {
   };
 }
 
+function isReleaseStatus(value: unknown): value is ReleaseStatus | null | undefined {
+  if (isNullish(value)) return true;
+  if (!isObject(value) || !isOptionalString(value.web)) return false;
+  return isNullish(value.pending) || (isObject(value.pending) && isOptionalString(value.pending.title));
+}
+
 const INDEX_EVENTS: Record<IndexEvent["kind"], (event: Record<string, unknown>) => boolean> = {
   workspace_upserted: (event) => hasId(event.workspace),
   workspace_removed: (event) => typeof event.workspaceId === "string",
-  thread_upserted: (event) => hasId(event.thread),
+  thread_upserted: (event) => hasThread(event.thread),
   thread_removed: (event) => typeof event.threadId === "string",
   theme_changed: (event) => isTheme(event.theme),
   settings_changed: (event) => isSettings(event.settings),
@@ -171,6 +207,7 @@ const INDEX_EVENTS: Record<IndexEvent["kind"], (event: Record<string, unknown>) 
   widgets_changed: (event) => isWidgetList(event.widgets),
   models_changed: (event) => isSeq(event.models),
   login_changed: (event) => isLoginActivity(event.login),
+  release_changed: (event) => isReleaseStatus(event.release),
 };
 
 /** The theme when the daemon sends none (DMN-1273): the built-in themes only. */
@@ -205,12 +242,28 @@ function isWorkspaceKeymap(value: unknown): value is WorkspaceBinding[] {
   );
 }
 
+function isModus(value: unknown): boolean {
+  return (
+    isObject(value) &&
+    typeof value.id === "string" &&
+    typeof value.title === "string" &&
+    isOptionalString(value.description) &&
+    Array.isArray(value.views) &&
+    value.views.every(
+      (view: unknown) =>
+        isObject(view) && typeof view.id === "string" && typeof view.title === "string" && view.layout !== undefined,
+    ) &&
+    isWorkspaceKeymap(value.keymap)
+  );
+}
+
 function isSettings(value: unknown): value is Settings {
   return (
     isObject(value) &&
     isObject(value.ui) &&
     isWorkspaceKeymap(value.keymap) &&
     (value.error === null || typeof value.error === "string") &&
+    (isNullish(value.modi) || (Array.isArray(value.modi) && value.modi.every(isModus))) &&
     (value.shell === undefined ||
       value.shell === null ||
       (isObject(value.shell) && Object.values(value.shell).every((reference) => typeof reference === "string"))) &&
@@ -276,42 +329,35 @@ const VIEWS_EVENTS: Record<ViewsEvent["kind"], (event: Record<string, unknown>) 
   widget_stored: (event) => typeof event.instance === "string" && typeof event.key === "string" && "value" in event,
 };
 
-function isJobStream(value: unknown): boolean {
-  return value === "stdout" || value === "stderr";
+/** An event checked against its topic's table: as it came, its checked fields being all the client branches on. */
+const checked = (table: Record<string, (event: Record<string, unknown>) => boolean>) => (event: unknown) =>
+  checkKind(table, event) ? (event as TopicEvent) : undefined;
+
+const viewEvent = checked(VIEWS_EVENTS);
+function decodeViewEvent(raw: unknown) {
+  const event = viewEvent(raw);
+  if (event?.kind !== "views_keymap") return event;
+  const { palette: presets, overlay: panels, ...rest } = event;
+  const palette = decode.decodeOrUndefined(PaletteSnapshot, presets);
+  const overlay = decode.decodeOrUndefined(OverlaySnapshot, panels);
+  if ((presets !== undefined && !palette) || (panels !== undefined && !overlay)) return undefined;
+  return { ...rest, ...(palette && { palette }), ...(overlay && { overlay }) };
 }
 
-const JOB_EVENTS: Record<JobEvent["kind"], (event: Record<string, unknown>) => boolean> = {
-  job_output: (event) => isJobStream(event.stream) && typeof event.text === "string",
-  job_exited: (event) =>
-    typeof event.endedAt === "number" && isOptionalNumber(event.code) && isOptionalNumber(event.signal),
-};
-
-const TERMINAL_EVENTS: Record<TerminalEvent["kind"], (event: Record<string, unknown>) => boolean> = {
-  output: (event) => isBase64(event.data),
-  exited: (event) => typeof event.endedAt === "number" && isOptionalNumber(event.code),
-};
-
-const JOBS_EVENTS: Record<JobsEvent["kind"], (event: Record<string, unknown>) => boolean> = {
-  jobs_set: (event) => isJobViewList(event.jobs) && isOptionalString(event.error),
-  job_updated: (event) => isJobView(event.job),
-  run_started: (event) => isRunInfo(event.run),
-  run_ended: (event) => isRunInfo(event.run),
-};
-
-const EVENT_TABLES: Record<ParsedTopic["kind"], Record<string, (event: Record<string, unknown>) => boolean>> = {
-  index: INDEX_EVENTS,
-  thread: THREAD_EVENTS,
-  views: VIEWS_EVENTS,
-  job: JOB_EVENTS,
-  jobs: JOBS_EVENTS,
-  terminal: TERMINAL_EVENTS,
+/** The event of each kind of topic, or `undefined`; a job's, a workspace's jobs' and a terminal's by their shape. */
+const EVENTS: Record<ParsedTopic["kind"], (event: unknown) => TopicEvent | undefined> = {
+  index: checked(INDEX_EVENTS),
+  thread: checked(THREAD_EVENTS),
+  views: decodeViewEvent,
+  job: (event) => decode.decodeOrUndefined(JobEvent, event),
+  jobs: (event) => decode.decodeOrUndefined(JobsEvent, event),
+  terminal: (event) => decode.decodeOrUndefined(TerminalEvent, event),
 };
 
 /** Decodes the `event` of a frame on `topic`: its kind must belong to the topic's kind. */
 function decodeTopicEvent(topic: ParsedTopic, event: unknown): Decoded<TopicEvent> {
-  const table = EVENT_TABLES[topic.kind];
-  // Checked against the topic's event table.
-  return checkKind(table, event) ? valid(event as TopicEvent) : invalid(`not a ${topic.kind} event`);
+  const made = EVENTS[topic.kind](event);
+  return made === undefined ? invalid(`not a ${topic.kind} event`) : valid(made);
 }
 
 /** Decodes the `event` of a transient frame (PRT-054): a plugin's `signal`, only on a thread topic. */
@@ -368,12 +414,19 @@ function decodeWindowRequest(request: unknown): Decoded<WindowRequest> {
         : invalid("`login_progress` needs a string `providerId`, `name` and `message`");
     }
     case "login_input": {
-      const { providerId, name, message, placeholder } = request;
+      const { providerId, name, message, placeholder, secret } = request;
       return typeof providerId === "string" &&
         typeof name === "string" &&
         typeof message === "string" &&
         isOptionalString(placeholder)
-        ? valid({ kind: "login_input", providerId, name, message, placeholder: placeholder ?? null })
+        ? valid({
+            kind: "login_input",
+            providerId,
+            name,
+            message,
+            placeholder: placeholder ?? null,
+            ...(secret === true ? { secret } : {}),
+          })
         : invalid("`login_input` needs a string `providerId`, `name` and `message`");
     }
     case "login_input_closed": {
@@ -511,7 +564,10 @@ export function decodeSubscribeResult(value: unknown): Decoded<SubscribeResult> 
 export function decodeIndexSnapshot(value: unknown): Decoded<IndexSnapshot> {
   if (
     !isObject(value) ||
-    ![value.workspaces, value.threads].every((list) => Array.isArray(list) && list.every(hasId))
+    !Array.isArray(value.workspaces) ||
+    !value.workspaces.every(hasId) ||
+    !Array.isArray(value.threads) ||
+    !value.threads.every(hasThread)
   ) {
     return invalid("expected `workspaces` and `threads`, each a list of objects with an `id`");
   }
@@ -535,6 +591,9 @@ export function decodeIndexSnapshot(value: unknown): Decoded<IndexSnapshot> {
   if (!isLoginActivity(value.login)) {
     return invalid("expected `login` to be `{ providerId, name, url, instructions, progress }` or `null`");
   }
+  if (!isReleaseStatus(value.release)) {
+    return invalid("expected `release` to be `{ web, pending: { title } | null }` or `null`");
+  }
   const login = loginActivity(value.login);
   // Every list holds objects with a string `id`, the key the model files them under.
   return valid({
@@ -545,6 +604,7 @@ export function decodeIndexSnapshot(value: unknown): Decoded<IndexSnapshot> {
     widgets: value.widgets ?? [],
     models: value.models ?? null,
     login,
+    release: value.release ?? null,
   });
 }
 
@@ -597,7 +657,16 @@ export function decodeViewsState(value: unknown): Decoded<ViewsState> {
   ) {
     return invalid("expected `{ manifest, widgets: { source, name, version, entry }[], stored, keymap? }`");
   }
+  const overlay = decode.decodeOrUndefined(OverlaySnapshot, value.overlay);
+  if (value.overlay !== undefined && !overlay)
+    return invalid("The workspace overlay is invalid. The client cannot restore these panels.");
+  const raw = value.palette;
+  const palette = raw === undefined ? undefined : decode.decodeOrUndefined(PaletteSnapshot, raw);
+  if (raw !== undefined && palette === undefined)
+    return invalid("The workspace palette is invalid. The client cannot restore these commands and shortcuts.");
   return valid({
+    ...(palette && { palette }),
+    ...(overlay && { overlay }),
     manifest: value.manifest ?? null,
     declared: value.declared ?? null,
     widgets: value.widgets,
@@ -608,117 +677,20 @@ export function decodeViewsState(value: unknown): Decoded<ViewsState> {
   });
 }
 
-function isJobInfo(value: unknown): value is JobInfo {
-  if (
-    !isObject(value) ||
-    typeof value.id !== "string" ||
-    typeof value.workspaceId !== "string" ||
-    typeof value.command !== "string" ||
-    typeof value.startedAt !== "number" ||
-    !isObject(value.status)
-  ) {
-    return false;
-  }
-  const { status } = value;
-  return (
-    status.state === "running" ||
-    (status.state === "exited" &&
-      typeof status.endedAt === "number" &&
-      isOptionalNumber(status.code) &&
-      isOptionalNumber(status.signal))
+/** Decodes the state of a `job/<id>` snapshot (PRT-041, PRT-637). */
+export const decodeJobState = (value: unknown): Decoded<JobState> =>
+  decoded(JobState, value, "`{ job: { id, workspaceId, command, startedAt, status }, lines, dropped }`");
+
+/** Decodes the state of a `terminal/<id>` snapshot (TRM-100, TRM-103, PRT-637). */
+export const decodeTerminalState = (value: unknown): Decoded<TerminalState> =>
+  decoded(
+    TerminalState,
+    value,
+    "`{ terminal: { id, workspaceId, command, cwd, cols, rows, startedAt, status }, scrollback, dropped }`",
   );
-}
 
-/** Decodes the state of a `job/<id>` snapshot (PRT-041). */
-export function decodeJobState(value: unknown): Decoded<JobState> {
-  if (
-    !isObject(value) ||
-    !isJobInfo(value.job) ||
-    !isSeq(value.dropped) ||
-    !Array.isArray(value.lines) ||
-    !value.lines.every((line) => isObject(line) && isJobStream(line.stream) && typeof line.text === "string")
-  ) {
-    return invalid("expected `{ job: { id, workspaceId, command, startedAt, status }, lines, dropped }`");
-  }
-  // Every field checked above.
-  return valid(value as JobState);
-}
-
-function isTerminalInfo(value: unknown): value is TerminalInfo {
-  if (
-    !isObject(value) ||
-    typeof value.id !== "string" ||
-    typeof value.workspaceId !== "string" ||
-    typeof value.command !== "string" ||
-    typeof value.cwd !== "string" ||
-    !isPositiveU16(value.cols) ||
-    !isPositiveU16(value.rows) ||
-    typeof value.startedAt !== "number" ||
-    !isObject(value.status)
-  ) {
-    return false;
-  }
-  return (
-    value.status.state === "running" ||
-    (value.status.state === "exited" && typeof value.status.endedAt === "number" && isOptionalNumber(value.status.code))
-  );
-}
-
-/** Decodes the state of a `terminal/<id>` snapshot (TRM-100, TRM-103). */
-export function decodeTerminalState(value: unknown): Decoded<TerminalState> {
-  if (
-    !isObject(value) ||
-    !isTerminalInfo(value.terminal) ||
-    !isSeq(value.dropped) ||
-    !Array.isArray(value.scrollback) ||
-    !value.scrollback.every(isBase64)
-  ) {
-    return invalid(
-      "expected `{ terminal: { id, workspaceId, command, cwd, cols, rows, startedAt, status }, scrollback, dropped }`",
-    );
-  }
-  return valid(value as TerminalState);
-}
-
-function isRunInfo(value: unknown): value is RunInfo {
-  return (
-    isObject(value) &&
-    typeof value.id === "string" &&
-    typeof value.workspaceId === "string" &&
-    isOptionalString(value.job) &&
-    typeof value.trigger === "string" &&
-    typeof value.startedAt === "number" &&
-    typeof value.status === "string" &&
-    isOptionalNumber(value.endedAt) &&
-    isOptionalString(value.threadId) &&
-    isOptionalString(value.reason) &&
-    isOptionalNumber(value.exitCode) &&
-    isOptionalNumber(value.signal) &&
-    (value.startedBy === undefined || isNullableObject(value.startedBy))
-  );
-}
-
-function isJobView(value: unknown): value is JobView {
-  return (
-    isObject(value) &&
-    typeof value.name === "string" &&
-    typeof value.status === "string" &&
-    isObject(value.job) &&
-    typeof value.job.trigger === "string" &&
-    typeof value.job.enabled === "boolean" &&
-    [value.run, value.lastRun].every((run) => isNullish(run) || isRunInfo(run)) &&
-    isOptionalNumber(value.nextAt)
-  );
-}
-
-function isJobViewList(value: unknown): value is JobView[] {
-  return Array.isArray(value) && value.every(isJobView);
-}
-
-/** Decodes the state of a `jobs/<workspaceId>` snapshot (PRT-200); `error` defaults to `null`. */
+/** Decodes the state of a `jobs/<workspaceId>` snapshot (PRT-200, PRT-637); `error` defaults to `null`. */
 export function decodeJobsState(value: unknown): Decoded<JobsState> {
-  if (!isObject(value) || !isJobViewList(value.jobs) || !isOptionalString(value.error)) {
-    return invalid("expected `{ jobs: { name, job, status, run, lastRun, nextAt }[], error }`");
-  }
-  return valid({ jobs: value.jobs, error: value.error ?? null });
+  const state = decoded(JobsState, value, "`{ jobs: { name, job, status, run, lastRun, nextAt }[], error }`");
+  return state.ok ? valid({ ...state.value, error: state.value.error ?? null }) : state;
 }

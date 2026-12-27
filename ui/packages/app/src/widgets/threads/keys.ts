@@ -16,3 +16,5 @@ export const JOBS_OPEN = windowKey<readonly string[]>("threads/jobsOpen", []);
 export const SEEN = windowKey<Seen>("threads/seen", new Map());
 /** The thread whose spawned tree the column shows (UI-240); `undefined` shows every thread. */
 export const SPAWNED_BY = windowKey<string | undefined>("threads/spawnedBy", undefined);
+/** Whether the column shows only chats whose queue is falling behind (UI-2117). */
+export const LAGGING_ONLY = windowKey<boolean>("threads/laggingOnly", false);

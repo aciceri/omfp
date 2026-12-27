@@ -26,8 +26,42 @@ export const APP_ICONS: readonly { source: string; name: string; size: number }[
 /** Where the bundle serves {@link webManifest}. */
 export const MANIFEST_NAME = "manifest.webmanifest";
 
-const MANIFEST_LINK = `<link rel="manifest" href="/${MANIFEST_NAME}">`;
+// With the page's cookies, or a server before the daemon that wants a sign-in refuses the manifest (UI-425).
+const MANIFEST_LINK = `<link rel="manifest" href="/${MANIFEST_NAME}" crossorigin="use-credentials">`;
 export const USER_THEME_LINK = '<link rel="stylesheet" href="/theme.css" data-omfp-theme>';
+
+/** The query parameter that opens the page served before the current one (UI-1874). */
+export const PREVIOUS_PAGE = "previous";
+const MARK_META = "omfp-release";
+
+/** What the page `html` calls itself (UI-1870); `null` for one built without a mark. */
+export function releaseMark(html: string): string | null {
+  return new RegExp(`<meta name="${MARK_META}" content="([0-9a-f]+)">`).exec(html)?.[1] ?? null;
+}
+
+/** The mark of the page `document` was opened with. */
+export function pageMark(page: Pick<Document, "querySelector">): string | null {
+  return page.querySelector(`meta[name="${MARK_META}"]`)?.getAttribute("content") ?? null;
+}
+
+/** How long a page may stay empty before it offers the one before it. */
+const EMPTY_PAGE_MS = 20_000;
+
+/**
+ * Runs before and without the bundle, so a bundle that does not start cannot take the way back with it (UI-1874). The
+ * app replaces the content of `#root` once it draws.
+ */
+const WAY_BACK = `<script>setTimeout(() => {
+  const root = document.getElementById("root");
+  if (root.childElementCount > 0) return;
+  const link = document.createElement("a");
+  link.href = "/?${PREVIOUS_PAGE}";
+  link.textContent = "open the version before the last update";
+  const text = document.createElement("p");
+  text.style.cssText = "font: 16px/1.5 system-ui; margin: 3rem 1.5rem";
+  text.append("omfp is still loading. If it stays like this, ", link, ".");
+  root.append(text);
+}, ${EMPTY_PAGE_MS});</script>`;
 
 /** The daemon's installed view navigation and manifest paths (UI-1008, UI-1600). */
 export function viewAppPath(pathname: string): { path: string; view: string; manifest: boolean } | undefined {
@@ -58,7 +92,7 @@ export function withViewAppManifest(html: string, appPath: string, search: strin
     .replaceAll('"', "&quot;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
-  return html.replace(MANIFEST_LINK, () => `<link rel="manifest" href="${href}">`);
+  return html.replace(MANIFEST_LINK, () => `<link rel="manifest" href="${href}" crossorigin="use-credentials">`);
 }
 
 /** A web app manifest, as far as the bundle writes one. */
@@ -90,9 +124,9 @@ export function webManifest(): WebManifest {
 
 /**
  * The favicon, the web app manifest, the import map, the bundle's CSS, then the user theme (`/theme.css`, UI-091, so its
- * tokens win), and the app entry. The on-screen keyboard resizes the layout viewport
- * (`interactive-widget=resizes-content`, UI-424), so the app, as tall as the window, ends above it instead of being
- * panned out of view.
+ * tokens win), and the app entry. Android's on-screen keyboard resizes the layout viewport
+ * (`interactive-widget=resizes-content`, UI-424), so the app, as tall as the window, ends above it; iOS ignores that, and
+ * the frame follows the visual viewport instead (UI-1863). The page never zooms, as an app does not (UI-1885).
  */
 export function indexHtml({
   importMap,
@@ -105,12 +139,15 @@ export function indexHtml({
   /** URL of the app entry. */
   main: string;
 }): string {
+  // The hashed names of what the page loads say which build it is.
+  const mark = new Bun.CryptoHasher("sha256").update(JSON.stringify([importMap, styles, main])).digest("hex");
   return [
     "<!doctype html>",
     '<html lang="en">',
     "<head>",
     '<meta charset="utf-8">',
-    '<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, interactive-widget=resizes-content">',
+    `<meta name="${MARK_META}" content="${mark.slice(0, 16)}">`,
     "<title>omfp</title>",
     ...FAVICONS.map(({ link }) => link),
     MANIFEST_LINK,
@@ -120,6 +157,7 @@ export function indexHtml({
     "</head>",
     "<body>",
     '<div id="root"></div>',
+    WAY_BACK,
     `<script type="module" src="${main}"></script>`,
     "</body>",
     "</html>",

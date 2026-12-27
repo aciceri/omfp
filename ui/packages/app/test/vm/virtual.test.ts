@@ -8,6 +8,7 @@ import {
   mountScrollTop,
   movedUpByUser,
   navTarget,
+  nextScrollPosition,
   type PinState,
   pagerScroll,
   pinReducer,
@@ -82,10 +83,31 @@ describe("pinning", () => {
     // user's wheel unpinned the view: it must not pin it again before the wheel's smooth scrolling moves it.
     const wheeled = pinReducer(INITIAL_PIN, { type: "userScrollUp" });
     expect(pinReducer(wheeled, scroll(12507, 13107, 600, 12507)).pinned).toBe(false);
-    // Clamped to the end of content that shrank: pinned again.
-    expect(pinReducer(wheeled, scroll(12407, 13007, 600, 12507, 13107)).pinned).toBe(true);
+    // Clamped to the end of content that shrank (e.g. a tool card collapsing or folding): stays unpinned so the next
+    // message does not pull the user back to the bottom.
+    expect(pinReducer(wheeled, scroll(12407, 13007, 600, 12507, 13107)).pinned).toBe(false);
     // The first frame of the wheel's smooth scroll, 2 px up from WebKitGTK's end (-1 below): stays unpinned.
     expect(pinReducer(wheeled, scroll(12454, 13055, 600, 12456)).pinned).toBe(false);
+  });
+
+  // spec: UI-042
+  test("consecutive sub-pixel or 1 px upward scrolls accumulate and unpin instead of sliding the pinned baseline", () => {
+    let state: PinState = INITIAL_PIN;
+    let previous = { scrollTop: 4400, scrollHeight: 5000, clientHeight: 600 };
+    for (const top of [4399.5, 4399, 4398.5]) {
+      const now = { scrollTop: top, scrollHeight: 5000, clientHeight: 600 };
+      state = pinReducer(state, { type: "scroll", ...now, previous });
+      previous = nextScrollPosition(state.pinned, previous, now);
+    }
+    expect(state.pinned).toBe(false);
+    expect(mountScrollTop(state)).toBe(4398.5);
+    // Shrinking content while pinned still lowers the baseline to the clamped end.
+    const clamped = nextScrollPosition(
+      true,
+      { scrollTop: 4400, scrollHeight: 5000, clientHeight: 600 },
+      { scrollTop: 4300, scrollHeight: 4900, clientHeight: 600 },
+    );
+    expect(clamped.scrollTop).toBe(4300);
   });
 
   // spec: UI-042

@@ -96,7 +96,7 @@ describe("slash commands of a pi thread", () => {
     expect(entries.find((entry) => entry.name === "login")).toEqual({
       name: "login",
       aliases: [],
-      description: "Log in to a provider (:login)",
+      description: "Log in to a Pi provider (:login)",
       hint: "[<provider>]",
       disabled: false,
     });

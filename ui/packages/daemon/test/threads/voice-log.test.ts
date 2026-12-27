@@ -59,7 +59,14 @@ async function fixture() {
   configs.push(config);
   const userInit = join(config, "init.ts");
   writeFileSync(userInit, INIT);
-  const options = { userInit, threadHost: THREAD_HOST, workspaceHost: WORKSPACE_HOST, model: { faux: SCRIPT } };
+  // This uses real hosts. Inherit daemon timing instead of the two-second fake-host deadline.
+  const options = {
+    userInit,
+    threadHost: THREAD_HOST,
+    workspaceHost: WORKSPACE_HOST,
+    model: { faux: SCRIPT },
+    timing: {},
+  };
   const { test: daemon, kernel } = await started(options);
   const launch = () => started(options, daemon);
   const user = client(daemon);

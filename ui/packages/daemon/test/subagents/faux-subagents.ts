@@ -92,7 +92,47 @@ const reply: FauxResponseFactory = (context) => {
   const first = text(context.messages.find((message) => message.role === "user"));
   const last = context.messages.at(-1);
   const lastTool = last?.role === "toolResult" ? last.toolName : undefined;
+  const panel = /^review panel\n\nReview commit ([a-f0-9]{40,64}) in this checkout\./.exec(first);
+  if (panel) {
+    if (last?.role !== "toolResult") return call("read", { path: "panel" }, "inspect-patch");
+    if (last.isError || text(last).trim() !== "panel")
+      return fauxAssistantMessage("The panel file is missing or incorrect.");
+    return fauxAssistantMessage(`APPROVE ${panel[1]}\nChecked the panel file.`);
+  }
   switch (first) {
+    case "swarm worker":
+      if (last?.role === "toolResult" && last.isError) return fauxAssistantMessage("failed swarm tool");
+      if (lastTool === "task") return call("task_wait", {}, "yield");
+      if (lastTool === "task_wait") return fauxAssistantMessage(text(last));
+      if (last?.role === "user" && text(last).includes("panel-review"))
+        return fauxAssistantMessage("reviewed and ready");
+      return call("task", { tasks: [{ id: "panel-review", goal: "review", on: "Work" }] }, "delegate");
+    case "review in parallel":
+      return parent(context, {
+        tasks: [
+          { name: "Left", task: "build left" },
+          { name: "Right", task: "build right" },
+        ],
+      });
+    case "build left":
+    case "build right": {
+      const side = first === "build left" ? "left" : "right";
+      if (last?.role === "toolResult" && last.isError) return fauxAssistantMessage(`failed: ${text(last)}`);
+      if (lastTool === "write") {
+        return call("task", { tasks: [{ name: "Review", task: `review ${side}` }] }, "call_delegate");
+      }
+      if (lastTool === "task") return call("task_wait", {}, "call_wait");
+      if (lastTool === "task_wait") return fauxAssistantMessage(`finished ${side} ${text(last)}`);
+      return call("write", { path: `${side}.txt`, content: `proof-${side}` }, "call_write");
+    }
+    case "review left":
+    case "review right": {
+      const side = first === "review left" ? "left" : "right";
+      if (last?.role === "toolResult") {
+        return fauxAssistantMessage(last.isError ? "review failed" : `verified ${text(last)}`);
+      }
+      return call("read", { path: `${side}.txt` }, "call_read");
+    }
     case "spawn two":
       return parent(context, {
         context: "SHARED-CONTEXT",
@@ -271,13 +311,19 @@ const reply: FauxResponseFactory = (context) => {
       return parent(context, { tasks: [{ agent: "ghost", task: "boo" }] });
     case "spawn builder":
       return parent(context, { tasks: [{ name: "Builder", task: "build in background" }] });
+    case "build then ask via hook":
+    case "build then ask via form":
     case "build in background": {
       // Starts a job waiting for the file `go-build`, ends its run, then reports the job's end once it reads it.
       const end = context.messages.find(
         (message) => message.role === "user" && text(message).startsWith("Background job"),
       );
       if (end !== undefined) return fauxAssistantMessage(`build ended: ${text(end).split("\n")[0]}`);
-      if (lastTool === "job_start") return fauxAssistantMessage("build started");
+      if (lastTool === "job_start" && first === "build then ask via form")
+        return call("ask", { html: '<form><input name="project"></form>' }, "after-build");
+      if (lastTool === "job_start" && first === "build then ask via hook")
+        return call("task", { tasks: [{ id: "check", goal: "review", on: "Work" }] }, "after-build");
+      if (lastTool === "job_start" || lastTool === "task") return fauxAssistantMessage("build started");
       return call(
         "job_start",
         { command: "while [ ! -e go-build ]; do sleep 0.05; done; exit 3", name: "build" },

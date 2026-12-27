@@ -1,4 +1,4 @@
-/** Texts of the conversation widgets (`omfp:chat`, transcript, interactions, composer). */
+/** Texts of the conversation widgets, including composer receipts (UI-1968, UI-1727, UI-1975). */
 
 /** What a bounded body or list counts, singular and plural (UI-935). */
 export type Noun = readonly [one: string, many: string];
@@ -54,6 +54,8 @@ export const chat = {
     /** A run of consecutive reads shown as one card (UI-765): its label and the count in its head. */
     readGroup: (count: number) => `Read ${count} files`,
     readGroupFiles: (count: number) => `${count} files`,
+    channels: { codex: "Codex", claude: "Claude Code", antigravity: "Antigravity", pi: "Pi" },
+    calls: (count: number, source: string) => `${count} calls · ${source}`,
     result: "Result",
     status: {
       composing: "writing arguments",
@@ -86,6 +88,24 @@ export const chat = {
     cwd: (cwd: string) => `in ${cwd}`,
     output: "Output",
     noOutput: "No output",
+    argumentsUnavailable: "Arguments weren’t recorded for this native tool.",
+    activityTools: (total: number, failed: number) =>
+      failed === 0
+        ? total === 1
+          ? "1 completed tool"
+          : `${total} completed tools`
+        : failed === total
+          ? total === 1
+            ? "1 failed tool"
+            : `${total} failed tools`
+          : `${total} tools, ${failed} failed`,
+    activityTool: (
+      name: string,
+      outcome: "completed" | "failed",
+      at: number,
+      count: number,
+      duration: string | undefined,
+    ) => `${name} · ${outcome} · ${duration ?? "Duration unavailable"} · ${at} of ${count}`,
     /** The calls a tool made itself (a `codemode` script's, UI-1162): the list's rule and its accessible name. */
     nestedCalls: (count: number) => (count === 1 ? "1 tool call" : `${count} tool calls`),
     error: "Error",
@@ -201,13 +221,23 @@ export const chat = {
   },
   composer: {
     label: "Message",
-    /** A read-only child's note in place of the composer, before its parent (UI-1065). */
-    readOnly: "read-only: started by",
+    /** A read-only child's note in place of the composer, before its parent (UI-1752). */
+    readOnly: "You can’t send prompts here. The agent may still edit files.",
+    startedBy: "Started by",
     stopReadOnly: "Stop",
+    switching: "Switching model…",
+    reading: "Attaching files…",
+    checkThreads: "This may have been sent. Check your threads.",
+    checkThread: "This may have been sent. Check this thread.",
+    unavailable: "Send unavailable. Your draft is here.",
+    sending: (count: number) => (count === 1 ? "Sending…" : `Sending ${count} messages…`),
+    sent: (count: number) => (count === 1 ? "Sent" : `${count} messages sent`),
     placeholderIdle: "Message (/ for commands)",
     placeholderBusy: "Steer the agent (ctrl+enter queues, ctrl+c interrupts)",
     /** A touch screen has none of those keys (UI-1273). */
     placeholderBusyTouch: "Steer the agent, or queue a follow-up",
+    next: "Queue next",
+    nextShort: "Next",
     send: { prompt: "Send", "follow-up": "Queue follow-up", steer: "Steer now" },
     /** The send buttons' short labels on a touch screen (UI-1273) and in a tight composer (UI-481), all on one row. */
     sendShort: { prompt: "Send", "follow-up": "Queue", steer: "Steer" },
@@ -223,12 +253,23 @@ export const chat = {
     /** Composer bar hints after their key chips (UI-148, UI-172). */
     hint: { newline: "newline", leave: "view", interrupt: "interrupt", restore: "restore Ctrl-C draft" },
     attachFiles: "Attach files",
-    attachTypes: "Image files only.",
-    unsupportedAttachment: (name: string) => `Cannot attach “${name}”: only image files are supported.`,
+    attachTypes: "Images are shown to the agent. Other files are uploaded for it to open.",
     unreadableAttachment: (name: string) => `Could not read “${name}”.`,
-    attachments: "Attached images",
+    failedAttachment: (name: string, why: string) => `Could not attach “${name}”: ${why}`,
+    /** Why an upload failed, after {@link failedAttachment}'s colon (UI-2092). */
+    upload: {
+      offline: "omfp is not connected.",
+      interrupted: "the upload was interrupted. Folders cannot be attached; zip them first.",
+      outdated: "restart omfp to finish its update, then try again.",
+      refused: (status: number) => `the daemon refused it (${status}).`,
+    },
+    /** The line of a message naming an attached file, read by the agent (UI-2092). */
+    attachedFile: (path: string) => `Attached file: ${path}`,
+    shellFiles: "A !command takes no files. Remove them, or ask the agent instead.",
+    attachments: "Attachments",
     attachment: (index: number) => `Attached image ${index}`,
     removeAttachment: (index: number) => `Remove image ${index}`,
+    removeFile: (name: string) => `Remove ${name}`,
     /** Large pastes kept as chips (UI-357..UI-360). */
     pastes: "Pasted texts",
     /** A chip's label: `Pasted text #1 · 120 lines`, or the characters for a text of one line. */
@@ -244,11 +285,15 @@ export const chat = {
     files: "Files",
     focus: "Focus the composer",
     leave: "Leave the composer",
+    sendCommand: "Send message (steer while busy)",
+    queueCommand: "Queue a follow-up while busy (send while idle)",
+    newlineCommand: "Insert a new line",
     abortCommand: "Interrupt the agent",
     interruptCommand: "Clear the draft, or abort when it is empty (Ctrl-C)",
     restoreCommand: "Restore this thread's last Ctrl-C-cleared draft, including images and pastes (normal-mode u)",
     /** A message `thread.prompt` refused, back in the draft (UI-1080). */
     notSent: (error: string) => `Message not sent: ${error}`,
+    maybeSent: (error: string) => `Message may have been sent: ${error}. Look at the thread before you send it again.`,
     /** The readline keys' command titles (UI-760). */
     lineKeys: {
       "composer.lineStart": "Move to the start of the line",
@@ -275,8 +320,8 @@ export const chat = {
     slash: {
       /** A routed builtin's description in the suggestions, by pi's name (UI-976, UI-978). */
       routed: {
-        login: "Log in to a provider (:login)",
-        logout: "Log out of a provider (:logout)",
+        login: "Log in to a Pi provider (:login)",
+        logout: "Log out of a Pi provider (:logout)",
         model: "Pick the thread's model in the header (:model)",
         compact: "Compact the conversation (:compact), focused on what follows",
         fork: "Fork this conversation into a new thread",
@@ -317,6 +362,15 @@ export const chat = {
     kind: { steering: "steer", "follow-up": "follow-up" },
     remove: "Remove",
     promote: "Steer now",
+    count: (count: number) => `${count} queued`,
+    lagging: "falling behind",
+    pace: (enqueued: number, processed: number) => `${enqueued} in / ${processed} out`,
+    oldest: (age: string) => `oldest ${age}`,
+    collapse: "Hide",
+    expand: "Show",
+    toggleLabel: (collapsed: boolean, count: number) =>
+      collapsed ? `Show ${count} queued messages` : `Hide ${count} queued messages`,
+    editing: (message: string) => `Editing \u201c${message}\u201d`,
     gone: (message: string) => `\u201c${message}\u201d is no longer queued`,
   },
   nav: {

@@ -31,9 +31,7 @@ export const DEFAULT_IDLE_TIMEOUT_MS = 15 * 60_000;
  * threads of their own (AGT-422).
  */
 export function hasPendingWork(k: KernelContext, thread: ThreadRuntime): boolean {
-  if (!thread.state.settled) return true;
-  const jobs = agentJobsOf(k);
-  return jobs !== undefined && (jobs.running(thread.id).length > 0 || jobs.unread(thread.id) > 0);
+  return !thread.state.settled || agentJobsOf(k)?.pending(thread.id) === true;
 }
 
 /** Whether `thread`'s host runs with nothing to do (see the module's comment), whoever watches it. */
@@ -50,6 +48,15 @@ export function hasNothingToDo(k: KernelContext, thread: ThreadRuntime): boolean
 }
 
 export function install(k: KernelContext): void {
+  k.busy.add(() =>
+    k.threads
+      .list()
+      .some(
+        (thread) =>
+          thread.hostState !== "stopped" &&
+          (thread.state.interactions.length > 0 || thread.calls > 0 || hasPendingWork(k, thread)),
+      ),
+  );
   const timeout = k.options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
   if (timeout <= 0) return;
   const clock = k.options.clock ?? systemClock;

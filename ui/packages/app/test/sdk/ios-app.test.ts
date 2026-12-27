@@ -1,7 +1,7 @@
 /** L1: what the iOS app and its page tell each other (UI-2110, UI-2112, UI-2114). */
 
 import { expect, test } from "bun:test";
-import { iosApp, tellConnection, tellPlace } from "../../src/sdk/ios-app.ts";
+import { iosApp, serverPicker, tellConnection, tellPlace } from "../../src/sdk/ios-app.ts";
 import type { Place } from "../../src/sdk/place.ts";
 
 // spec: UI-2110, UI-2114
@@ -37,4 +37,20 @@ test("each app tab hears only its own connection state, and an older app needs n
   tellConnection({}, "closed");
   expect(mac).toEqual(["connected", "connected"]);
   expect(dune).toEqual(["unauthenticated", "reconnecting"]);
+});
+
+// spec: UI-2120, UI-2119
+test("a signed-out page cannot request browser sign-in through the SDK or read a retry choice", () => {
+  const calls: unknown[] = [];
+  const omfpConnection = { postMessage: (value: unknown) => calls.push(value) };
+  const omfpServers = { postMessage: (value: unknown) => calls.push(value) };
+  const page = {
+    omfpIos: { keyboard: false, windows: false, retrySite: "login.example", usingBrowser: true },
+    webkit: { messageHandlers: { omfpConnection, omfpServers } },
+  };
+  expect(iosApp(page)).toEqual({ keyboard: false, windows: false });
+  tellConnection(page, "unauthenticated");
+  expect(calls).toEqual(["unauthenticated"]);
+  serverPicker(page)?.();
+  expect(calls).toEqual(["unauthenticated", "show"]);
 });

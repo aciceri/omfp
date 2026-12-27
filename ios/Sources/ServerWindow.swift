@@ -14,7 +14,7 @@ private let log = Logger(subsystem: "omfp", category: "window")
 /// the sign-in stays in the web view's cookie, so the answer is worthless to anybody else (as PKCE, RFC 8252).
 ///
 /// The page and the window tell each other what neither sees alone (`ui/packages/app/src/sdk/ios-app.ts`): the window
-/// sets `window.omfpIos`, the page posts its place and connection state (UI-2112, UI-2118).
+/// sets `window.omfpIos`, the page posts its place and connection state (UI-2112, UI-2118). UI-2120 handles retries.
 @MainActor @Observable
 final class ServerWindow: NSObject {
     struct Problem: Equatable {
@@ -42,6 +42,7 @@ final class ServerWindow: NSObject {
     private(set) var loading = false
     @ObservationIgnored private var onScreenKeyboard = false
     @ObservationIgnored private var session: ASWebAuthenticationSession?
+    private var signInFlow = SignInFlow()
     @ObservationIgnored private var colour: NSKeyValueObservation?
     @ObservationIgnored private var name: NSKeyValueObservation?
 
@@ -143,13 +144,20 @@ final class ServerWindow: NSObject {
 
     /// The person asked for the page again. One that is up comes back to its own chat by itself.
     func reload() {
+        guard session == nil else { return }
         guard problem == nil, view.url != nil else { return recover() }
+        signInFlow.reset()
         loading = true
         connection = .connecting
         view.reload()
     }
 
-    func recover() {
+    var retryHost: String? { signInFlow.retrySite?.origin.host(percentEncoded: true) }
+
+    func recover(usingBrowser: Bool = false) {
+        guard session == nil else { return }
+        if usingBrowser { signInFlow.retryInBrowser() }
+        else { signInFlow.reset() }
         problem = nil
         open(server.page(at: place.map { server.at($0) }))
     }
@@ -162,7 +170,12 @@ final class ServerWindow: NSObject {
             shown()
         } else {
             view.endEditing(true)
-            session?.cancel()
+            signInFlow.reset()
+            if let signIn = session {
+                session = nil
+                signIn.cancel()
+                needsSignIn()
+            }
             if view.microphoneCaptureState != .none { view.setMicrophoneCaptureState(.none) }
             if view.cameraCaptureState != .none { view.setCameraCaptureState(.none) }
         }
@@ -195,54 +208,61 @@ final class ServerWindow: NSObject {
         view.load(URLRequest(url: url))
     }
 
+    private func needsSignIn() {
+        problem = Problem(
+            kind: .signIn, title: "Sign in to continue",
+            detail: "This server needs you to sign in again. Your chats are still on the server.",
+            icon: "person.crop.circle", action: "Sign in")
+    }
+
     private func signIn(at url: URL) {
         guard session == nil else { return }
-        guard selected else {
-            problem = Problem(
-                kind: .signIn, title: "Sign in to continue",
-                detail: "This server needs you to sign in again. Your chats are still on the server.",
-                icon: "person.crop.circle", action: "Sign in")
-            return
-        }
+        guard selected, view.window != nil,
+              let site = try? ServerAddress(typed: url.absoluteString),
+              let attempt = signInFlow.begin(at: site)
+        else { return needsSignIn() }
         let session = ASWebAuthenticationSession(
             url: url, callback: .customScheme(ServerAddress.returnScheme)
         ) { [weak self] returned, error in
-            Task { @MainActor in self?.signedIn(returned, error) }
+            Task { @MainActor in self?.signedIn(attempt, returned, error) }
         }
         session.presentationContextProvider = self
-        // Nothing of the sign-in is shared with or left in Safari: an unfinished one there would answer this one.
-        session.prefersEphemeralWebBrowserSession = true
+        // Only an explicit retry at the same site may use the browser's existing sign-in.
+        session.prefersEphemeralWebBrowserSession = attempt.isPrivate
         self.session = session
-        if !session.start() { signedIn(nil, nil) }
+        if !session.start() { signedIn(attempt, nil, nil) }
     }
 
-    private func signedIn(_ returned: URL?, _ error: (any Error)?) {
-        guard session != nil else { return }
+    private func signedIn(_ attempt: SignInFlow.Attempt, _ returned: URL?, _ error: (any Error)?) {
+        let page = returned.flatMap(server.page(returned:))
+        guard selected, signInFlow.finish(attempt, succeeded: page != nil) else { return }
         session = nil
-        if let returned, let page = server.page(returned: returned) {
+        if let page {
             problem = nil
             open(page)
             return
         }
         let cancelled = (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin
         // The address the server answered with holds a one-time code, so it is not logged.
-        log.error("sign-in ended without a page; cancelled: \(cancelled), answered: \(returned != nil)")
+        if !cancelled {
+            let code = (error as NSError?)?.code
+            log.error("sign-in ended without a valid page; answered: \(returned != nil), system error: \(code.map(String.init) ?? "unavailable")")
+        }
         problem = Problem(
             kind: .signIn,
             title: "Not signed in",
             detail: cancelled
-                ? "You closed the sign-in window. Your chats are still on your server."
-                : "Your server did not finish the sign-in. Try once more.",
-            icon: "person.crop.circle.badge.exclamationmark", action: "Sign in")
+                ? "Your chats are still on the server. Try again privately or use your browser’s sign-in."
+                : "Sign-in didn’t finish. Your chats are still on the server. Try again or use your browser’s sign-in.",
+            icon: "person.crop.circle.badge.exclamationmark", action: "Try again privately")
     }
 
     private func failed(_ error: any Error) {
-        let expectedCancellation = !loading
-        loading = false
         let cause = error as NSError
-        // A load this app itself stopped to open the sign-in or a link.
+        // A cancelled redirect can finish after the system browser already returned its replacement.
         if cause.domain == NSURLErrorDomain && cause.code == NSURLErrorCancelled { return }
-        if expectedCancellation && cause.domain == "WebKitErrorDomain" && cause.code == 102 { return }
+        if cause.domain == "WebKitErrorDomain" && cause.code == 102 { return }
+        loading = false
         log.error("load failed: \(cause.domain, privacy: .public) \(cause.code)")
         problem = Problem(
             kind: .unreachable, title: "Cannot reach your omfp",
@@ -262,7 +282,10 @@ extension ServerWindow: WKNavigationDelegate {
         case .here: return .allow
         case .signIn: signIn(at: url)
         case .browser: if selected { await UIApplication.shared.open(url) }
-        case .refuse: log.notice("refused a page with scheme \(url.scheme ?? "none", privacy: .public)")
+        case .refuse:
+            // The server redirected the embedded browser back to the app again. Never replay a one-time reply.
+            if mainFrame == true, url.scheme == ServerAddress.returnScheme { needsSignIn() }
+            else { log.notice("refused a page with scheme \(url.scheme ?? "none", privacy: .public)") }
         }
         return .cancel
     }

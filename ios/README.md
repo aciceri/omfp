@@ -43,6 +43,13 @@ server ignores the first and never sends the second, so its windows then all ope
 
 ## Signing in
 
+*AI-assisted update to sign-in recovery by OpenAI Codex (GPT-6). Reasoning effort unavailable.*
+
+The first attempt uses a private system window. If it gets stuck, close the passkey prompt and the sign-in window.
+Choose **Use browser sign-in** for the listed site, then tap **Sign in** on the server page again. iOS will ask
+whether to let that site use your browser login. This choice applies once and clears when you switch servers.
+**Try again privately** starts over in a separate window. OMFP may still ask for the selected server's own token.
+
 If something in front of omfp sends people elsewhere to sign in, the app opens that page in the system's sign-in window
 (`ASWebAuthenticationSession`), where passkeys work for any site. That window keeps its own cookies, so whatever began
 the sign-in in the app must also finish it there. The server therefore ends a sign-in that it did not begin in this

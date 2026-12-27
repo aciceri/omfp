@@ -113,6 +113,10 @@ struct ServerScreen: View {
                     Button(problem.action) { window.recover() }
                         .buttonStyle(.borderedProminent)
                         .accessibilityIdentifier("recover")
+                    if let host = window.retryHost {
+                        Button("Use browser sign-in for \(host)") { window.recover(usingBrowser: true) }
+                            .accessibilityIdentifier("browser-sign-in")
+                    }
                     Button(alternative, action: switchServer)
                         .accessibilityIdentifier("switch-server")
                     Button("Servers", action: window.requestServers)

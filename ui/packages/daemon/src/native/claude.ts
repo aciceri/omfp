@@ -379,7 +379,7 @@ export async function openClaude(
         turn.signal.removeEventListener("abort", interrupt);
         questions.clear();
         active = undefined;
-        tools.close();
+        await tools.close(options.waitForDelivery);
       }
     },
   };

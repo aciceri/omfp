@@ -341,8 +341,8 @@ export async function openAntigravity(
           turn.signal.removeEventListener("abort", interrupt);
           clearTimeout(timer);
           reply = undefined;
-          response.cards.close();
           questions.clear();
+          await response.cards.close(options.waitForDelivery);
         }
       },
     };

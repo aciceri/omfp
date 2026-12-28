@@ -7,6 +7,7 @@
 import type { HarnessIdentity } from "@omfp/protocol";
 import type { Turn } from "./conversation.ts";
 import { installations } from "./installations.ts";
+import type { Invocation } from "./pipe.ts";
 import { lost } from "./requests.ts";
 import { NativeIds } from "./temporary.ts";
 
@@ -88,9 +89,17 @@ export class Cards {
       message: { role: "toolResult", ...common, content: [{ type: "text", text }], timestamp: Date.now() },
     });
   }
-  close() {
+  async close(waitForDelivery: Invocation["waitForDelivery"]) {
     this.#completed.close();
-    for (const call of this.#open.values()) this.#result(call, "unknown");
-    this.#open.clear();
+    try {
+      // No more input frames will arrive to pace these journal writes (DMN-2119).
+      for (const call of this.#open.values()) {
+        this.#result(call, "unknown");
+        const pause = waitForDelivery?.();
+        if (pause) await pause;
+      }
+    } finally {
+      this.#open.clear();
+    }
   }
 }

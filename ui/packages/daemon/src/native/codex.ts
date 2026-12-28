@@ -59,11 +59,11 @@ class Running {
     await this.#early.drain((event) => this.receive(event), waitForDelivery);
   }
 
-  close() {
+  close(waitForDelivery: NativeOptions["waitForDelivery"]) {
     this.turn.signal.removeEventListener("abort", this.#interrupt);
     clearTimeout(this.#interruptDeadline);
     this.#early.close();
-    this.cards.close();
+    return this.cards.close(waitForDelivery);
   }
 
   end(reason: Finished) {
@@ -412,7 +412,7 @@ export async function openCodex(options: NativeOptions, resume: string | undefin
       } finally {
         active = undefined;
         questions.clear();
-        running.close();
+        await running.close(options.waitForDelivery);
       }
     },
     async steer(input: Message, signal: AbortSignal) {

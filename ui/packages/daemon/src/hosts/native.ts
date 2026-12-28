@@ -17,7 +17,7 @@ import { connectBridge } from "../native/port.ts";
 import { resolveProfile } from "../native/profiles.ts";
 import { NativeResources } from "../native/resources.ts";
 import { workerGrant } from "../peer/enrollment.ts";
-import { RpcFailure } from "../rpc.ts";
+import { CLOSED, RpcFailure } from "../rpc.ts";
 import { onDrain, serveHost } from "../supervisor.ts";
 
 serveHost<NativeInit>(async (endpoint, init) => {
@@ -42,6 +42,7 @@ serveHost<NativeInit>(async (endpoint, init) => {
     let pending = 0;
     const publish = (event: ThreadEvent) => {
       journal.note(event);
+      if (!endpoint.canCall) return;
       endpoint.notify(ThreadNotices.event, event);
       ++pending;
     };
@@ -58,9 +59,15 @@ serveHost<NativeInit>(async (endpoint, init) => {
       // Give the kernel a turn before a burst can bury replies to its heartbeat. There is no
       // per-turn budget. The worker remains able to handle stop and ping while waiting (DMN-2119).
       waitForDelivery() {
-        if (pending < 128) return;
+        if (pending < 128 || !endpoint.canCall) return;
         pending = 0;
-        return kernel.delivered(null).then(() => {});
+        return kernel.delivered(null).then(
+          () => {},
+          (error: unknown) => {
+            // Drain can retire an in-flight acknowledgement. The journal still needs the terminal receipt.
+            if (endpoint.canCall || !(error instanceof RpcFailure) || error.code !== CLOSED) throw error;
+          },
+        );
       },
       authorize,
       // The chat's own choice goes ahead of the profile's.

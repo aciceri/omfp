@@ -198,6 +198,10 @@ for await (const line of console) {
         break;
       }
       if (text === "hang") break;
+      if (text === "open tools") {
+        for (let i = 0; i < 256; ++i) event("item/started", { item: { type: "commandExecution", id: `open-${i}` } });
+        break;
+      }
       if (text === "long tools" || text === "long replies") {
         // A background task can outlive thousands of short commands. Some items have no start.
         const background = { type: "collabAgentToolCall", id: "background", tool: "spawnAgent" };

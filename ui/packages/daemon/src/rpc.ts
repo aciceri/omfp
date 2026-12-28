@@ -94,6 +94,11 @@ export class Endpoint {
     return this.closed === undefined;
   }
 
+  /** A draining host can still send its final notice, but the kernel no longer answers its calls. */
+  get canCall(): boolean {
+    return this.refused === undefined && this.closed === undefined;
+  }
+
   /** Whether this endpoint installed a handler before announcing readiness. */
   handles(method: string): boolean {
     return this.handlers.has(method);

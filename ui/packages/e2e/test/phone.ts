@@ -1,4 +1,4 @@
-/** UI-1754, UI-1756, UI-1762. Run touch journeys and capture the phone viewport after the dialog settles. */
+/** UI-1754, UI-1756, UI-1762, UI-1885. Run touch journeys and capture the phone viewport after the dialog settles. */
 import { expect } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -36,11 +36,17 @@ export async function phone(
       close: () => cdp.close(),
       /** Spreads two fingers over the middle of the page, and says how far the page then is zoomed in. */
       async pinch(): Promise<unknown> {
-        await cdp.send(
-          "Input.synthesizePinchGesture",
-          { x: width / 2, y: height / 2, scaleFactor: 2, gestureSourceType: "touch" },
-          sessionId,
-        );
+        // On headless Linux synthesizePinchGesture can finish without zooming even an unrestricted page.
+        // Move the same two contacts apart on both platforms, keeping them inside the emulated viewport.
+        const fingers = (radius: number) => [
+          { x: width * (0.5 - radius), y: height / 2, id: 0 },
+          { x: width * (0.5 + radius), y: height / 2, id: 1 },
+        ];
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: fingers(0.1) }, sessionId);
+        for (const radius of [0.15, 0.2, 0.25, 0.3, 0.35]) {
+          await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: fingers(radius) }, sessionId);
+        }
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }, sessionId);
         return journey.session.execute("return visualViewport.scale;");
       },
       async tap(css: string, label?: string, gesture: "tap" | "swipe" = "tap") {

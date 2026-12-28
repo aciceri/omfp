@@ -164,7 +164,28 @@ test("supervised approvals belong to one interaction and full mode never waits f
   }
 });
 
-// spec: DMN-2115, DMN-1776, DMN-1731
+// spec: DMN-2117, DMN-1731
+test("Codex releases only the accepted turn's early notifications, in order", async () => {
+  const { agent, settled, events, close } = await setup(true);
+  try {
+    await expect(agent.say({ text: "refused burst", when: "alone" })).rejects.toMatchObject({ code: "omp_error" });
+    expect(events.map(activity).some((step) => step?.type === "message_end")).toBe(false);
+    await agent.say({ text: "early burst", when: "alone" });
+    expect(await settled.next()).toBe(false);
+    const replies = events
+      .map(activity)
+      .flatMap((step) =>
+        step?.type === "message_end" && step.message.role === "assistant" ? [step.message.content] : [],
+      );
+    expect(replies).toEqual(
+      [...Array.from({ length: 1200 }, (_, i) => String(i)), "accepted"].map((text) => [{ type: "text", text }]),
+    );
+  } finally {
+    await close();
+  }
+});
+
+// spec: DMN-2115, DMN-1776, DMN-1731, DMN-2117
 test.each(["long tools", "long replies"])(
   "Codex stays usable after %s and ignores even the earliest duplicate",
   async (text) => {

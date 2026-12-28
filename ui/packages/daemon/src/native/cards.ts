@@ -6,9 +6,9 @@
  */
 import type { HarnessIdentity } from "@omfp/protocol";
 import type { Turn } from "./conversation.ts";
-import { NativeIds } from "./identities.ts";
 import { installations } from "./installations.ts";
 import { lost } from "./requests.ts";
+import { NativeIds } from "./temporary.ts";
 
 type Call = Readonly<{ id: string; name: string; type: "toolCall" }>;
 type Outcome = "completed" | "failed" | "interrupted" | "declined" | "unknown";

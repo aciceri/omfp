@@ -6,6 +6,7 @@ import { isObject } from "@omfp/core";
 import { EFFECT_UNKNOWN } from "@omfp/protocol";
 import { RpcFailure } from "../rpc.ts";
 import { type Exit, type Invocation, openPipe } from "./pipe.ts";
+import { temporary } from "./temporary.ts";
 
 type Params = Record<string, unknown>;
 export type Incoming = { readonly method: string; readonly params: Params; readonly id?: string | number };
@@ -21,6 +22,45 @@ export function lost(stage: string, exit?: Exit) {
   );
 }
 
+function notification(frame: Params): Incoming {
+  const { method, id, params } = frame;
+  if (typeof method !== "string" || (id !== undefined && typeof id !== "string" && typeof id !== "number"))
+    throw lost("request");
+  if (typeof id === "string" ? id.length > 1024 : id !== undefined && !Number.isSafeInteger(id))
+    throw lost("request ID");
+  if (Object.hasOwn(frame, "result") || Object.hasOwn(frame, "error")) throw lost("request and response");
+  return { method, params: isObject(params) ? params : {}, ...(id === undefined ? {} : { id }) };
+}
+
+/**
+ * One read can include both the turn receipt and many later notices before the awaiting caller wakes.
+ * Keep wire order until the owner can check the turn ID. Never publish a refused turn (DMN-2117).
+ */
+export class EarlyNotifications {
+  #db: ReturnType<typeof temporary> | undefined;
+
+  push(frame: Incoming) {
+    this.#db ??= temporary("early");
+    this.#db.query("INSERT INTO early(frame) VALUES (?)").run(JSON.stringify(frame));
+  }
+
+  drain(receive: (frame: Incoming) => void) {
+    if (!this.#db) return;
+    using db = this.#db;
+    this.#db = undefined;
+    for (const row of db.query<{ frame: string }, []>("SELECT frame FROM early ORDER BY seq").iterate()) {
+      const frame: unknown = JSON.parse(row.frame);
+      if (!isObject(frame)) throw lost("queued notification");
+      receive(notification(frame));
+    }
+  }
+
+  close() {
+    this.#db?.close();
+    this.#db = undefined;
+  }
+}
+
 export function requests(
   invocation: Invocation,
   incoming: (frame: Incoming) => void,
@@ -31,13 +71,9 @@ export function requests(
   let next = 1;
   const pipe = openPipe(invocation, (frame) => {
     if (protocol === "jsonrpc" && frame.jsonrpc !== "2.0") throw lost("JSON-RPC version");
-    const { method, id, params } = frame;
+    const { method, id } = frame;
     if (typeof method === "string") {
-      if (id !== undefined && typeof id !== "string" && typeof id !== "number") throw lost("request");
-      if (typeof id === "string" ? id.length > 1024 : id !== undefined && !Number.isSafeInteger(id))
-        throw lost("request ID");
-      if (Object.hasOwn(frame, "result") || Object.hasOwn(frame, "error")) throw lost("request and response");
-      incoming({ method, params: isObject(params) ? params : {}, ...(id === undefined ? {} : { id }) });
+      incoming(notification(frame));
       return;
     }
     if (typeof id !== "number") throw lost("response");

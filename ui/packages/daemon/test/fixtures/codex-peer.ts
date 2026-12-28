@@ -165,6 +165,20 @@ for await (const line of console) {
         break;
       }
       turnId = String(++serial);
+      if (text === "early burst" || text === "refused burst") {
+        for (let i = 0; i < 1200; ++i) {
+          const item = { type: "agentMessage", id: `early-${i}`, text: String(i) };
+          event("item/completed", { turnId: "stale", item: { ...item, text: "stale" } });
+          event("item/completed", { item });
+        }
+        if (text === "refused burst") {
+          send({ id: frame.id, error: { code: -32602, message: "refused" } });
+          break;
+        }
+        result({ turn: { id: turnId, status: "inProgress" } });
+        finish("accepted");
+        break;
+      }
       event("turn/completed", { turn: { id: "old", status: "completed" } });
       event("item/completed", {
         threadId: "another",

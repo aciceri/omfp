@@ -12,7 +12,7 @@ import { Cards } from "./cards.ts";
 import { codexModels, inUse, levelFor } from "./catalog.ts";
 import { type NativeChoices, type Session, type Turn, unknownLevel } from "./conversation.ts";
 import { requireTools } from "./readiness.ts";
-import { type Incoming, lost, requests } from "./requests.ts";
+import { EarlyNotifications, type Incoming, lost, requests } from "./requests.ts";
 import { NativeResources } from "./resources.ts";
 
 type Message = Parameters<Session["run"]>[0];
@@ -30,7 +30,7 @@ function inputs({ text, images }: Message) {
 class Running {
   readonly done = Promise.withResolvers<Finished>();
   readonly cards: Cards;
-  readonly #early: Incoming[] = [];
+  readonly #early = new EarlyNotifications();
   #id: string | undefined;
   #ended = false;
   #interruptDeadline: Timer | undefined;
@@ -52,8 +52,12 @@ class Running {
   start(id: string) {
     this.#id = id;
     this.turn.accept();
-    for (const event of this.#early) this.receive(event);
-    this.#early.length = 0;
+    this.#early.drain((event) => this.receive(event));
+  }
+
+  close() {
+    this.#early.close();
+    this.cards.close();
   }
 
   end(reason: Finished) {
@@ -82,7 +86,6 @@ class Running {
       return;
     }
     if (this.#id === undefined) {
-      if (this.#early.length >= 64) throw lost("early notifications");
       this.#early.push(frame);
       return;
     }
@@ -405,7 +408,7 @@ export async function openCodex(options: NativeOptions, resume: string | undefin
         turn.signal.removeEventListener("abort", interrupt);
         active = undefined;
         questions.clear();
-        running.cards.close();
+        running.close();
       }
     },
     async steer(input: Message, signal: AbortSignal) {

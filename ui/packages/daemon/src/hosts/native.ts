@@ -4,8 +4,8 @@ import type { HarnessIdentity } from "@omfp/protocol";
 import { Conversation } from "../agent/conversation.ts";
 import { readyWithOperations } from "../agent/offer.ts";
 import { Models, Queue } from "../agent/operations.ts";
-import { serve } from "../capability.ts";
-import { ThreadNotices } from "../contracts.ts";
+import { asking, serve } from "../capability.ts";
+import { ThreadDelivery, ThreadNotices } from "../contracts.ts";
 import { profileEnvironment } from "../native/account.ts";
 import { openAntigravity } from "../native/antigravity.ts";
 import { openClaude } from "../native/claude.ts";
@@ -38,9 +38,12 @@ serveHost<NativeInit>(async (endpoint, init) => {
   try {
     const journal = openJournal({ threadId, sessionDir, revision: (init.prior ?? binding).revision });
     resources.defer("journal", () => journal[Symbol.dispose]());
+    const kernel = asking(ThreadDelivery, (method, params) => endpoint.call(method, params));
+    let pending = 0;
     const publish = (event: ThreadEvent) => {
       journal.note(event);
       endpoint.notify(ThreadNotices.event, event);
+      ++pending;
     };
     const resume = journal.resume();
     // ACP replaces its connection every turn. Its adapter owns a fresh helper on each pipe.
@@ -52,6 +55,13 @@ serveHost<NativeInit>(async (endpoint, init) => {
       ...(bridge && { bridge: bridge.config }),
       command: profile.command,
       env: profileEnvironment(kind, profile),
+      // Give the kernel a turn before a burst can bury replies to its heartbeat. There is no
+      // per-turn budget. The worker remains able to handle stop and ping while waiting (DMN-2119).
+      waitForDelivery() {
+        if (pending < 128) return;
+        pending = 0;
+        return kernel.delivered(null).then(() => {});
+      },
       authorize,
       // The chat's own choice goes ahead of the profile's.
       ...((init.model ?? profile.model) && { model: init.model ?? profile.model }),

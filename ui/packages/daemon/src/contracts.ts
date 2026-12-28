@@ -7,7 +7,7 @@
 import { decode, type ThreadEvent, type ThreadState } from "@omfp/core";
 import type { AgentQueueMode, JobDefinition, Modus, ThreadSummary, WorkspaceBinding } from "@omfp/protocol";
 import type { ChildAgent } from "./agent/subagents.ts";
-import { request } from "./capability.ts";
+import { nothing, request } from "./capability.ts";
 import type { DeclaredSettings } from "./workspace/settings.ts";
 
 // ── Thread host: one pi session ──────────────────────────────────────────────────────────────────────────────────
@@ -107,6 +107,9 @@ export interface VoiceLogTurn {
   role: "user" | "assistant";
   text: string;
 }
+
+/** Ordered after earlier events on the same private port. No thread identity comes from the caller (DMN-2119). */
+export const ThreadDelivery = Object.freeze({ delivered: request("thread.events.delivered", nothing, nothing) });
 
 /** Thread host → kernel: notices. */
 export const ThreadNotices = {

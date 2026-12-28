@@ -344,6 +344,8 @@ export async function openClaude(
         }, turn.signal);
         const read = async () => {
           for (;;) {
+            const pause = options.waitForDelivery?.();
+            if (pause) await pause;
             const { done, value } = await query.next();
             if (done || !isObject(value) || typeof value.type !== "string") throw lost("Claude result");
             if (value.session_id !== undefined && value.session_id !== id) throw lost("Claude identity");

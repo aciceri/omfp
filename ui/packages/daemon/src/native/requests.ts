@@ -10,7 +10,10 @@ import { temporary } from "./temporary.ts";
 
 type Params = Record<string, unknown>;
 export type Incoming = { readonly method: string; readonly params: Params; readonly id?: string | number };
-type Pending = ReturnType<typeof Promise.withResolvers<Params>>;
+interface Pending {
+  resolve(result: Params): void | Promise<void>;
+  reject(reason: unknown): void;
+}
 /** An ordinary reply has a deadline. An ACP prompt's reply ends the turn, possibly hours after acceptance (DMN-1823). */
 type Deadline = number | { readonly acceptWithinMs: number; readonly turn: { readonly accepted: boolean } };
 
@@ -44,7 +47,7 @@ export class EarlyNotifications {
     this.#db.query("INSERT INTO early(frame) VALUES (?)").run(JSON.stringify(frame));
   }
 
-  drain(receive: (frame: Incoming) => void) {
+  async drain(receive: (frame: Incoming) => void, waitForDelivery: Invocation["waitForDelivery"]) {
     if (!this.#db) return;
     using db = this.#db;
     this.#db = undefined;
@@ -52,6 +55,8 @@ export class EarlyNotifications {
       const frame: unknown = JSON.parse(row.frame);
       if (!isObject(frame)) throw lost("queued notification");
       receive(notification(frame));
+      const pause = waitForDelivery?.();
+      if (pause) await pause;
     }
   }
 
@@ -92,7 +97,7 @@ export function requests(
           ),
         );
       else call.reject(lost("remote error"));
-    } else if (isObject(frame.result) && !Object.hasOwn(frame, "error")) call.resolve(frame.result);
+    } else if (isObject(frame.result) && !Object.hasOwn(frame, "error")) return call.resolve(frame.result);
     else call.reject(lost("invalid response"));
   });
   void pipe.closed.then((exit) => {
@@ -106,7 +111,12 @@ export function requests(
     closed: pipe.closed,
     close: pipe.close,
     send: pipe.send,
-    async ask(method: string, params: Params, deadline: Deadline = 8_000): Promise<Params> {
+    async ask(
+      method: string,
+      params: Params,
+      deadline: Deadline = 8_000,
+      onReceipt?: (result: Params) => Promise<void>,
+    ): Promise<Params> {
       if (pending.size >= 32)
         throw new RpcFailure(
           "limit_reached",
@@ -124,7 +134,21 @@ export function requests(
         },
         typeof deadline === "number" ? deadline : deadline.acceptWithinMs,
       );
-      pending.set(id, call);
+      // A receipt can release earlier events. Drain them before reading the next frame, even when the
+      // kernel needs time to catch up. The receipt already removed this request from pending (DMN-2119).
+      pending.set(id, {
+        reject: call.reject,
+        resolve: onReceipt
+          ? async (result) => {
+              try {
+                await onReceipt(result);
+                call.resolve(result);
+              } catch (error) {
+                call.reject(error);
+              }
+            }
+          : call.resolve,
+      });
       try {
         pipe.send({ id, method, params, ...(protocol === "jsonrpc" && { jsonrpc: "2.0" }) });
         return await call.promise;

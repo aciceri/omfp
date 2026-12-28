@@ -8,7 +8,7 @@ import { CallError, effectUnknown } from "../../../client/src/index.ts";
 import { configured } from "./profiles.ts";
 import { client, RawSocket, removeDir, until } from "./support.ts";
 
-// spec: DMN-2115, DMN-2116, DMN-1731, DMN-1734, DMN-1776
+// spec: DMN-2115, DMN-2116, DMN-2119, DMN-1731, DMN-1734, DMN-1776
 test("a long Codex turn settles its journal and accepts Status? on the same thread after restart", async () => {
   const f = configured();
   f.write([f.codex]);
@@ -33,7 +33,8 @@ test("a long Codex turn settles its journal and accepts Status? on the same thre
         const state = m.thread(threadId)?.state;
         return !!state?.settled && state.transcript.length > 1;
       },
-      30_000,
+      // More than 16,600 durable journal writes on disk. Keep the real worker heartbeat throughout.
+      180_000,
     );
     const live = c.model.thread(threadId)?.state;
     if (!live) throw new Error("The live conversation must still be available after settlement.");
@@ -72,7 +73,7 @@ test("a long Codex turn settles its journal and accepts Status? on the same thre
     await t.stop();
     removeDir(t);
   }
-}, 45_000);
+}, 210_000);
 
 // spec: DMN-1783, PRT-652
 test("only the chosen workspace suggests unattended swarms and the suggestion changes no grants", async () => {

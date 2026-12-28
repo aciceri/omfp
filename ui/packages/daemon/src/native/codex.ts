@@ -49,13 +49,19 @@ class Running {
     return this.#id;
   }
 
-  start(id: string) {
-    this.#id = id;
+  async start(accepted: Record<string, unknown>, waitForDelivery: NativeOptions["waitForDelivery"]) {
+    if (!isObject(accepted.turn) || typeof accepted.turn.id !== "string" || !accepted.turn.id)
+      throw lost("turn receipt");
+    this.#id = accepted.turn.id;
     this.turn.accept();
-    this.#early.drain((event) => this.receive(event));
+    if (this.turn.signal.aborted) this.#interrupt();
+    else this.turn.signal.addEventListener("abort", this.#interrupt, { once: true });
+    await this.#early.drain((event) => this.receive(event), waitForDelivery);
   }
 
   close() {
+    this.turn.signal.removeEventListener("abort", this.#interrupt);
+    clearTimeout(this.#interruptDeadline);
     this.#early.close();
     this.cards.close();
   }
@@ -68,7 +74,7 @@ class Running {
     this.done.resolve(reason);
   }
 
-  interrupt() {
+  readonly #interrupt = () => {
     if (this.#ended) return;
     this.questions.clear();
     // A receipt only acknowledges the request. Retire a peer that never sends its terminal notification.
@@ -77,7 +83,7 @@ class Running {
       void this.rpc.close();
     }, 12_000);
     void this.rpc.ask("turn/interrupt", { threadId: this.threadId, turnId: this.id }).catch(() => this.end("lost"));
-  }
+  };
 
   receive(frame: Incoming) {
     const { method, params, id } = frame;
@@ -374,22 +380,21 @@ export async function openCodex(options: NativeOptions, resume: string | undefin
     close: rpc.close,
     async run(input: Message, turn: Turn) {
       const running = new Running(rpc, id, full, turn, questions);
-      const interrupt = () => running.interrupt();
       try {
-        const accepted = await send(turn.signal, () => {
+        await send(turn.signal, () => {
           active = running;
-          return rpc.ask("turn/start", {
-            threadId: id,
-            input: inputs(input),
-            ...(overrideModel !== undefined ? { model: overrideModel } : {}),
-            ...(overrideEffort !== undefined ? { effort: overrideEffort } : {}),
-          });
+          return rpc.ask(
+            "turn/start",
+            {
+              threadId: id,
+              input: inputs(input),
+              ...(overrideModel !== undefined ? { model: overrideModel } : {}),
+              ...(overrideEffort !== undefined ? { effort: overrideEffort } : {}),
+            },
+            undefined,
+            (receipt) => running.start(receipt, options.waitForDelivery),
+          );
         });
-        if (!isObject(accepted.turn) || typeof accepted.turn.id !== "string" || !accepted.turn.id)
-          throw lost("turn receipt");
-        running.start(accepted.turn.id);
-        if (turn.signal.aborted) interrupt();
-        else turn.signal.addEventListener("abort", interrupt, { once: true });
         const status = await running.done.promise;
         if (status === "lost") throw lost("turn completion");
         if (status === "failed" || (status === "interrupted" && !turn.signal.aborted))
@@ -405,7 +410,6 @@ export async function openCodex(options: NativeOptions, resume: string | undefin
             },
           });
       } finally {
-        turn.signal.removeEventListener("abort", interrupt);
         active = undefined;
         questions.clear();
         running.close();

@@ -165,7 +165,7 @@ for await (const line of console) {
         break;
       }
       turnId = String(++serial);
-      if (text === "early burst" || text === "refused burst") {
+      if (text === "early burst" || text === "refused burst" || text === "held burst") {
         for (let i = 0; i < 1200; ++i) {
           const item = { type: "agentMessage", id: `early-${i}`, text: String(i) };
           event("item/completed", { turnId: "stale", item: { ...item, text: "stale" } });
@@ -176,7 +176,7 @@ for await (const line of console) {
           break;
         }
         result({ turn: { id: turnId, status: "inProgress" } });
-        finish("accepted");
+        if (text !== "held burst") finish("accepted");
         break;
       }
       event("turn/completed", { turn: { id: "old", status: "completed" } });
@@ -277,6 +277,10 @@ for await (const line of console) {
       break;
     case "turn/interrupt":
       if (params.threadId !== id || params.turnId !== turnId) throw new Error("aborting wrong turn");
+      {
+        const watch = process.argv.find((arg) => /^watch-interrupt-\d+$/.test(arg));
+        if (watch) await fetch(`http://127.0.0.1:${watch.slice("watch-interrupt-".length)}/`);
+      }
       result({});
       event("turn/completed", { turn: { id: "previous", status: "interrupted" } });
       finish("interrupted", "interrupted");

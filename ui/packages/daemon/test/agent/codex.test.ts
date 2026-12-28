@@ -9,6 +9,7 @@ import { profileEnvironment } from "../../src/native/account.ts";
 import { type Bridge, openBridge } from "../../src/native/bridge.ts";
 import { openCodex } from "../../src/native/codex.ts";
 import { NativeConversation } from "../../src/native/conversation.ts";
+import { within } from "../kernel/support.ts";
 import { Signals } from "../workspace/harness.ts";
 
 async function setup(
@@ -18,6 +19,7 @@ async function setup(
   login = "approved@example.invalid",
   bridge?: Bridge["config"],
   thinkingLevel?: string,
+  waitForDelivery?: (published: number) => Promise<void> | undefined,
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "codex-thread-")));
   const events: ThreadEvent[] = [];
@@ -34,6 +36,7 @@ async function setup(
       {
         command: [process.execPath, fileURLToPath(new URL("../fixtures/codex-peer.ts", import.meta.url)), variant],
         cwd: root,
+        ...(waitForDelivery && { waitForDelivery: () => waitForDelivery(events.length) }),
         login,
         env: profileEnvironment("codex", { home: root }),
         access: full ? "full" : "supervised",
@@ -161,6 +164,80 @@ test("supervised approvals belong to one interaction and full mode never waits f
     } finally {
       await close();
     }
+  }
+});
+
+// spec: DMN-2119, DMN-1731
+test("Stop reaches Codex during a pause in delivery of early notifications", async () => {
+  const pause = Promise.withResolvers<void>();
+  const reached = Promise.withResolvers<void>();
+  const interrupted = Promise.withResolvers<void>();
+  const watch = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch() {
+      interrupted.resolve();
+      return new Response("ok");
+    },
+  });
+  try {
+    const f = await setup(true, undefined, `watch-interrupt-${watch.port}`, undefined, undefined, undefined, (n) => {
+      if (n < 100) return;
+      reached.resolve();
+      return pause.promise;
+    });
+    try {
+      await f.agent.say({ text: "held burst", when: "alone" });
+      await within("delivery to pause", reached.promise, undefined, 2000);
+      const stop = f.agent.stop(null);
+      try {
+        await within("the interrupt before delivery resumes", interrupted.promise, undefined, 2000);
+      } finally {
+        pause.resolve();
+        await stop;
+      }
+      expect(await f.settled.next()).toBe(true);
+    } finally {
+      pause.resolve();
+      await f.close();
+    }
+  } finally {
+    await watch.stop(true);
+  }
+}, 10000);
+
+// spec: DMN-2119, DMN-2117, DMN-1731
+test.each(["early burst", "long tools"])("Codex pauses %s for delivery without overtaking the turn", async (text) => {
+  const pause = Promise.withResolvers<void>();
+  const reached = Promise.withResolvers<number>();
+  let held = false;
+  const { agent, events, settled, close } = await setup(
+    true,
+    undefined,
+    "normal",
+    undefined,
+    undefined,
+    undefined,
+    (n) => {
+      if (n < 100 || held) return;
+      held = true;
+      reached.resolve(n);
+      return pause.promise;
+    },
+  );
+  try {
+    const accepted = agent.say({ text, when: "alone" });
+    const done = settled.next();
+    const count = await Promise.race([reached.promise, done.then(() => -1)]);
+    expect(count).toBeGreaterThanOrEqual(100);
+    expect(events.length).toBe(count);
+    pause.resolve();
+    await accepted;
+    expect(await done).toBe(false);
+    expect(JSON.stringify(events.slice(-4))).toContain(text === "early burst" ? "accepted" : "finished");
+  } finally {
+    pause.resolve();
+    await close();
   }
 });
 

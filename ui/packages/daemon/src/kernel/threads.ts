@@ -33,8 +33,8 @@ import type { Harness } from "../agent/harness.ts";
 import { complete, managed, offered } from "../agent/offer.ts";
 import { Operations } from "../agent/operations.ts";
 import type { Permit } from "../agent/tasks.ts";
-import { asking, readNotice } from "../capability.ts";
-import { ThreadNotices } from "../contracts.ts";
+import { asking, readNotice, serve } from "../capability.ts";
+import { ThreadDelivery, ThreadNotices } from "../contracts.ts";
 import { startFailure } from "../refusal.ts";
 import { RpcFailure } from "../rpc.ts";
 import { Host } from "../supervisor.ts";
@@ -523,6 +523,8 @@ export class ThreadRuntime {
       },
       {
         attach: (endpoint) => {
+          // The port delivers in order. By this call, push has consumed all preceding notices (DMN-2119).
+          serve(endpoint, ThreadDelivery, { delivered: () => null });
           endpoint.onNotice(ThreadNotices.event, (payload) => {
             const event = readNotice(payload);
             this.push(

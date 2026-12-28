@@ -4,7 +4,7 @@ import { isObject } from "@omfp/core";
 export async function readFrames(
   stream: ReadableStream<Uint8Array>,
   limit: number,
-  receive: (frame: Record<string, unknown>) => boolean | undefined,
+  receive: (frame: Record<string, unknown>) => boolean | undefined | Promise<boolean>,
   signal?: AbortSignal,
 ) {
   const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -36,7 +36,8 @@ export async function readFrames(
           if (line.trim()) {
             const frame: unknown = JSON.parse(line);
             if (!isObject(frame)) return "invalid";
-            if (receive(frame) === false) return;
+            const more = receive(frame);
+            if (more === false || (more instanceof Promise && !(await more))) return;
           }
         } catch {
           return "invalid";

@@ -1,13 +1,14 @@
 /**
  * The native agent keeps its own session. This projection supplies cold window history and an exclusive
- * dispatch receipt. A missing completion survives worker or daemon loss (DMN-1734).
+ * dispatch receipt. A missing completion survives worker or daemon loss (DMN-1734). Cold and resumed
+ * readers validate one row at a time in the same SQLite snapshot (DMN-2116).
  */
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { activity, decode, type ThreadEvent } from "@omfp/core";
+import { type AgentMessage, activity, decode, type ThreadEvent } from "@omfp/core";
 import { EFFECT_UNKNOWN } from "@omfp/protocol";
-import { readNotice } from "../capability.ts";
+import { readSavedMessage } from "../capability.ts";
 import { RpcFailure } from "../rpc.ts";
 import { nativeRefusal, UnresolvedTurn } from "./resources.ts";
 
@@ -85,31 +86,46 @@ export function openJournal(owner: Owner) {
         EFFECT_UNKNOWN,
       );
   };
+  const transcript = (session: string) => {
+    const messages: AgentMessage[] = [];
+    const rows = db.query<{ seq: number; message: string }, []>("SELECT seq,message FROM messages ORDER BY seq");
+    for (const row of rows.iterate()) {
+      try {
+        messages.push(readSavedMessage(row.message));
+      } catch (error) {
+        if (!(error instanceof SyntaxError || error instanceof decode.Invalid)) throw error;
+        throw new RpcFailure(
+          "internal",
+          `Cannot restore native message ${row.seq}. The transcript was left unchanged. Check the saved journal.`,
+          { seq: row.seq, reason: error instanceof SyntaxError ? "invalid_json" : "invalid_message" },
+        );
+      }
+    }
+    Object.freeze(messages);
+    return Object.freeze({
+      kind: "history" as const,
+      session: Object.freeze({ session_id: session, session_file: `omfp:thread/${owner.threadId}`, resumed: true }),
+      messages,
+    });
+  };
   let emitted = false;
   return {
     [Symbol.dispose]() {
       db.close();
     },
     resume,
-    history() {
+    history: db.transaction(() => {
       const { session } = state();
-      if (!session) return undefined;
-      const messages = db
-        .query<{ message: string }, []>("SELECT message FROM messages ORDER BY seq")
-        .all()
-        .map((row) => JSON.parse(row.message) as unknown);
-      const history = readNotice({
-        kind: "history",
-        session: { session_id: session, session_file: `omfp:thread/${owner.threadId}`, resumed: true },
-        messages,
-      });
-      if (history.kind !== "history")
+      return session ? transcript(session) : undefined;
+    }),
+    resumeHistory: db.transaction((session: string) => {
+      if (resume() !== session)
         throw new RpcFailure(
-          "internal",
-          "A native transcript must provide history. The session cannot be restored. Check the journal format.",
+          "conflict",
+          "The worker did not resume the original native session. No history was replaced. Check the saved thread.",
         );
-      return history;
-    },
+      return transcript(session);
+    }),
     note(event: ThreadEvent) {
       const step = activity(event);
       if (step?.type !== "message_end") return;

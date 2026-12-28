@@ -25,6 +25,8 @@ export interface Harness<Init extends AgentScope = AgentScope> {
   readonly initial: ReturnType<typeof offer>;
   create?(dir: string): void;
   history(dir: string): Promise<Extract<ThreadEvent, { kind: "history" }> | undefined>;
+  /** A harness with a local journal can restore it by session ID without cloning it over the port (DMN-2116). */
+  resumeHistory?(dir: string, sessionId: string): Extract<ThreadEvent, { kind: "history" }>;
   /** Check installation before spawning. Rebuild the input at each restart. */
   prepare(): (scope: AgentScope, thread: ThreadRuntime) => Init;
 }

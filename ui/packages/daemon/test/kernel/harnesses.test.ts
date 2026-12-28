@@ -1,4 +1,5 @@
 // Native conversation through the daemon, its WebSocket and real worker supervision (PRT-639, DMN-1735).
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -7,7 +8,7 @@ import { CallError, effectUnknown } from "../../../client/src/index.ts";
 import { configured } from "./profiles.ts";
 import { client, RawSocket, removeDir, until } from "./support.ts";
 
-// spec: DMN-2115, DMN-1731, DMN-1734, DMN-1776
+// spec: DMN-2115, DMN-2116, DMN-1731, DMN-1734, DMN-1776
 test("a long Codex turn settles its journal and accepts Status? on the same thread after restart", async () => {
   const f = configured();
   f.write([f.codex]);
@@ -40,6 +41,14 @@ test("a long Codex turn settles its journal and accepts Status? on the same thre
     expect(live.transcript.at(-1)?.message.content).toEqual([{ type: "text", text: "finished" }]);
     c.close();
     await t.stop();
+    // Expand an opaque field in the test journal past the aggregate worker-event budget.
+    // Each individual message still fits. Both cold hydration and worker startup must succeed.
+    {
+      using db = new Database(join(t.dataDir, "threads", threadId, "sessions", "native.sqlite"));
+      db.query("UPDATE messages SET message=json_set(message, '$.extra', json(?)) WHERE seq<=1024").run(
+        JSON.stringify(Array(1024).fill(0)),
+      );
+    }
     t = await f.launch();
     c = client(t.daemon);
     c.subscribe(threadTopic(threadId));
@@ -49,6 +58,7 @@ test("a long Codex turn settles its journal and accepts Status? on the same thre
     expect(cold.transcript.length).toBe(live.transcript.length);
     expect(cold.transcript.filter((entry) => entry.message.role === "toolResult").length).toBe(8301);
     expect(cold.session?.session_id).toBe("thread-native");
+    expect(cold.transcript.at(-1)?.message.content).toEqual([{ type: "text", text: "finished" }]);
     await c.call("thread.prompt", { threadId, text: "Status?" });
     await until(c, "same-thread follow-up", (m) => {
       const state = m.thread(threadId)?.state;

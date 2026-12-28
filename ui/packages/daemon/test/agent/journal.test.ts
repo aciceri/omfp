@@ -23,6 +23,35 @@ function fixture() {
 }
 const message = wireEvent({ type: "message_end", message: { role: "user", timestamp: 1, content: "first" } });
 
+// spec: DMN-2116, DMN-1734
+test("cold history validates each saved message independently and never returns a corrupt prefix", async () => {
+  using f = fixture();
+  using journal = openJournal(f.owner);
+  await journal.run("native", async () => journal.note(message));
+  using db = new Database(join(f.owner.sessionDir, "native.sqlite"));
+  const insert = db.query("INSERT INTO messages(message) VALUES (?)");
+  const row = JSON.stringify({ role: "assistant", content: [], extra: Array(1024).fill(0) });
+  db.transaction(() => {
+    for (let i = 0; i < 1024; ++i) insert.run(row);
+    insert.run(JSON.stringify({ role: "user", timestamp: 2, content: "last" }));
+  })();
+  const history = journal.history();
+  expect(history?.messages).toHaveLength(1026);
+  expect(history?.messages[0]?.content).toBe("first");
+  expect(history?.messages.at(-1)?.content).toBe("last");
+  expect(Object.isFrozen(history?.messages)).toBe(true);
+  expect(Object.isFrozen(Reflect.get(history?.messages[1024] ?? {}, "extra"))).toBe(true);
+  expect(() => journal.resumeHistory("wrong")).toThrow(/original native session/);
+  expect(journal.resumeHistory("native").messages).toHaveLength(1026);
+
+  for (const bad of ["{", '{"role":"forged"}', JSON.stringify({ role: "user", extra: Array(1_000_001).fill(0) })]) {
+    const { lastInsertRowid } = insert.run(bad);
+    expect(() => journal.history()).toThrow(/message 1027/);
+    db.query("DELETE FROM messages WHERE seq=?").run(lastInsertRowid);
+  }
+  expect(journal.resume()).toBe("native");
+});
+
 // spec: DMN-1734
 test("a cold reader taking a snapshot during the last message cannot interrupt terminal evidence", async () => {
   using f = fixture();
@@ -90,6 +119,7 @@ test("a competing start, worker loss and reopening cannot silently repeat an unc
   using later = openJournal(f.owner);
   expect(later.history()?.messages).toHaveLength(1);
   expect(() => later.resume()).toThrow(/uncertain/);
+  expect(() => later.resumeHistory("assigned")).toThrow(/uncertain/);
   await expect(
     later.run("assigned", async () => {
       ++sends;

@@ -523,7 +523,14 @@ export class ThreadRuntime {
       },
       {
         attach: (endpoint) => {
-          endpoint.onNotice(ThreadNotices.event, (payload) => this.push(readNotice(payload)));
+          endpoint.onNotice(ThreadNotices.event, (payload) => {
+            const event = readNotice(payload);
+            this.push(
+              event.kind === "history" && event.session.resumed && harness.resumeHistory
+                ? harness.resumeHistory(sessionDir, event.session.session_id)
+                : event,
+            );
+          });
           harness.tools?.attach(endpoint, this);
         },
         accept: (value) => {

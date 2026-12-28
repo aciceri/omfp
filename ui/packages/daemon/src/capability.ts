@@ -3,7 +3,7 @@
  * and its workers share a build and a private port. No request survives replacement of either endpoint.
  */
 
-import { decode, workerEvent } from "@omfp/core";
+import { agentMessage, decode, workerEvent } from "@omfp/core";
 import { EFFECT_UNKNOWN } from "@omfp/protocol";
 import { type Endpoint, RpcFailure } from "./rpc.ts";
 
@@ -91,6 +91,13 @@ function receive<T>(read: decode.Decoder<T>, raw: unknown, name: string, side: "
 /** One-way private notices also cross a lifetime boundary. A bad notice retires only its worker. */
 export function readNotice(raw: unknown) {
   return receive(workerEvent, raw, "thread.event", "notice");
+}
+
+/** A journal row is one owned JSON message. Bound and freeze its open fields independently (DMN-2116). */
+export function readSavedMessage(text: string) {
+  const message = agentMessage(JSON.parse(text));
+  checkData(message, true);
+  return message;
 }
 
 /** Limit even opaque data on the port. A cloned graph may contain cycles, sparse arrays or non-JSON objects. */

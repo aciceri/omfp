@@ -53,6 +53,10 @@ export function nativeHarness(
       using journal = openJournal(owner(dir));
       return journal.history();
     },
+    resumeHistory(dir, sessionId) {
+      using journal = openJournal(owner(dir));
+      return journal.resumeHistory(sessionId);
+    },
     prepare: () => (scope, thread) => {
       const project = thread.workspace.path;
       resolveProfile(configDir, project, binding, prior);

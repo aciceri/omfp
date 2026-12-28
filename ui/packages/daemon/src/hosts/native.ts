@@ -43,7 +43,6 @@ serveHost<NativeInit>(async (endpoint, init) => {
       endpoint.notify(ThreadNotices.event, event);
     };
     const resume = journal.resume();
-    const history = journal.history();
     // ACP replaces its connection every turn. Its adapter owns a fresh helper on each pipe.
     const bridge = tools === "omfp" && kind !== "antigravity" ? connectBridge(endpoint) : undefined;
     if (bridge) resources.defer("bridge", () => bridge.close());
@@ -116,13 +115,12 @@ serveHost<NativeInit>(async (endpoint, init) => {
         );
     }
     const sessionFile = `omfp:thread/${threadId}`;
-    publish(
-      history ?? {
-        kind: "history",
-        session: { session_id: session.id, session_file: sessionFile, resumed: false },
-        messages: [],
-      },
-    );
+    // The kernel reads the owned journal on resume. Only session identity crosses this port (DMN-2116).
+    publish({
+      kind: "history",
+      session: { session_id: session.id, session_file: sessionFile, resumed: resume !== undefined },
+      messages: [],
+    });
     const ready = readyWithOperations(
       endpoint,
       { sessionId: session.id, sessionFile, resumed: resume !== undefined },

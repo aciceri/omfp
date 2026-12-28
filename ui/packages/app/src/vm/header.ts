@@ -12,6 +12,7 @@ import {
   type Handoff,
   HarnessCatalog,
   HarnessIdentity,
+  NativeModelId,
   ProfileName,
   type ThreadSession,
   type ThreadSummary,
@@ -79,6 +80,8 @@ export function decodeHarnesses(value: unknown) {
   if (!catalog) return;
   const offers = new Set(catalog.profiles.map((p) => p.offer));
   if (offers.size !== catalog.profiles.length) return;
+  if (catalog.defaultOffer !== undefined && !offers.has(catalog.defaultOffer)) return;
+  if (catalog.frontier?.kind === "auto" && catalog.defaultOffer === undefined) return;
   for (const profile of catalog.profiles) {
     Object.freeze(profile.identity);
     Object.freeze(profile);
@@ -89,7 +92,19 @@ export function decodeHarnesses(value: unknown) {
 
 /** The account the owner's configuration starts a new chat on (UI-2050). */
 export function defaultHarness(catalog: HarnessCatalog | undefined) {
+  if (catalog?.frontier?.kind === "choose") return undefined;
   return catalog?.profiles.find((p) => p.offer === catalog.defaultOffer);
+}
+
+/** UI-2141. A browser preference never stores an offer. Compare every public part of the fresh grant. */
+const Pin = decode.exact(decode.struct({ identity: decode.exact(HarnessIdentity), model: NativeModelId }));
+export type DraftPin = decode.Of<typeof Pin>;
+export function decodeDraftPin(raw: unknown) {
+  return raw === null ? null : decode.decodeOrUndefined(Pin, raw);
+}
+export function pinnedProfile(catalog: HarnessCatalog, pin: DraftPin) {
+  const identity = JSON.stringify(HarnessIdentity(pin.identity));
+  return catalog.profiles.find((profile) => JSON.stringify(profile.identity) === identity);
 }
 
 /** A new writable thread on the selected account. A source exists only for a handoff (UI-1739, UI-1749). */

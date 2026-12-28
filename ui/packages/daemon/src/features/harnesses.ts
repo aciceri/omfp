@@ -1,11 +1,19 @@
 /** A workspace-scoped current offer is required to create a native thread (PRT-639, DMN-1735). */
 import { createHmac } from "node:crypto";
 import { decode, isObject } from "@omfp/core";
-import { type AvailableModels, Handoff, type HarnessCatalog, type ThreadSummary } from "@omfp/protocol";
+import {
+  type AvailableModels,
+  DefaultSelection,
+  Handoff,
+  type HarnessCatalog,
+  NativeModelId,
+  type ThreadSummary,
+} from "@omfp/protocol";
 import type { Binding } from "../agent/binding.ts";
 import type { CallContext, KernelContext, NewThread } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
 import { secret } from "../kernel/ids.ts";
+import { draftDefaults, planReading } from "../native/frontier.ts";
 import type { NativeModels } from "../native/models.ts";
 import { machine, resolveProfile } from "../native/profiles.ts";
 import { piUnavailable } from "../pi/launch.ts";
@@ -29,16 +37,16 @@ export function installHarnesses(
   function eligible(workspaceId: string, call: CallContext) {
     requireWindow(call);
     const workspace = k.workspaces.require(workspaceId);
-    const { profiles, defaultSwarmAccess, preferred } = machine(k.paths.configDir, workspace.path);
-    const offers = profiles.map(({ binding }) => ({
-      binding,
+    const { profiles, defaultSwarmAccess, preferences } = machine(k.paths.configDir, workspace.path);
+    const offers = profiles.map((profile) => ({
+      profile,
       // The window can detect a change without receiving paths, email addresses or a stable fingerprint.
-      offer: createHmac("sha256", epoch).update(workspace.id).update(binding.revision).digest("hex"),
+      offer: createHmac("sha256", epoch).update(workspace.id).update(profile.binding.revision).digest("hex"),
     }));
-    return { offers, defaultSwarmAccess, preferred };
+    return { offers, defaultSwarmAccess, preferences, path: workspace.path };
   }
   function selected(workspaceId: string, requested: string, access: string | undefined, call: CallContext) {
-    const profile = eligible(workspaceId, call).offers.find((p) => p.offer === requested);
+    const profile = eligible(workspaceId, call).offers.find((p) => p.offer === requested)?.profile;
     if (!profile || (access !== undefined && profile.binding.identity.access !== access))
       throw new RpcFailure(
         "conflict",
@@ -46,19 +54,24 @@ export function installHarnesses(
       );
     return profile.binding;
   }
-  installSwarms(k, (workspaceId, call) => eligible(workspaceId, call).offers);
-  k.methods.define("harnesses.list", (raw, call): HarnessCatalog => {
-    const { offers, defaultSwarmAccess, preferred } = eligible(
-      new Params("harnesses.list", raw).string("workspaceId"),
-      call,
-    );
-    const first = offers.find((o) => o.binding.identity.id === preferred);
+  installSwarms(k, (workspaceId, call) =>
+    eligible(workspaceId, call).offers.map(({ offer, profile }) => ({ offer, binding: profile.binding })),
+  );
+  async function catalog(workspaceId: string, call: CallContext): Promise<HarnessCatalog> {
+    requireWindow(call);
+    const reading = await planReading(k.user, call);
+    // Read grants after the asynchronous observation. The offer still needs selection at creation.
+    const available = eligible(workspaceId, call);
+    const { offers, defaultSwarmAccess } = available;
     return {
-      ...(first && { defaultOffer: first.offer }),
-      profiles: offers.map(({ offer, binding }) => ({ offer, identity: binding.identity })),
+      ...draftDefaults(reading, available, native, Date.now()),
+      profiles: offers.map(({ offer, profile }) => ({ offer, identity: profile.binding.identity })),
       ...(defaultSwarmAccess && { defaultSwarmAccess }),
     };
-  });
+  }
+  k.methods.define("harnesses.list", (raw, call) =>
+    catalog(new Params("harnesses.list", raw).string("workspaceId"), call),
+  );
   function profileOf(workspaceId: string, binding: Binding) {
     const { path } = k.workspaces.require(workspaceId);
     return { path, profile: resolveProfile(k.paths.configDir, path, binding) };
@@ -69,13 +82,23 @@ export function installHarnesses(
     const { profile, path } = profileOf(workspaceId, selected(workspaceId, params.string("offer"), undefined, call));
     return { models: [...(await native.list(profile, path))] };
   });
-  k.methods.define("harnesses.create", (raw, call) => {
+  k.methods.define("harnesses.create", async (raw, call) => {
     const params = new Params("harnesses.create", raw);
     if (
       !isObject(raw) ||
       Object.keys(raw).some(
         (key) =>
-          !["workspaceId", "offer", "access", "prompt", "images", "title", "model", "thinkingLevel"].includes(key),
+          ![
+            "workspaceId",
+            "offer",
+            "access",
+            "prompt",
+            "images",
+            "title",
+            "model",
+            "thinkingLevel",
+            "selection",
+          ].includes(key),
       )
     )
       throw params.invalid("Choose a current offer. Launch settings belong to the daemon.");
@@ -89,15 +112,38 @@ export function installHarnesses(
       (typeof thinkingLevel !== "string" || !/^[A-Za-z0-9._-]{1,64}$/.test(thinkingLevel))
     )
       throw params.invalid("Choose a valid reasoning level.");
-    const harness = selected(workspaceId, requested, access, call);
+    let harness = selected(workspaceId, requested, access, call);
     const model = params.raw("model");
+    const rawSelection = params.raw("selection");
+    const selection = decode.decodeOrUndefined(DefaultSelection, rawSelection);
+    if (rawSelection !== undefined && (selection === undefined || model === undefined || model === null))
+      throw params.invalid("A new chat default needs an exact model and either an automatic or pinned selection.");
     if (model !== undefined && model !== null) {
-      if (typeof model !== "string" || !/^[A-Za-z0-9][\w.:/@[\]-]{0,127}$/.test(model))
-        throw params.invalid("Choose a valid model.");
-      // A list read before tells. Otherwise the first turn does: a chat never waits for the list.
+      if (decode.decodeOrUndefined(NativeModelId, model) === undefined) throw params.invalid("Choose a valid model.");
       const { profile, path } = profileOf(workspaceId, harness);
-      const known = native.peek(profile, path);
-      if (known && !known.some((one) => one.id === model))
+      if (selection) {
+        // Even a fast first send must confirm the specific model before creating anything.
+        const models = await native.list(profile, path, "confirm");
+        if (
+          !models.some(
+            (one) =>
+              one.id === model && one.provider === harness.identity.kind && (selection === "pinned" || !one.older),
+          )
+        )
+          throw new RpcFailure(
+            "conflict",
+            "The default model is unavailable on this account. Nothing was sent. Choose an available model.",
+          );
+        if (selection === "auto") {
+          const fresh = await catalog(workspaceId, call);
+          if (fresh.frontier?.kind !== "auto" || fresh.defaultOffer !== requested || fresh.frontier.model !== model)
+            throw new RpcFailure(
+              "conflict",
+              "The automatic model or its allowance changed. Nothing was sent. Open the model picker and review the current choices.",
+            );
+        }
+        harness = selected(workspaceId, requested, access, call);
+      } else if (native.peek(profile, path)?.some((one) => one.id === model) === false)
         throw params.invalid(`This account does not offer the model ${model}. Choose one of its list.`);
     }
     const title = params.optionalString("title");

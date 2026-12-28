@@ -126,20 +126,57 @@ The message box starts with a button naming the model and its effort. It opens t
 account and the efforts of the chosen model. The models come from that account's own CLI, so the list is what its plan
 offers; earlier models are behind **Show more**.
 
-- In a new chat, choose any account, model and effort before the first message. The next new chat on that account starts
-  with the same model and effort, in this browser.
+- In a new chat, choose any account, model and effort before the first message. This browser remembers the last
+  model and effort on each account unless you set a default or your daemon chooses by plan allowance.
 - In an existing chat, change the model or effort at any time, also while it is stopped. The change applies from the
   next turn and stays with the chat. An effort the new model does not take changes to that model's default.
 - A chat keeps its account. **Other account…** starts a linked chat on another one.
 
 `:model` opens the same list.
 
+### Set a default for new chats
+
+Choose a native account and model in a new chat, then press **Use for new chats**. The choice applies to this
+workspace in this browser. You can still pick another model for one draft. **Use automatic** returns to the
+daemon's recommendation. On a machine without allowance readings, **Clear default** returns to the profile order.
+Existing chats keep their model.
+
+### Choose by remaining plan allowance
+
+The daemon owner can define `harnesses.allowances` in the user init file. Return an observation like this one
+from a trusted local quota reader. Use the original measurement time in Unix milliseconds. Include only frontier
+models you want to use automatically, with exact CLI IDs and the smallest percentage left across each model's
+applicable plan limits. Leave out extra credits, paid overage and unknown balances.
+
+```ts
+ctx.methods.define("harnesses.allowances", async () => {
+  const { at, remaining } = await readOfficePlan()
+  return {
+    version: 1,
+    at,
+    models: [{ profile: "office", kind: "claude", account: "company", model: "claude-opus-5-6", remaining }],
+  }
+})
+```
+
+Provide your own `readOfficePlan` using your provider's quota reports. The daemon compares at most 64 entries.
+The largest remaining percentage wins among eligible profiles in `prefer` with the same access, tools and login
+checks as the first choice. Ties follow the workspace order, then the order of the entries. A percentage measures
+a share of a plan. The number of messages that share buys varies by provider and model.
+
+If a reading is over five minutes old, invalid or exhausted, choose an account and model yourself. If the
+recommendation changes while you type, open the picker to review it. The daemon checks the choice again before
+creating the chat. The provider controls charges and any paid usage after plan limits. A pin bypasses quota ranking.
+
+Upgrade the daemon and windows together before enabling the hook. An older window follows the account default
+and ignores the allowance policy. An older daemon rejects a pinned request. Clear the pin before rolling back.
+
 ## Use a profile in every workspace
 
 List a folder in `workspacesIn` to offer a profile in every workspace directly inside it, including
 the ones you create later. Use the resolved path. `workspaces` still adds single projects.
 
-`prefer` sets the order of the accounts. A new chat starts on the first profile its workspace may
+`prefer` sets the order of the accounts. Without a pin or allowance policy, a new chat starts on the first profile its workspace may
 use. An entry in `overlays` puts other profiles first in one workspace. Neither gives a profile access
 to a workspace.
 

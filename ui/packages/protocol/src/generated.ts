@@ -4,7 +4,7 @@
 
 import type { ProcessState } from "@omfp/core";
 import type * as Chats from "./handoffs.ts";
-import type { ForkOrigin, Handoff, HarnessCatalog, HarnessIdentity } from "./harness.ts";
+import type { DefaultSelection, ForkOrigin, Handoff, HarnessCatalog, HarnessIdentity } from "./harness.ts";
 import type {
   CreatedBy,
   JobInfo,
@@ -2694,6 +2694,8 @@ export interface Methods {
       access: HarnessIdentity["access"];
       /** The `id` of a model of the account's `harnesses.models` (PRT-732). */
       model?: string;
+      /** Recheck the exact default model and, for automatic choices, its allowance before creation (PRT-748). */
+      selection?: DefaultSelection;
     };
     result: ThreadSummary;
   };

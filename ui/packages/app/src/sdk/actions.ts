@@ -7,6 +7,7 @@ import { CallError, effectUnknown } from "@omfp/client";
 import { compactNumber } from "@omfp/kit";
 import {
   type CloseJobs,
+  type HarnessCatalog,
   type HarnessIdentity,
   type HarnessOption,
   INDEX_TOPIC,
@@ -18,7 +19,14 @@ import { strings } from "../strings/index.ts";
 import { isSkippedCompaction, tokensBefore } from "../vm/compaction.ts";
 import { isBlank, isEmpty, isShellWithFiles, promptText, restoreFailedPrompt } from "../vm/composer.ts";
 import { canReceiveNote } from "../vm/handoffs.ts";
-import { createdThreadId, decodeHarnesses, defaultHarness, type ModelChoice, splitModel } from "../vm/header.ts";
+import {
+  createdThreadId,
+  decodeHarnesses,
+  defaultHarness,
+  type ModelChoice,
+  pinnedProfile,
+  splitModel,
+} from "../vm/header.ts";
 import { adoptDraft, dropDraft } from "../vm/tab-choices.ts";
 import { displayTitle, selectionAfterClosing } from "../vm/threads.ts";
 import { messageEntryId } from "../vm/tree.ts";
@@ -38,6 +46,7 @@ import {
   type Draft,
   type DraftThread,
   draftKey,
+  draftPin,
   ERRORS,
   FOCUS_COMPOSER,
   LAST_MODELS,
@@ -474,6 +483,30 @@ function accountKey(account: Pick<HarnessIdentity, "id"> | undefined): string {
   return account === undefined ? "omfp:pi" : account.id;
 }
 
+/** UI-2140, UI-2141. Opening the picker and sending before it loads must resolve the same model.
+ * Only a catalog without a default or a pin may use the historical implicit Pi selection. */
+export function defaultDraft(
+  window: OmfpHost["window"],
+  workspaceId: string,
+  catalog: HarnessCatalog,
+): DraftThread | "choose" | undefined {
+  const pin = window.get(draftPin(workspaceId));
+  const harness = pin ? pinnedProfile(catalog, pin) : defaultHarness(catalog);
+  const choice = pin ? { kind: "pinned" as const, model: pin.model } : catalog.frontier;
+  if (!harness) return choice ? "choose" : undefined;
+  if (!choice) return draftOn(window, workspaceId, harness);
+  if (choice.kind === "choose") return "choose";
+  const model = `${harness.identity.kind}/${choice.model}`;
+  const last = window.get(LAST_MODELS)[accountKey(harness.identity)];
+  return {
+    workspaceId,
+    harness,
+    model,
+    selection: choice.kind,
+    ...(last?.model === model && last.thinkingLevel !== undefined && { thinkingLevel: last.thinkingLevel }),
+  };
+}
+
 /** {@link ThreadActions.openDraft}. */
 function openDraft(host: OmfpHost, workspaceId: string): void {
   const { window } = host;
@@ -529,6 +562,7 @@ async function createFromDraft(
     if (
       next?.workspaceId !== draft.workspaceId ||
       next.model !== draft.model ||
+      next.selection !== draft.selection ||
       next.thinkingLevel !== draft.thinkingLevel ||
       next.harness !== draft.harness
     ) {
@@ -554,8 +588,12 @@ async function createFromDraft(
         reportError(host, strings.shell.header.profileError);
         return;
       }
-      const harness = defaultHarness(catalog);
-      if (harness) chosen = draftOn(window, draft.workspaceId, harness);
+      const preset = defaultDraft(window, draft.workspaceId, catalog);
+      if (preset === "choose") {
+        reportError(host, strings.shell.switcher.chooseManually);
+        return;
+      }
+      if (preset) chosen = preset;
       if (!available()) return;
     }
     if (reads.length > 0) {
@@ -633,6 +671,7 @@ async function submitDraft(
             workspaceId: draft.workspaceId,
             offer: draft.harness.offer,
             access: draft.harness.identity.access,
+            ...(draft.selection && { selection: draft.selection }),
             ...(nativeModel === undefined ? {} : { model: nativeModel }),
             ...(draft.thinkingLevel === undefined ? {} : { thinkingLevel: draft.thinkingLevel }),
             ...input,

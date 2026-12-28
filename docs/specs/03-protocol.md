@@ -1,6 +1,7 @@
 # 03 — UI ↔ daemon protocol
 
 AI-assisted updates to the agent contracts by OpenAI Codex (GPT-6). Reasoning effort unavailable.
+AI-assisted update to new chat defaults by OpenAI Codex (GPT-6). Reasoning effort unavailable.
 
 One WebSocket per client; JSON frames. Windows subscribe to topics and call methods; a thread's topic carries pi's
 session events as the reducer of `@omfp/core` consumes them (D-26). Methods a workspace defines are reached through
@@ -61,6 +62,7 @@ session events as the reducer of `@omfp/core` consumes them (D-26). Methods a wo
 | PRT-651 | A launch MAY set `repairOn` to one local pool member for checked delivery. Omission disables repair. Only the daemon MAY attach repair evidence with the observed destination, reviewed input commits and, for failed tests, the failed candidate. |
 | PRT-652 | `harnesses.list` MAY include `defaultSwarmAccess` (`full` or `supervised`) for the requested workspace. Absence means supervised. Only the local catalog sets this preference. Every `swarms.start` still requires an explicit access mode and eligible pool (PRT-640). |
 | PRT-730 | `harnesses.list` MUST return profiles in the workspace's order (DMN-2031) and MAY include `defaultOffer`, the offer a new chat starts on. Absence means the owner set no default. `harnesses.create` still requires an explicit offer and access. |
+| PRT-748 | The optional `frontier` on `harnesses.list` takes precedence over PRT-730. `{ kind: "auto", model, remaining }` MUST name an exact model on `defaultOffer` with a percentage in (0, 100]. `{ kind: "choose" }` requires a deliberate choice. `harnesses.create` MAY include `selection` set to `auto` or `pinned` with a model. A changed or unavailable selection MUST fail with `conflict` before creation. Omitting `selection` keeps PRT-732. |
 | PRT-731 | A model in `harnesses.models` and `thread.models` MAY carry `description`, `thinkingLevels` (the levels it takes, weakest first; empty or absent when there is no choice), `defaultThinkingLevel` (one of them), `isDefault` (what the account runs when none was chosen) and `older` (still offered but no longer put first by its harness). |
 | PRT-732 | `harnesses.models { workspaceId, offer }` MUST return the models of that profile's account without creating a thread, a stale offer being refused as in `harnesses.create`. `harnesses.create` MAY take `model`, a model `id` of that list; one the known list lacks MUST be refused with `bad_request` before a thread exists. |
 | PRT-656 | A native `antigravity` profile MAY use native or OMFP tools. It MUST have `checksLogin: false`. Upgrade the daemon and clients before enabling the bridge. A reader that cannot interpret a profile MUST NOT silently substitute a different harness or tool set. |

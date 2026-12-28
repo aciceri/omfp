@@ -1,9 +1,9 @@
 /** Window state slots shared by several widgets and the frame. Widget-private slots live next to their widget. */
 
 import type { ImageContent } from "@omfp/core";
-import type { HarnessOption, InboxEntry, RunInfo } from "@omfp/protocol";
+import type { DefaultSelection, HarnessOption, InboxEntry, RunInfo } from "@omfp/protocol";
 import type { Binding } from "../keymap/keymap.ts";
-import { decodeModelChoices, type ModelChoice } from "../vm/header.ts";
+import { type DraftPin, decodeDraftPin, decodeModelChoices, type ModelChoice } from "../vm/header.ts";
 import { decodeHiddenTabs, type HiddenTabs, NO_HIDDEN_TABS } from "../vm/hidden-tabs.ts";
 import { decodeTabChoices, NO_TAB_CHOICES, type TabChoices } from "../vm/tab-choices.ts";
 import { decodeViewChoices, NO_VIEW_CHOICES, type ViewChoices } from "../vm/view-choices.ts";
@@ -138,7 +138,19 @@ export const PENDING_TAB = windowKey<PendingTab | undefined>("pendingTab", undef
 /** A model and an effort belong to the account they were chosen on. A native offer is scoped to one workspace and
  * daemon. */
 export type DraftThread = { readonly workspaceId: string } & ModelChoice &
-  ({ readonly pi?: true; readonly harness?: never } | { readonly pi?: never; readonly harness: HarnessOption });
+  (
+    | { readonly pi?: true; readonly harness?: never; readonly selection?: never }
+    | {
+        readonly pi?: never;
+        readonly harness: HarnessOption;
+        readonly selection?: DefaultSelection;
+      }
+  );
+
+/** A workspace's choice in this browser (UI-2141). Null follows the daemon's default. */
+export function draftPin(workspaceId: string) {
+  return windowKey<DraftPin | null>(`newChatDefault/${workspaceId}`, null, decodeDraftPin);
+}
 
 /** Whether the user has yet to choose: only then may the configured default apply (UI-2050). `pi` records that Pi
  * was chosen by hand; a chosen Pi model or effort says the same. */

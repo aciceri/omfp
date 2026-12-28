@@ -74,7 +74,10 @@ function parse(text: string): unknown {
 
 export class NativeModels {
   readonly #entries = new Map<string, Entry>();
-  constructor(private readonly read: (request: ModelsRequest) => Promise<Models> = ask) {}
+  constructor(
+    private readonly read: (request: ModelsRequest) => Promise<Models> = ask,
+    private readonly now = Date.now,
+  ) {}
 
   #key({ binding, home, store, command, sdk, model }: LocalProfile, cwd: string) {
     // A project's own settings can name another default, so the lists of two projects can differ in it.
@@ -86,7 +89,7 @@ export class NativeModels {
     return this.#entries.get(this.#key(profile, cwd))?.models;
   }
 
-  async list(profile: LocalProfile, cwd: string): Promise<Models> {
+  async list(profile: LocalProfile, cwd: string, purpose: "browse" | "confirm" = "browse"): Promise<Models> {
     const key = this.#key(profile, cwd);
     let entry = this.#entries.get(key);
     if (!entry) {
@@ -94,7 +97,8 @@ export class NativeModels {
       this.#entries.set(key, entry);
     }
     const kept = entry;
-    if (kept.models === undefined || Date.now() - kept.at > FRESH_MS) {
+    const age = this.now() - kept.at;
+    if (kept.models === undefined || age < 0 || age > FRESH_MS) {
       kept.reading ??= this.read({
         kind: profile.binding.identity.kind,
         command: profile.command,
@@ -105,13 +109,14 @@ export class NativeModels {
       })
         .then((models) => {
           kept.models = models;
-          kept.at = Date.now();
+          kept.at = this.now();
           return models;
         })
         .finally(() => {
           delete kept.reading;
         });
     }
+    if (kept.reading && purpose === "confirm") return kept.reading;
     if (kept.models === undefined) return (await kept.reading) ?? [];
     // An aged list stays in use when it cannot be read again.
     void kept.reading?.catch(() => undefined);

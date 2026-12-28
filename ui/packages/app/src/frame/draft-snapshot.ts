@@ -2,7 +2,7 @@
  * decoders. Only composer keys can be installed. An invalid destination must never fall back to another account. */
 
 import { decode, isObject } from "@omfp/core";
-import { HarnessOption } from "@omfp/protocol";
+import { DefaultSelection, HarnessOption, NativeModelId } from "@omfp/protocol";
 import {
   DRAFT_MESSAGE,
   DRAFT_READS,
@@ -14,6 +14,7 @@ import {
 } from "../sdk/keys.ts";
 import type { WindowKey, WindowStore } from "../sdk/window-store.ts";
 import { isEmpty } from "../vm/composer.ts";
+import { splitModel } from "../vm/header.ts";
 import type { DraftSnapshot } from "./draft-storage.ts";
 
 const PREFIX = "draft/";
@@ -68,14 +69,20 @@ const destination = struct({
   thinkingLevel: optional(str),
   pi: optional(where(decode.bool, (pi) => pi)),
   harness: optional(HarnessOption),
+  selection: optional(DefaultSelection),
 });
 
 function readThread(value: unknown): DraftThread {
-  const { pi, harness, ...choice } = destination(value);
+  const { pi, harness, selection, ...choice } = destination(value);
+  if (selection !== undefined) {
+    const model = choice.model === undefined ? undefined : splitModel(choice.model);
+    if (!model || !harness || model.provider !== harness.identity.kind) decode.fail();
+    NativeModelId(model.modelId);
+  }
   if (harness) {
     if (pi) decode.fail();
     Object.freeze(harness.identity);
-    return Object.freeze({ ...choice, harness: Object.freeze(harness) });
+    return Object.freeze({ ...choice, harness: Object.freeze(harness), ...(selection && { selection }) });
   }
   return Object.freeze(pi ? { ...choice, pi: true as const } : choice);
 }

@@ -51,10 +51,28 @@ export const HarnessOption = struct({
   staging: decode.optional(bool),
 });
 export type HarnessOption = Readonly<decode.Of<typeof HarnessOption>>;
+/** The native CLI's model id, without an OMFP provider prefix (PRT-732, PRT-748). */
+export const NativeModelId = where(str, (s) => /^[A-Za-z0-9][\w.:/@[\]-]{0,127}$/.test(s));
+/** An explicit default carries an exact native model. A manual selection omits this field (PRT-748). */
+export const DefaultSelection = oneOf(["auto", "pinned"]);
+export type DefaultSelection = decode.Of<typeof DefaultSelection>;
+/** Only the local default's included allowance goes to a window. A missing reading is never unlimited. */
+const Frontier = decode.tagged("kind", {
+  auto: decode.exact(
+    struct({
+      kind: oneOf(["auto"]),
+      model: NativeModelId,
+      remaining: where(decode.num, (n) => n > 0 && n <= 100),
+    }),
+  ),
+  choose: decode.exact(struct({ kind: oneOf(["choose"]) })),
+});
 export const HarnessCatalog = struct({
   defaultSwarmAccess: decode.optional(HarnessAccess),
   /** The offer a new chat starts on (PRT-730). */
   defaultOffer: decode.optional(Offer),
+  /** PRT-748. When present, apply this policy before the legacy account default. */
+  frontier: decode.optional(Frontier),
   profiles: decode.bounded(HarnessOption, 64),
   unavailable: decode.optional(where(decode.int, (n) => n >= 0 && n <= 32)),
 });

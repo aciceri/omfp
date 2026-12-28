@@ -352,6 +352,16 @@ export const shell = {
   /** The model switcher in the message box (UI-2052..UI-2054). */
   switcher: {
     label: "Model and effort",
+    automatic: (left: number, model?: string) =>
+      `Auto · ${model ? `${model} · ` : ""}${left < 0.1 ? "<0.1" : Number(left.toFixed(1))}% left`,
+    chooseManually: "The default is unavailable. Choose an account and model to send this draft.",
+    noAllowance: "No fresh plan allowance. Choose an account and model.",
+    unavailable: "Default unavailable. Choose another account or model.",
+    pin: "Use for new chats",
+    pinned: "Default for this workspace in this browser",
+    reset: "Use automatic",
+    unpin: "Clear default",
+    forWorkspace: "New chats in this workspace and browser",
     effort: "Effort",
     isDefault: "Default",
     noEffort: "This model has no effort setting.",

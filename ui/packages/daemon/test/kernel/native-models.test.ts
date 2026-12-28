@@ -157,15 +157,18 @@ test("a level the model does not take gives way to its default, then to its stro
   expect(levelFor({ thinkingLevels: [] }, "high")).toBeUndefined();
 });
 
-// spec: DMN-2050
-test("one list serves the profiles of an account, concurrent asks share a read, and a failure is asked again", async () => {
+function profile(id: string): LocalProfile {
   const identity = { id: "A", kind: "codex", node: "n", account: "a", access: "full", tools: "omfp" } as const;
-  const profile = (id: string): LocalProfile => ({
+  return {
     binding: { version: 1, identity: { ...identity, id, checksLogin: false }, revision: id },
     home: "/home/a",
     command: ["/bin/codex"],
     slots: 1,
-  });
+  };
+}
+
+// spec: DMN-2050
+test("one list serves the profiles of an account, concurrent asks share a read, and a failure is asked again", async () => {
   const models = [{ provider: "codex", id: "a", name: "A" }];
   let reads = 0;
   let fail = true;
@@ -184,4 +187,24 @@ test("one list serves the profiles of an account, concurrent asks share a read, 
   expect(native.peek(profile("B"), "/w")).toBe(a);
   await native.list(profile("A"), "/other");
   expect(reads).toBe(3);
+});
+
+// spec: DMN-2098, PRT-748
+test("the picker can browse an old list but a default must await its renewal, including a failed one", async () => {
+  const account = profile("A");
+  let now = 100;
+  const first = [{ provider: "codex", id: "old", name: "Old" }];
+  const next = Promise.withResolvers<never>();
+  let reads = 0;
+  const native = new NativeModels(
+    async () => (++reads === 1 ? first : next.promise),
+    () => now,
+  );
+  expect(await native.list(account, "/w", "confirm")).toBe(first);
+  now += 601_000;
+  expect(await native.list(account, "/w")).toBe(first);
+  const confirmed = native.list(account, "/w", "confirm");
+  next.reject(new Error("provider offline"));
+  await expect(confirmed).rejects.toThrow("provider offline");
+  expect(reads).toBe(2);
 });

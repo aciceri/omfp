@@ -5,6 +5,7 @@ import type { ReleaseStatus } from "@omfp/protocol";
 import { act, cleanup, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { indexHtml, pageMark, releaseMark } from "../../index-html.ts";
+import { readSnapshot, snapshot } from "../../src/frame/draft-snapshot.ts";
 import type { DraftDevice, DraftStorage } from "../../src/frame/draft-storage.ts";
 import { UpdateNotice } from "../../src/frame/update-notice.tsx";
 import { browserUpdates, hasDrafts, restoreDrafts, type Updates } from "../../src/frame/updates.ts";
@@ -14,6 +15,7 @@ import {
   DRAFT_READS,
   DRAFT_THREAD,
   draftKey,
+  draftPin,
   ERRORS,
   NO_DEFAULT_ACCOUNT,
   SUCCESSES,
@@ -24,6 +26,38 @@ import { renderWithHost, testHost } from "../support/host.tsx";
 afterEach(cleanup);
 
 const DRAFT = { text: "half a thought", images: [], pastes: [] };
+
+// spec: UI-2140, UI-2141, UI-2123
+test("a saved default is not an unsent message, and restoring a real draft keeps its confirmation check", () => {
+  const { host } = testHost();
+  const identity = {
+    id: "Home",
+    kind: "codex",
+    node: "desk",
+    account: "work",
+    access: "full",
+    tools: "omfp",
+    checksLogin: false,
+  } as const;
+  const harness = { identity, offer: "a".repeat(64) };
+  host.window.set(draftPin("w1"), { identity, model: "main" });
+  expect(hasDrafts(host)).toBe(false);
+  host.window.set(DRAFT_MESSAGE, DRAFT);
+  for (const selection of ["auto", "pinned"] as const) {
+    const thread = { workspaceId: "w1", harness, model: "codex/main", selection };
+    host.window.set(DRAFT_THREAD, thread);
+    const original = snapshot(host.window);
+    expect(readSnapshot(structuredClone(original))).toEqual(original);
+    for (const invalid of [
+      { model: "claude/main" },
+      { model: undefined },
+      { harness: undefined, pi: true },
+      { selection: "fallback" },
+    ]) {
+      expect(() => readSnapshot({ ...original, thread: { ...thread, ...invalid } })).toThrow("invalid wire value");
+    }
+  }
+});
 
 function fakeUpdates(more: Partial<Updates> = {}) {
   let hidden = false;

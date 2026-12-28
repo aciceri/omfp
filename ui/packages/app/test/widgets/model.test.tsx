@@ -8,6 +8,7 @@ import userEvent from "@testing-library/user-event";
 import {
   AUTH_REVISION,
   DRAFT_THREAD,
+  draftPin,
   ERRORS,
   FRAME_LAYOUT,
   LAST_MODELS,
@@ -150,6 +151,107 @@ function openDraft(answers: Partial<Record<CallMethod, unknown>> = {}, prepare?:
 const shown = (textContent: string) => waitFor(() => expect(switcher().textContent).toBe(textContent));
 
 describe("a new chat's switcher", () => {
+  const automatic = {
+    profiles: [home, codex],
+    defaultOffer: home.offer,
+    frontier: { kind: "auto", model: "big-5", remaining: 93.5 },
+  };
+
+  // spec: UI-2140, PRT-748
+  test("the automatic frontier wins over history. Changing effort alone keeps its first-send check", async () => {
+    const { client, user } = openDraft({ "harnesses.list": automatic }, (host) =>
+      host.window.set(LAST_MODELS, { Home: { model: "claude/small-4" } }),
+    );
+    await shown("Big 5medium");
+    await openSwitcher(user);
+    expect(screen.getByTestId("new-chat-default").textContent).toContain("93.5% left");
+    await pick(user, "low");
+    await closeSwitcher(user);
+    await user.keyboard("start{Enter}");
+    expect(params(client, "harnesses.create")).toEqual([
+      {
+        workspaceId: "w1",
+        offer: home.offer,
+        access: "full",
+        model: "big-5",
+        thinkingLevel: "low",
+        selection: "auto",
+        prompt: "start",
+      },
+    ]);
+  });
+
+  // spec: UI-2140, UI-2141
+  test("a hand-picked model stays for this message, can be pinned across reloads, and can return to automatic", async () => {
+    const first = openDraft({ "harnesses.list": automatic });
+    await shown("Big 5medium");
+    await pick(first.user, "Mid 5");
+    expect(first.host.window.get(DRAFT_THREAD)).not.toHaveProperty("selection");
+    await first.user.click(screen.getByRole("button", { name: "Use for new chats" }));
+    const key = draftPin("w1");
+    const kept = first.host.window.get(key);
+    expect(kept).toEqual({ identity, model: "mid-5" });
+    expect(key.persist?.(JSON.parse(JSON.stringify(kept)))).toEqual(kept);
+    expect(key.persist?.({ ...kept, model: "bad id" })).toBeUndefined();
+    expect(first.host.window.get(draftPin("w2"))).toBeNull();
+    cleanup();
+    const { user, host } = openDraft(
+      {
+        "harnesses.list": {
+          ...automatic,
+          profiles: [{ ...home, offer: "d".repeat(64) }, codex],
+          defaultOffer: "d".repeat(64),
+        },
+      },
+      (next) => next.window.set(key, kept),
+    );
+    await shown("Mid 5high");
+    expect(host.window.get(DRAFT_THREAD)?.harness?.offer).toBe("d".repeat(64));
+    await openSwitcher(user);
+    await user.click(screen.getByRole("button", { name: "Use automatic" }));
+    expect(host.window.get(key)).toBeNull();
+    await shown("Big 5medium");
+  });
+
+  // spec: UI-2141
+  test("a pin cannot follow a reused profile name onto a different account", async () => {
+    const { host, user } = openDraft({ "harnesses.list": automatic }, (next) =>
+      next.window.set(draftPin("w1"), { identity: { ...identity, account: "former" }, model: "mid-5" }),
+    );
+    await openSwitcher(user);
+    await waitFor(() => expect(screen.getByTestId("new-chat-default").textContent).toContain("unavailable"));
+    expect(host.window.get(DRAFT_THREAD)?.harness).toBeUndefined();
+    await pick(user, /^Pi/);
+    expect(host.window.get(DRAFT_THREAD)?.pi).toBe(true);
+  });
+
+  // spec: UI-2140
+  test("a changed recommendation is reviewed in the picker before it can replace the displayed model", async () => {
+    const { client, user, host } = openDraft({ "harnesses.list": automatic });
+    await shown("Big 5medium");
+    answerAll(client, {
+      "harnesses.list": { ...automatic, frontier: { kind: "auto", model: "mid-5", remaining: 82 } },
+    });
+    await openSwitcher(user);
+    await waitFor(() => expect(screen.getByTestId("new-chat-default").textContent).toContain("82% left"));
+    expect(host.window.get(DRAFT_THREAD)?.model).toBe("claude/big-5");
+    await user.click(screen.getByRole("button", { name: "Use automatic" }));
+    await shown("Mid 5high");
+    expect(host.window.get(DRAFT_THREAD)?.selection).toBe("auto");
+  });
+
+  // spec: UI-2140
+  test("a missing automatic model is not silently replaced by the CLI default", async () => {
+    const { host, user } = openDraft({
+      "harnesses.list": { ...automatic, frontier: { ...automatic.frontier, model: "gone" } },
+    });
+    await openSwitcher(user);
+    await waitFor(() => expect(screen.getByTestId("new-chat-default").textContent).toContain("unavailable"));
+    expect(host.window.get(DRAFT_THREAD)?.model).toBe("claude/gone");
+    await pick(user, "Mid 5");
+    expect(host.window.get(DRAFT_THREAD)?.model).toBe("claude/mid-5");
+    expect(host.window.get(DRAFT_THREAD)).not.toHaveProperty("selection");
+  });
   // spec: UI-2052, UI-2053
   test("the button names the account's default model and effort; one visit picks account, model and effort", async () => {
     const { client, host, user } = openDraft();

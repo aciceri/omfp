@@ -5,7 +5,15 @@ import { CallError } from "@omfp/client";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createKeyHandler } from "../../src/keymap/handler.ts";
-import { DRAFT_MESSAGE, DRAFT_THREAD, draftKey, ERRORS, SELECTED_THREAD, threadActions } from "../../src/sdk/index.ts";
+import {
+  DRAFT_MESSAGE,
+  DRAFT_THREAD,
+  draftKey,
+  draftPin,
+  ERRORS,
+  SELECTED_THREAD,
+  threadActions,
+} from "../../src/sdk/index.ts";
 import { FILE_QUERY_DELAY_MS } from "../../src/widgets/chat/completion.tsx";
 import { ChatWidget } from "../../src/widgets/chat/index.ts";
 import { ClockContext } from "../../src/widgets/chat/state.ts";
@@ -75,6 +83,60 @@ describe("the configured default account (UI-2050)", () => {
   ];
   const codex = { offer: "b".repeat(64), identity: { ...identity, id: "Codex", kind: "codex" } } as const;
   const catalog = { profiles: [claude, codex], defaultOffer: claude.offer };
+
+  // spec: UI-2140, PRT-748
+  test("a send before account discovery carries the same exact automatic model as the switcher", async () => {
+    const { client, user } = setup(undefined, { accounts: false });
+    await user.type(screen.getByTestId("composer-input"), "quick{Enter}");
+    await act(async () => {
+      for (const call of client.callsTo("harnesses.list"))
+        call.resolve({
+          ...catalog,
+          frontier: { kind: "auto", model: "big", remaining: 87 },
+        });
+    });
+    expect(client.callsTo("threads.create")).toHaveLength(0);
+    expect(client.callsTo("harnesses.create").map((c) => c.params)).toEqual([
+      { workspaceId: "w1", offer: claude.offer, access: "full", model: "big", selection: "auto", prompt: "quick" },
+    ]);
+  });
+
+  // spec: UI-2141, PRT-748
+  test("a pin also wins before the catalog arrives and asks the daemon to verify the exact model", async () => {
+    const { client, user, host } = setup(undefined, { accounts: false });
+    act(() => host.window.set(draftPin("w1"), { identity, model: "small" }));
+    await user.type(screen.getByTestId("composer-input"), "quick{Enter}");
+    await act(async () => {
+      for (const call of client.callsTo("harnesses.list"))
+        call.resolve({
+          ...catalog,
+          defaultOffer: codex.offer,
+          frontier: { kind: "auto", model: "another", remaining: 87 },
+        });
+    });
+    expect(client.callsTo("threads.create")).toHaveLength(0);
+    expect(client.callsTo("harnesses.create").map((c) => c.params)).toEqual([
+      { workspaceId: "w1", offer: claude.offer, access: "full", model: "small", selection: "pinned", prompt: "quick" },
+    ]);
+  });
+
+  // spec: UI-2140, PRT-748
+  test.each([
+    { ...catalog, frontier: { kind: "choose" } },
+    { ...catalog, frontier: { kind: "auto", model: "big", remaining: 0 } },
+    { ...catalog, defaultOffer: "c".repeat(64), frontier: { kind: "auto", model: "big", remaining: 50 } },
+  ])("an unresolved automatic choice keeps the message until an account is chosen", async (answer) => {
+    const { client, user, host } = setup(undefined, { accounts: false });
+    await act(async () => client.callsTo("harnesses.list")[0]?.resolve(answer));
+    await user.type(screen.getByTestId("composer-input"), "review{Enter}");
+    await act(async () => {
+      for (const call of client.callsTo("harnesses.list")) call.resolve(answer);
+    });
+    expect(client.callsTo("threads.create")).toHaveLength(0);
+    expect(client.callsTo("harnesses.create")).toHaveLength(0);
+    expect(host.window.get(DRAFT_MESSAGE).text).toBe("review");
+    expect(host.window.get(ERRORS).length).toBeGreaterThan(0);
+  });
 
   // spec: UI-2050
   test("a new chat starts on it, a choice by hand stays, and another workspace starts on its own", async () => {

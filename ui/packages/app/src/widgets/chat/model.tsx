@@ -22,8 +22,9 @@ import {
   type DraftThread,
   decodeHarnesses,
   decodeModels,
-  defaultHarness,
+  defaultDraft,
   draftOn,
+  draftPin,
   effortLevels,
   FOCUS_COMPOSER,
   FRAME_LAYOUT,
@@ -54,7 +55,7 @@ import {
   useWindowState,
   withModel,
 } from "omfp/sdk";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useTouchTyping } from "./touch.ts";
 
 const text = strings.shell.switcher;
@@ -374,14 +375,15 @@ export function DraftSwitcher({ draft }: { draft: DraftThread }): ReactNode {
   const loading = listed.refreshing && listed.data === undefined;
   const failed = !loading && (listed.error !== undefined || (listed.data !== undefined && !catalog));
 
-  const preset = defaultHarness(catalog);
+  const [pin, setPin] = useWindowState(useMemo(() => draftPin(workspaceId), [workspaceId]));
+  const preset = catalog && defaultDraft(host.window, workspaceId, catalog);
   const [, setNoDefault] = useWindowState(NO_DEFAULT_ACCOUNT);
-  const none = catalog !== undefined && !failed && preset === undefined;
+  const none = catalog !== undefined && !listed.refreshing && !failed && preset === undefined;
   useEffect(() => setNoDefault(none ? workspaceId : undefined), [none, workspaceId, setNoDefault]);
   useEffect(() => {
-    if (preset === undefined || open || creating || !undecided(draft)) return;
-    setDraft((current) => (current === draft ? draftOn(host.window, workspaceId, preset) : current));
-  }, [preset, open, creating, draft, workspaceId, setDraft, host]);
+    if (!preset || preset === "choose" || listed.refreshing || failed || open || creating || !undecided(draft)) return;
+    setDraft((current) => (current === draft ? preset : current));
+  }, [preset, listed.refreshing, failed, open, creating, draft, setDraft]);
 
   const offered = useSupports("harnesses.models");
   const answered = useCall("harnesses.models", harness && offered ? { workspaceId, offer: harness.offer } : null);
@@ -395,11 +397,15 @@ export function DraftSwitcher({ draft }: { draft: DraftThread }): ReactNode {
 
   // A remembered model or effort the account no longer offers gives way to its default.
   const settled = harness ? answered.data !== undefined && !answered.refreshing : piDetails.modelsLoaded;
-  const goneModel = settled && models.length > 0 && draft.model !== undefined && current === undefined;
+  const goneModel =
+    settled &&
+    (models.length > 0 || draft.selection !== undefined) &&
+    draft.model !== undefined &&
+    current === undefined;
   const goneLevel =
     settled && effective !== undefined && draft.thinkingLevel !== undefined && !levels.includes(draft.thinkingLevel);
   useEffect(() => {
-    if (creating || (!goneModel && !goneLevel)) return;
+    if (creating || (goneModel && draft.selection) || (!goneModel && !goneLevel)) return;
     setDraft((shown) => {
       if (shown !== draft) return shown;
       const { model, thinkingLevel: _, ...rest } = shown;
@@ -407,8 +413,14 @@ export function DraftSwitcher({ draft }: { draft: DraftThread }): ReactNode {
     });
   }, [goneModel, goneLevel, creating, draft, setDraft]);
 
-  const noModels = harness === undefined && pi && piDetails.modelsLoaded && models.length === 0;
-  usePickModel(!creating && (pi || native), noModels && canLogIn && !native, () => setOpen(true));
+  const blocked = preset === "choose" && undecided(draft);
+  const noModels = !blocked && harness === undefined && pi && piDetails.modelsLoaded && models.length === 0;
+  const changeOpen = (next: boolean) => {
+    setOpen(next);
+    if (next && native && !listed.refreshing) listed.refresh();
+    if (next && harness && offered && !answered.refreshing) answered.refresh();
+  };
+  usePickModel(!creating && (pi || native), noModels && canLogIn && !native, () => changeOpen(true));
   if (!pi && !native && harness === undefined) return null;
 
   const choose = (choice: ModelChoice) => {
@@ -420,6 +432,27 @@ export function DraftSwitcher({ draft }: { draft: DraftThread }): ReactNode {
     );
   };
   const stale = harness !== undefined && catalog !== undefined && !profiles.some((p) => p.offer === harness.offer);
+  const unavailable =
+    (goneModel && draft.selection !== undefined) ||
+    (preset === "choose" && pin !== null) ||
+    (stale && !!draft.selection);
+  const suggested = catalog?.frontier?.kind === "auto" ? catalog.frontier : undefined;
+  const following =
+    draft.selection === "auto" &&
+    suggested !== undefined &&
+    catalog?.defaultOffer === harness?.offer &&
+    draft.model === `${harness?.identity.kind}/${suggested.model}`;
+  const selectedModel = effective && splitModel(effective.value);
+  const pinModel =
+    harness && !stale && selectedModel?.provider === harness.identity.kind ? selectedModel.modelId : undefined;
+  const pinned = pin && preset !== "choose" && preset?.harness?.offer === harness?.offer && pin.model === pinModel;
+  const reset = () => {
+    if (!catalog || creating) return;
+    setPin(null);
+    const next = defaultDraft(host.window, workspaceId, catalog);
+    setDraft((shown) => (shown === draft ? (next && next !== "choose" ? next : { workspaceId }) : shown));
+    if (next === "choose") listed.refresh();
+  };
   const accounts: Account[] = [
     ...(pi ? [{ id: "pi", title: header.pi, detail: text.piDetail, info: header.piSignIn }] : []),
     ...(stale
@@ -448,23 +481,25 @@ export function DraftSwitcher({ draft }: { draft: DraftThread }): ReactNode {
       : catalog !== undefined && profiles.length === 0
         ? `${header.noProfiles}. ${header.setupProfiles}`
         : undefined;
-  const chosen = harness?.offer ?? (pi ? "pi" : undefined);
+  const chosen = harness?.offer ?? (pi && !blocked ? "pi" : undefined);
   return (
     <>
       <Switcher
         fallback={
-          harness
-            ? header.profileTitle(harness.identity)
-            : pi
-              ? noModels
-                ? header.noModels
-                : text.piDefault
-              : header.chooseAccount
+          blocked
+            ? header.chooseAccount
+            : harness
+              ? header.profileTitle(harness.identity)
+              : pi
+                ? noModels
+                  ? header.noModels
+                  : text.piDefault
+                : header.chooseAccount
         }
-        owner={harness ? header.profileName(harness.identity) : pi ? header.pi : undefined}
-        models={models}
+        owner={harness ? header.profileName(harness.identity) : pi && !blocked ? header.pi : undefined}
+        models={blocked ? [] : models}
         empty={
-          harness === undefined && !pi
+          blocked || (harness === undefined && !pi)
             ? header.chooseAccount
             : harness && !offered
               ? text.noList
@@ -476,21 +511,21 @@ export function DraftSwitcher({ draft }: { draft: DraftThread }): ReactNode {
                     ? text.noList
                     : text.loading
         }
-        model={draft.model ?? effective?.value}
-        levels={levels}
-        level={draft.thinkingLevel ?? effective?.defaultThinkingLevel}
-        login={harness === undefined && pi && canLogIn}
+        model={blocked ? undefined : (draft.model ?? effective?.value)}
+        levels={blocked ? [] : levels}
+        level={blocked ? undefined : (draft.thinkingLevel ?? effective?.defaultThinkingLevel)}
+        login={!blocked && harness === undefined && pi && canLogIn}
         disabled={creating}
         isOpen={open && !creating}
-        onOpenChange={(next) => {
-          setOpen(next);
-          if (next && native && !listed.refreshing) listed.refresh();
-          if (next && harness && offered && !answered.refreshing) answered.refresh();
-        }}
+        onOpenChange={changeOpen}
         onModel={(option) => choose(withModel(draft, option))}
-        onLevel={(thinkingLevel) =>
-          choose({ ...(draft.model === undefined ? {} : { model: draft.model }), thinkingLevel })
-        }
+        onLevel={(thinkingLevel) => {
+          rememberChoice(host.window, harness?.identity, {
+            ...(draft.model === undefined ? {} : { model: draft.model }),
+            thinkingLevel,
+          });
+          setDraft((shown) => (shown === draft ? { ...shown, thinkingLevel } : shown));
+        }}
         accounts={
           native && (
             <div className="omfp-switcher__accounts">
@@ -535,14 +570,62 @@ export function DraftSwitcher({ draft }: { draft: DraftThread }): ReactNode {
             </div>
           )
         }
-      />
+      >
+        {native && (catalog?.frontier || pin || pinModel) && (
+          <div className="omfp-switcher__bound" data-testid="new-chat-default">
+            <span>
+              {unavailable
+                ? text.unavailable
+                : pinned
+                  ? text.pinned
+                  : suggested
+                    ? text.automatic(suggested.remaining, following ? undefined : suggested.model)
+                    : catalog?.frontier?.kind === "choose"
+                      ? text.noAllowance
+                      : text.forWorkspace}
+            </span>
+            {harness && pinModel && !pinned && (
+              <Button
+                size="sm"
+                variant="quiet"
+                isDisabled={creating || failed || listed.refreshing}
+                onPress={() => {
+                  setPin(Object.freeze({ identity: harness.identity, model: pinModel }));
+                  setDraft((shown) =>
+                    shown === draft
+                      ? {
+                          ...shown,
+                          harness,
+                          model: `${harness.identity.kind}/${pinModel}`,
+                          selection: "pinned",
+                        }
+                      : shown,
+                  );
+                }}
+              >
+                {text.pin}
+              </Button>
+            )}
+            {(pin || (suggested && !following)) && (
+              <Button
+                size="sm"
+                variant="quiet"
+                isDisabled={!catalog || creating || failed || listed.refreshing}
+                onPress={reset}
+              >
+                {catalog?.frontier ? text.reset : text.unpin}
+              </Button>
+            )}
+          </div>
+        )}
+      </Switcher>
       {noModels && canLogIn && <PiLogin />}
     </>
   );
 }
 
 function withoutChoice(draft: DraftThread): DraftThread {
-  const { model: _, thinkingLevel: __, ...rest } = draft;
+  const { model: _, thinkingLevel: __, selection: ___, ...rest } = draft;
   return rest;
 }
 

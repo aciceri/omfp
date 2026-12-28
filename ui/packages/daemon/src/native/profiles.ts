@@ -89,6 +89,8 @@ interface Machine {
   readonly profiles: readonly LocalProfile[];
   /** The profile a new chat starts on: the first of the workspace's order that it may use (DMN-2031). */
   readonly preferred?: string;
+  /** Named by the owner in the baseline or this workspace's overlay. Never inferred from file order. */
+  readonly preferences?: readonly string[];
 }
 const local: Machine = Object.freeze({ node: "local", slots: 32, profiles: Object.freeze([]) });
 export function machine(configDir: string | undefined, cwd: string): Machine {
@@ -245,7 +247,7 @@ export function machine(configDir: string | undefined, cwd: string): Machine {
     return Object.freeze({
       node: config.node,
       slots: config.slots ?? 32,
-      ...(preferred && { preferred }),
+      ...(preferred && { preferred, preferences: Object.freeze(order) }),
       profiles: Object.freeze(eligible),
       ...(config.defaultFullSwarmsIn?.includes(project) && { defaultSwarmAccess: "full" as const }),
     });

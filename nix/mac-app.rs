@@ -1,4 +1,4 @@
-//! ENV-083, ENV-084, ENV-086. Seal a Nix app once. Home Manager never writes inside a sealed copy.
+//! ENV-083, ENV-084, ENV-086, ENV-087. Seal a Nix app once. Home Manager never writes inside a sealed copy.
 use std::{
     env, fs,
     io::{self, Error, ErrorKind},
@@ -68,6 +68,43 @@ fn clear(path: &Path) -> io::Result<()> {
     }
 }
 
+// macOS identifies a running process by its executable's path. Once that file is deleted, the system refuses every
+// request to control the app through Accessibility, so window managers can no longer move its windows.
+const LSOF: &str = if cfg!(target_os = "macos") { "/usr/sbin/lsof" } else { "lsof" };
+
+fn in_use(app: &Path) -> io::Result<bool> {
+    let found = Command::new(LSOF)
+        .args(["-t", "+D"])
+        .arg(app)
+        .output()
+        .map_err(|e| Error::new(e.kind(), format!("Could not start {LSOF} ({e})")))?;
+    // lsof exits with 1 both when nothing has the files open and when it fails. Only a failure explains itself.
+    if found.stdout.is_empty() && !found.stderr.is_empty() {
+        return Err(Error::other(String::from_utf8_lossy(&found.stderr).trim().to_owned()));
+    }
+    Ok(!found.stdout.is_empty())
+}
+
+// Delete the replaced copies that no process runs from. The rest wait for a later activation.
+fn sweep(state: &Path) -> io::Result<()> {
+    for file in fs::read_dir(state)? {
+        let item = file?;
+        if !item.file_name().as_encoded_bytes().starts_with(b"old") || !item.file_type()?.is_dir() {
+            continue;
+        }
+        let path = item.path();
+        match in_use(&path) {
+            Ok(false) => clear(&path)?,
+            Ok(true) => eprintln!("omfp is still running from its previous version. Quit and reopen it to update."),
+            Err(e) => eprintln!(
+                "Could not tell whether omfp still runs from {} ({e}). Keeping it until the next activation.",
+                path.display()
+            ),
+        }
+    }
+    Ok(())
+}
+
 // A hard link beside the copy identifies the exact file we installed even after the store collects its source.
 // A manual copy has a different inode, even if its contents or version are the same.
 fn install(package: &Path, apps: &Path) -> io::Result<()> {
@@ -92,7 +129,6 @@ fn install(package: &Path, apps: &Path) -> io::Result<()> {
     name.push(key);
     let stamp = state.join(name);
     let new = state.join("new");
-    let old = state.join("old");
     let info = "Contents/Info.plist";
     let original = match dest.symlink_metadata() {
         Ok(meta) => Some(meta),
@@ -100,6 +136,8 @@ fn install(package: &Path, apps: &Path) -> io::Result<()> {
         Err(e) => return Err(e),
     };
     let present = original.is_some();
+    // The inode tells apart the copies that running apps still hold.
+    let old = state.join(format!("old-{}", original.as_ref().map_or(0, MetadataExt::ino)));
     let manifest = original
         .as_ref()
         .filter(|m| m.is_dir())
@@ -117,7 +155,7 @@ fn install(package: &Path, apps: &Path) -> io::Result<()> {
             .is_some_and(|m| m.is_file() && m.dev() == receipt.dev() && m.ino() == receipt.ino())
         {
             if item.path() == stamp {
-                return Ok(());
+                return sweep(&state);
             }
             owned = true;
         }
@@ -172,18 +210,17 @@ fn install(package: &Path, apps: &Path) -> io::Result<()> {
     if let Err(primary) = publish() {
         if present {
             fs::rename(&old, &dest).map_err(|cleanup| Error::other(format!(
-                "Installing failed ({primary}) and restoring the previous app failed ({cleanup}). Check .omfp-install/old before retrying."
+                "Installing failed ({primary}) and restoring the previous app failed ({cleanup}). Check {} before retrying.", old.display()
             )))?;
         }
         return Err(primary);
     }
-    clear(&old)?;
     for file in stamps {
         if file != stamp {
             fs::remove_file(file)?;
         }
     }
-    Ok(())
+    sweep(&state)
 }
 
 fn main() -> io::Result<()> {

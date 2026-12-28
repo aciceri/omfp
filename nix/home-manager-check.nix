@@ -1,10 +1,12 @@
-# ENV-066, ENV-080, ENV-081, ENV-084: the home-manager module evaluated with stand-ins for the home-manager options it reads and
+# ENV-066, ENV-080, ENV-081, ENV-084, ENV-087: the home-manager module evaluated with stand-ins for the home-manager options it reads and
 # sets (`home`, `systemd.user`, `assertions`), so `just package` catches a broken module without home-manager as a flake
 # input. Every system checks the Linux and the macOS unit, and runs the macOS activation step on a stand-in for the app.
 # The result is the units the module asks for, as JSON.
 {
   lib,
+  lsof,
   runCommand,
+  stdenv,
   writers,
   module,
   package,
@@ -138,6 +140,8 @@ runCommand "omfp-home-manager-unit.json"
       macos = macos.systemd.user.services.omfp;
     };
     passAsFile = [ "units" ];
+    # On macOS the activation step uses the system's lsof.
+    nativeBuildInputs = lib.optional stdenv.hostPlatform.isLinux lsof;
   }
   ''
     ${checkApp} ${macApp}

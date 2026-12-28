@@ -4,9 +4,9 @@
  * init files and widgets) whose commands answer for the target. A right click opens it, and `menu.open` (`Shift-F10`,
  * the menu key, `:menu`) on the focused target (UI-317). A touch's long press keeps the phone's own text selection
  * and menu (UI-314). Shift-right-click, a text field, selected text and a target without items keep the native menu,
- * as does a widget that handled the event; where the window answers every right click (UI-1005, `text-menu.ts`), a
- * text field and selected text get omfp's text menu instead and the rest no menu, Shift-right-click alone keeping
- * WebKit's. A right click in a native web view's page that the Linux window reports (UI-1007) opens the page's menu:
+ * as does a widget that handled the event. Where the window answers every right click (UI-1005, `text-menu.ts`),
+ * a field or a selection at the press (UI-2161) gets omfp's text menu. Shift-right-click keeps the native menu.
+ * A right click in a native web view's page that the Linux window reports (UI-1007) opens the page's menu:
  * editing, its link and image, back, forward, reload.
  */
 
@@ -36,7 +36,7 @@ import {
   useUrlActions,
 } from "../sdk/index.ts";
 import { strings } from "../strings/index.ts";
-import { ownsEveryMenu, selectedAt, type TextAction, type TextMenu, textMenuAt } from "./text-menu.ts";
+import { fieldMenuAt, ownsEveryMenu, selectionMenuAt, type TextAction, type TextMenu } from "./text-menu.ts";
 
 const text = strings.shell.contextMenu;
 
@@ -187,7 +187,14 @@ export function ContextMenuLayer(): ReactNode {
   useEffect(() => {
     /** The pointer of the last press, for engines whose `contextmenu` is no `PointerEvent` (Firefox). */
     let lastPointer = "";
+    // The secondary press can change focus and collapse a selection before contextmenu (UI-2161).
+    let pressed: { readonly element: Element; readonly menu: TextMenu } | undefined;
+    const cancelPress = () => {
+      pressed = undefined;
+    };
     const onContextMenu = (event: MouseEvent) => {
+      const press = pressed;
+      pressed = undefined;
       if (event.defaultPrevented || !(event.target instanceof Element)) {
         return;
       }
@@ -203,8 +210,9 @@ export function ContextMenuLayer(): ReactNode {
       const at = (shown: Element) =>
         event.clientX === 0 && event.clientY === 0 ? elementPoint(shown) : { x: event.clientX, y: event.clientY };
       // A text field, or selected text there: the text's menu, not the target's.
-      const onText = editable(element) || selectedAt(element);
-      const target = onText ? undefined : contextTargetAt(element);
+      const field = editable(element);
+      const selected = field ? undefined : press?.element === element ? press.menu : selectionMenuAt(element, event);
+      const target = field || selected ? undefined : contextTargetAt(element);
       if (target !== undefined) {
         const point = at(target.element);
         if (show(target, point.x, point.y)) {
@@ -217,7 +225,7 @@ export function ContextMenuLayer(): ReactNode {
         return;
       }
       event.preventDefault();
-      const menu = onText ? textMenuAt(element) : undefined;
+      const menu = field ? fieldMenuAt(element) : selected;
       if (menu !== undefined) {
         const point = at(element);
         place(textItems(host, menu), point.x, point.y);
@@ -225,6 +233,19 @@ export function ContextMenuLayer(): ReactNode {
     };
     const onPointerDown = (event: PointerEvent) => {
       lastPointer = event.pointerType;
+      pressed = undefined;
+      const element = event.target;
+      if (
+        (event.button === 2 || (event.button === 0 && event.ctrlKey)) &&
+        !event.shiftKey &&
+        lastPointer !== "touch" &&
+        ownsEveryMenu() &&
+        element instanceof Element &&
+        !editable(element)
+      ) {
+        const menu = selectionMenuAt(element, event);
+        if (menu) pressed = { element, menu };
+      }
     };
     // A right click in a native web view's page (UI-1007): the window's script dispatches it on the placeholder.
     const onPageMenu = (event: Event) => {
@@ -235,10 +256,14 @@ export function ContextMenuLayer(): ReactNode {
     };
     document.addEventListener("contextmenu", onContextMenu);
     document.addEventListener("pointerdown", onPointerDown, { capture: true });
+    document.addEventListener("pointercancel", cancelPress, { capture: true });
+    document.addEventListener("keydown", cancelPress, { capture: true });
     document.addEventListener(WEB_VIEW_MENU_EVENT, onPageMenu);
     return () => {
       document.removeEventListener("contextmenu", onContextMenu);
       document.removeEventListener("pointerdown", onPointerDown, { capture: true });
+      document.removeEventListener("pointercancel", cancelPress, { capture: true });
+      document.removeEventListener("keydown", cancelPress, { capture: true });
       document.removeEventListener(WEB_VIEW_MENU_EVENT, onPageMenu);
     };
   }, [host, urls, place, show]);

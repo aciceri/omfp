@@ -13,6 +13,7 @@ To roll back, reconcile outstanding runs and Git updates, stop the new daemon an
 the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a backup cannot undo a push.
 
 *AI-assisted migration and harness notes by OpenAI Codex (GPT-6). Reasoning effort unavailable.*
+*AI-assisted context menu notes by OpenAI Codex (GPT-6). Reasoning effort unavailable.*
 
 ### Added
 
@@ -130,6 +131,8 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Fixed
 
+- Right-clicking highlighted text in a chat and choosing **Copy** copies just the selection, even if the reply
+  changes while the menu is open.
 - Long Codex, Claude Code and Antigravity turns can keep working past 4,096 tool calls. Codex also stays connected
   past 8,192 completed items. Long Antigravity replies and permission sequences no longer cut off a turn.
 - Reopening a long native chat validates each saved message separately so the size of the combined history no

@@ -460,6 +460,8 @@ describe("in a window answering every right click", () => {
   afterEach(() => {
     Reflect.deleteProperty(window, "omfpOwnMenus");
     Reflect.deleteProperty(document, "execCommand");
+    Reflect.deleteProperty(navigator, "clipboard");
+    Reflect.deleteProperty(navigator, "userActivation");
     window.getSelection()?.removeAllRanges();
   });
 
@@ -534,14 +536,15 @@ describe("in a window answering every right click", () => {
     expect(ran.at(-1)?.slice(0, 2)).toEqual(["copy", "mail"]);
   });
 
-  // spec: UI-1006
-  test("selected text gets the text menu's Copy, even on a message, copying what the right click had selected", async () => {
+  // spec: UI-1006, UI-2161
+  test("without the Clipboard API the engine copies the restored selection on a message", async () => {
     const test = page(
       <div data-omfp-message="0" data-testid="message">
         first answer
       </div>,
     );
     const message = screen.getByTestId("message");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
     select(message);
     expect(fireEvent.contextMenu(message, { clientX: 5, clientY: 5 })).toBe(false);
     expect(screen.getByTestId("context-menu").dataset.target).toBe("text");
@@ -552,10 +555,100 @@ describe("in a window answering every right click", () => {
     expect(test.host.window.get(ERRORS)).toEqual([]);
   });
 
-  // spec: UI-1006
-  test("an editing command the window refuses says so", async () => {
+  // spec: UI-2161, UI-1006
+  test("Copy keeps a partial reply across a right press, a focus change and a replaced text node", async () => {
+    const test = transcript();
+    const answer = screen.getByText("first answer");
+    const node = answer.firstChild;
+    if (!(node instanceof Text)) throw new Error("Expected the reply paragraph to contain text");
+    const range = document.createRange();
+    range.setStart(node, 5);
+    range.setEnd(node, 10);
+    window.getSelection()?.addRange(range);
+    const click = { button: 2, clientX: 40, clientY: 50 };
+    fireEvent.pointerDown(answer, { ...click, pointerType: "mouse" });
+    window.getSelection()?.removeAllRanges();
+    expect(fireEvent.contextMenu(answer, click)).toBe(false);
+    expect(titles()).toEqual(["Copy"]);
+    node.replaceWith("the reply was redrawn");
+    select(messages()[0] as HTMLElement);
+    await test.user.click(item("Copy"));
+    expect(await navigator.clipboard.readText()).toBe(" answ");
+    expect(ran).toEqual([]);
+    expect(test.host.window.get(ERRORS)).toEqual([]);
+
+    // Another press without a selection still offers the normal message commands.
+    window.getSelection()?.removeAllRanges();
+    fireEvent.contextMenu(messages()[0] as HTMLElement, click);
+    expect(screen.getByTestId("context-menu").dataset.target).toBe("message");
+  });
+
+  // spec: UI-2161
+  test("a cancelled press cannot leave another right click a stale selection", () => {
+    transcript();
+    const answer = screen.getByText("first answer");
+    select(answer);
+    fireEvent.pointerDown(answer, { pointerType: "mouse", button: 2 });
+    fireEvent.pointerCancel(answer);
+    window.getSelection()?.removeAllRanges();
+    fireEvent.contextMenu(answer);
+    expect(screen.getByTestId("context-menu").dataset.target).toBe("message");
+  });
+
+  // spec: UI-2161
+  test("without a user gesture the desktop menu cannot write the selection", async () => {
+    const test = transcript();
+    const answer = screen.getByText("first answer");
+    select(answer);
+    const write = spyOn(navigator.clipboard, "writeText");
+    Object.defineProperty(navigator, "userActivation", { configurable: true, value: { isActive: false } });
+    try {
+      fireEvent.contextMenu(answer);
+      await test.user.click(item("Copy"));
+      expect(write).not.toHaveBeenCalled();
+      expect(ran).toEqual([]);
+      expect(test.host.window.get(ERRORS).map(({ text }) => text)).toEqual(["Copy did nothing: the window refused it"]);
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  // spec: UI-2161
+  test("a refused selection copy never tries a different clipboard action or discloses the text", async () => {
+    const test = transcript();
+    const answer = screen.getByText("first answer");
+    select(answer);
+    const write = spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied: first answer"));
+    try {
+      fireEvent.contextMenu(answer);
+      await test.user.click(item("Copy"));
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(write).toHaveBeenCalledWith("first answer");
+      expect(ran).toEqual([]);
+      expect(test.host.window.get(ERRORS).map(({ text }) => text)).toEqual(["Copy did nothing: the window refused it"]);
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  // spec: UI-2161
+  test("without the Clipboard API a changed selection cannot reach the native copy command", async () => {
+    const test = page(<p data-testid="text">first answer</p>);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+    const answer = screen.getByTestId("text");
+    select(answer);
+    fireEvent.contextMenu(answer);
+    answer.replaceChildren("another answer");
+    await test.user.click(item("Copy"));
+    expect(ran).toEqual([]);
+    expect(test.host.window.get(ERRORS).map(({ text }) => text)).toEqual(["Copy did nothing: the window refused it"]);
+  });
+
+  // spec: UI-1006, UI-2161
+  test("without the Clipboard API a refused editing command says so", async () => {
     answer = false;
     const test = page(<p data-testid="text">first answer</p>);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
     select(screen.getByTestId("text"));
     fireEvent.contextMenu(screen.getByTestId("text"), { clientX: 5, clientY: 5 });
     await test.user.click(item("Copy"));

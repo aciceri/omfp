@@ -1,8 +1,8 @@
 /**
  * L4: omfp's context menu (UI-314..UI-319) on messages, files and threads over a fake client: the right click, a
  * touch's long press left to the phone, the built-in items, the keyboard and the items a widget adds; in a window
- * answering every right click (UI-1005), the text menu of text fields and selected text (UI-1006); over a native web
- * view's page (UI-1007).
+ * answering every right click (UI-1005), the text menu of fields and selections (UI-1006, UI-2161), links (UI-2162)
+ * and a web view's page (UI-1007).
  */
 
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
@@ -34,19 +34,19 @@ afterEach(() => {
   restoreLayout();
 });
 
-const HISTORY: ThreadEvent[] = [
+const history = (answer: string): ThreadEvent[] => [
   {
     kind: "history",
     session: { session_id: "s", resumed: true },
     messages: [
       { role: "user", content: "first question", timestamp: 1 },
-      { role: "assistant", content: [{ type: "text", text: "first answer" }], timestamp: 2 },
+      { role: "assistant", content: [{ type: "text", text: answer }], timestamp: 2 },
       { role: "user", content: "second question", timestamp: 3 },
     ],
   } as ThreadEvent,
 ];
 
-/** omp's tree for {@link HISTORY}: one branch. */
+/** omp's tree for {@link history}: one branch. */
 const TREE = {
   leafId: "u2",
   tree: [
@@ -71,15 +71,15 @@ const GLOBAL = (
   <GlobalCommands viewIds={[]} currentView={undefined} widgets={[]} addWidget={() => Promise.resolve(false)} />
 );
 
-/** The transcript of {@link HISTORY} with the context menu, and `extra` beside it. */
-function transcript(extra: ReactNode = null) {
+/** The transcript of {@link history} with the context menu, and `extra` beside it. */
+function transcript(extra: ReactNode = null, answer = "first answer") {
   const rendered = renderThread(
     <>
       <ContextMenuLayer />
       <TranscriptWidget />
       {extra}
     </>,
-    HISTORY,
+    history(answer),
   );
   rendered.client.answers.set("thread.tree", () => TREE);
   rendered.client.answers.set("threads.fork", () => ({ ...summary("01F"), title: "01T (fork)" }));
@@ -384,7 +384,7 @@ describe("the context menu", () => {
       test.host.commands.run("menu.open");
     });
     expect(test.host.window.get(ERRORS).map(({ text }) => text)).toEqual([
-      "The focus is on nothing with a menu: focus a message (j and k), a file or a thread",
+      "Focus a message (j and k), a web link, a file or a thread to open its menu",
     ]);
     expect(screen.queryByTestId("context-menu")).toBeNull();
 
@@ -430,6 +430,87 @@ describe("the context menu", () => {
     await test.user.click(item("Pin"));
     expect(ran).toEqual([["2"]]);
     expect(test.client.callsTo("threads.fork")).toEqual([]);
+  });
+});
+
+describe("links in a message", () => {
+  const href = "https://example.org:8443/path?q=two%20words&lang=en#part";
+  const linked = () => transcript(null, `[**Read more**](${href})`);
+  afterEach(() => {
+    Reflect.deleteProperty(window, "omfpOpenExternal");
+    Reflect.deleteProperty(window, "omfpOwnMenus");
+    window.getSelection()?.removeAllRanges();
+  });
+
+  // spec: UI-2162, UI-314
+  test("a nested label opens its original destination only on request, through the desktop bridge", async () => {
+    const opened: string[] = [];
+    Object.assign(window, { omfpOwnMenus: true, omfpOpenExternal: (url: string) => opened.push(url) });
+    const test = linked();
+    const inner = screen.getByText("Read more");
+    expect(fireEvent.contextMenu(inner, { shiftKey: true })).toBe(true);
+    expect(screen.queryByTestId("context-menu")).toBeNull();
+    expect(fireEvent.contextMenu(inner)).toBe(false);
+    expect(titles()).toEqual(["Open link in browser", "Copy link"]);
+    expect(opened).toEqual([]);
+    screen.getByRole("link", { hidden: true }).setAttribute("href", "https://changed.example/");
+    await test.user.click(item("Open link in browser"));
+    expect(opened).toEqual([href]);
+  });
+
+  // spec: UI-2162, UI-2161
+  test("Copy on a highlighted link copies the label while Copy link copies its address", async () => {
+    Object.assign(window, { omfpOwnMenus: true });
+    const test = linked();
+    const inner = screen.getByText("Read more");
+    select(inner);
+    fireEvent.contextMenu(inner);
+    expect(titles()).toEqual(["Copy", "Open link in browser", "Copy link"]);
+    await test.user.click(item("Copy"));
+    expect(await navigator.clipboard.readText()).toBe("Read more");
+    select(inner);
+    fireEvent.contextMenu(inner);
+    await test.user.click(item("Copy link"));
+    await waitFor(async () => expect(await navigator.clipboard.readText()).toBe(href));
+  });
+
+  // spec: UI-2162, UI-317
+  test("the focused link opens an isolated tab when there is no desktop bridge", async () => {
+    const test = linked();
+    const open = spyOn(window, "open").mockReturnValue(null);
+    try {
+      act(() => screen.getByRole("link").focus());
+      act(() => {
+        test.host.commands.run("menu.open");
+      });
+      await test.user.click(item("Open link in browser"));
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(open).toHaveBeenCalledWith(href, "_blank", "noopener");
+    } finally {
+      open.mockRestore();
+    }
+  });
+
+  // spec: UI-2162, UI-314
+  test("internal, malformed and non-web destinations cannot acquire browser actions from their label", async () => {
+    const test = linked();
+    const link = screen.getByRole("link");
+    const inner = screen.getByText("Read more");
+    inner.textContent = href;
+    for (const target of [
+      "#thread=t1",
+      "/doc",
+      location.origin,
+      "omfp://thread/t1",
+      "file:///a",
+      "javascript:void(0)",
+      "http://[",
+    ]) {
+      link.setAttribute("href", target);
+      fireEvent.contextMenu(inner);
+      expect(screen.getByTestId("context-menu").dataset.target).toBe("message");
+      await test.user.keyboard("{Escape}");
+    }
   });
 });
 

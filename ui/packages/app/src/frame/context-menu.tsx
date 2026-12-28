@@ -6,6 +6,7 @@
  * and menu (UI-314). Shift-right-click, a text field, selected text and a target without items keep the native menu,
  * as does a widget that handled the event. Where the window answers every right click (UI-1005, `text-menu.ts`),
  * a field or a selection at the press (UI-2161) gets omfp's text menu. Shift-right-click keeps the native menu.
+ * A web address (UI-2162) gets its own actions alongside Copy when the address is highlighted.
  * A right click in a native web view's page that the Linux window reports (UI-1007) opens the page's menu:
  * editing, its link and image, back, forward, reload.
  */
@@ -36,13 +37,14 @@ import {
   useUrlActions,
 } from "../sdk/index.ts";
 import { strings } from "../strings/index.ts";
+import { linkAt } from "./link-menu.ts";
 import { fieldMenuAt, ownsEveryMenu, selectionMenuAt, type TextAction, type TextMenu } from "./text-menu.ts";
 
 const text = strings.shell.contextMenu;
 
 /** What an open menu shows and does: a target's commands, the text menu's actions or a web page's. */
 interface MenuItems {
-  readonly kind: ContextTargetKind | "text" | "page";
+  readonly kind: ContextTargetKind | "text" | "link" | "page";
   readonly items: readonly { readonly key: string; readonly title: string; readonly command?: string }[];
   /** Runs the item of `key`. */
   readonly run: (key: string) => void;
@@ -76,14 +78,26 @@ function targetItems(host: OmfpHost, target: ContextTarget, entries: readonly Co
   };
 }
 
-/** The items of the text menu `menu`, each saying so when the engine refused it. */
-function textItems(host: OmfpHost, menu: TextMenu): MenuItems {
+interface Action {
+  readonly key: string;
+  readonly title: string;
+  readonly run: () => void;
+}
+
+/** Text, links and embedded pages act on the click itself, independently of the focused message. */
+function actionItems(kind: "text" | "link" | "page", entries: readonly Action[]): MenuItems {
   return {
-    kind: "text",
-    items: menu.actions.map((action) => ({ key: action, title: TEXT_TITLES[action] })),
-    run: async (key) => {
-      const action = menu.actions.find((candidate) => candidate === key);
-      if (action === undefined) return;
+    kind,
+    items: entries.map(({ key, title }) => ({ key, title })),
+    run: (key) => entries.find((entry) => entry.key === key)?.run(),
+  };
+}
+
+function textActions(host: OmfpHost, menu: TextMenu): readonly Action[] {
+  return menu.actions.map((action) => ({
+    key: action,
+    title: TEXT_TITLES[action],
+    run: async () => {
       try {
         if (await menu.run(action)) return;
       } catch {
@@ -91,12 +105,20 @@ function textItems(host: OmfpHost, menu: TextMenu): MenuItems {
       }
       reportError(host, text.refused(TEXT_TITLES[action]));
     },
-  };
+  }));
+}
+
+/** Embedded pages can also supply a non-web link. Only offer to copy those (UI-1007). */
+function linkActions(urls: UrlActions, link: string): readonly Action[] {
+  const copy = { key: "copyLink", title: text.copyLink, run: () => urls.copy(link) };
+  return /^https?:/i.test(link)
+    ? [{ key: "openLink", title: text.openLink, run: () => urls.open(link) }, copy]
+    : [copy];
 }
 
 /** The items of omfp's menu over a native view's page (UI-1007), each acting on that page or on what was clicked. */
 function pageItems(urls: UrlActions, menu: WebViewMenu): MenuItems {
-  const entries: { key: string; title: string; run: () => void }[] = [];
+  const entries: Action[] = [];
   const add = (key: string, title: string, run: () => void) => {
     entries.push({ key, title, run });
   };
@@ -112,11 +134,8 @@ function pageItems(urls: UrlActions, menu: WebViewMenu): MenuItems {
     add("selectAll", text.selectAll, act("selectAll"));
   }
   const { link, image } = menu;
-  if (link !== undefined && /^https?:/i.test(link)) {
-    add("openLink", text.openLink, () => urls.open(link));
-  }
   if (link !== undefined) {
-    add("copyLink", text.copyLink, () => urls.copy(link));
+    entries.push(...linkActions(urls, link));
   }
   if (image !== undefined) {
     add("copyImage", text.copyImage, () => urls.copy(image));
@@ -128,11 +147,7 @@ function pageItems(urls: UrlActions, menu: WebViewMenu): MenuItems {
     add("forward", text.forward, act("forward"));
   }
   add("reload", text.reload, act("reload"));
-  return {
-    kind: "page",
-    items: entries.map(({ key, title }) => ({ key, title })),
-    run: (key) => entries.find((entry) => entry.key === key)?.run(),
-  };
+  return actionItems("page", entries);
 }
 
 /** Whether `element` is in a text field, whose own menu (paste, spelling) stays. */
@@ -212,6 +227,15 @@ export function ContextMenuLayer(): ReactNode {
       // A text field, or selected text there: the text's menu, not the target's.
       const field = editable(element);
       const selected = field ? undefined : press?.element === element ? press.menu : selectionMenuAt(element, event);
+      if (selected && !ownsEveryMenu()) return;
+      const link = field ? undefined : linkAt(element, event);
+      if (link !== undefined) {
+        const point = at(element);
+        const entries = selected ? textActions(host, selected) : [];
+        place(actionItems("link", [...entries, ...linkActions(urls, link)]), point.x, point.y);
+        event.preventDefault();
+        return;
+      }
       const target = field || selected ? undefined : contextTargetAt(element);
       if (target !== undefined) {
         const point = at(target.element);
@@ -228,7 +252,7 @@ export function ContextMenuLayer(): ReactNode {
       const menu = field ? fieldMenuAt(element) : selected;
       if (menu !== undefined) {
         const point = at(element);
-        place(textItems(host, menu), point.x, point.y);
+        place(actionItems("text", textActions(host, menu)), point.x, point.y);
       }
     };
     const onPointerDown = (event: PointerEvent) => {
@@ -273,7 +297,16 @@ export function ContextMenuLayer(): ReactNode {
     title: strings.shell.commands.menu,
     aliases: ["menu"],
     run: () => {
-      const target = contextTargetAt(document.activeElement);
+      const focused = document.activeElement;
+      if (focused && !editable(focused)) {
+        const link = linkAt(focused);
+        if (link !== undefined) {
+          const point = elementPoint(focused);
+          place(actionItems("link", linkActions(urls, link)), point.x, point.y);
+          return;
+        }
+      }
+      const target = contextTargetAt(focused);
       const point = target === undefined ? undefined : elementPoint(target.element);
       // With nothing such focused, or a target without items now, it says what to focus.
       if (target === undefined || point === undefined || !show(target, point.x, point.y)) {

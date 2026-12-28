@@ -750,7 +750,7 @@ export const shell = {
     back: "Back",
     forward: "Forward",
     reload: "Reload",
-    noTarget: "The focus is on nothing with a menu: focus a message (j and k), a file or a thread",
+    noTarget: "Focus a message (j and k), a web link, a file or a thread to open its menu",
     noPath: "Focus a file's path to copy it, or give one: :copy-path <path>",
     badTarget: (on: unknown) => `A context menu's "on" is "message", "file" or "thread", not ${JSON.stringify(on)}`,
     badItem: (item: unknown) =>

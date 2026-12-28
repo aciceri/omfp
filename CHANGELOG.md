@@ -17,6 +17,8 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Added
 
+- Right-click a web address in chat to open it in your system browser or copy the link. This also works for
+  plain URLs in prompts and inline code.
 - Queue backlog visibility across chats: `ThreadSummary.queue` tracks each thread's live queued count, rolling 5-minute
   enqueue vs drain counts, oldest waiting time, and `lagging` state across Pi and native hosts (`threads.list`,
   `thread_upserted`); the threads list shows per-row queue badges and a falling-behind filter bar when any chat falls

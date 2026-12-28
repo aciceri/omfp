@@ -71,12 +71,28 @@ const configOptions = () => [
     : []),
 ];
 const done = (stopReason = "end_turn") => send({ id: prompt, result: { stopReason } });
+function ask(index: number) {
+  // The integer and its spelling name different requests.
+  const number = Math.floor(index / 2);
+  send({ method: "session/request_permission", id: index % 2 ? String(number) : number, params: { sessionId } });
+}
+let answered = 0;
 for await (const line of console) {
   const frame: unknown = JSON.parse(line);
   if (!isObject(frame) || frame.jsonrpc !== "2.0") throw new Error("ACP requires JSON-RPC 2.0.");
   const params = isObject(frame.params) ? frame.params : {};
   const result = (value: object) => send({ id: frame.id, result: value });
   const fail = (code: number) => send({ id: frame.id, error: { code, message: "private-provider-details" } });
+  if (request.startsWith("many questions") && isObject(frame.result) && isObject(frame.result.outcome)) {
+    if (frame.result.outcome.outcome !== "cancelled") throw new Error("An incomplete permission cannot be granted.");
+    if (++answered < 4200) ask(answered);
+    else if (answered === 4200 && request.endsWith("duplicate")) ask(0);
+    else {
+      chunk(`answered ${answered}`);
+      done();
+    }
+    continue;
+  }
   if (frame.id === "question" && isObject(frame.result) && isObject(frame.result.outcome)) {
     const { optionId, outcome } = frame.result.outcome;
     if (request === "stop") {
@@ -154,6 +170,16 @@ for await (const line of console) {
       if (!isObject(text) || typeof text.text !== "string") throw new Error("The first block should hold the prompt.");
       request = text.text;
       if (request === "no-receipt") break;
+      if (request.startsWith("many questions")) {
+        chunk("working");
+        ask(0);
+        break;
+      }
+      if (request === "long output") {
+        for (let i = 0; i < 5; ++i) chunk(String(i).repeat(600_000));
+        done();
+        break;
+      }
       if (request === "wait") {
         chunk("working");
         break;

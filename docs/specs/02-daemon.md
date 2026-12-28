@@ -2,6 +2,7 @@
 
 AI-assisted updates to the agent contracts by OpenAI Codex (GPT-6). Reasoning effort unavailable.
 AI-assisted update to new chat defaults by OpenAI Codex (GPT-6). Reasoning effort unavailable.
+AI-assisted update to long native turns by OpenAI Codex (GPT-6). Reasoning effort unavailable.
 
 The TypeScript daemon (`ui/packages/daemon`, Bun): its startup and places (D-40), the kernel, the thread and workspace
 hosts and their supervision (D-24), persistence (D-27), workspaces as `init.ts` (D-28), the user init file, reload
@@ -350,6 +351,7 @@ Managed turns also follow AGT-530 through AGT-543 and the access checks in DMN-1
 | DMN-1774 | The store upgrade MUST retain existing Pi thread IDs, provenance and tool restrictions. A Pi-only reader that ignores the migration counter MUST fail to restore the upgraded thread table before it can dispatch a managed or native thread. Rollback uses an untouched pre-upgrade data directory. |
 | DMN-1775 | On restore the daemon MUST parse thread provenance, fork origin and exact tool names into owned read-only values. Keep each JSON field within 16,777,216 UTF-16 code units on write and restore. Reject damaged fields without quoting their contents. Only a database NULL grants the default tool set. A saved empty list grants no tools. |
 | DMN-1776 | The native adapters MUST show a tool call and its outcome together in live and reopened transcripts. Vendor delegation stays a tool of its parent. Do not schedule another OMFP task or project nested messages into the parent's answer. Keep tool arguments and raw results out of the stored card. Distinguish incomplete calls from success. |
+| DMN-2115 | A native turn MUST stay usable regardless of how many tools, completed items, distinct permission requests or text chunks it has seen. Pair overlapping calls, suppress duplicate results and late Codex deltas for the whole turn, and reject reused ACP request IDs on the same connection. |
 | DMN-1777 | Each adapter MUST explicitly install the requests its worker can make. The daemon MUST derive the caller from the attached port, reject malformed envelopes before dispatch and recheck a delayed workspace evaluation against that worker and task. A thread cannot name a staged activation. |
 | DMN-1778 | A worker MUST NOT advertise operations outside its adapter’s declared set. The daemon MUST reject invalid startup replies. Only a legacy host implementing the complete interface MAY omit discovery. |
 | DMN-1779 | After a verified merge conflict or failed check, an opted-in run MAY schedule one repair and independent review. Persist both with the waiting coordinator before dispatch. A stop, interrupted check, failed review, missing capacity in the task tree or uncertain push MUST NOT trigger a repair. |

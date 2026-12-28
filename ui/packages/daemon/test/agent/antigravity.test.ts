@@ -79,6 +79,37 @@ async function open(
   }
 }
 
+// spec: DMN-2115, DMN-1796, DMN-1797
+test("ACP keeps answering distinct requests and rejects a late duplicate on that connection", async () => {
+  await using f = await open("normal", "full");
+  await f.say("many questions");
+  await f.settled.next();
+  expect(JSON.stringify(f.events.at(-2))).toContain("answered 4200");
+  await f.say("many questions duplicate");
+  await f.settled.next();
+  expect(JSON.stringify(f.events.at(-2))).toContain("may have run");
+  await expect(f.say("must not run")).rejects.toMatchObject({ details: { previousEffect: "unknown" } });
+}, 15_000);
+
+// spec: DMN-2115, DMN-1796
+test("ACP streams replies larger than its assembly buffer without losing text or the session", async () => {
+  await using f = await open();
+  await f.say("long output");
+  await f.settled.next();
+  const text = f.events.flatMap((event) => {
+    const step = activity(event);
+    if (step?.type !== "message_end" || step.message.role !== "assistant" || !Array.isArray(step.message.content))
+      return [];
+    return step.message.content.flatMap((part) => (part.type === "text" ? [part.text] : []));
+  });
+  const expected = Array.from({ length: 5 }, (_, i) => String(i).repeat(600_000)).join("");
+  expect(text.length).toBeGreaterThan(1);
+  expect(text.join("") === expected).toBe(true);
+  await f.say("follow");
+  await f.settled.next();
+  expect(JSON.stringify(f.events.at(-2))).toContain("reply");
+});
+
 // spec: DMN-1811
 test("a tool failure with no later answer explains the incomplete turn once, even after a successful tool", async () => {
   await using f = await open();

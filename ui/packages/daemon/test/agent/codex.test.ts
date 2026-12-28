@@ -164,6 +164,41 @@ test("supervised approvals belong to one interaction and full mode never waits f
   }
 });
 
+// spec: DMN-2115, DMN-1776, DMN-1731
+test.each(["long tools", "long replies"])(
+  "Codex stays usable after %s and ignores even the earliest duplicate",
+  async (text) => {
+    const { agent, events, settled, close } = await setup(true);
+    try {
+      await agent.say({ text, when: "alone" });
+      expect(await settled.next()).toBe(false);
+      const steps = events.map(activity);
+      const starts = steps.flatMap((s) => (s?.type === "tool_execution_start" ? [s.toolCallId] : []));
+      const ends = steps.flatMap((s) => (s?.type === "tool_execution_end" && !s.isError ? [s.toolCallId] : []));
+      const replies = steps.flatMap((s) =>
+        s?.type === "message_end" && s.message.role === "assistant" && s.message.stopReason === "stop"
+          ? [s.message]
+          : [],
+      );
+      expect(starts.length).toBe(text === "long tools" ? 8_301 : 1);
+      expect(new Set(starts).size).toBe(starts.length);
+      expect(ends.length).toBe(starts.length);
+      expect(ends.at(-1)).toBe(starts[0]);
+      expect(new Set(ends)).toEqual(new Set(starts));
+      expect(replies.length).toBe(text === "long tools" ? 2 : 8_302);
+      expect(replies.at(-1)?.content).toEqual([{ type: "text", text: "finished" }]);
+      expect(steps.filter((s) => s?.type === "message_update")).toHaveLength(1);
+      await agent.say({ text: "Status?", when: "alone" });
+      expect(await settled.next()).toBe(false);
+      expect(JSON.stringify(events.slice(-4))).toContain("reply Status?");
+      expect(settled.pending).toBe(0);
+    } finally {
+      await close();
+    }
+  },
+  15_000,
+);
+
 // spec: DMN-1731, DMN-1824
 test("a native process loss settles once and cannot dispatch to a replacement or leak provider diagnostics", async () => {
   const { agent, events, settled, close } = await setup();

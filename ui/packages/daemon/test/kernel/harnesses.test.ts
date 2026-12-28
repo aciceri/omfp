@@ -7,6 +7,63 @@ import { CallError, effectUnknown } from "../../../client/src/index.ts";
 import { configured } from "./profiles.ts";
 import { client, RawSocket, removeDir, until } from "./support.ts";
 
+// spec: DMN-2115, DMN-1731, DMN-1734, DMN-1776
+test("a long Codex turn settles its journal and accepts Status? on the same thread after restart", async () => {
+  const f = configured();
+  f.write([f.codex]);
+  let t = await f.launch();
+  let c = client(t.daemon);
+  try {
+    const workspaceId = (await c.call("workspaces.list", {})).workspaces[0]?.id;
+    if (!workspaceId) throw new Error("The long turn requires a test workspace.");
+    const [profile] = (await c.call("harnesses.list", { workspaceId })).profiles;
+    if (!profile) throw new Error("The test workspace must offer Codex.");
+    const { id: threadId } = await c.call("harnesses.create", {
+      workspaceId,
+      offer: profile.offer,
+      access: "full",
+      prompt: "long tools",
+    });
+    c.subscribe(threadTopic(threadId));
+    await until(
+      c,
+      "the long tool sequence",
+      (m) => {
+        const state = m.thread(threadId)?.state;
+        return !!state?.settled && state.transcript.length > 1;
+      },
+      30_000,
+    );
+    const live = c.model.thread(threadId)?.state;
+    if (!live) throw new Error("The live conversation must still be available after settlement.");
+    expect(live.tools.length).toBe(8301);
+    expect(live.transcript.at(-1)?.message.content).toEqual([{ type: "text", text: "finished" }]);
+    c.close();
+    await t.stop();
+    t = await f.launch();
+    c = client(t.daemon);
+    c.subscribe(threadTopic(threadId));
+    await until(c, "cold history", (m) => !!m.thread(threadId)?.state.session);
+    const cold = c.model.thread(threadId)?.state;
+    if (!cold) throw new Error("The reopened conversation lost its transcript.");
+    expect(cold.transcript.length).toBe(live.transcript.length);
+    expect(cold.transcript.filter((entry) => entry.message.role === "toolResult").length).toBe(8301);
+    expect(cold.session?.session_id).toBe("thread-native");
+    await c.call("thread.prompt", { threadId, text: "Status?" });
+    await until(c, "same-thread follow-up", (m) => {
+      const state = m.thread(threadId)?.state;
+      return !!state?.settled && state.transcript.length > cold.transcript.length;
+    });
+    const next = c.model.thread(threadId)?.state;
+    expect(next?.session?.session_id).toBe(cold.session?.session_id);
+    expect(next?.transcript.at(-1)?.message.content).toEqual([{ type: "text", text: "reply Status?" }]);
+  } finally {
+    c.close();
+    await t.stop();
+    removeDir(t);
+  }
+}, 45_000);
+
 // spec: DMN-1783, PRT-652
 test("only the chosen workspace suggests unattended swarms and the suggestion changes no grants", async () => {
   const f = configured();

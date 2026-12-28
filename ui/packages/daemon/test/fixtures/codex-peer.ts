@@ -184,6 +184,34 @@ for await (const line of console) {
         break;
       }
       if (text === "hang") break;
+      if (text === "long tools" || text === "long replies") {
+        // A background task can outlive thousands of short commands. Some items have no start.
+        const background = { type: "collabAgentToolCall", id: "background", tool: "spawnAgent" };
+        event("item/started", { item: background });
+        const first = { type: "agentMessage", id: "first", text: "working" };
+        event("item/completed", { item: first });
+        for (let i = 0; i < 8_300; ++i) {
+          const id = `item-${i}`;
+          const item =
+            text === "long tools"
+              ? { type: "commandExecution", id, status: "completed" }
+              : { type: "agentMessage", id, text: "progress" };
+          if (i % 2 === 0) event("item/started", { item });
+          event("item/completed", { item });
+          if (i % 500 === 0) event("item/completed", { item });
+        }
+        // Old duplicates and late deltas must stay dead even after a long run.
+        event("item/agentMessage/delta", { itemId: "first", delta: "late" });
+        event("item/completed", { item: first });
+        if (text === "long tools") {
+          const item = { type: "commandExecution", id: "item-0", status: "failed" };
+          event("item/started", { item });
+          event("item/completed", { item });
+        }
+        event("item/completed", { item: { ...background, status: "completed" } });
+        finish("finished");
+        break;
+      }
       if (text === "lost") {
         process.exit(17);
         break;

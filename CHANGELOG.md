@@ -130,6 +130,8 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Fixed
 
+- Long Codex, Claude Code and Antigravity turns can keep working past 4,096 tool calls. Codex also stays connected
+  past 8,192 completed items. Long Antigravity replies and permission sequences no longer cut off a turn.
 - A phone can always open the command palette. When the bottom bar is covered by the keyboard, left out by an init file or
   fails to load, a small button for it shows at the edge of the chat.
 - Large message queues on phones (especially above an open on-screen keyboard) no longer collapse the transcript, crush

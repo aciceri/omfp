@@ -30,7 +30,6 @@ function inputs({ text, images }: Message) {
 class Running {
   readonly done = Promise.withResolvers<Finished>();
   readonly cards: Cards;
-  readonly #completed = new Set<string>();
   readonly #early: Incoming[] = [];
   #id: string | undefined;
   #ended = false;
@@ -121,7 +120,11 @@ class Running {
       return;
     }
     if (method === "item/agentMessage/delta") {
-      if (typeof params.itemId === "string" && typeof params.delta === "string" && !this.#completed.has(params.itemId))
+      if (
+        typeof params.itemId === "string" &&
+        typeof params.delta === "string" &&
+        !this.cards.hasCompleted(params.itemId)
+      )
         this.turn.emit({
           type: "message_update",
           assistantMessageEvent: { type: "text_delta", contentIndex: 0, delta: params.delta },
@@ -131,13 +134,11 @@ class Running {
     if (method !== "item/started" && method !== "item/completed") return;
     const item = params.item;
     if (!isObject(item) || typeof item.id !== "string") throw lost("item");
-    if (this.#completed.has(item.id)) return;
     const complete = method === "item/completed";
-    if (complete) {
-      if (this.#completed.size >= 8192) throw lost("turn item limit");
-      this.#completed.add(item.id);
-    }
+    // Only projected items need duplicate tracking. Cards own their completions (DMN-2115).
     if (item.type === "agentMessage") {
+      const fresh = complete ? this.cards.completeMessage(item.id) : !this.cards.hasCompleted(item.id);
+      if (!fresh) return;
       if (complete && typeof item.text !== "string") throw lost("message");
       this.turn.emit({
         type: complete ? "message_end" : "message_start",

@@ -96,6 +96,33 @@ test("a call that was sent and not answered fails with its effect unknown; one n
   });
 });
 
+// spec: DMN-2119, PRT-635
+test("a draining worker can acknowledge shutdown but can no longer request delivery", async () => {
+  const sent: unknown[] = [];
+  const host = new Endpoint({ postMessage: (frame) => sent.push(frame) });
+  expect(host.canCall).toBe(true);
+  const delivery = () => host.call("thread.events.delivered", null, 100).catch((error: unknown) => error);
+  const pending = delivery();
+  host.refuseCalls({ code: "closed", message: "the host is stopping" });
+  expect(host.connected).toBe(true);
+  expect(host.canCall).toBe(false);
+  const interrupted = await pending;
+  const unsent = await delivery();
+  expect(interrupted instanceof RpcFailure && [interrupted.code, interrupted.details]).toEqual([
+    "closed",
+    { effect: "unknown" },
+  ]);
+  expect(unsent instanceof RpcFailure && [unsent.code, unsent.details]).toEqual(["closed", undefined]);
+  host.notify("host.drained", null);
+  host.close();
+  expect(host.connected).toBe(false);
+  expect(host.canCall).toBe(false);
+  host.notify("late", null);
+  expect(sent).toHaveLength(2);
+  expect(sent[0]).toMatchObject({ rpc: "call", method: "thread.events.delivered" });
+  expect(sent[1]).toMatchObject({ rpc: "notice", name: "host.drained" });
+});
+
 // spec: DMN-1788, PRT-635
 test("the port refused the request before dispatch, or refused the reply after the operation ran", async () => {
   const { caller, callee } = connected();

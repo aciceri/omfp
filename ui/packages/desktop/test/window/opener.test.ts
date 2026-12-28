@@ -1,5 +1,5 @@
 /**
- * Where the window sends the pages it does not show itself (DMN-182, UI-380): a login's page and a link off the daemon
+ * Where the window sends pages (DMN-182, UI-380, UI-2162). A login's page and links opened directly or from a menu
  * go to the desktop portal's `OpenURI` (the user's handler, started in the session's own environment), else to
  * `xdg-open`. A stub portal on a private session bus and a stub `xdg-open` first on `PATH` record what reaches them; a
  * fake OAuth provider in the daemon runs the login from the welcome. Linux only: macOS has neither.
@@ -150,7 +150,7 @@ afterAll(async () => {
  * Clicks the first element of `selector` (whose text has `text`) with the mouse, scrolled into view, once the page shows
  * it on top and in the same place twice in a row (the welcome grows when the daemon's answers arrive).
  */
-async function press(selector: string, text?: string): Promise<void> {
+async function press(selector: string, text?: string, button: "left" | "right" = "left"): Promise<void> {
   let last = "";
   const point = await until<{ x: number; y: number }>(`${selector} ${text ?? ""}`, async () => {
     const found = await window.evaluate<{ x: number; y: number } | false>(`(() => {
@@ -169,12 +169,12 @@ async function press(selector: string, text?: string): Promise<void> {
     return settled && found;
   });
   for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) {
-    await window.send("Input.dispatchMouseEvent", { type, ...point, button: "left", clickCount: 1 });
+    await window.send("Input.dispatchMouseEvent", { type, ...point, button, clickCount: 1 });
   }
 }
 
 /** Puts a `target="_blank"` link to `url` in the page (in its open dialog, which covers the rest) and clicks it. */
-async function clickLink(url: string): Promise<void> {
+async function clickLink(url: string, button: "left" | "right" = "left"): Promise<void> {
   await window.evaluate(`(() => {
     const link = document.createElement("a");
     link.href = ${JSON.stringify(url)};
@@ -184,7 +184,8 @@ async function clickLink(url: string): Promise<void> {
     link.style.cssText = "display:block;padding:8px";
     (document.querySelector("[role=dialog]") ?? document.body).append(link);
   })()`);
-  await press("[data-test-link]");
+  await press("[data-test-link]", undefined, button);
+  if (button === "right") await press('[data-target="link"] [role="menuitem"]', "Open link in browser");
   await window.evaluate(`document.querySelector("[data-test-link]").remove()`);
 }
 
@@ -217,9 +218,23 @@ test.skipIf(!LINUX)("a link off the daemon and a navigation away go to the porta
   expect(opened()).toEqual([]);
 });
 
+// spec: UI-2162, UI-380
+// spec-platform: linux
+test.skipIf(!LINUX)("Open link in browser hands the full address to the desktop portal once", async () => {
+  const url = "https://elsewhere.example.test:8443/doc?q=two%20words&lang=en#part";
+  const page = await window.evaluate<string>("location.href");
+  const before = portalUrls.length;
+  await clickLink(url, "right");
+  await until("the menu's destination at the portal", () => portalUrls.includes(url));
+  expect(portalUrls.slice(before)).toEqual([url]);
+  expect(await window.evaluate<string>("location.href")).toBe(page);
+  expect(opened()).toEqual([]);
+});
+
 // spec: UI-380, DMN-182
 // spec-platform: linux
 test.skipIf(!LINUX)("without a portal on the session bus the pages go to xdg-open", async () => {
+  const before = [...portalUrls];
   // The portal leaves the bus: its name has no owner any more.
   portal.close();
   await press("[data-testid=login-input-dialog] [data-testid=login-page-open]");
@@ -227,5 +242,5 @@ test.skipIf(!LINUX)("without a portal on the session bus the pages go to xdg-ope
   await clickLink(LINK);
   await until("the link at xdg-open", () => opened().includes(LINK));
   expect(opened()).toEqual([LOGIN_PAGE, LINK]);
-  expect(portalUrls).toEqual([LOGIN_PAGE, expect.any(String), expect.any(String)]);
+  expect(portalUrls).toEqual(before);
 });

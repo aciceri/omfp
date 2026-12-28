@@ -1,8 +1,8 @@
 /**
- * The widgets' web pages in the Electron window (UI-682..UI-698, UI-1007, UI-791): a widget (`fixtures/
- * web-view-widget.tsx`) shows a local test page through the kit's `WebView`, and the test drives the window's page and
- * the widget's page over CDP (Chromium's `--remote-debugging-port=0`, a test-only switch), and the agents' relay
- * through the daemon (`@omfp/browser`, `connect: "desktop"`).
+ * The widgets' web pages and the text menu in Electron (UI-682..UI-698, UI-1006, UI-1007, UI-2161, UI-791).
+ * A widget (`fixtures/web-view-widget.tsx`) shows a local test page through the kit's `WebView`.
+ * The test drives the window's page and the widget's page over CDP (Chromium's `--remote-debugging-port=0`,
+ * a test-only switch), and the agents' relay through the daemon (`@omfp/browser`, `connect: "desktop"`).
  */
 
 import { afterAll, beforeAll, expect, test } from "bun:test";
@@ -998,7 +998,7 @@ test("the widget finds text in the page and restyles it", async () => {
   page.close();
 }, 60_000);
 
-// spec: UI-1006
+// spec: UI-1006, UI-2161
 // spec-platform: linux
 // Use the real clipboard only on the test's private X server, not on the user's macOS session.
 test.skipIf(!LINUX)(
@@ -1009,14 +1009,20 @@ test.skipIf(!LINUX)(
     const fixture = document.createElement('div');
     fixture.id = 'text-menu-fixture';
     fixture.style.cssText = 'position:fixed;left:8px;top:8px;z-index:10000;background:white';
-    fixture.innerHTML = '<p>before selected words after</p><textarea>keep replace end</textarea>';
+    fixture.innerHTML = '<p data-omfp-message="0">before selected words after</p><textarea>keep replace end</textarea>';
     document.body.append(fixture);
   })()`);
     const choose = async (selector: string, title: string) => {
       await window.evaluate(`(() => {
       const target = document.querySelector('#text-menu-fixture ${selector}');
-      const { left, bottom } = target.getBoundingClientRect();
-      target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: left, clientY: bottom }));
+      const field = target instanceof HTMLTextAreaElement;
+      const box = (field ? target : getSelection().getRangeAt(0)).getBoundingClientRect();
+      target.dispatchEvent(new MouseEvent('contextmenu', {
+        bubbles: true, cancelable: true, button: 2,
+        clientX: box.left + box.width / 2, clientY: box.top + box.height / 2
+      }));
+      // A streaming reply can replace the selected text before the menu item runs.
+      if (!field) target.replaceChildren("redrawn");
     })()`);
       // Use CDP's user gesture with the item's virtual click: the system clipboard is real, but this test does
       // not depend on native pointer routing between the window and the embedded web view.

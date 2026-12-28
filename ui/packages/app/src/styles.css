@@ -186,6 +186,20 @@
     font-weight: var(--omfp-fw-medium);
   }
 
+  .omfp-palette__ws {
+    color: var(--omfp-on-surface-variant);
+    font-weight: var(--omfp-fw-medium);
+  }
+
+  .omfp-palette__age {
+    flex: none;
+    margin-inline-start: auto;
+    color: var(--omfp-on-surface-variant);
+    font-size: var(--omfp-fs-2xs);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
   .omfp-palette__empty {
     display: flex;
     flex-direction: column;

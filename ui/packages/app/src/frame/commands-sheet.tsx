@@ -1,5 +1,5 @@
 /**
- * The window's searchable palette for desktop and phone (UI-460..464, UI-1775..1779).
+ * The window's searchable palette for desktop and phone (UI-460..464, UI-1775..1779, UI-2158).
  * Selection stays local until a deliberate choice. A command runs against the original focus, after the modal closes.
  */
 import { Button, Dialog, Icon, IconButton, type IconName, Kbd, TextField } from "@omfp/kit";
@@ -33,6 +33,7 @@ import {
 import type { ShellViews } from "../sdk/shell-controls.ts";
 import { strings } from "../strings/index.ts";
 import { SEARCH_DELAY_MS } from "../vm/threads.ts";
+import { relativeAge } from "../widgets/threads/age.ts";
 import { grouped } from "./commands-sheet.ts";
 import {
   asksForArgs,
@@ -353,6 +354,7 @@ function CommandsSheet({
     setValue((old) => old.replace(/^\s*[>:@#]\s*/, ""));
     if (!phone) search.current?.focus();
   };
+  const [now] = useState(() => Date.now());
   let position = 0;
   const shelves: readonly Shelf[] = standalone ? ["commands"] : ["all", "commands", "threads", "views", "archive"];
   const title = phone ? mobile.title : text.title;
@@ -447,7 +449,20 @@ function CommandsSheet({
                 {workspace?.name}
               </span>
             </div>
-            <div id={listId} role="listbox" aria-label={title} className="omfp-palette__list" ref={list}>
+            <div
+              id={listId}
+              role="listbox"
+              aria-label={title}
+              className="omfp-palette__list"
+              ref={list}
+              onScroll={(e) => {
+                if (rows.length <= visible) return;
+                const el = e.currentTarget;
+                if (el.scrollHeight - el.scrollTop - el.clientHeight <= 160) {
+                  show((v) => Math.min(rows.length, v + STEP));
+                }
+              }}
+            >
               {rows.length === 0 && (
                 <div data-testid="commands-empty" className="omfp-palette__empty">
                   <Icon name="search" />
@@ -499,8 +514,23 @@ function CommandsSheet({
                           <Icon name={choiceIcon(row)} />
                           <span className="omfp-palette__main">
                             <span className="omfp-sheet__label">{row.title}</span>
-                            <span className="omfp-sheet__name">{row.detail}</span>
+                            <span className="omfp-sheet__name">
+                              {row.kind === "thread" && row.matchedConversation && row.workspace ? (
+                                <>
+                                  <span className="omfp-palette__ws">{row.workspace}</span>
+                                  {" · "}
+                                  {row.detail}
+                                </>
+                              ) : (
+                                row.detail
+                              )}
+                            </span>
                           </span>
+                          {row.kind === "thread" && row.updatedAt > 0 && (
+                            <span className="omfp-palette__age" data-testid="palette-thread-age">
+                              {relativeAge(row.updatedAt, now)}
+                            </span>
+                          )}
                           {chord && <Kbd>{keyLabel(chord)}</Kbd>}
                           {takesArgs && <Icon name="chevron-right" />}
                         </div>

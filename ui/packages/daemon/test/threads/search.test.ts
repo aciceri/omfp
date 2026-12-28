@@ -1,9 +1,14 @@
 // Conversation search off the kernel (DMN-1188): a linear snippet matcher, bounded queries, the kernel answering
 // other calls while a search worker reads, and a newer search of the same caller cancelling the older one.
 
+import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
+import { existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { CallError } from "../../../client/src/index.ts";
 import { snippet } from "../../src/features/search.ts";
+import { INDEX_FILENAME } from "../../src/features/search-index.ts";
+import { createJournal, openJournal } from "../../src/native/journal.ts";
 import { cleanup, client, messageEntry, started, workspaceIds, writeSession } from "./support.ts";
 
 afterEach(cleanup);
@@ -89,4 +94,107 @@ test("the kernel answers while a search reads; a newer search of the same caller
   expect((await newer).results).toEqual([{ threadId: small.id, snippet: "the needle is here" }]);
   // Another caller's search is not cancelled.
   expect((await elsewhere).results).toEqual([{ threadId: small.id, snippet: "the needle is here" }]);
+});
+
+// spec: DMN-2112
+test("persistent SQLite FTS5 index searches native journals and Pi sessions, supports multi-term full-text queries, and prunes deleted threads", async () => {
+  const { test: daemon, kernel } = await started();
+  const user = client(daemon);
+  const [workspaceId] = await workspaceIds(user);
+  if (workspaceId === undefined) throw new Error("no workspace");
+  const workspaceName = kernel.workspaces.require(workspaceId).name;
+
+  // 1. Native journal thread (Codex/Claude/Antigravity format in native.sqlite).
+  const nativeThread = await user.call("threads.create", { workspace: { id: workspaceId }, title: "Deploy audit" });
+  const nativeOwner = {
+    sessionDir: kernel.threads.require(nativeThread.id).sessionDir,
+    threadId: nativeThread.id,
+    revision: "rev-1",
+  };
+  createJournal(nativeOwner);
+  {
+    using journal = openJournal(nativeOwner);
+    await journal.run("native-session-1", async () => {
+      journal.note({
+        kind: "pi",
+        event: { type: "message_end", message: { role: "user", content: "Check the rollback plan for canary" } },
+      });
+      journal.note({
+        kind: "pi",
+        event: {
+          type: "message_end",
+          message: {
+            role: "assistant",
+            content: [
+              { type: "thinking", thinking: "hidden-secret-token" },
+              { type: "text", text: "Verified Kubernetes ingress and Résumé export." },
+            ],
+          },
+        },
+      });
+      journal.note({
+        kind: "pi",
+        event: {
+          type: "message_end",
+          message: { role: "toolResult", content: [{ type: "text", text: "tool-only-secret" }] },
+        },
+      });
+    });
+  }
+
+  // 2. Pi JSONL thread with terms split across messages.
+  const piThread = await user.call("threads.create", { workspace: { id: workspaceId }, title: "Checkout notes" });
+  writeSession(kernel.threads.require(piThread.id).sessionDir, "2026-01-01_p.jsonl", "p", [
+    messageEntry("u1", null, { role: "user", content: "Investigating intermittent payment timeout" }),
+    messageEntry("a1", "u1", {
+      role: "assistant",
+      content: [{ type: "text", text: "Found retry backoff bug in worker" }],
+    }),
+  ]);
+
+  // 3. Thread with only a matching title (no conversation messages) must not match threads.search (DMN-076).
+  const titleOnly = await user.call("threads.create", { workspace: { id: workspaceId }, title: "rollback canary" });
+
+  // Native journal user + assistant text is indexed; thinking and toolResult are excluded.
+  expect((await user.call("threads.search", { query: "rollback" })).results).toEqual([
+    { threadId: nativeThread.id, snippet: "Check the rollback plan for canary" },
+  ]);
+  expect((await user.call("threads.search", { query: "hidden-secret-token" })).results).toEqual([]);
+  expect((await user.call("threads.search", { query: "tool-only-secret" })).results).toEqual([]);
+  expect((await user.call("threads.search", { query: "resume export" })).results.map((r) => r.threadId)).toEqual([
+    nativeThread.id,
+  ]);
+
+  // Multi-term full-text queries match across separate messages and across title/workspace + message body.
+  expect((await user.call("threads.search", { query: "payment backoff" })).results.map((r) => r.threadId)).toEqual([
+    piThread.id,
+  ]);
+  expect(
+    (await user.call("threads.search", { query: `${workspaceName} kubernetes` })).results.map((r) => r.threadId),
+  ).toEqual([nativeThread.id]);
+  expect((await user.call("threads.search", { query: "audit ingress" })).results.map((r) => r.threadId)).toEqual([
+    nativeThread.id,
+  ]);
+  expect((await user.call("threads.search", { query: "rollback canary" })).results.map((r) => r.threadId)).toEqual([
+    nativeThread.id,
+  ]);
+  expect(titleOnly.id).not.toBe(nativeThread.id);
+
+  // Persistent index file exists in dataDir and prunes deleted threads.
+  const indexFile = join(kernel.paths.dataDir, INDEX_FILENAME);
+  expect(existsSync(indexFile)).toBe(true);
+  await user.call("threads.delete", { threadId: piThread.id });
+  expect((await user.call("threads.search", { query: "backoff" })).results).toEqual([]);
+  {
+    using db = new Database(indexFile, { readonly: true, strict: true });
+    const rows = db.query<{ thread_id: string }, []>("SELECT thread_id FROM indexed_threads").all();
+    expect(rows.map((r) => r.thread_id)).not.toContain(piThread.id);
+    expect(rows.map((r) => r.thread_id)).toContain(nativeThread.id);
+  }
+
+  // Corrupt index file is rebuilt automatically on next search.
+  writeFileSync(indexFile, "not a sqlite database");
+  expect((await user.call("threads.search", { query: "Kubernetes" })).results.map((r) => r.threadId)).toEqual([
+    nativeThread.id,
+  ]);
 });

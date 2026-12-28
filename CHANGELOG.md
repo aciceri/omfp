@@ -17,6 +17,10 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Added
 
+- Persistent SQLite FTS5 full-text search index for `threads.search` across both Pi sessions and native journals (skipping
+  unchanged files and supporting multi-term queries across messages, titles and workspace names), paired with Command-K
+  palette recency ranking, harness/folder metadata indexing, workspace + relative age beside conversation snippets, and
+  progressive scroll loading.
 - Right-click a web address in chat to open it in your system browser or copy the link. This also works for
   plain URLs in prompts and inline code.
 - Queue backlog visibility across chats: `ThreadSummary.queue` tracks each thread's live queued count, rolling 5-minute

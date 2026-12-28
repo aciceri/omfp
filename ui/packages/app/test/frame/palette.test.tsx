@@ -425,3 +425,39 @@ test("phone palette dismisses on a pull from its handle, leaving the chat untouc
   expect(screen.queryByTestId("commands-sheet")).toBeNull();
   expect(host.window.get(SELECTED_THREAD)).toBe("t1");
 });
+// spec: UI-2158
+test("palette retains workspace and relative age alongside conversation snippets and loads more chats on scroll", async () => {
+  const { client, flush } = setup();
+  const many = Array.from({ length: 65 }, (_, i) =>
+    thread(`chat-${i}`, `Chat topic ${i}`, "w1", { updatedAt: Date.now() - (65 - i) * 60_000 }),
+  );
+  act(() => {
+    client.index({
+      workspaces: [{ ...workspace("w1"), name: "Maple" }],
+      threads: many,
+    });
+    flush();
+  });
+  open();
+  type("@");
+  // Initially paged at 40 rows; scrolling near the bottom loads the rest progressively.
+  expect(within(dialog()).getAllByTestId("commands-row")).toHaveLength(40);
+  expect(within(dialog()).getAllByTestId("palette-thread-age").length).toBeGreaterThan(0);
+  const listbox = within(dialog()).getByRole("listbox");
+  Object.defineProperty(listbox, "scrollHeight", { configurable: true, value: 2000 });
+  Object.defineProperty(listbox, "clientHeight", { configurable: true, value: 400 });
+  Object.defineProperty(listbox, "scrollTop", { configurable: true, writable: true, value: 1550 });
+  fireEvent.scroll(listbox);
+  expect(within(dialog()).getAllByTestId("commands-row")).toHaveLength(65);
+
+  // Conversation hit retains the workspace label alongside the returned snippet.
+  type("@kubernetes");
+  await waitFor(() => expect(client.callsTo("threads.search")).toHaveLength(1));
+  await act(async () =>
+    client.callsTo("threads.search")[0]?.resolve({
+      results: [{ threadId: "chat-0", snippet: "…checked kubernetes rollout…" }],
+    }),
+  );
+  expect(dialog().textContent).toContain("Maple");
+  expect(dialog().textContent).toContain("…checked kubernetes rollout…");
+});

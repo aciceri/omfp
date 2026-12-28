@@ -1,4 +1,4 @@
-/** UI-1775, UI-1777. Index the active window once. Ranking never executes a command or fetches a preview. */
+/** UI-1775, UI-1777, UI-2158. Index the active window once. Ranking never executes a command or fetches a preview. */
 import type { ThreadSummary } from "@omfp/protocol";
 import { type Binding, keyLabel, MAC } from "../keymap/keymap.ts";
 import { commandGroup } from "../keymap/which-key.ts";
@@ -19,7 +19,14 @@ type Intent =
       readonly takesArgs: boolean;
     }
   | { readonly kind: "view" }
-  | { readonly kind: "thread"; readonly archived: boolean; readonly tags: readonly string[] };
+  | {
+      readonly kind: "thread";
+      readonly archived: boolean;
+      readonly tags: readonly string[];
+      readonly workspace: string;
+      readonly updatedAt: number;
+      readonly matchedConversation?: boolean;
+    };
 export type Choice = Intent & {
   readonly id: string;
   readonly title: string;
@@ -34,7 +41,10 @@ interface Index {
   readonly scopes: readonly string[];
   readonly bindings: readonly Binding[];
   readonly threads: readonly ThreadSummary[];
-  readonly workspaces: ReadonlyMap<string, { readonly name: string }>;
+  readonly workspaces: ReadonlyMap<
+    string,
+    { readonly name: string; readonly folders?: readonly { readonly name: string }[] }
+  >;
   readonly views: readonly { readonly id: string; readonly title: string }[];
   readonly recent: readonly string[];
   readonly phone: boolean;
@@ -184,18 +194,26 @@ export function buildChoices(index: Index): readonly Choice[] {
     const names = words([title, id]);
     result.push(Object.freeze({ kind: "view", id, title, detail: id, rank: 60, keys: none, names, search: names }));
   }
-  const sorted = [...index.threads].sort((a, b) => b.updatedAt - a.updatedAt);
-  for (const [i, t] of sorted.entries()) {
+  const sorted = [...index.threads].sort((a, b) => b.updatedAt - a.updatedAt || (a.id < b.id ? -1 : 1));
+  let activeIndex = 0;
+  let archivedIndex = 0;
+  for (const t of sorted) {
     const title = displayTitle(t);
-    const workspace = index.workspaces.get(t.workspaceId)?.name ?? "";
+    const ws = index.workspaces.get(t.workspaceId);
+    const workspace = ws?.name ?? "";
     const queueTag =
       t.queue === undefined ? "" : strings.shell.threads.queueBadge(queueDepth(t.queue), t.queue.lagging);
     const detail = queueTag === "" ? workspace : workspace === "" ? queueTag : `${workspace} · ${queueTag}`;
+    const archived = isArchived(t);
+    const rank = archived ? 90 + archivedIndex++ : activeIndex < 5 ? 50 + activeIndex++ : 90 + activeIndex++;
     const names = words([title, t.id]);
     const search = words([
       ...names,
       workspace,
+      ...(ws?.folders?.map((f) => f.name) ?? []),
       t.harness?.id ?? "",
+      t.harness?.kind ?? "",
+      t.harness?.account ?? "",
       ...(t.queue === undefined
         ? []
         : ["queued", ...(t.queue.lagging ? ["lagging", "behind", "slow", "backlog"] : [])]),
@@ -206,9 +224,11 @@ export function buildChoices(index: Index): readonly Choice[] {
         id: t.id,
         title,
         detail,
-        archived: isArchived(t),
+        workspace,
+        updatedAt: t.updatedAt,
+        archived,
         tags: t.tags ?? none,
-        rank: i < 5 ? 50 + i : 90,
+        rank,
         keys: none,
         names,
         search,
@@ -296,10 +316,21 @@ export function filterChoices(
   for (const item of offered) {
     if (item.kind === "thread" && query.shelf === "all" && !query.search && item.rank >= 90) continue;
     const order = score(item, query, false);
-    if (order !== undefined) scored.push({ order, value: item });
-    else if (item.kind === "thread" && query.words) {
-      const snippet = snippets.get(item.id);
-      if (snippet !== undefined) scored.push({ order: 6, value: Object.freeze({ ...item, detail: snippet }) });
+    const threadSnippet = item.kind === "thread" && query.words ? snippets.get(item.id) : undefined;
+    if (order !== undefined) {
+      if (item.kind === "thread" && threadSnippet !== undefined) {
+        scored.push({
+          order,
+          value: Object.freeze({ ...item, detail: threadSnippet, matchedConversation: true }),
+        });
+      } else {
+        scored.push({ order, value: item });
+      }
+    } else if (item.kind === "thread" && threadSnippet !== undefined) {
+      scored.push({
+        order: 6,
+        value: Object.freeze({ ...item, detail: threadSnippet, matchedConversation: true }),
+      });
     }
   }
   if (!scored.length && query.terms.length) {

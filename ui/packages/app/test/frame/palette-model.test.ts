@@ -260,3 +260,69 @@ test("conversation results only decorate known threads and cannot escape the cur
   expect(parsePaletteQuery(" > ", "all").search).toBe("");
   expect(parsePaletteQuery("a".repeat(9000), "all").search.length).toBeLessThanOrEqual(256);
 });
+// spec: UI-2158
+test("active threads stay strictly ordered by recency without archived chats crowding them out, and harness/folder metadata stays searchable", () => {
+  const index = buildChoices({
+    commands: [],
+    scopes: [],
+    bindings: [],
+    workspaces: new Map([
+      ["w1", { name: "Maple", folders: [{ name: "payments-api" }] }],
+      ["w2", { name: "Birch", folders: [{ name: "mobile-shell" }] }],
+    ]),
+    views: [],
+    recent: [],
+    phone: false,
+    threads: [
+      // Ten newer archived threads must not displace the 5 recent active chats on All.
+      ...Array.from({ length: 10 }, (_, i) =>
+        thread(`arch-${i}`, `Archived ${i}`, "w1", { updatedAt: 10_000 + i, archivedAt: 10_000 + i }),
+      ),
+      thread("t-old", "Old chat", "w1", {
+        updatedAt: 100,
+        harness: {
+          id: "Studio",
+          kind: "codex",
+          node: "Mac",
+          account: "work-acct",
+          checksLogin: false,
+          access: "full",
+          tools: "omfp",
+        },
+      }),
+      thread("t-mid", "Middle chat", "w2", { updatedAt: 200 }),
+      thread("t-new", "Newest chat", "w1", { updatedAt: 300 }),
+      ...Array.from({ length: 6 }, (_, i) => thread(`t-extra-${i}`, `Extra ${i}`, "w1", { updatedAt: 10 + i })),
+    ],
+  });
+
+  // Home shelf shows top 5 active threads newest-first, never crowded out by newer archived threads.
+  const home = filterChoices(index, parsePaletteQuery("", "all"), new Map());
+  expect(home.map((c) => c.id)).toEqual(["t-new", "t-mid", "t-old", "t-extra-5", "t-extra-4"]);
+
+  // Harness kind, account, and workspace folders are searchable.
+  expect(filterChoices(index, parsePaletteQuery("@codex", "all"), new Map()).map((c) => c.id)).toEqual(["t-old"]);
+  expect(filterChoices(index, parsePaletteQuery("@work-acct", "all"), new Map()).map((c) => c.id)).toEqual(["t-old"]);
+  expect(filterChoices(index, parsePaletteQuery("@mobile-shell", "all"), new Map()).map((c) => c.id)).toEqual([
+    "t-mid",
+  ]);
+
+  // Conversation hits stay ordered strictly by updatedAt descending even past the top 5 and keep workspace + updatedAt.
+  const snippets = new Map([
+    ["t-extra-0", "matched needle oldest"],
+    ["t-extra-3", "matched needle middle"],
+    ["t-extra-5", "matched needle newest"],
+  ]);
+  const hits = filterChoices(index, parsePaletteQuery("@needle", "all"), snippets);
+  expect(hits.map((c) => c.id)).toEqual(["t-extra-5", "t-extra-3", "t-extra-0"]);
+  const first = hits[0];
+  expect(first?.kind).toBe("thread");
+  if (first?.kind === "thread") {
+    expect([first.workspace, first.detail, first.matchedConversation, first.updatedAt]).toEqual([
+      "Maple",
+      "matched needle newest",
+      true,
+      15,
+    ]);
+  }
+});

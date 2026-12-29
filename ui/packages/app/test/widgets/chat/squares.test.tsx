@@ -300,3 +300,184 @@ describe("omfp:thinking", () => {
     expect(whole.getAllByTestId("tool-card")).toHaveLength(2);
   });
 });
+
+describe("concurrent subsessions and stopped cursors", () => {
+  // spec: UI-2130, UI-1990, UI-1991, DMN-035
+  test("each running subsession blinks in its own strip across text blocks, settles individually, and stops blinking on process exit", () => {
+    const startCall = (id: string, at: number): ThreadEvent[] => [
+      {
+        kind: "pi",
+        event: {
+          type: "tool_execution_start",
+          toolName: "codex.commandExecution",
+          toolCallId: id,
+          args: { command: `run ${id}` },
+        },
+      },
+      {
+        kind: "pi",
+        event: {
+          type: "message_end",
+          message: {
+            role: "assistant",
+            provider: "codex",
+            timestamp: at,
+            stopReason: "toolUse",
+            content: [{ type: "toolCall", id, name: "codex.commandExecution" }],
+          },
+        },
+      },
+    ];
+    const finishCall = (id: string, at: number): ThreadEvent[] => [
+      {
+        kind: "pi",
+        event: {
+          type: "tool_execution_end",
+          toolName: "codex.commandExecution",
+          toolCallId: id,
+          isError: false,
+          result: { content: [{ type: "text", text: "completed" }] },
+        },
+      },
+      {
+        kind: "pi",
+        event: {
+          type: "message_end",
+          message: {
+            role: "toolResult",
+            toolName: "codex.commandExecution",
+            toolCallId: id,
+            isError: false,
+            timestamp: at,
+            content: [{ type: "text", text: "completed" }],
+          },
+        },
+      },
+    ];
+    const say = (text: string, at: number): ThreadEvent => ({
+      kind: "pi",
+      event: {
+        type: "message_end",
+        message: {
+          role: "assistant",
+          provider: "codex",
+          timestamp: at,
+          stopReason: "stop",
+          content: [{ type: "text", text }],
+        },
+      },
+    });
+
+    const initial: ThreadEvent[] = [
+      { kind: "process", state: { state: "running" } },
+      { kind: "history", session: { session_id: "s-codex", resumed: false }, messages: [] },
+      { kind: "pi", event: { type: "agent_start" } },
+      { kind: "pi", event: { type: "message_end", message: { role: "user", content: "Run shards", timestamp: 500 } } },
+      // Strip 1: sub1 and sub2 stay running; fast1 completes quickly.
+      ...startCall("sub1", 1_000),
+      ...startCall("fast1", 1_500),
+      ...finishCall("fast1", 2_000),
+      ...startCall("sub2", 2_500),
+      say("Shards launched, checking status.", 3_000),
+      // Strip 2: sub3 stays running; fast2 completes quickly.
+      ...startCall("sub3", 4_000),
+      ...startCall("fast2", 4_500),
+      ...finishCall("fast2", 5_000),
+    ];
+
+    const test = renderThread(<ChatWidget />, initial, undefined, false);
+    const strips = () => screen.getAllByRole("listbox");
+    expect(strips()).toHaveLength(2);
+    expect(strips().map((strip) => strip.getAttribute("aria-label"))).toEqual([
+      "3 steps, 2 running",
+      "2 steps, 1 running",
+    ]);
+    const outcomes = () =>
+      strips().map((strip) =>
+        within(strip)
+          .getAllByRole("option")
+          .map((option) => [
+            option.dataset.call,
+            option.dataset.outcome,
+            option.style.getPropertyValue("--omfp-activity-seconds"),
+          ]),
+      );
+    expect(outcomes()).toEqual([
+      [
+        ["sub1", "running", "1"],
+        ["fast1", "completed", "1"],
+        ["sub2", "running", "1"],
+      ],
+      [
+        ["sub3", "running", "1"],
+        ["fast2", "completed", "1"],
+      ],
+    ]);
+
+    // When sub1 (in the earlier strip) finishes 12 s later, only sub1 stops blinking and grows to 12 s.
+    const afterSub1 = [...initial, ...finishCall("sub1", 13_000)];
+    test.client.thread(THREAD, afterSub1);
+    test.flush();
+    expect(strips().map((strip) => strip.getAttribute("aria-label"))).toEqual([
+      "3 steps, 1 running",
+      "2 steps, 1 running",
+    ]);
+    expect(outcomes()).toEqual([
+      [
+        ["sub1", "completed", "12"],
+        ["fast1", "completed", "1"],
+        ["sub2", "running", "1"],
+      ],
+      [
+        ["sub3", "running", "1"],
+        ["fast2", "completed", "1"],
+      ],
+    ]);
+
+    // When the process stops, remaining in-flight subsessions become interrupted (hollow) and stop blinking.
+    test.client.thread(THREAD, [...afterSub1, { kind: "process", state: { state: "stopped" } }]);
+    test.flush();
+    expect(strips().map((strip) => strip.getAttribute("aria-label"))).toEqual(["3 steps", "2 steps"]);
+    expect(outcomes()).toEqual([
+      [
+        ["sub1", "completed", "12"],
+        ["fast1", "completed", "1"],
+        ["sub2", "interrupted", "1"],
+      ],
+      [
+        ["sub3", "interrupted", "1"],
+        ["fast2", "completed", "1"],
+      ],
+    ]);
+  });
+
+  // spec: UI-2130
+  test("aborted replies and stopped cold history with unanswered tool calls render hollow interrupted marks, not blinking cursors", () => {
+    renderThread(
+      <ChatWidget />,
+      [
+        history([
+          { role: "user", content: "Do it" },
+          {
+            role: "assistant",
+            stopReason: "aborted",
+            errorMessage: "Request was aborted",
+            content: [bash("cut1", "ls"), bash("cut2", "pwd")],
+          },
+          {
+            role: "assistant",
+            stopReason: "toolUse",
+            content: [{ type: "toolCall", id: "orphan", name: "codex.commandExecution" }],
+          },
+        ]),
+      ],
+      undefined,
+      false,
+    );
+    expect(marks().map((option) => [option.dataset.call, option.dataset.outcome])).toEqual([
+      ["cut1", "interrupted"],
+      ["cut2", "interrupted"],
+      ["orphan", "interrupted"],
+    ]);
+  });
+});

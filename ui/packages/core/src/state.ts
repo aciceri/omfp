@@ -77,7 +77,7 @@ export interface StreamingMessage {
 }
 
 /** Progress of a {@link ToolRun}. `pending` (announced before the run starts) is set by no pi event. */
-export type ToolStatus = "pending" | "running" | "succeeded" | "failed";
+export type ToolStatus = "pending" | "running" | "succeeded" | "failed" | "interrupted";
 
 /** One tool execution, keyed by pi's `toolCallId`. */
 export interface ToolRun {

@@ -1400,6 +1400,83 @@ describe("interrupted replies", () => {
     const failed = view({ role: "assistant", content: [], stopReason: "error", errorMessage: "overloaded" });
     expect([failed?.error, failed?.interrupted]).toEqual(["overloaded", undefined]);
   });
+
+  // spec: UI-2130
+  test("unanswered calls in aborted, errored, past-turn, or stopped-history messages are interrupted, never pending", () => {
+    const call = (id: string, name = "bash"): AssistantContent => ({
+      type: "toolCall",
+      id,
+      name,
+      arguments: { command: id },
+    });
+    const statusOf = (state: ThreadState, index: number) => {
+      const [block] = messageView(state, index).blocks;
+      return block?.type === "tool" ? block.card.status : undefined;
+    };
+    // Aborted and errored replies mark unanswered calls interrupted even while a later turn is running.
+    const aborted: ThreadState = {
+      ...transcriptOf(
+        { role: "assistant", content: [call("a")], stopReason: "aborted" },
+        { role: "assistant", content: [call("b")], stopReason: "error", errorMessage: "boom" },
+      ),
+      process: { state: "running" },
+      settled: false,
+    };
+    expect([statusOf(aborted, 0), statusOf(aborted, 1)]).toEqual(["interrupted", "interrupted"]);
+
+    // Cold restored history on a stopped/settled thread marks orphan calls interrupted.
+    const cold: ThreadState = {
+      ...transcriptOf({ role: "assistant", content: [call("orphan")], stopReason: "toolUse" }),
+      session: { session_id: "s1", resumed: true },
+      process: { state: "stopped" },
+      settled: true,
+    };
+    expect(statusOf(cold, 0)).toBe("interrupted");
+    // While actively running with no later prompt, an unanswered call in the current turn remains pending.
+    expect(statusOf({ ...cold, process: { state: "running" }, settled: false }, 0)).toBe("pending");
+
+    // Once a new non-steering user prompt follows, an earlier turn's orphan stays interrupted even while the new turn runs.
+    const nextTurn: ThreadState = {
+      ...transcriptOf(
+        { role: "user", content: "turn 1" },
+        { role: "assistant", content: [call("old")], stopReason: "toolUse" },
+        { role: "user", content: "turn 2" },
+        { role: "assistant", content: [call("now")], stopReason: "toolUse" },
+      ),
+      session: { session_id: "s1", resumed: true },
+      process: { state: "running" },
+      settled: false,
+    };
+    expect([statusOf(nextTurn, 1), statusOf(nextTurn, 3)]).toEqual(["interrupted", "pending"]);
+
+    // A mid-turn steering message does not prematurely interrupt the current turn's pending call.
+    const steered: ThreadState = {
+      ...transcriptOf(
+        { role: "user", content: "turn 1" },
+        { role: "assistant", content: [call("mid")], stopReason: "toolUse" },
+        { role: "user", content: "adjust", steering: true },
+      ),
+      session: { session_id: "s1", resumed: true },
+      process: { state: "running" },
+      settled: false,
+    };
+    expect(statusOf(steered, 1)).toBe("pending");
+
+    // A bare native "interrupted" result is outcome-only in squares mode (opens nothing).
+    const nativeInterrupted = transcriptOf(
+      { role: "assistant", content: [{ type: "toolCall", id: "ni", name: "codex.wait" }], stopReason: "toolUse" },
+      {
+        role: "toolResult",
+        toolCallId: "ni",
+        toolName: "codex.wait",
+        isError: true,
+        content: [{ type: "text", text: "interrupted" }],
+      },
+    );
+    const [stepsBlock] = messageView(nativeInterrupted, 0, "squares").blocks;
+    const [step] = stepsBlock?.type === "steps" ? stepsBlock.steps : [];
+    expect(step?.type === "tool" && [step.card.status, opensStep(step)]).toEqual(["interrupted", false]);
+  });
 });
 
 describe("transcript outline", () => {

@@ -233,7 +233,7 @@ export function applyActivity(state: ThreadState, event: AgentEvent): ThreadStat
     case "agent_start":
       return { ...state, settled: false };
     case "agent_settled":
-      return { ...state, settled: true };
+      return { ...state, settled: true, tools: stopTools(state.tools, false) };
     case "message_start": {
       const { message } = event;
       return message.role === "assistant"
@@ -357,7 +357,14 @@ export function reduce(state: ThreadState, event: ThreadEvent): ThreadState {
         return { ...state, process };
       }
       // Nothing can answer, settle or finish streaming without a process (DMN-035).
-      return { ...state, process, settled: true, interactions: [], streaming: null };
+      return {
+        ...state,
+        process,
+        settled: true,
+        interactions: [],
+        streaming: null,
+        tools: stopTools(state.tools, true),
+      };
     }
     case "interaction": {
       const request: DialogRequest | undefined = decodeOrUndefined(dialogRequest, value.request);
@@ -398,6 +405,28 @@ export function reduce(state: ThreadState, event: ThreadEvent): ThreadState {
     default:
       return state;
   }
+}
+
+/** Ends in-flight tool runs as interrupted, and (when the process stops) cancels running background jobs (DMN-035). */
+function stopTools(tools: readonly ToolRun[], cancelBackground: boolean): readonly ToolRun[] {
+  let changed = false;
+  const next = tools.map((run) => {
+    const interrupt = run.status === "running" || run.status === "pending";
+    const background =
+      cancelBackground && run.background?.state === "running"
+        ? { ...run.background, state: "cancelled" as const }
+        : undefined;
+    if (!interrupt && background === undefined) {
+      return run;
+    }
+    changed = true;
+    return {
+      ...run,
+      ...(interrupt ? { status: "interrupted" as const, preview: null } : {}),
+      ...(background === undefined ? {} : { background }),
+    };
+  });
+  return changed ? next : tools;
 }
 
 /** The runs of `tools` whose call is in `messages` or that still run, and the calls those runs made (PRT-454). */

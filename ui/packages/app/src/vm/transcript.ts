@@ -433,6 +433,38 @@ function lastUserIndex(transcript: readonly TranscriptEntry[]): number {
   return derive(LAST_USER, transcript, [], () => transcript.findLastIndex(({ message }) => message.role === "user"));
 }
 
+const LAST_PROMPT = new WeakMap<readonly TranscriptEntry[], Derived<number>>();
+
+/** The index of the transcript's last non-steering user prompt, `-1` without one. */
+function lastPromptIndex(transcript: readonly TranscriptEntry[]): number {
+  return derive(LAST_PROMPT, transcript, [], () =>
+    transcript.findLastIndex(({ message }) => message.role === "user" && message.steering !== true),
+  );
+}
+
+/** Whether a committed call with no live run and no result cannot still run (aborted/errored reply, earlier turn, or
+ * stopped/settled cold session). */
+function unansweredInterrupted(
+  state: ThreadState,
+  message: AssistantMessage,
+  messageIndex: number | undefined,
+  run: ToolRun | undefined,
+  result: ToolResultMessage | undefined,
+): boolean {
+  if (messageIndex === undefined || run !== undefined || result !== undefined) {
+    return false;
+  }
+  if (message.stopReason === "aborted" || message.stopReason === "error") {
+    return true;
+  }
+  if (messageIndex < lastPromptIndex(state.transcript)) {
+    return true;
+  }
+  return (
+    state.session !== null && state.settled && state.process.state !== "running" && state.process.state !== "starting"
+  );
+}
+
 /**
  * Where `item` stands in its thread's conversation (UI-922): `past` once a user message follows the item's message,
  * else `open` while the thread is not settled and `latest` once it is. The reply being streamed is `open` while the
@@ -590,9 +622,15 @@ function derivations(): Derivations {
 const DERIVED: Readonly<Record<Detail, Derivations>> = { full: derivations(), squares: derivations() };
 
 /** The run and the result of each tool call of `message`: what its view depends on besides the message itself. */
-function toolInputs(state: ThreadState, message: AgentMessage): unknown[] {
+function toolInputs(state: ThreadState, message: AgentMessage, messageIndex: number | undefined): unknown[] {
   return message.role === "assistant"
-    ? (message.content ?? []).flatMap((block) => (block.type === "toolCall" ? callInputs(state, block.id ?? "") : []))
+    ? (message.content ?? []).flatMap((block) => {
+        if (block.type !== "toolCall") {
+          return [];
+        }
+        const [run, result, nested] = callInputs(state, block.id ?? "");
+        return [run, result, nested, unansweredInterrupted(state, message, messageIndex, run, result)];
+      })
     : [];
 }
 
@@ -604,26 +642,31 @@ export function messageView(state: ThreadState, index: number, detail: Detail = 
   }
   const { message } = entry;
   const recovered = recoveredOverflow(state, index);
-  return derive(DERIVED[detail].views, message, [entry.message_id, recovered, ...toolInputs(state, message)], () => {
-    switch (message.role) {
-      case "user":
-        return {
-          role: "user",
-          label: strings.chat.roleUser,
-          blocks: contentBlocks(message.content),
-          error: undefined,
-          steering: message.steering === true,
-        };
-      case "assistant": {
-        const view = assistantView(state, message, entry.message_id, detail, false);
-        return recovered ? { ...view, error: undefined, recovered: true } : view;
+  return derive(
+    DERIVED[detail].views,
+    message,
+    [entry.message_id, recovered, ...toolInputs(state, message, index)],
+    () => {
+      switch (message.role) {
+        case "user":
+          return {
+            role: "user",
+            label: strings.chat.roleUser,
+            blocks: contentBlocks(message.content),
+            error: undefined,
+            steering: message.steering === true,
+          };
+        case "assistant": {
+          const view = assistantView(state, message, entry.message_id, detail, false, index);
+          return recovered ? { ...view, error: undefined, recovered: true } : view;
+        }
+        case "bashExecution":
+          return bashView(message);
+        default:
+          return recordView(message);
       }
-      case "bashExecution":
-        return bashView(message);
-      default:
-        return recordView(message);
-    }
-  });
+    },
+  );
 }
 
 /**
@@ -718,8 +761,8 @@ export function streamingView(state: ThreadState, detail: Detail = "full"): Mess
     return undefined;
   }
   const { message, message_id: messageId } = state.streaming;
-  return derive(DERIVED[detail].views, message, [messageId, ...toolInputs(state, message)], () =>
-    assistantView(state, message, messageId, detail, true),
+  return derive(DERIVED[detail].views, message, [messageId, ...toolInputs(state, message, undefined)], () =>
+    assistantView(state, message, messageId, detail, true, undefined),
   );
 }
 
@@ -729,8 +772,9 @@ function assistantView(
   messageId: string | null,
   detail: Detail,
   live: boolean,
+  messageIndex: number | undefined,
 ): MessageView {
-  const blocks = assistantBlocks(state, message, messageId);
+  const blocks = assistantBlocks(state, message, messageId, messageIndex);
   return {
     role: "assistant",
     label: strings.chat.roleAssistant,
@@ -741,7 +785,12 @@ function assistantView(
 }
 
 /** The display blocks of an assistant message's content, before its tools are grouped. */
-function assistantBlocks(state: ThreadState, message: AssistantMessage, messageId: string | null): Block[] {
+function assistantBlocks(
+  state: ThreadState,
+  message: AssistantMessage,
+  messageId: string | null,
+  messageIndex: number | undefined,
+): Block[] {
   const completedAt = typeof message.completedAt === "number" ? message.completedAt : undefined;
   const calledAt = completedAt ?? message.timestamp;
   return (message.content ?? []).flatMap((block, index): Block[] => {
@@ -770,10 +819,11 @@ function assistantBlocks(state: ThreadState, message: AssistantMessage, messageI
       case "toolCall": {
         const id = block.id ?? "";
         const [run, result, nested] = callInputs(state, id);
+        const interrupted = unansweredInterrupted(state, message, messageIndex, run, result);
         return [
-          derive(BLOCKS, block, [run, result, nested, calledAt], () => ({
+          derive(BLOCKS, block, [run, result, nested, calledAt, interrupted], () => ({
             type: "tool",
-            card: toolCard(id, block, run, result, calledAt, nestedRuns(state.tools)),
+            card: toolCard(id, block, run, result, calledAt, nestedRuns(state.tools), interrupted),
           })),
         ];
       }
@@ -795,23 +845,27 @@ function joinedView(
   live: boolean,
   detail: Detail,
 ): MessageView {
-  const parts: { message: AssistantMessage; messageId: string | null }[] = [];
+  const parts: { message: AssistantMessage; messageId: string | null; index: number | undefined }[] = [];
   for (const at of [index, ...joined]) {
     const entry = state.transcript[at];
     if (entry?.message.role === "assistant") {
-      parts.push({ message: entry.message, messageId: entry.message_id });
+      parts.push({ message: entry.message, messageId: entry.message_id, index: at });
     }
   }
   if (live && state.streaming !== null) {
-    parts.push({ message: state.streaming.message, messageId: state.streaming.message_id });
+    parts.push({ message: state.streaming.message, messageId: state.streaming.message_id, index: undefined });
   }
   const [first] = parts;
   if (first === undefined) {
     return messageView(state, index, detail);
   }
-  const inputs = parts.flatMap(({ message, messageId }) => [message, messageId, ...toolInputs(state, message)]);
+  const inputs = parts.flatMap(({ message, messageId, index: at }) => [
+    message,
+    messageId,
+    ...toolInputs(state, message, at),
+  ]);
   return derive(DERIVED[detail].joined, first.message, inputs, () => {
-    const blocks = parts.flatMap(({ message, messageId }) => assistantBlocks(state, message, messageId));
+    const blocks = parts.flatMap(({ message, messageId, index: at }) => assistantBlocks(state, message, messageId, at));
     return {
       role: "assistant",
       label: strings.chat.roleAssistant,
@@ -846,7 +900,7 @@ type ToolBlock = Extract<Block, { type: "tool" }>;
  * says all there is to say of it.
  */
 function outcomeOnly(card: ToolCard): boolean {
-  const word = card.status === "failed" ? "failed" : "completed";
+  const word = card.status === "succeeded" ? "completed" : card.status;
   return (
     card.argumentsUnavailable === true &&
     !card.summary &&

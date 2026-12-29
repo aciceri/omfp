@@ -172,6 +172,7 @@ export function toolCard(
   result: ToolResultMessage | undefined,
   calledAt: number | undefined,
   nested: NestedRuns = NO_NESTED_RUNS,
+  interrupted = false,
 ): ToolCard {
   const called = call?.name ?? run?.tool_name ?? result?.toolName ?? strings.chat.tool.fallbackName;
   const partial = call?.partialArgs;
@@ -196,9 +197,9 @@ export function toolCard(
   const args: unknown = device === undefined ? written : device.args;
   const output = device === undefined ? returned : device.output;
   // A background job's state is the card's (UI-270): the call itself ended when the job started.
-  const status = job === null ? statusOf(composing, run, result) : JOB_STATUS[job.state];
+  const status = job === null ? statusOf(name, composing, run, result, interrupted) : JOB_STATUS[job.state];
   const summary = summaryOf(name, intent, args);
-  const ended = status === "succeeded" || status === "failed";
+  const ended = status === "succeeded" || status === "failed" || status === "interrupted";
   return {
     toolCallId,
     name,
@@ -342,16 +343,42 @@ function resultOf(run: ToolRun | undefined, result: ToolResultMessage | undefine
   return result?.content === undefined ? undefined : userContentText(result.content);
 }
 
+/** Whether a native tool result recorded an interruption rather than a failure (UI-1989, UI-2130). */
+function interruptedResult(name: string, result: ToolResultMessage | undefined): boolean {
+  if (result?.isError !== true || !/^(?:antigravity|codex|claude)\./.test(name)) {
+    return false;
+  }
+  const parts = result.content ?? [];
+  return (
+    result.details === undefined && parts.length === 1 && parts[0]?.type === "text" && parts[0].text === "interrupted"
+  );
+}
+
 /** `composing` while the model writes the arguments, even once omp sent a preview of the call (a pending run). */
-function statusOf(composing: boolean, run: ToolRun | undefined, result: ToolResultMessage | undefined): CardStatus {
+function statusOf(
+  name: string,
+  composing: boolean,
+  run: ToolRun | undefined,
+  result: ToolResultMessage | undefined,
+  interrupted = false,
+): CardStatus {
+  if (interruptedResult(name, result)) {
+    return "interrupted";
+  }
   if (run?.status === "failed" || result?.isError === true) {
     return "failed";
   }
-  if (run?.status === "succeeded" || (run === undefined && result !== undefined)) {
+  if (run?.status === "succeeded" || result !== undefined) {
     return "succeeded";
+  }
+  if (run?.status === "interrupted") {
+    return "interrupted";
   }
   if (run?.status === "running") {
     return "running";
+  }
+  if (interrupted) {
+    return "interrupted";
   }
   return composing ? "composing" : "pending";
 }

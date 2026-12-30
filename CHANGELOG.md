@@ -9,8 +9,8 @@ The version's section is also the source of the GitHub release notes.
 
 ### Added
 
-- Optional `remotesPlugin` lists other daemons' workspaces and threads in the sidebar. Open them in the browser
-  with their own theme and login. Disconnected machines keep their last list with links disabled.
+- Declare existing local folders and import individual remote workspaces in the user init file. Remote threads
+  open in the same window, beside the local sidebar, with their own login and theme (experimental).
 - Desktop web pages ask before using the microphone or camera, with an option to remember the choice for that site.
 - Desktop `WebView` widgets can reserve shortcuts with `shortcuts` and `onShortcut`, even when a cross-origin child
   frame has keyboard focus. Other keys stay with the page; widget scripts and messaging remain top-frame only.

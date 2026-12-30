@@ -701,6 +701,8 @@ export interface Registry {
   settings: { declared: DeclaredSettings; origin: string }[];
   /** Chat model providers; sent only by the user host when it has any. */
   modelProviders?: DeclaredModelProvider[];
+  /** Resolved local workspace directories, declared only in the user host (DMN-1714). */
+  localWorkspaces?: string[];
   /** The init files that failed at the last load. */
   errors: InitError[];
 }

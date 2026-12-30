@@ -28,34 +28,6 @@ export default (ctx: Context) => {
 The file is yours from then on: the daemon never writes it again. Drop the `flavor` line and the window is the core
 alone, with a "No flavor loaded" hint saying how to bring it back. Run `:reload-init` after editing it.
 
-## Other machines in the sidebar (experimental)
-
-Add the named import and the plugin to your **user** init, alongside the default flavor:
-
-```ts
-import flavor, { remotesPlugin } from "@omfp/flavor";
-import type { Context } from "@omfp/daemon/workspace";
-
-export default (ctx: Context) => {
-  ctx.plugin(flavor);
-  ctx.plugin(remotesPlugin, {
-    build: { origin: "https://build.example.org", tokenFile: "/run/secrets/build-token" },
-  });
-};
-```
-
-Use a root URL reachable from **both** this daemon and the browser. Use HTTPS or a protected tunnel.
-The file on this machine contains the other daemon's access token, not a read-only key. Protect it like a
-password and connect only machines you trust: every window on this daemon can see the names and titles.
-Reload the user init after changing the file. The browser signs in separately on first use.
-
-For a two-way setup, configure the other machine with this one's URL and token file too. Each subscribes
-only to the other's own index, never to its list of peers. Under **+ workspace**, expand ↗ and the machine
-name to see its workspaces and unarchived threads. Links open a new browser tab or window with that
-machine's theme and tools. The desktop uses the system browser. The sidebar refreshes every two seconds;
-offline means the local daemon has no live index for that peer. The last list stays visible without links
-until reconnection or a user-host restart. No prompts are queued or forwarded.
-
 ## What the flavor adds
 
 The default flavor adds the usual workspace layout and leader keys, the Crush look, and widgets such as the terminal

@@ -160,6 +160,7 @@ export class Declarations {
   readonly readers: Stacks<AgentReader>;
   readonly settings: Stacks<DeclaredSettings>;
   readonly modelProviders: Stacks<DeclaredModelProvider>;
+  readonly localWorkspaces: Stacks<string>;
   readonly vcs: Stacks<VcsProvider>;
   private errors: InitError[] = [];
   private scheduled = false;
@@ -185,6 +186,7 @@ export class Declarations {
     this.readers = new Stacks(changed);
     this.settings = new Stacks(changed);
     this.modelProviders = new Stacks(changed);
+    this.localWorkspaces = new Stacks(changed);
     this.vcs = new Stacks(changed);
   }
 
@@ -201,6 +203,7 @@ export class Declarations {
   }
 
   registry(): Registry {
+    const localWorkspaces = this.localWorkspaces.ordered().map(([path]) => path);
     const modelProviders = this.modelProviders.sorted().map(([, { value }]) => value);
     return {
       ...(this.vcs.live().length === 0 ? {} : { vcs: true as const }),
@@ -220,6 +223,7 @@ export class Declarations {
       readers: this.readers.sorted().map(([, { value, origin }]) => ({ ...value.declared, origin })),
       settings: this.settings.live().map(([, { value, origin }]) => ({ declared: value, origin })),
       ...(modelProviders.length === 0 ? {} : { modelProviders }),
+      ...(localWorkspaces.length === 0 ? {} : { localWorkspaces }),
       errors: this.errors,
     };
   }

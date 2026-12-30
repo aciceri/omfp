@@ -211,6 +211,7 @@ function isSettings(value: unknown): value is Settings {
     isObject(value.ui) &&
     isWorkspaceKeymap(value.keymap) &&
     (value.error === null || typeof value.error === "string") &&
+    (value.remoteIndexes === undefined || isStringArray(value.remoteIndexes)) &&
     (value.shell === undefined ||
       value.shell === null ||
       (isObject(value.shell) && Object.values(value.shell).every((reference) => typeof reference === "string"))) &&

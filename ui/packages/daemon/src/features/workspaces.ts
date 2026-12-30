@@ -18,10 +18,11 @@ import { uniqueName, type WorkspaceRuntime } from "../kernel/workspaces.ts";
 import { RpcFailure } from "../rpc.ts";
 
 export function install(k: KernelContext): void {
-  k.methods.define(
-    "workspaces.list",
-    (): WorkspaceList => ({ workspaces: k.workspaces.list().map((workspace) => k.workspaces.dto(workspace)) }),
-  );
+  k.methods.define("workspaces.list", async (_, { principal }): Promise<WorkspaceList> => {
+    // An init file may be calling us while it loads. Only clients outside the plugin hosts can wait for it.
+    if (principal.kind === "window" || principal.kind === "agent") await k.user.ready();
+    return { workspaces: k.workspaces.list().map((workspace) => k.workspaces.dto(workspace)) };
+  });
   k.methods.define("workspaces.create", (raw): Workspace => {
     const params = new Params("workspaces.create", raw);
     const name = params.optionalString("name");

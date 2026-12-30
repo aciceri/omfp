@@ -204,6 +204,36 @@
     min-inline-size: 0;
   }
 
+  .omfp-wsection[data-remote-offline] {
+    opacity: 0.65;
+  }
+
+  .omfp-remote-bar {
+    display: flex;
+    align-items: center;
+    gap: var(--omfp-s2);
+    padding: var(--omfp-s1) var(--omfp-s2);
+    border-block-end: 1px solid var(--omfp-outline-variant);
+  }
+
+  .omfp-remote-bar > span {
+    flex: 1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .omfp-frame__main > iframe {
+    flex: 1;
+    min-block-size: 0;
+    border: 0;
+  }
+
+  .omfp-frame__main > iframe[inert] {
+    pointer-events: none;
+    opacity: 0.6;
+  }
+
   /* The first run's welcome in place of the view (UI-500): centred, one primary action. */
   .omfp-welcome {
     flex: 1 1 auto;
@@ -1067,11 +1097,6 @@
   /* "+ workspace" below the last section (UI-170). */
   .omfp-wsection + .omfp-threads__add-workspace {
     margin-block-start: var(--omfp-s3);
-  }
-
-  .omfp-threads__list > .omfp-widget {
-    flex: none;
-    overflow: visible;
   }
 
   .omfp-threads__list > .omfp-wsection:first-of-type {

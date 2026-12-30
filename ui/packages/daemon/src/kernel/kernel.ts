@@ -119,6 +119,8 @@ export class Kernel implements KernelContext {
   readonly #workspaces = new Map<string, WorkspaceRuntime>();
   /** Every thread of a known workspace, oldest first. */
   readonly #threads = new Map<string, ThreadRuntime>();
+  /** Stored threads whose workspace may still be declared by the user host (DMN-1714). */
+  readonly #unbound = new Map<string, ThreadRow[]>();
   readonly #threadListeners = new Set<(thread: ThreadRuntime, event: ThreadEvent) => void>();
   /** Listeners of one thread's events, by thread id: an event reaches only its own thread's. */
   readonly #threadEventListeners = new Map<string, Set<(event: ThreadEvent, thread: ThreadRuntime) => void>>();
@@ -168,11 +170,19 @@ export class Kernel implements KernelContext {
       log: (line) => this.log(line),
       telemetry: this.telemetry,
     });
-    this.user.onChange(() => this.#configureThreadStandby());
+    this.user.onChange(({ localWorkspaces }) => {
+      this.#configureThreadStandby();
+      if (this.#started && localWorkspaces !== undefined) this.#declareWorkspaces(localWorkspaces);
+    });
     this.#loadWorkspaces(Date.now());
     for (const row of this.#store.threads()) {
       const workspace = this.#workspaces.get(row.workspaceId);
       if (workspace !== undefined) this.#threads.set(row.id, this.#thread(row, workspace));
+      else if (config.paths.userInit !== undefined) {
+        const rows = this.#unbound.get(row.workspaceId) ?? [];
+        rows.push(row);
+        this.#unbound.set(row.workspaceId, rows);
+      }
     }
     this.#indexLog = this.topics.log("index", this.#snapshot(), applyIndex, INDEX_CAPACITY);
     this.topics.define("index", (id) => {
@@ -287,6 +297,39 @@ export class Kernel implements KernelContext {
     }
   }
 
+  /**
+   * The user host loads after the initial scan, also when the first client is already watching the index. Bring
+   * back each newly declared workspace with its stored name, place and threads, then start its host (DMN-1714).
+   * A reload or a lost user host never tears down a workspace.
+   */
+  #declareWorkspaces(paths: string[]): void {
+    const added: WorkspaceRuntime[] = [];
+    const ordered = this.#ordered();
+    for (const path of paths) {
+      const id = workspaceId(path);
+      if (this.#workspaces.has(id)) continue;
+      try {
+        added.push(this.#addWorkspace(this.#store.workspace(id, path, Date.now())));
+      } catch (error) {
+        this.log(`workspaces.local(${path}): ${String(error)}`);
+      }
+    }
+    if (added.length === 0) return;
+    added.sort((a, b) => (a.row.position ?? Infinity) - (b.row.position ?? Infinity));
+    for (const workspace of added) {
+      ordered.splice(workspace.row.position ?? ordered.length, 0, workspace);
+      for (const row of this.#unbound.get(workspace.id) ?? []) {
+        this.#threads.set(row.id, this.#thread(row, workspace));
+      }
+    }
+    this.#place(ordered, new Set(added));
+    for (const workspace of added) {
+      for (const row of this.#unbound.get(workspace.id) ?? []) this.threads.publish(row.id);
+      this.#unbound.delete(workspace.id);
+      workspace.host.start().catch(() => {}); // Logged by the host's `exited` hook.
+    }
+  }
+
   /** Makes `row` a workspace, last in the column, named by its stored name or its folder's, made unique. */
   #addWorkspace(row: WorkspaceRow): WorkspaceRuntime {
     const name =
@@ -333,12 +376,13 @@ export class Kernel implements KernelContext {
     return [...this.#workspaces.values()].sort((a, b) => a.position - b.position);
   }
 
-  /** Numbers `ordered` from 0, storing and publishing the workspaces whose place changed. */
-  #place(ordered: WorkspaceRuntime[]): void {
+  /** Numbers `ordered` from 0, publishing new workspaces and those whose place changed. */
+  #place(ordered: WorkspaceRuntime[], added?: Set<WorkspaceRuntime>): void {
     ordered.forEach((workspace, position) => {
-      if (workspace.position === position) return;
-      workspace.position = position;
-      this.#storeWorkspace(workspace);
+      if (workspace.position !== position) {
+        workspace.position = position;
+        this.#storeWorkspace(workspace);
+      } else if (!added?.has(workspace)) return;
       this.index.upsertWorkspace(this.workspaces.dto(workspace));
     });
   }

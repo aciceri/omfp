@@ -15,7 +15,6 @@ import {
   OPEN_BACKGROUND_JOB,
   REVEAL_WIDGET,
   SELECTED_THREAD,
-  ShellSlotScope,
 } from "../../src/sdk/index.ts";
 import { FINISHED_SHOWN_MS } from "../../src/vm/agent-jobs.ts";
 import { ClockContext } from "../../src/widgets/chat/state.ts";
@@ -31,16 +30,6 @@ import { renderWithHost, testHost } from "../support/host.tsx";
 import { ManualClock } from "./chat/harness.tsx";
 
 afterEach(cleanup);
-
-// spec: UI-1726
-test("the threads footer is inside the scrolling list", () => {
-  renderWithHost(
-    <ShellSlotScope.Provider value={({ slot }) => <span>{slot}</span>}>
-      <ThreadsWidget />
-    </ShellSlotScope.Provider>,
-  );
-  expect(screen.getByText("threadsFooter").closest(".omfp-threads__list") !== null).toBe(true);
-});
 
 const INDEX: Partial<IndexSnapshot> = {
   workspaces: [

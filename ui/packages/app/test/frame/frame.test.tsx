@@ -228,6 +228,40 @@ function select(test: { host: OmfpHost; flush: () => void }, threadId: string | 
   test.flush();
 }
 
+// spec: UI-1727
+test("a remote workspace is a sibling, opening even a colliding thread id inside the frame", async () => {
+  const { client, flush, host } = inWorkspace();
+  client.answers.set("user.call", () => ({
+    machine: "build",
+    origin: "https://build.test",
+    name: "docs",
+    workspaceId: "w1",
+    online: true,
+    threads: [{ id: "t1", title: "Publish", settled: true, needsAttention: false, updatedAt: 10 }],
+  }));
+  client.index({
+    workspaces: [workspace("w1")],
+    threads: threads.slice(0, 1),
+    settings: { ...FLAVOR_SETTINGS, remoteIndexes: ["remote.index.example"] },
+  });
+  flush();
+  const remote = await screen.findByText("Publish");
+  expect(remote.closest(".omfp-wsection")?.textContent).toContain("docs");
+  expect(remote.closest(".omfp-wsection")?.textContent).toContain("build");
+  fireEvent.click(remote);
+  const panel = screen.getByTestId("remote-workspace");
+  expect(panel.getAttribute("src")).toBe("https://build.test/?embedded=1#thread=t1");
+  expect(host.window.get(SELECTED_THREAD)).toBe("t1");
+  const section = remote.closest(".omfp-wsection");
+  if (!section) throw new Error("Missing remote workspace section");
+  await userEvent.setup().click(within(section as HTMLElement).getByText("+ thread"));
+  expect(screen.getByTestId("remote-workspace").getAttribute("src")).toBe(
+    "https://build.test/?embedded=1#workspace=w1",
+  );
+  fireEvent.click(screen.getByTestId("thread-row"));
+  expect(screen.queryByTestId("remote-workspace")).toBeNull();
+});
+
 function shownView(): string | undefined {
   return screen.getByTestId("view").dataset.view;
 }

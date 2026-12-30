@@ -33,6 +33,7 @@ import {
 } from "@omfp/kit";
 import { INDEX_TOPIC, type ThreadSummary, type Workspace } from "@omfp/protocol";
 import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ImportRow } from "../../frame/remote.tsx";
 import { modeAt } from "../../keymap/handler.ts";
 import {
   currentWorkspaceId,
@@ -40,7 +41,6 @@ import {
   DRAFT_THREAD,
   FOCUS_COMPOSER,
   SELECTED_THREAD,
-  ShellSlot,
   useCall,
   useCommand,
   useCurrentWorkspaceId,
@@ -52,6 +52,7 @@ import {
   useWorkspaces,
   type WidgetProps,
 } from "../../sdk/index.ts";
+import { REMOTE_TARGET } from "../../sdk/keys.ts";
 import { strings } from "../../strings/index.ts";
 import type { ReorderSource } from "../../vm/order.ts";
 import {
@@ -76,6 +77,7 @@ import {
 import { AgentJobItem, useAgentJobs } from "./agent-job-row.tsx";
 import { WorkspaceJobs } from "./job-rows.tsx";
 import { ARCHIVED_OPEN, COLLAPSED_PARENTS, COLLAPSED_WORKSPACES, SEEN, SPAWNED_BY, THREAD_QUERY } from "./keys.ts";
+import { RemoteSection } from "./remote.tsx";
 import { type DragStart, type DragState, useMoveCommands, useReorder, useReorderDrag } from "./reorder.ts";
 import { SummaryRow } from "./summary-row.tsx";
 import { AddWorkspace, RenameWorkspace } from "./workspace-fields.tsx";
@@ -88,10 +90,14 @@ const NO_SNIPPETS: ReadonlyMap<string, string> = new Map();
 
 /** The frame's hook into its column: `reveal` showing a collapsed column before a command focuses inside it
  * (UI-987). */
-export function ThreadsWidget({ reveal }: WidgetProps & { readonly reveal?: () => void }): ReactNode {
+export function ThreadsWidget({
+  reveal,
+  imports = [],
+}: WidgetProps & { readonly reveal?: () => void; imports?: readonly ImportRow[] }): ReactNode {
   const threads = useThreadList();
   const workspaces = useWorkspaceList();
   const [selected] = useWindowState(SELECTED_THREAD);
+  const [remote] = useWindowState(REMOTE_TARGET);
   const [query] = useWindowState(THREAD_QUERY);
   const [collapsed] = useWindowState(COLLAPSED_WORKSPACES);
   const [collapsedParents] = useWindowState(COLLAPSED_PARENTS);
@@ -189,16 +195,19 @@ export function ThreadsWidget({ reveal }: WidgetProps & { readonly reveal?: () =
             filter={filter}
             byId={byId}
             seen={seen}
-            selected={selected}
+            selected={remote ? undefined : selected}
             counts={counts}
             drag={drag}
             start={start}
             last={index === sections.length - 1}
           />
         ))}
-        {workspaces.length > 0 && sections.length === 0 && <HintRow data-testid="no-threads">{text.noMatch}</HintRow>}
+        {!spawnedRoot &&
+          imports.map((row) => <RemoteSection key={row.method} row={row} query={query.trim().toLowerCase()} />)}
+        {workspaces.length > 0 && sections.length === 0 && imports.length === 0 && (
+          <HintRow data-testid="no-threads">{text.noMatch}</HintRow>
+        )}
         <AddWorkspace open={addingWorkspace} onOpenChange={setAddingWorkspace} inputRef={newWorkspace} />
-        <ShellSlot slot="threadsFooter" />
       </div>
     </nav>
   );
@@ -503,7 +512,8 @@ function WorkspaceGroup({
     head.current?.focus();
   };
   const collapsed = isCollapsed(workspace.id, collapsedIds, filter);
-  const current = useCurrentWorkspaceId() === workspace.id;
+  const [remote] = useWindowState(REMOTE_TARGET);
+  const current = useCurrentWorkspaceId() === workspace.id && !remote;
   const target = drag?.target;
   const placedHere =
     target?.kind !== "workspace"
@@ -608,7 +618,8 @@ function WorkspaceRows({
   const [collapsedParents, setCollapsedParents] = useWindowState(COLLAPSED_PARENTS);
   const [draft] = useWindowState(DRAFT_THREAD);
   const showArchived = archivedOpen.includes(workspace.id);
-  const draftHere = draft?.workspaceId === workspace.id && !isFiltering(filter);
+  const [remote] = useWindowState(REMOTE_TARGET);
+  const draftHere = !remote && draft?.workspaceId === workspace.id && !isFiltering(filter);
   const snippets = isFiltering(filter) ? filter.conversation : NO_SNIPPETS;
   const target = drag?.target?.kind === "thread" && drag.target.workspaceId === workspace.id ? drag.target : undefined;
   const row = (id: string, archived: boolean) => {

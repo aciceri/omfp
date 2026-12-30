@@ -3,6 +3,8 @@
  * root context; the user's init file, the workspace's `.omfp/init.ts` (a child of the user's) and every eval are
  * cordis plugins under it, and receive a `Context` with the services of `services.ts`:
  *
+ * - `ctx.workspaces.local(absolutePath)` and `ctx.workspaces.remote(name, { machine, origin, tokenFile })`: existing
+ *   local directories and sidebar imports from a trusted peer, only in the user init (DMN-1714, PRT-633);
  * - `ctx.methods.define(name, handler)`: a method windows call, through `workspace.call` in a workspace host and
  *   through `user.call` (daemon-wide) in the user host; `handler(params, caller)` gets the calling window
  *   (`caller.window`, its connection number, `null` when no window called);

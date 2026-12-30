@@ -89,6 +89,7 @@ import { OpenedUrls } from "./opened-urls.tsx";
 import { PaneCommands } from "./pane-commands.tsx";
 import type { PushBrowser } from "./push.ts";
 import { PushCommand } from "./push-command.tsx";
+import { embeddedWorkspace, RemotePanel, useRemoteWorkspaces } from "./remote.tsx";
 import { LEFT_OPEN, MOBILE_AREA } from "./responsive.ts";
 import {
   DaemonVersion,
@@ -167,7 +168,8 @@ export function Frame({
   // `Settings.shell`), so they show before any workspace exists; an empty slot leaves its part out.
   const settings = useSettings();
   const slotOf = (slot: string) => shellSlot(manifest, slot) ?? settings.shell?.[slot] ?? undefined;
-  const leftSlot = slotOf("left");
+  const leftSlot = embeddedWorkspace() ? undefined : slotOf("left");
+  const { imports, current: remote } = useRemoteWorkspaces(!standalone && leftSlot === THREADS_REFERENCE);
   const mainSlot = standalone ? undefined : slotOf("main");
   const modeLineSlot = slotOf("modeLine");
   const phoneBarSlot = slotOf("phoneBar");
@@ -230,14 +232,14 @@ export function Frame({
   // init files', live (UI-097, UI-210, UI-262).
   const bindings = useBindings(defaults, settings.keymap, state, init.bindings);
   const [whichKey] = useState(() => new WhichKeyState());
-  useKeymap(bindings, now, keyTimers, whichKey);
+  useKeymap(bindings, now, keyTimers, whichKey, remote !== undefined);
   const [selectedThread] = useWindowState(SELECTED_THREAD);
   const welcome = useWelcome(selectedThread, !standalone);
   const focused = useWindowFocus(hasFocus);
   useWindowStateReport({
     workspaceId,
     threadId: selectedThread,
-    focused,
+    focused: focused && !remote,
     views,
     shown: view,
     bindings,
@@ -248,7 +250,7 @@ export function Frame({
   // The page's title names the thread, else the view shown (UI-1230): the desktop shell titles its window with it.
   const selectedSummary = useThreadSummary(selectedThread);
   useDocumentTitle(
-    selectedSummary === undefined ? undefined : displayTitle(selectedSummary),
+    remote?.name ?? (selectedSummary === undefined ? undefined : displayTitle(selectedSummary)),
     workspaceId === undefined ? undefined : view?.title,
   );
   useAppearance();
@@ -280,7 +282,6 @@ export function Frame({
   // The view's side panel toggle (UI-1001); a phone shows the panel as its side area.
   const sidePanel =
     breakpoint !== "mobile" && view !== undefined && hasSideSlot(view.tree) ? sideKey(workspaceId, view.id) : undefined;
-  const threadsFooter = slotOf("threadsFooter");
   const transcriptRail = slotOf("transcriptRail");
   const shell = useMemo(
     () => ({
@@ -289,9 +290,8 @@ export function Frame({
       modeLine: modeLineSlot,
       phoneBar: phoneBarSlot,
       transcriptRail,
-      threadsFooter,
     }),
-    [leftSlot, mainSlot, modeLineSlot, phoneBarSlot, transcriptRail, threadsFooter],
+    [leftSlot, mainSlot, modeLineSlot, phoneBarSlot, transcriptRail],
   );
   useRememberLaunch(workspaceId, state, views, shell, selectedThread);
   const modeViews = useMemo(
@@ -367,7 +367,7 @@ export function Frame({
                   <div className="omfp-frame__threads">
                     {leftSlot === THREADS_REFERENCE ? (
                       <WidgetBoundary reference={THREADS_REFERENCE}>
-                        <ThreadsWidget reveal={revealColumn} />
+                        <ThreadsWidget reveal={revealColumn} imports={imports} />
                       </WidgetBoundary>
                     ) : (
                       <WidgetSlot
@@ -389,70 +389,77 @@ export function Frame({
                 </aside>
               )}
               {breakpoint === "wide" && !collapsed && left && <LeftSplitter aside={asideRef} />}
-              <div className="omfp-frame__main">
-                {mainSlot === undefined ? (
-                  keeping.views.map((entry) => {
-                    const shown = !welcome && view !== undefined && entry.id === view.id;
-                    return (
-                      <Activity key={entry.key} mode={shown ? "visible" : "hidden"}>
-                        <ViewRenderer
-                          view={entry.view}
-                          registry={registry}
-                          workspaceId={workspaceId}
-                          views={state}
-                          area={breakpoint === "mobile" ? (side ? area : "chat") : undefined}
-                          shown={shown}
-                        />
-                      </Activity>
-                    );
-                  })
-                ) : (
-                  <ShellSlot
-                    slot="main"
-                    reference={mainSlot}
+              {remote && (
+                <div className="omfp-frame__main">
+                  <RemotePanel row={remote} collapsed={collapsed} phone={breakpoint === "mobile"} />
+                </div>
+              )}
+              <Activity mode={remote ? "hidden" : "visible"}>
+                <div className="omfp-frame__main">
+                  {mainSlot === undefined ? (
+                    keeping.views.map((entry) => {
+                      const shown = !welcome && view !== undefined && entry.id === view.id;
+                      return (
+                        <Activity key={entry.key} mode={shown ? "visible" : "hidden"}>
+                          <ViewRenderer
+                            view={entry.view}
+                            registry={registry}
+                            workspaceId={workspaceId}
+                            views={state}
+                            area={breakpoint === "mobile" ? (side ? area : "chat") : undefined}
+                            shown={shown}
+                          />
+                        </Activity>
+                      );
+                    })
+                  ) : (
+                    <ShellSlot
+                      slot="main"
+                      reference={mainSlot}
+                      workspaceId={workspaceId}
+                      views={state}
+                      registry={registry}
+                    />
+                  )}
+                  {welcome && <Welcome />}
+                  {(mainSlot !== undefined || (view !== undefined && !hasMainSlot(view.tree))) && (
+                    <FloatingFile workspaceId={workspaceId} views={state} registry={registry} />
+                  )}
+                  <FloatingWidgets panels={views.panels} workspaceId={workspaceId} views={state} registry={registry} />
+                  <RevealedWidget
+                    view={view}
+                    phone={breakpoint === "mobile"}
+                    panels={views.panels}
                     workspaceId={workspaceId}
                     views={state}
                     registry={registry}
                   />
-                )}
-                {welcome && <Welcome />}
-                {(mainSlot !== undefined || (view !== undefined && !hasMainSlot(view.tree))) && (
-                  <FloatingFile workspaceId={workspaceId} views={state} registry={registry} />
-                )}
-                <FloatingWidgets panels={views.panels} workspaceId={workspaceId} views={state} registry={registry} />
-                <RevealedWidget
-                  view={view}
-                  phone={breakpoint === "mobile"}
-                  panels={views.panels}
-                  workspaceId={workspaceId}
-                  views={state}
-                  registry={registry}
-                />
-                <FrameModeLine
-                  appRef={appRef}
-                  bindings={bindings}
-                  views={modeViews}
-                  whichKey={whichKey}
-                  threadsCollapsed={collapsed}
-                  trail={sidePanel === undefined ? undefined : <SidePanelButton panel={sidePanel} />}
-                  phone={breakpoint === "mobile"}
-                  app={app}
-                  standalone={standalone}
-                  slot={
-                    modeLineSlot === undefined ? undefined : (
-                      <ShellSlot
-                        slot="modeLine"
-                        reference={modeLineSlot}
-                        workspaceId={workspaceId}
-                        views={state}
-                        registry={registry}
-                      />
-                    )
-                  }
-                />
-              </div>
+                  <FrameModeLine
+                    appRef={appRef}
+                    bindings={bindings}
+                    views={modeViews}
+                    whichKey={whichKey}
+                    threadsCollapsed={collapsed}
+                    trail={sidePanel === undefined ? undefined : <SidePanelButton panel={sidePanel} />}
+                    phone={breakpoint === "mobile"}
+                    app={app}
+                    standalone={standalone}
+                    slot={
+                      modeLineSlot === undefined ? undefined : (
+                        <ShellSlot
+                          slot="modeLine"
+                          reference={modeLineSlot}
+                          workspaceId={workspaceId}
+                          views={state}
+                          registry={registry}
+                        />
+                      )
+                    }
+                  />
+                </div>
+              </Activity>
             </main>
-            {breakpoint === "mobile" && phoneBarSlot !== undefined && (
+            {!remote && breakpoint === "mobile" && phoneBarSlot !== undefined && (
               <PhoneBar key={phoneBarSlot} side={side} threads={left}>
                 <ShellSlot
                   slot="phoneBar"
@@ -464,7 +471,7 @@ export function Frame({
               </PhoneBar>
             )}
             {left && <LeftColumnCommands breakpoint={breakpoint} />}
-            {view !== undefined && (
+            {!remote && view !== undefined && (
               <SafetyNet view={view} workspaceId={workspaceId} views={state} registry={registry} />
             )}
             <Toasts />
@@ -756,9 +763,16 @@ function useFileErrorReports(errors: readonly FileErrorReport[]): void {
  * One global key handler for the window (UI-095), showing waiting sequences in the which-key panel (UI-320); a click
  * or the window losing the focus drops a waiting sequence (UI-322).
  */
-function useKeymap(bindings: readonly Binding[], now: () => number, timers: KeyTimers, whichKey: WhichKeyState): void {
+function useKeymap(
+  bindings: readonly Binding[],
+  now: () => number,
+  timers: KeyTimers,
+  whichKey: WhichKeyState,
+  disabled: boolean,
+): void {
   const { commands } = useHost();
   useEffect(() => {
+    if (disabled) return;
     const handler = createKeyHandler({
       bindings,
       commands,
@@ -775,7 +789,7 @@ function useKeymap(bindings: readonly Binding[], now: () => number, timers: KeyT
       window.removeEventListener("blur", cancel);
       cancel();
     };
-  }, [bindings, commands, now, timers, whichKey]);
+  }, [bindings, commands, now, timers, whichKey, disabled]);
 }
 
 interface SafetyNetProps {

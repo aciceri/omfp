@@ -30,6 +30,7 @@ import {
   ERRORS,
   FOCUS_COMPOSER,
   LOGIN,
+  REMOTE_TARGET,
   RENAMING_THREAD,
   SELECTED_THREAD,
   SUCCESSES,
@@ -290,6 +291,7 @@ function discardDraft(host: OmfpHost): void {
 function openDraft(host: OmfpHost, workspaceId: string): void {
   const { window } = host;
   if (window.get(WORKSPACE_APP) !== undefined) return;
+  window.reset(REMOTE_TARGET);
   const current = window.get(DRAFT_THREAD);
   // A new draft opens on the default view; returning to the workspace's draft keeps the view chosen on it (UI-367).
   if (current?.workspaceId !== workspaceId) {
@@ -465,6 +467,7 @@ export function threadActions(host: OmfpHost): ThreadActions {
   return {
     select: (threadId) => {
       if (window.get(WORKSPACE_APP) !== undefined) return;
+      window.reset(REMOTE_TARGET);
       const draft = window.get(DRAFT_MESSAGE);
       if (threadId !== undefined && draft.text.trim() === "" && draft.images.length === 0) {
         discardDraft(host);

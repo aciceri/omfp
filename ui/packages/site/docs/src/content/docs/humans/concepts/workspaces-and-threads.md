@@ -13,6 +13,38 @@ A **thread** is one conversation: a pi session with its own model, history and a
 Threads keep working when no window is open; the left column shows which are running, waiting for you, failed or
 unread.
 
+## Declare workspaces in your user init
+
+In `~/.config/omfp/init.ts` (or your `--user-init` file), add calls inside the existing function, alongside
+`ctx.plugin(flavor)`. Run `:reload-init` after editing it.
+
+```ts
+ctx.workspaces.local("/srv/projects/notes");
+ctx.workspaces.remote("docs", {
+  machine: "build",
+  origin: "https://build.example.org",
+  tokenFile: "/run/secrets/build-token",
+});
+```
+
+- **Local**: use an existing directory's absolute path. Like `--workspace`, this keeps the directory in place
+  and restores its threads. Declaring the same directory twice does not duplicate it. Removing a declaration
+  does not remove a running workspace; on restart only the usual discovery rules and current declarations apply.
+- **Remote (experimental)**: import one workspace by its exact name on the peer. The sidebar shows
+  **docs ↗ build**, not a group of machines. Select a thread or **+ thread** to work on that machine in
+  the same window. The peer serves the panel with its own theme and widgets, so both daemons need this
+  version. The panel signs in separately on first use; no token is put in the URL. Select a local thread
+  to return. Switching away closes the remote panel; send or save drafts first.
+- **Two-way setup**: on the other machine add a remote declaration naming a local workspace from this one.
+  Imports never include other imports. If the connection drops, the last list is dimmed and disabled until
+  reconnection. There is no offline queue.
+
+Use a distinct root origin accessible to both the local daemon and the window over HTTPS or a protected
+tunnel. Reverse proxies must allow embedding from the local origin. The token file on this machine contains
+the peer's **full access token**. Protect it like a password and reload the init after rotating it. Configure
+only trusted peers: every local window can see imported titles, and selecting a workspace is not an access
+restriction on the remote login.
+
 ## Child threads
 
 An agent delegates with the `task` tool: each task becomes a **child thread** nested under its parent, running in

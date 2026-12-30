@@ -64,7 +64,6 @@ export { BINDINGS, type FlavorBinding } from "./keys.ts";
 export { DEFAULT_LAYOUT, type LayoutOptions, SLOTS, type SlotName } from "./layout.ts";
 export type { LiveThread, LiveVoice } from "./live/types.ts";
 export { longTasksPlugin } from "./long-tasks.ts";
-export { remotesPlugin } from "./remotes.ts";
 export { THREADS, UI } from "./settings.ts";
 export type { ActivityEntry, ActivityPage, ListActivityParams } from "./widgets/activity/types.ts";
 export { WIDGETS, type WidgetsOptions, widgetEntry } from "./widgets.ts";

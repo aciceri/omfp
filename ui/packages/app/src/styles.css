@@ -1069,6 +1069,11 @@
     margin-block-start: var(--omfp-s3);
   }
 
+  .omfp-threads__list > .omfp-widget {
+    flex: none;
+    overflow: visible;
+  }
+
   .omfp-threads__list > .omfp-wsection:first-of-type {
     margin-block-start: var(--omfp-s2);
   }

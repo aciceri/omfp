@@ -280,6 +280,7 @@ export function Frame({
   // The view's side panel toggle (UI-1001); a phone shows the panel as its side area.
   const sidePanel =
     breakpoint !== "mobile" && view !== undefined && hasSideSlot(view.tree) ? sideKey(workspaceId, view.id) : undefined;
+  const threadsFooter = slotOf("threadsFooter");
   const transcriptRail = slotOf("transcriptRail");
   const shell = useMemo(
     () => ({
@@ -288,8 +289,9 @@ export function Frame({
       modeLine: modeLineSlot,
       phoneBar: phoneBarSlot,
       transcriptRail,
+      threadsFooter,
     }),
-    [leftSlot, mainSlot, modeLineSlot, phoneBarSlot, transcriptRail],
+    [leftSlot, mainSlot, modeLineSlot, phoneBarSlot, transcriptRail, threadsFooter],
   );
   useRememberLaunch(workspaceId, state, views, shell, selectedThread);
   const modeViews = useMemo(

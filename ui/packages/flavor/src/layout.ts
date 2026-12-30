@@ -39,7 +39,11 @@ export const SLOTS: Readonly<Partial<Record<SlotName, string>>> = {
 };
 
 /** Layout-owned modules: independent of the ready `widgets` part and its exclusions. */
-export const SHELL_WIDGETS = { views: "views/index.tsx", areas: "areas/index.tsx" } as const;
+export const SHELL_WIDGETS = {
+  views: "views/index.tsx",
+  areas: "areas/index.tsx",
+  remotes: "remotes/index.tsx",
+} as const;
 
 export function shellWidgetEntry(name: keyof typeof SHELL_WIDGETS): string {
   return fileURLToPath(new URL(`./widgets/${SHELL_WIDGETS[name]}`, import.meta.url));

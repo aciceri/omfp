@@ -49,7 +49,7 @@ describe("copyable flavor widgets", () => {
       const module = (await import(widgetEntry(name))) as { default?: unknown };
       expect([name, typeof module.default]).toEqual([name, "function"]);
     }
-    for (const name of ["views", "areas"] as const) {
+    for (const name of ["views", "areas", "remotes"] as const) {
       const module = (await import(shellWidgetEntry(name))) as { default?: unknown };
       expect([name, typeof module.default]).toEqual([name, "function"]);
     }

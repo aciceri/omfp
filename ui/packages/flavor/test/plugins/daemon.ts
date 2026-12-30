@@ -19,7 +19,7 @@ export class FlavorDaemon {
 
   private constructor(
     public test: TestDaemon,
-    private readonly configDir: string,
+    readonly configDir: string,
     private readonly overrides: Parameters<typeof testDaemon>[0],
   ) {}
 

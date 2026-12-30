@@ -40,6 +40,7 @@ import {
   DRAFT_THREAD,
   FOCUS_COMPOSER,
   SELECTED_THREAD,
+  ShellSlot,
   useCall,
   useCommand,
   useCurrentWorkspaceId,
@@ -197,6 +198,7 @@ export function ThreadsWidget({ reveal }: WidgetProps & { readonly reveal?: () =
         ))}
         {workspaces.length > 0 && sections.length === 0 && <HintRow data-testid="no-threads">{text.noMatch}</HintRow>}
         <AddWorkspace open={addingWorkspace} onOpenChange={setAddingWorkspace} inputRef={newWorkspace} />
+        <ShellSlot slot="threadsFooter" />
       </div>
     </nav>
   );

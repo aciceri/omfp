@@ -28,7 +28,7 @@ const CACHE_KEY = "omfp.launchChrome/1";
 const MAX_ENTRIES = 24;
 const MAX_THREADS = 200;
 const MAX_LENGTH = 512 * 1024;
-const SHELL_SLOTS = ["left", "main", "modeLine", "phoneBar", "transcriptRail"] as const;
+const SHELL_SLOTS = ["left", "main", "modeLine", "phoneBar", "transcriptRail", "threadsFooter"] as const;
 
 export function clearLaunchCache(storage: KeyValueStorage | undefined): void {
   try {

@@ -12,7 +12,7 @@ import type { ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import type { DesktopSettings } from "@omfp/protocol";
+import type { Settings } from "@omfp/protocol";
 import {
   app,
   BrowserWindow,
@@ -60,6 +60,7 @@ import {
   numberedPath,
   redacted,
   savesDownload,
+  savesRemoteExport,
   startFailurePage,
   windowTitle,
   windowUrl,
@@ -280,8 +281,11 @@ class Windows {
       return;
     }
     const followed: Followed = { stop: () => {} };
-    const apply = (settings: DesktopSettings | null | undefined) => {
-      followed.desktop = desktopConfig(settings);
+    const apply = (settings: Settings) => {
+      followed.desktop = {
+        ...desktopConfig(settings.ui.desktop),
+        ...(settings.remoteIndexes && { remoteIndexes: settings.remoteIndexes }),
+      };
       for (const shown of this.#shown.values()) {
         if (shown.daemon?.base === base) shown.host.applyDesktopPolicy(followed.desktop);
       }
@@ -290,9 +294,9 @@ class Windows {
     const unfollow = followIndex(
       { url: websocketUrl(base), token },
       {
-        state: (state) => apply(state.settings.ui.desktop),
+        state: (state) => apply(state.settings),
         event(event) {
-          if (event.kind === "settings_changed") apply(event.settings.ui.desktop);
+          if (event.kind === "settings_changed") apply(event.settings);
         },
         stale: () => {
           delete followed.desktop;
@@ -375,10 +379,10 @@ function smokeCheck(
 }
 
 /**
- * The permissions of the windows' session (DMN-182): only the daemon's top-level page gets any, those of its
- * `ui.desktop.pagePermissions` (UI-1100); nothing else in the window.
+ * The main app follows pagePermissions (UI-1100). An authenticated import may additionally ask for
+ * the microphone (UI-1728), never the camera. Do not silently give it the main page's media grant.
  */
-function pagePermissions(target: Session): void {
+function pagePermissions(target: Session, sites: SiteMediaPermissions): void {
   // `requester` is a URL (a check's "origin" is one too, with its trailing slash).
   const decide = (
     contents: Electron.WebContents | null,
@@ -389,12 +393,65 @@ function pagePermissions(target: Session): void {
   ) => {
     const host = contents === null ? undefined : pageHost(contents);
     const asking = URL.parse(requester)?.origin ?? "";
+    if (!host) return false;
+    if (mainFrame) return grants(permission, asking, host.origin, media, host.desktop.pagePermissions);
+    if (asking !== host.remotePanel) return false;
+    if (permission === "clipboard-sanitized-write") return host.desktop.pagePermissions.includes(permission);
     return (
-      host !== undefined && mainFrame && grants(permission, asking, host.origin, media, host.desktop.pagePermissions)
+      permission === "media" &&
+      media?.length === 1 &&
+      media[0] === "audio" &&
+      host.desktop.pagePermissions.includes("microphone") &&
+      (host.desktop.webPermissions?.includes("microphone") ?? sites.decision(asking, ["microphone"]) === true)
     );
   };
   target.setPermissionRequestHandler((contents, permission, callback, details) => {
     const media = "mediaTypes" in details ? details.mediaTypes : undefined;
+    if (!details.isMainFrame && permission === "media" && contents && !contents.isDestroyed()) {
+      const host = pageHost(contents);
+      const origin = host?.remotePanel;
+      if (
+        !host ||
+        !origin ||
+        !host.window.isFocused() ||
+        mediaOrigin(details.requestingUrl, origin, true) !== origin ||
+        ("securityOrigin" in details &&
+          details.securityOrigin !== undefined &&
+          mediaOrigin(details.securityOrigin, origin, true) !== origin) ||
+        media?.length !== 1 ||
+        media[0] !== "audio" ||
+        !host.desktop.pagePermissions.includes("microphone")
+      )
+        return callback(false);
+      if (host.desktop.webPermissions !== undefined)
+        return callback(host.desktop.webPermissions.includes("microphone"));
+      const saved = sites.decision(origin, ["microphone"]);
+      if (saved !== undefined) return callback(saved);
+      const controller = new AbortController();
+      const cancel = () => controller.abort();
+      contents.on("did-start-navigation", cancel);
+      contents.once("destroyed", cancel);
+      void host
+        .askForMedia(origin, ["microphone"], controller.signal)
+        .then((answer) => {
+          if (
+            !answer ||
+            controller.signal.aborted ||
+            host.remotePanel !== origin ||
+            !host.desktop.pagePermissions.includes("microphone") ||
+            host.desktop.webPermissions !== undefined
+          )
+            return false;
+          if (answer.remember) sites.remember(origin, ["microphone"], answer.allowed);
+          return answer.allowed;
+        })
+        .finally(() => {
+          contents.off("did-start-navigation", cancel);
+          contents.off("destroyed", cancel);
+        })
+        .then(callback, () => callback(false));
+      return;
+    }
     callback(decide(contents, permission, details.requestingUrl ?? "", details.isMainFrame, media));
   });
   target.setPermissionCheckHandler((contents, permission, requestingOrigin, details) =>
@@ -559,11 +616,11 @@ const saving = new Set<string>();
  */
 function downloads(
   target: Session,
-  saves: (url: string, contents: Electron.WebContents) => boolean,
+  saves: (url: string, contents: Electron.WebContents, file: string) => boolean,
   host: (contents: Electron.WebContents) => Host | undefined,
 ): void {
   target.on("will-download", (_event, item, contents) => {
-    if (!saves(item.getURL(), contents)) {
+    if (!saves(item.getURL(), contents, item.getFilename())) {
       item.cancel();
       return;
     }
@@ -719,10 +776,16 @@ function setupSessions(): void {
   const own = session.defaultSession;
   const guests = session.fromPartition(GUEST_PARTITION);
   for (const target of [own, guests]) target.setSpellCheckerEnabled(false);
-  // The daemon's top-level page only; nothing for anything else in the window's session.
-  pagePermissions(own);
-  guestPermissions(guests, new SiteMediaPermissions(join(app.getPath("userData"), "site-media-permissions.json")));
-  downloads(own, (url, contents) => savesDownload(url, new URL(contents.getURL()).origin), pageHost);
+  const sites = new SiteMediaPermissions(join(app.getPath("userData"), "site-media-permissions.json"));
+  pagePermissions(own, sites);
+  guestPermissions(guests, sites);
+  downloads(
+    own,
+    (url, contents, file) =>
+      savesDownload(url, new URL(contents.getURL()).origin) ||
+      savesRemoteExport(url, file, pageHost(contents)?.remotePanel),
+    pageHost,
+  );
   downloads(guests, () => true, guestHost);
 }
 

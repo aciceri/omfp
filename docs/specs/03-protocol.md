@@ -6,7 +6,7 @@ session events as the reducer of `@omfp/core` consumes them (D-26). Methods a wo
 
 | ID | Requirement |
 | --- | --- |
-| PRT-633 | **Workspace imports**: `Settings.remoteIndexes` MUST list the user methods (`user.call`) for `ctx.workspaces.remote` imports, absent with none. Each MUST return only its configured machine, origin, workspace name, availability, known native workspace id and unarchived thread labels, ids, status and update times, never other imports, credentials or paths. |
+| PRT-633 | **Workspace imports**: `Settings.remoteIndexes` MUST list the user methods (`user.call`) for `ctx.workspaces.remote` imports, absent with none. Each MUST return only its configured machine, origin, workspace name, availability (including token rejection, version mismatch or missing workspace when known), known native workspace id and unarchived thread labels, ids, status and update times, never other imports, credentials or paths. |
 | PRT-150 | The `system.hello` result MUST carry `fileBase` (`/files/<key>`, DMN-250): a client loads file `path` of workspace `id` from `<fileBase>/<id>/<path>`. |
 | PRT-620 | `FileContent` MUST carry `outside: true` for an absolute file outside the workspace folder (DMN-310), with an absolute `path` and provider fields as in DMN-1475. A missing `outside` reads as false; a client MUST NOT offer to write an outside file (UI-700). |
 | PRT-196 | `workspaces.read_file` MUST accept an absolute path outside the workspace (DMN-310); `write_file` answers it `bad_request` (DMN-313), strict `find_file` no candidate (DMN-312). A relative path leaving the folder is `bad_request` for all three. Fuzzy `find_file` never searches outside (DMN-1472). |

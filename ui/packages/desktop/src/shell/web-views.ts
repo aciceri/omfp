@@ -32,6 +32,7 @@ import {
   WebContentsView,
   type WebPreferences,
 } from "electron";
+import { remoteIndexMethod } from "../../../protocol/src/remote-index.ts";
 import type { MediaDevice } from "./media-permissions.ts";
 import { openExternal } from "./opener.ts";
 import { DEFAULT_DESKTOP, type DesktopConfig, guestNavigation, navigation, type Zoom, zoomed } from "./policy.ts";
@@ -281,6 +282,32 @@ export class Host {
   desktop: DesktopConfig = DEFAULT_DESKTOP;
   /** Until an authenticated settings snapshot arrives, guest media must fail closed (UI-1708). */
   desktopPolicyReady = false;
+  #panel: { origin: string; method: string } | undefined;
+
+  /** The top-level preload reports only an active import; verify its direct child document too (UI-1728). */
+  setRemotePanel(src: unknown, name?: unknown): void {
+    const url = typeof src === "string" ? URL.parse(src) : null;
+    const origin =
+      url?.pathname === "/" && url.search === "?embedded=1" && (url.protocol === "https:" || url.protocol === "http:")
+        ? url.origin
+        : undefined;
+    this.#panel =
+      origin && origin !== this.origin && typeof name === "string"
+        ? { origin, method: remoteIndexMethod(origin, name) }
+        : undefined;
+  }
+
+  get remotePanel(): string | undefined {
+    if (!this.#panel || !this.desktop.remoteIndexes?.includes(this.#panel.method)) return undefined;
+    const { origin } = this.#panel;
+    const contents = this.window.webContents;
+    if (!origin || !this.desktopPolicyReady || contents.isDestroyed()) return undefined;
+    return contents.mainFrame.frames.some(
+      (frame) => frame.origin === origin && frame.url.split("#")[0] === `${origin}/?embedded=1`,
+    )
+      ? origin
+      : undefined;
+  }
   /** When the window last finished leaving fullscreen (UI-1725). */
   leftFullscreenAt = 0;
   /** When the window last took the focus (UI-1721): the next owner of a page whose owner goes. */
@@ -313,6 +340,7 @@ export class Host {
     // A new document of the window (a reload, `:app`, the page back after a crash) has none of the placeholders its
     // native views were attached to: its popups close, its kept pages go to another window or wait for one.
     const reset = () => {
+      this.setRemotePanel(null);
       this.mediaUiReady(false);
       // Its native pages first: one that took the window into fullscreen gives it back before it moves (UI-1725).
       this.#detachAll();
@@ -1611,6 +1639,7 @@ export function installWebViews(app: Electron.App, zoom: (window: BrowserWindow,
     const host = owner(event);
     event.returnValue = host === undefined ? null : { accent: host.accent, desktop: host.native };
   });
+  ipcMain.on("omfp:remote-panel", (event, src: unknown, name: unknown) => owner(event)?.setRemotePanel(src, name));
   ipcMain.on("omfp:media-ready", (event, ready: unknown) => {
     if (typeof ready === "boolean") owner(event)?.mediaUiReady(ready);
   });

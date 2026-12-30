@@ -165,6 +165,7 @@ export class Declarations {
   private errors: InitError[] = [];
   private scheduled = false;
   private jobsBeforeReload: Registry["jobs"] | undefined;
+  private reloadingImports = false;
   private sent: string | undefined;
 
   constructor(private readonly send: (registry: Registry) => void) {
@@ -238,13 +239,19 @@ export class Declarations {
     }));
   }
 
-  /** Hides intermediate job removals during a reload (DMN-1452), not other declarations init-time calls may need. */
+  /**
+   * Hide intermediate job removals (DMN-1452). Workspace init-time calls still need live tools.
+   * In the user host an import and its sidebar slots have to survive or disappear together
+   * (UI-1726): don't publish the unload part of a reload as a change of settings.
+   */
   async batchJobs<T>(load: () => Promise<T>): Promise<T> {
     this.jobsBeforeReload = this.jobRegistry();
+    this.reloadingImports = this.methods.sorted().some(([name]) => name.startsWith("remote.index."));
     try {
       return await load();
     } finally {
       this.jobsBeforeReload = undefined;
+      this.reloadingImports = false;
       this.publish();
     }
   }
@@ -264,6 +271,7 @@ export class Declarations {
 
   /** Sends the registry unless the kernel already has this one. */
   private publish(): void {
+    if (this.reloadingImports) return;
     const registry = this.registry();
     const key = JSON.stringify(registry);
     if (key === this.sent) return;

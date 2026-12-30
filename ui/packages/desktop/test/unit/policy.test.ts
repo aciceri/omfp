@@ -17,11 +17,25 @@ import {
   numberedPath,
   redacted,
   savesDownload,
+  savesRemoteExport,
   startFailurePage,
   windowTitle,
   windowUrl,
   zoomed,
 } from "../../src/shell/policy.ts";
+
+// spec: UI-1728
+test("only the active remote panel can export a Markdown blob", () => {
+  const origin = "https://build.test";
+  const url = "blob:https://build.test/uuid";
+  expect(savesRemoteExport(url, "notes.md", origin)).toBe(true);
+  expect(savesRemoteExport(url, "notes.md", undefined)).toBe(false);
+  expect(savesRemoteExport(url, "notes.md", "https://build.test:8443")).toBe(false);
+  expect(savesRemoteExport("blob:https://guest.test/uuid", "notes.md", origin)).toBe(false);
+  expect(savesRemoteExport("https://build.test/notes.md", "notes.md", origin)).toBe(false);
+  expect(savesRemoteExport(url, "notes.md.exe", origin)).toBe(false);
+  expect(savesRemoteExport(url, "../notes.md", origin)).toBe(false);
+});
 
 test("a daemon that cannot start shows its error and log tail in a data: page", () => {
   const page = startFailurePage(

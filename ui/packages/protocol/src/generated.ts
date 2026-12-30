@@ -10,6 +10,8 @@ export type RemoteWorkspaceIndex = {
   origin: string;
   name: string;
   online: boolean;
+  /** A definitive refusal or absence, not a transient loss of the peer connection. */
+  reason?: "unauthorized" | "version_mismatch" | "workspace_not_found";
   workspaceId?: string;
   threads: Pick<ThreadSummary, "id" | "title" | "needsAttention" | "settled" | "updatedAt">[];
 };

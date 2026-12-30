@@ -9,18 +9,31 @@ import { toggled } from "../../vm/threads.ts";
 import { relativeAge } from "./age.ts";
 import { COLLAPSED_WORKSPACES } from "./keys.ts";
 
-export function RemoteSection({ row, query }: { row: ImportRow; query: string }) {
+const reasons = {
+  unauthorized: "token rejected",
+  version_mismatch: "incompatible protocol version",
+  workspace_not_found: "workspace not found",
+};
+
+export function matchingImports(imports: readonly ImportRow[], query: string): readonly ImportRow[] {
+  const match = query.trim().toLowerCase();
+  if (!match) return imports;
+  return imports.flatMap((row) => {
+    if (`${row.name} ↗ ${row.machine}`.toLowerCase().includes(match)) return [row];
+    const threads = row.threads.filter((thread) => thread.title.toLowerCase().includes(match));
+    return threads.length ? [{ ...row, threads }] : [];
+  });
+}
+
+export function RemoteSection({ row, filtering }: { row: ImportRow; filtering: boolean }) {
   const [target, setTarget] = useWindowState(REMOTE_TARGET);
   const [, setOpen] = useWindowState(LEFT_OPEN);
   const [collapsed, setCollapsed] = useWindowState(COLLAPSED_WORKSPACES);
-  const { name, machine, method, workspaceId } = row;
+  const { name, machine, method, workspaceId, threads } = row;
   const current = target?.method === method;
-  const expanded = !!query || !collapsed.includes(method);
+  const expanded = filtering || !collapsed.includes(method);
   const text = strings.shell.threads;
   const label = `${name} ↗ ${machine}`;
-  const matched = label.toLowerCase().includes(query);
-  const threads = matched ? row.threads : row.threads.filter((t) => t.title.toLowerCase().includes(query));
-  if (!matched && !threads.length) return null;
   const open = (threadId?: string) => {
     if (!row.online || workspaceId === undefined) return;
     // The peer may have changed conversations inside the frame (notably after sending a draft).
@@ -40,7 +53,7 @@ export function RemoteSection({ row, query }: { row: ImportRow; query: string })
           {name}{" "}
           <small>
             ↗ {machine}
-            {!row.online && " · offline"}
+            {!row.online && ` · ${row.reason ? reasons[row.reason] : "offline"}`}
           </small>
         </>
       }

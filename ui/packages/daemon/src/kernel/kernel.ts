@@ -169,11 +169,11 @@ export class Kernel implements KernelContext {
       handlers: this.hosts,
       log: (line) => this.log(line),
       telemetry: this.telemetry,
+      loaded: ({ localWorkspaces }) => {
+        if (this.#started && localWorkspaces !== undefined) this.#declareWorkspaces(localWorkspaces);
+      },
     });
-    this.user.onChange(({ localWorkspaces }) => {
-      this.#configureThreadStandby();
-      if (this.#started && localWorkspaces !== undefined) this.#declareWorkspaces(localWorkspaces);
-    });
+    this.user.onChange(() => this.#configureThreadStandby());
     this.#loadWorkspaces(Date.now());
     for (const row of this.#store.threads()) {
       const workspace = this.#workspaces.get(row.workspaceId);
@@ -185,8 +185,10 @@ export class Kernel implements KernelContext {
       }
     }
     this.#indexLog = this.topics.log("index", this.#snapshot(), applyIndex, INDEX_CAPACITY);
-    this.topics.define("index", (id) => {
+    this.topics.define("index", async (id) => {
       if (id !== undefined) throw new RpcFailure("bad_request", `unknown topic \`index/${id}\``);
+      // Windows restore their destination from the very first snapshot, not subsequent upserts.
+      await this.user.ready();
       return this.#indexLog;
     });
     this.methods.define("windows.answer", (params, call) => this.windows.answer(params, call));
@@ -298,7 +300,7 @@ export class Kernel implements KernelContext {
   }
 
   /**
-   * The user host loads after the initial scan, also when the first client is already watching the index. Bring
+   * The user host loads after the initial scan, before the first index snapshot reaches a client. Bring
    * back each newly declared workspace with its stored name, place and threads, then start its host (DMN-1714).
    * A reload or a lost user host never tears down a workspace.
    */
@@ -474,6 +476,17 @@ export class Kernel implements KernelContext {
         return thread;
       },
       list: () => [...this.#threads.values()],
+      recoverInterruptions: (recover) => {
+        const restore = (row: ThreadRow) => {
+          const at = recover(row.id, row.interruptedAt);
+          if (at === row.interruptedAt) return;
+          row.interruptedAt = at;
+          this.#store.updateThread(row);
+          if (this.#threads.has(row.id)) this.threads.publish(row.id);
+        };
+        for (const thread of this.#threads.values()) restore(thread.row);
+        for (const rows of this.#unbound.values()) rows.forEach(restore);
+      },
       create: (spec: NewThread) => {
         const workspace = this.workspaces.require(spec.workspaceId);
         const title = spec.title?.trim() ?? "";

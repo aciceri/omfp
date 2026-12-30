@@ -5,9 +5,10 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, lstatSync, mkdirSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { INDEX_TOPIC } from "@omfp/protocol";
+import { INDEX_TOPIC, type IndexSnapshot } from "@omfp/protocol";
 import { CallError, type Client } from "../../../client/src/index.ts";
 import type { DaemonOptions } from "../../src/index.ts";
+import type { Feature } from "../../src/kernel/context.ts";
 import {
   removeDir,
   type TestDaemon,
@@ -89,7 +90,24 @@ test("local declarations share command-line identities and restore the workspace
   running.splice(running.indexOf(first), 1);
 
   declare(alias);
-  const again = client(await started(options, paths));
+  // Open the same source as a window subscribing immediately, before the user worker can answer.
+  const initial = Promise.withResolvers<IndexSnapshot>();
+  const capture: Feature = {
+    install(k) {
+      initial.resolve(
+        k.topics.open("index").then((source) => {
+          const subscription = source.subscribe(undefined, () => {});
+          subscription.close();
+          if (subscription.result.mode !== "snapshot") throw new Error("expected an initial snapshot");
+          return subscription.result.state as IndexSnapshot;
+        }),
+      );
+    },
+  };
+  const again = client(await started({ ...options, features: [capture] }, paths));
+  const snapshot = await initial.promise;
+  expect(snapshot.workspaces.find((w) => w.id === id)?.threadIds).toEqual([thread.id]);
+  expect(snapshot.threads.find((t) => t.id === thread.id)?.title).toBe("Kept");
   expect(await names(again)).toEqual(["kept", "alpha", "beta"]);
   expect((await again.call("workspaces.list", {})).workspaces[0]).toMatchObject({
     id,
@@ -108,6 +126,29 @@ test("local declarations share command-line identities and restore the workspace
   await until(again, "the added workspace", (model) =>
     [...model.index.workspaces.values()].some((w) => w.path === extra),
   );
+});
+
+// spec: DMN-1714
+test("removing a declared workspace lasts until the next init reload", async () => {
+  const paths = testDaemonPaths();
+  const userInit = join(paths.dir, "init.ts");
+  writeFileSync(
+    userInit,
+    `export default ctx => {
+      ctx.workspaces.local(${JSON.stringify(join(paths.dir, "outside"))});
+      ctx.methods.define("probe.change", () => { ctx.methods.define("probe.extra", () => 42); return true });
+    }`,
+  );
+  const user = client(await started({ userInit, workspaces: [] }, paths));
+  const [local] = (await user.call("workspaces.list", {})).workspaces;
+  const workspaceId = local?.id ?? "";
+  await user.call("workspaces.remove", { workspaceId });
+  expect(await names(user)).toEqual([]);
+  await user.call("user.call", { method: "probe.change", params: {} });
+  expect(await user.call("user.call", { method: "probe.extra", params: {} })).toBe(42);
+  expect(await names(user)).toEqual([]);
+  await user.call("workspaces.reload_init", {});
+  expect((await user.call("workspaces.list", {})).workspaces.map(({ id }) => id)).toEqual([workspaceId]);
 });
 
 // spec: DMN-1714

@@ -226,6 +226,8 @@ export interface ThreadRegistry {
   require(id: string): ThreadRuntime;
   /** Oldest first. */
   list(): ThreadRuntime[];
+  /** At install, recover interruption marks even for stored threads awaiting a user-declared workspace. */
+  recoverInterruptions(recover: (id: string, interruptedAt: number | null) => number | null): void;
   /** Stores a thread in an existing workspace (`not_found` otherwise), publishes it and its workspace. */
   create(thread: NewThread): ThreadRuntime;
   /** Stops its host, deletes it, publishes its removal and its workspace; `onStopped` listeners hear it. */

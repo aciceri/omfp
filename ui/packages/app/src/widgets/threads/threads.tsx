@@ -77,7 +77,7 @@ import {
 import { AgentJobItem, useAgentJobs } from "./agent-job-row.tsx";
 import { WorkspaceJobs } from "./job-rows.tsx";
 import { ARCHIVED_OPEN, COLLAPSED_PARENTS, COLLAPSED_WORKSPACES, SEEN, SPAWNED_BY, THREAD_QUERY } from "./keys.ts";
-import { RemoteSection } from "./remote.tsx";
+import { matchingImports, RemoteSection } from "./remote.tsx";
 import { type DragStart, type DragState, useMoveCommands, useReorder, useReorderDrag } from "./reorder.ts";
 import { SummaryRow } from "./summary-row.tsx";
 import { AddWorkspace, RenameWorkspace } from "./workspace-fields.tsx";
@@ -135,6 +135,7 @@ export function ThreadsWidget({
   const newWorkspace = useRef<HTMLInputElement>(null);
   const [addingWorkspace, setAddingWorkspace] = useState(false);
   const filtering = isFiltering(filter);
+  const visibleImports = spawnedRoot ? [] : matchingImports(imports, query);
   const nameOf = useCallback(
     (source: ReorderSource) => {
       if (source.kind === "workspace") {
@@ -202,9 +203,10 @@ export function ThreadsWidget({
             last={index === sections.length - 1}
           />
         ))}
-        {!spawnedRoot &&
-          imports.map((row) => <RemoteSection key={row.method} row={row} query={query.trim().toLowerCase()} />)}
-        {workspaces.length > 0 && sections.length === 0 && imports.length === 0 && (
+        {visibleImports.map((row) => (
+          <RemoteSection key={row.method} row={row} filtering={filtering} />
+        ))}
+        {(workspaces.length > 0 || imports.length > 0) && sections.length === 0 && visibleImports.length === 0 && (
           <HintRow data-testid="no-threads">{text.noMatch}</HintRow>
         )}
         <AddWorkspace open={addingWorkspace} onOpenChange={setAddingWorkspace} inputRef={newWorkspace} />

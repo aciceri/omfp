@@ -34,7 +34,7 @@ import { clearLaunchCache } from "./sdk/launch-cache.ts";
 import { browserImporter } from "./sdk/modules.ts";
 import { followPlace, restorePlace } from "./sdk/place.ts";
 import { OFFLINE_WIDGET_PREFIX } from "./view/offline-widget.ts";
-import { appRoute, takeLaunch } from "./vm/launch.ts";
+import { appRoute, type Launch, takeLaunch } from "./vm/launch.ts";
 import { TOKEN_KEY, takeToken } from "./vm/token.ts";
 
 /** The client name recorded as provenance. */
@@ -63,6 +63,8 @@ function Root(): ReactNode {
     if (token !== previous) clearLaunchCache(storage);
     return token;
   });
+  // Consume the URL once per page, not once per credential attempt (UI-1727).
+  const [launch] = useState(() => takeLaunch({ location: window.location, history: window.history }));
   // Bumped on every submitted token, so the same token can be tried again.
   const [attempt, setAttempt] = useState(0);
   const submit = (value: string) => {
@@ -75,12 +77,20 @@ function Root(): ReactNode {
   if (token === undefined) {
     return <TokenScreen rejected={false} onSubmit={submit} />;
   }
-  return <Connection key={attempt} token={token} onToken={submit} />;
+  return <Connection key={attempt} token={token} onToken={submit} launch={launch} />;
 }
 
 /** One connection with `token` while mounted; the token screen again when the daemon refuses it. */
-function Connection({ token, onToken }: { token: string; onToken: (token: string) => void }): ReactNode {
-  const [{ host, client }] = useState(() => openHost(token));
+function Connection({
+  token,
+  onToken,
+  launch,
+}: {
+  token: string;
+  onToken: (token: string) => void;
+  launch: Launch | undefined;
+}): ReactNode {
+  const [{ host, client }] = useState(() => openHost(token, launch));
   useEffect(() => {
     host.frames.start();
     const release = host.topics.retain(INDEX_TOPIC);
@@ -108,12 +118,11 @@ function Connection({ token, onToken }: { token: string; onToken: (token: string
   );
 }
 
-function openHost(token: string): { host: OmfpHost; client: Client } {
+function openHost(token: string, launch: Launch | undefined): { host: OmfpHost; client: Client } {
   const client = connect({ connector: webSocketConnector(socketUrl()), token, client: CLIENT_NAME });
   const storage = pageStorage();
   // `#thread=`, `#workspace=`, `#view=`, `#prompt=`: what the window opens on (`omfp desktop`, UI-214, UI-218); a
   // view's app (`/app/<workspace>/<view>`, `?full=1` for a full one) opens on its view at every load (UI-1008, UI-1021).
-  const launch = takeLaunch({ location: window.location, history: window.history });
   const app = appRoute(window.location.pathname, window.location.search);
   const cacheStorage =
     storage === undefined

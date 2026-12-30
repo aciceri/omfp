@@ -39,11 +39,15 @@ ctx.workspaces.remote("docs", {
   Imports never include other imports. If the connection drops, the last list is dimmed and disabled until
   reconnection. There is no offline queue.
 
-Use a distinct root origin accessible to both the local daemon and the window over HTTPS or a protected
-tunnel. Reverse proxies must allow embedding from the local origin. The token file on this machine contains
+Use a distinct HTTPS root origin reachable by the daemon and the window. HTTP is for loopback only
+(for example a local port forwarded through SSH). Use an absolute path for the token file. Reverse proxies must allow embedding from the local origin. The token file on this machine contains
 the peer's **full access token**. Protect it like a password and reload the init after rotating it. Configure
 only trusted peers: every local window can see imported titles, and selecting a workspace is not an access
 restriction on the remote login.
+
+The embedded panel can ask to use the microphone, not the camera. On desktop, microphone access
+requires the local page's microphone policy and the site's permission. Markdown exports from the
+active peer use the local desktop's downloads folder.
 
 ## Child threads
 

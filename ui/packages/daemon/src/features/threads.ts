@@ -37,18 +37,22 @@ import type { CallContext, KernelContext } from "../kernel/context.ts";
 import { Params, ProtocolError, toErrorBody } from "../kernel/errors.ts";
 import type { ThreadRuntime } from "../kernel/threads.ts";
 import type { WorkspaceRuntime } from "../kernel/workspaces.ts";
+import { planReading, selectSpawnHarness } from "../native/frontier.ts";
 import { NativeModels } from "../native/models.ts";
+import { machine } from "../native/profiles.ts";
 import { checkToolList } from "../pi/tool-names.ts";
 import { RpcFailure } from "../rpc.ts";
 import { DEFAULT_MAX_DEPTH } from "../workspace/settings.ts";
 import { approvalMode, rememberApprovalMode } from "./approvals.ts";
 import {
+  copyStoredChoice,
   createdChoice,
   creationAgents,
   installChoices,
   rememberCreatedChoice,
   rememberWorkspaceChoice,
   savedChoice,
+  storedChoice,
 } from "./auth/models.ts";
 import { installHarnesses } from "./harnesses.ts";
 import { recordPrompt } from "./history.ts";
@@ -197,7 +201,8 @@ export function install(k: KernelContext): void {
       handoff ? () => handoff.rollback(thread.id) : undefined,
     );
   });
-  if (k.options.pi !== false) k.methods.define("threads.create", (params, call) => createThread(k, params, call));
+  if (k.options.pi !== false)
+    k.methods.define("threads.create", (params, call) => createThread(k, native, params, call));
   k.methods.define("thread.prompt", (params, call) => prompt(k, params, call));
   k.methods.define("thread.state", (params) => threadState(k, native, params));
   k.methods.define("thread.stop", (params, call): ThreadsStopped => {
@@ -277,7 +282,12 @@ export function placeholderTitle(message: string): string {
   return words.length > PLACEHOLDER_WORDS ? `${title}…` : title;
 }
 
-async function createThread(k: KernelContext, raw: unknown, call: CallContext): Promise<ThreadSummary> {
+async function createThread(
+  k: KernelContext,
+  native: NativeModels,
+  raw: unknown,
+  call: CallContext,
+): Promise<ThreadSummary> {
   if (call.principal.kind === "agent" && k.threads.require(call.principal.threadId).row.swarmId)
     throw new RpcFailure(
       "unauthorized",
@@ -296,10 +306,11 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
   const text = params.optionalString("prompt") ?? "";
   // A first message may be images only (DMN-211, UI-060).
   const images = promptImages(params);
+  const explicitApproval = optionalApprovalMode(params, call);
   // A thread an agent creates has its creator's approvals (DMN-956).
   const mode =
-    optionalApprovalMode(params, call) ??
-    (call.principal.kind === "agent" ? approvalMode(k, call.principal.threadId) : undefined);
+    explicitApproval ?? (call.principal.kind === "agent" ? approvalMode(k, call.principal.threadId) : undefined);
+  const explicitModel = params.optionalString("model");
   const choice = await createdChoice(k, params, call.principal);
   // A disposable thread (DMN-1400): deleted by `ephemeral.ts` once its run settled.
   const ephemeral = params.optionalBoolean("ephemeral") ?? false;
@@ -307,6 +318,13 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
   if (listed !== undefined && listed !== null && !Array.isArray(listed)) {
     throw params.invalid("`tools` must be an array of tool names");
   }
+  const spawningId =
+    call.principal.kind === "agent"
+      ? call.principal.threadId
+      : call.principal.kind === "window"
+        ? params.optionalString("spawningThreadId")
+        : undefined;
+  const spawningThread = spawningId !== undefined ? k.threads.get(spawningId) : undefined;
   const fresh = parent === undefined ? target?.optionalObject("new") : undefined;
   let created: WorkspaceRuntime | undefined;
   if (fresh !== undefined) {
@@ -328,6 +346,58 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
     await rm(workspace.path, { recursive: true, force: true });
   };
   const workspaceId = created?.id ?? parent?.row.workspaceId ?? target?.string("id") ?? "";
+  const piOnly =
+    explicitModel !== undefined ||
+    listed !== undefined ||
+    ephemeral ||
+    parent !== undefined ||
+    explicitApproval !== undefined;
+  const wantsNative = !piOnly && (spawningThread?.row.harness !== undefined || call.client === "omfp/cli");
+  if (wantsNative) {
+    const workspace = k.workspaces.require(workspaceId);
+    const { profiles, preferences } = machine(k.paths.configDir, workspace.path);
+    const reading = await planReading(k.user, call);
+    const selectedNative = selectSpawnHarness({
+      reading,
+      profiles,
+      preferences,
+      path: workspace.path,
+      known: native,
+      now: Date.now(),
+      ...(spawningThread?.row.harness && {
+        creator: {
+          identity: spawningThread.row.harness.identity,
+          choice: storedChoice(k, spawningThread.id),
+        },
+      }),
+    });
+    if (selectedNative === undefined && spawningThread?.row.harness !== undefined) {
+      await rollbackWorkspace(created);
+      throw new RpcFailure(
+        "conflict",
+        "No compatible native account is available in this workspace. No thread was created.",
+      );
+    }
+    if (selectedNative !== undefined) {
+      const thread = k.threads.create({
+        workspaceId,
+        ...(title === "" ? {} : { title }),
+        client: call.client,
+        createdBy:
+          spawningThread !== undefined ? { kind: "thread", threadId: spawningThread.id } : { kind: "user" },
+        harness: selectedNative.harness,
+      });
+      const thinkingLevel = choice.thinkingLevel ?? selectedNative.thinkingLevel;
+      rememberCreatedChoice(k, thread.id, {
+        ...(selectedNative.model !== undefined && {
+          provider: selectedNative.harness.identity.kind,
+          modelId: selectedNative.model,
+        }),
+        ...(thinkingLevel !== undefined && { thinkingLevel }),
+      });
+      return firstPrompt(k, thread, call, text, images, () => rollbackWorkspace(created));
+    }
+  }
   let tools: string[] | undefined;
   if (Array.isArray(listed)) {
     try {
@@ -352,6 +422,10 @@ async function createThread(k: KernelContext, raw: unknown, call: CallContext): 
     ...(ephemeral && { ephemeral: true }),
   });
   if (mode !== undefined) rememberApprovalMode(k, thread.id, mode);
+  // A Pi thread spawning another Pi thread inherits its creator's model when none was specified.
+  if (spawningThread !== undefined && spawningThread.row.harness === undefined && choice.modelId === undefined) {
+    copyStoredChoice(k, spawningThread.id, thread.id);
+  }
   // Before its host starts: the host applies it, so the first prompt runs on the chosen model.
   rememberCreatedChoice(k, thread.id, choice);
   // What the call left unset: the workspace's default model and thinking level, kept with the thread (DMN-1362).

@@ -3,7 +3,9 @@
  * The user host knows the plan meters. It names no launch commands and cannot grant a workspace access.
  */
 import { decode } from "@omfp/core";
-import { type HarnessCatalog, HarnessKind, NativeModelId, ProfileName } from "@omfp/protocol";
+import { type HarnessCatalog, type HarnessIdentity, HarnessKind, NativeModelId, ProfileName } from "@omfp/protocol";
+import type { Binding } from "../agent/binding.ts";
+import type { StoredModelChoice } from "../agent/model-choice.ts";
 import type { CallContext, UserHost } from "../kernel/context.ts";
 import type { NativeModels } from "./models.ts";
 import type { LocalProfile } from "./profiles.ts";
@@ -99,4 +101,82 @@ export function draftDefaults(
     defaultOffer: offer.offer,
     frontier: Object.freeze({ kind: "auto", model: best.model, remaining: best.remaining }),
   });
+}
+
+export interface SpawnHarnessChoice {
+  readonly harness: Binding;
+  readonly model?: string;
+  readonly thinkingLevel?: string;
+}
+
+/**
+ * Picks a native frontier harness and model for a spawned thread, reusing {@link draftDefaults}.
+ * A supervised creator never escalates to full access. When live frontier allowances are unavailable,
+ * a native creator keeps its own eligible profile and stored model/thinking choice before falling back
+ * to the first preferred profile.
+ */
+export function selectSpawnHarness({
+  reading,
+  profiles,
+  preferences,
+  path,
+  known,
+  now,
+  creator,
+}: {
+  readonly reading: Reading | null | undefined;
+  readonly profiles: readonly LocalProfile[];
+  readonly preferences: readonly string[] | undefined;
+  readonly path: string;
+  readonly known: Pick<NativeModels, "peek">;
+  readonly now: number;
+  readonly creator?: {
+    readonly identity: HarnessIdentity;
+    readonly choice?: StoredModelChoice | null;
+  };
+}): SpawnHarnessChoice | undefined {
+  const active = profiles.filter((profile) => {
+    if (creator?.identity.access === "supervised" && profile.binding.identity.access !== "supervised") return false;
+    return true;
+  });
+  if (active.length === 0) return undefined;
+  // Put profiles matching the creator's access tier first so `draftDefaults` evaluates that tier.
+  const ordered = creator
+    ? [
+        ...active.filter((p) => p.binding.identity.access === creator.identity.access),
+        ...active.filter((p) => p.binding.identity.access !== creator.identity.access),
+      ]
+    : active;
+  const offers = ordered.map((profile, index) => ({ offer: `spawn-${index}`, profile }));
+  const defaults = draftDefaults(reading, { offers, preferences, path }, known, now);
+  if (defaults.frontier?.kind === "auto" && defaults.defaultOffer !== undefined) {
+    const chosen = offers.find((entry) => entry.offer === defaults.defaultOffer);
+    if (chosen) {
+      return Object.freeze({
+        harness: chosen.profile.binding,
+        model: defaults.frontier.model,
+      });
+    }
+  }
+  if (creator) {
+    const same = ordered.find(
+      ({ binding: { identity } }) =>
+        identity.id === creator.identity.id &&
+        identity.kind === creator.identity.kind &&
+        identity.account === creator.identity.account &&
+        identity.access === creator.identity.access,
+    );
+    if (same) {
+      return Object.freeze({
+        harness: same.binding,
+        ...(creator.choice?.modelId ? { model: creator.choice.modelId } : {}),
+        ...(creator.choice?.thinkingLevel ? { thinkingLevel: creator.choice.thinkingLevel } : {}),
+      });
+    }
+  }
+  if (creator !== undefined || (preferences?.length ?? 0) > 0) {
+    const fallback = ordered[0];
+    if (fallback) return Object.freeze({ harness: fallback.binding });
+  }
+  return undefined;
 }

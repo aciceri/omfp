@@ -1,7 +1,7 @@
 // `omfp call` (`src/cli.ts`, `src/call.ts`) as a script runs it: a child process against an in-process daemon on port 0
 // with a temporary data directory, its stdout, stderr and exit status; a stand-in daemon that never answers for the
 // timeout.
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -374,4 +374,38 @@ test("omfp call gives up with 4 after --timeout, and --help prints its usage", a
   expect(help.stdout).toContain("usage: omfp call <method>");
   expect(help.stdout).toContain("Exit status");
   expect((await omfp(["--help"])).stdout).toContain("omfp call <method>");
+});
+
+test("omfp call forwards OMFP_THREAD_ID as spawningThreadId on threads.create", async () => {
+  let received: { method: string; params: unknown } | undefined;
+  const open = spyOn(Connection, "open").mockResolvedValue({
+    call: async (method: string, params: unknown) => {
+      received = { method, params };
+      return { id: "new-thread" };
+    },
+    close: () => {},
+  } as unknown as Connection);
+  try {
+    let stdout = "";
+    const status = await call(
+      ["threads.create", '{"workspace":{"id":"ws1"},"prompt":"hi"}'],
+      {
+        stdout: (text) => {
+          stdout += text;
+        },
+        stderr: () => {},
+        stdin: async () => "",
+        env: { OMFP_THREAD_ID: "parent-thread-123" },
+      },
+      async () => ({ url: "ws://127.0.0.1:7420", token: "tok" }),
+    );
+    expect(status).toBe(0);
+    expect(JSON.parse(stdout)).toEqual({ id: "new-thread" });
+    expect(received).toEqual({
+      method: "threads.create",
+      params: { workspace: { id: "ws1" }, prompt: "hi", spawningThreadId: "parent-thread-123" },
+    });
+  } finally {
+    open.mockRestore();
+  }
 });

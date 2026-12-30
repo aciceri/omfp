@@ -55,7 +55,7 @@ serveHost<NativeInit>(async (endpoint, init) => {
       access,
       ...(bridge && { bridge: bridge.config }),
       command: profile.command,
-      env: profileEnvironment(kind, profile),
+      env: { ...profileEnvironment(kind, profile), OMFP_THREAD_ID: threadId },
       // Give the kernel a turn before a burst can bury replies to its heartbeat. There is no
       // per-turn budget. The worker remains able to handle stop and ping while waiting (DMN-2119).
       waitForDelivery() {

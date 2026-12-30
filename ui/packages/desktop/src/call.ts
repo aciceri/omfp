@@ -235,7 +235,17 @@ async function callOnce(
     throw new Failure(EXIT.connection, error instanceof Error ? error.message : String(error));
   }
   try {
-    return await Promise.race([connection.call(parsed.method, params), deadline]);
+    const threadId = nonEmpty(env.OMFP_THREAD_ID);
+    const request =
+      parsed.method === "threads.create" &&
+      threadId !== undefined &&
+      typeof params === "object" &&
+      params !== null &&
+      !Array.isArray(params) &&
+      !("spawningThreadId" in params)
+        ? { ...(params as Record<string, unknown>), spawningThreadId: threadId }
+        : params;
+    return await Promise.race([connection.call(parsed.method, request), deadline]);
   } catch (error) {
     if (error instanceof Failure) throw error;
     // Only an answer of the daemon is the method's error; a connection ending before it is the daemon's absence.

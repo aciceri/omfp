@@ -173,3 +173,111 @@ test("automatic first send rechecks the offer, model and allowance. It neither r
   });
   expect(manual.harness?.id).toBe("Home");
 });
+
+test("CLI and native-agent thread spawning preserve frontier intelligence instead of falling back to Pi", async () => {
+  await using t = await fixture();
+  const { c, workspaceId } = t;
+  // Note: fixture() starts with pi=false (`f.launch(false, ...)`), so launch a Pi-enabled daemon
+  // with the same frontier config to exercise `threads.create` and `thread_create`.
+  const f = configured();
+  const init = join(f.paths.dir, "init.ts");
+  const source = join(f.paths.dir, "reading.json");
+  writeFileSync(
+    init,
+    `export default ctx => ctx.methods.define("harnesses.allowances", async () =>
+    Bun.file(${JSON.stringify(source)}).json());`,
+  );
+  const writeConfig = (profiles: readonly unknown[], prefer: readonly string[]) =>
+    writeFileSync(join(f.paths.dir, "harnesses.json"), JSON.stringify({ version: 1, node: "local", profiles, prefer }));
+  const writeReading = (models: readonly unknown[], at = Date.now()) =>
+    writeFileSync(source, JSON.stringify({ version: 1, at, models }));
+
+  const claudeTools = { ...f.claude, tools: "omfp" };
+  const codexTools = { ...f.codex, tools: "omfp" };
+  writeConfig([claudeTools, codexTools], ["Work", "Home"]);
+  writeReading([work, home]);
+  const live = await f.launch(true, { userInit: init });
+  const web = client(live.daemon, { name: "omfp/web" });
+  const cli = client(live.daemon, { name: "omfp/cli" });
+  try {
+    const wsId = (await web.call("workspaces.list", {})).workspaces[0]?.id ?? "";
+    const catalog = await web.call("harnesses.list", { workspaceId: wsId });
+    const workOffer = catalog.profiles.find((p) => p.identity.id === "Work")?.offer ?? "";
+
+    // 1. CLI `threads.create` without explicit Pi model picks the live frontier native harness & model.
+    const cliThread = await cli.call("threads.create", { workspace: { id: wsId }, title: "CLI frontier" });
+    expect(cliThread.harness?.id).toBe("Home");
+    expect(await web.call("thread.state", { threadId: cliThread.id })).toMatchObject({ model: { id: home.model } });
+
+    // 2. Native thread spawning via CLI (`spawningThreadId`) uses live frontier when available,
+    // and keeps its own profile & stored model when allowances are stale (never falling back to Pi).
+    const origin = await web.call("harnesses.create", {
+      workspaceId: wsId,
+      offer: workOffer,
+      access: "full",
+      model: "claude-opus-5-6",
+    });
+    const spawnedFrontier = await cli.call("threads.create", {
+      workspace: { id: wsId },
+      title: "Spawned frontier",
+      spawningThreadId: origin.id,
+    } as never);
+    expect(spawnedFrontier.harness?.id).toBe("Home");
+    expect(spawnedFrontier.provenance.createdBy).toEqual({ kind: "thread", threadId: origin.id });
+    expect(await web.call("thread.state", { threadId: spawnedFrontier.id })).toMatchObject({
+      model: { id: home.model },
+    });
+
+    // Stale reading -> keeps creator's own profile (Work) and stored model (claude-opus-5-6).
+    writeReading([work, home], Date.now() - 301_000);
+    const spawnedSame = await cli.call("threads.create", {
+      workspace: { id: wsId },
+      title: "Spawned same profile",
+      spawningThreadId: origin.id,
+    } as never);
+    expect(spawnedSame.harness?.id).toBe("Work");
+    expect(await web.call("thread.state", { threadId: spawnedSame.id })).toMatchObject({
+      model: { id: "claude-opus-5-6" },
+    });
+
+    // 3. Supervised native thread never escalates to a full profile when spawning.
+    const supervised = { ...claudeTools, id: "Sup", access: "supervised" };
+    writeConfig([supervised, codexTools], ["Sup", "Home"]);
+    writeReading([home]);
+    const supCatalog = await web.call("harnesses.list", { workspaceId: wsId });
+    const supOffer = supCatalog.profiles.find((p) => p.identity.id === "Sup")?.offer ?? "";
+    const supOrigin = await web.call("harnesses.create", {
+      workspaceId: wsId,
+      offer: supOffer,
+      access: "supervised",
+    });
+    const supSpawned = await cli.call("threads.create", {
+      workspace: { id: wsId },
+      title: "Supervised spawn",
+      spawningThreadId: supOrigin.id,
+    } as never);
+    expect(supSpawned.harness?.id).toBe("Sup");
+    expect(supSpawned.harness?.access).toBe("supervised");
+
+    // If no compatible native profile remains (e.g. supervised archived), refuse instead of downgrading to Pi.
+    writeConfig([codexTools], ["Home"]);
+    await expect(
+      cli.call("threads.create", {
+        workspace: { id: wsId },
+        title: "No downgrade",
+        spawningThreadId: supOrigin.id,
+      } as never),
+    ).rejects.toMatchObject({ failure: { error: { code: "conflict" } } });
+
+    // 4. Web UI explicitly choosing Pi (`client: "omfp/web"`, no spawningThreadId) still creates a Pi thread.
+    const webPi = await web.call("threads.create", { workspace: { id: wsId }, title: "Explicit web Pi" });
+    expect(webPi.harness).toBeUndefined();
+    expect(workspaceId).toBeTruthy();
+    expect(c).toBeTruthy();
+  } finally {
+    web.close();
+    cli.close();
+    await live.stop();
+    removeDir(live);
+  }
+});

@@ -104,19 +104,24 @@ AI-assisted section by OpenAI Codex (GPT-6). Reasoning effort unavailable.
 | `usePathSources()` | `{ complete(path) }` for the kit's `PathField`: directories on the daemon's machine. |
 | `ThreadLink` | `<Markdown text={…} threadLink={ThreadLink} />`: renders `omfp://thread/<id>` links as the chat does. |
 
-Both draft actions take an optional synchronous function of the new thread ID. It runs after creation succeeds,
-before the window selects the thread. If the function throws, the window reports the problem and still retires
-the submitted draft. `sendDraft` resolves to `true` for the accepted message. `createDraft` returns the new ID
-on success or `undefined` if setup failed, so a dependent operation such as starting voice can stop.
+Both draft actions take an optional synchronous function of the new thread ID. The list can select
+the new row while its first message is still pending. Use `useDraftComposer(selectedThreadId)` to
+keep the first composer with that row. The callback runs only after acceptance, while this window
+still owns the draft and the thread remains available. If the callback throws, the window reports
+the problem and still retires the submitted draft. `sendDraft` resolves to `true` for the accepted
+message. `createDraft` returns the new ID on success or `undefined` if setup failed, so a dependent
+operation such as starting voice can stop.
 
 `restoreFailedPrompts(draft, failures)` returns a draft with the failed messages before the current work.
 Pass the original messages in submission order. An empty list leaves the draft unchanged. Paste chips that
 would conflict expand to their own text. The function changes no window state and sends nothing.
 
 Use `restorePromptDraft(host.window, field, restored, result)` to put the result in `field`, either
-`DRAFT_MESSAGE` or `draftKey(threadId)`. Pass `"unknown"` if the message might already have been sent
-and `"refused"` for a known refusal. `usePromptReminder(field)` stays true while an uncertain message
-is in that restored draft. Editing or discarding the draft clears the reminder.
+`DRAFT_MESSAGE` or `draftKey(threadId)`. Pass `"unknown"` if the message might already have been sent,
+`"refused"` for a known refusal or `"accepted"` if the new thread disappeared after acceptance.
+`usePromptReview(field)` returns `"unknown"` or `"accepted"` while the message needs review, and
+`undefined` otherwise. `usePromptReminder(field)` reports the same need as a boolean.
+Editing or discarding the draft clears the reminder.
 
 ## Window keys
 
@@ -125,7 +130,7 @@ Read with `useWindowState(KEY)`; the `set` writes a request.
 | Export | What it holds |
 | --- | --- |
 | `SELECTED_THREAD` | The thread id this window shows. |
-| `DRAFT_THREAD` | The draft workspace with its selected Pi model or native account, if any. The value is `undefined` when there is no draft. |
+| `DRAFT_THREAD` | The draft workspace with its selected Pi model or native account, if any. It becomes `undefined` when the new thread takes its place in the list. |
 | `DRAFT_MESSAGE` | The text, pasted text chips and images of the first message in this window. |
 | `DRAFT_READS` | The composer's outstanding image reads and uploads for the first message. Each resolves to whether all its files attached. Use `sendDraft()` to wait for them and send once. |
 | `DRAFT_CREATING` | True while the first message is being prepared or the thread is starting. Keep the message and destination read-only until it clears. A reply respects any later chat selection. |

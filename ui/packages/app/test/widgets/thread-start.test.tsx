@@ -7,6 +7,7 @@ import {
   DRAFT_MESSAGE,
   DRAFT_THREAD,
   draftKey,
+  ERRORS,
   SELECTED_THREAD,
   threadActions,
 } from "../../src/sdk/index.ts";
@@ -81,11 +82,13 @@ function rows() {
 // sibling arrives first. Vary when the next paint runs, where the user goes and how the call ends.
 const histories = (["queued", "painted"] as const).flatMap((frame) =>
   (["stay", "away", "back"] as const).flatMap((visit) =>
-    (["accept", "refuse", "rollback", "lost"] as const).map((reply) => Object.freeze({ frame, visit, reply })),
+    (["accept", "refuse", "rollback", "lost", "accept-removed", "refuse-removed"] as const).map((reply) =>
+      Object.freeze({ frame, visit, reply }),
+    ),
   ),
 );
 
-// spec: UI-2179, UI-1749, UI-1968, UI-1969, UI-1971, UI-1975
+// spec: UI-2179, UI-2181, UI-1749, UI-1968, UI-1969, UI-1971, UI-1975, UI-012
 test.each(histories)("one first send across %p", async ({ frame, visit, reply }) => {
   const { call, client, host, actions, created, publish, flush } = start();
   const check = (primary: "mine" | "draft", away: boolean, review = false) => {
@@ -119,12 +122,21 @@ test.each(histories)("one first send across %p", async ({ frame, visit, reply })
   if (visit === "back") act(() => actions.openDraft("w1"));
   pending(frame === "painted" ? "mine" : "draft", visit === "away");
 
-  if (reply === "rollback") client.indexEvents({ kind: "thread_removed", threadId: created.id });
+  const removed = reply === "accept-removed" || reply === "refuse-removed";
+  const remove = () => client.indexEvents({ kind: "thread_removed", threadId: created.id });
+  if (reply === "rollback") remove();
+  if (removed && frame === "painted") {
+    remove();
+    flush();
+    pending("draft", visit === "away");
+  }
   await act(async () => {
     switch (reply) {
       case "accept":
+      case "accept-removed":
         return call.resolve(created);
       case "refuse":
+      case "refuse-removed":
         return call.reject(
           new CallError({
             kind: "daemon",
@@ -142,10 +154,13 @@ test.each(histories)("one first send across %p", async ({ frame, visit, reply })
         return call.reject(new CallError({ kind: "connection_lost" }));
     }
   });
+  if (removed && frame === "queued") remove();
   const survivor = reply === "accept" || reply === "refuse";
   const primary = survivor ? "mine" : "draft";
-  check(primary, visit === "away", reply === "lost" && frame === "painted");
-  flush();
+  // A queued upsert or removal joins the scheduled frame. Until then the old presentation is still whole.
+  const onScreen = frame === "painted" && reply !== "lost" && !removed ? "mine" : "draft";
+  check(onScreen, visit === "away", reply === "lost" && frame === "painted");
+  await act(async () => host.frames.commit());
   check(primary, visit === "away", reply === "lost");
   expect(host.window.get(DRAFT_CREATING)).toBe(false);
   expect(host.window.get(DRAFT_MESSAGE).text).toBe(survivor ? "" : message.text);
@@ -156,7 +171,8 @@ test.each(histories)("one first send across %p", async ({ frame, visit, reply })
   expect(screen.getByTestId("composer-input")).toHaveProperty("value", reply === "accept" ? "" : message.text);
   const notice = screen.getByTestId("send-status").textContent;
   expect(notice === "Sent").toBe(reply === "accept");
-  expect(notice?.includes("may have been sent")).toBe(reply === "lost");
+  expect(notice?.includes("may have been sent")).toBe(reply === "lost" || reply === "refuse-removed");
+  expect(notice?.includes("was accepted")).toBe(reply === "accept-removed");
 });
 
 // spec: UI-2179, UI-023, UI-1968, UI-1973
@@ -185,17 +201,105 @@ test.each([true, false])("one selected row throughout an index-first start (nati
   expect(document.activeElement === screen.getByTestId("composer-input")).toBe(true);
 });
 
-// spec: UI-2179, UI-1973
-test("a receipt racing the next paint never leaves the sidebar and header empty", async () => {
-  const { client, call, created, flush } = start();
+// spec: UI-2179, UI-1973, UI-012
+test("a receipt racing the next paint leaves no gap and cannot flush another chat early", async () => {
+  const { client, call, created, host } = start();
   act(() => call.onThreadStart?.(created.id));
+  const before = host.frames.getSnapshot();
+  client.threadEvents("old", { kind: "pi", event: { type: "agent_start" } });
   client.indexEvents({ kind: "thread_upserted", thread: created });
   await act(async () => call.resolve(created));
+  expect(host.frames.getSnapshot().frame).toBe(before.frame);
+  expect(rows()).toEqual(["draft*", "old"]);
+  expect(screen.queryAllByTestId("header-empty")).toHaveLength(0);
+  client.threadEvents("old", { kind: "pi", event: { type: "agent_settled", aborted: false } });
+  await act(async () => host.frames.commit());
+  expect(host.frames.getSnapshot().frame).toBe(before.frame + 1);
   expect(rows()).toEqual(["mine*", "old"]);
   expect(screen.queryAllByTestId("header-empty")).toHaveLength(0);
   expect(screen.getByTestId("thread-loading").textContent).toContain("Sent");
-  flush();
+});
+
+// spec: UI-2179, UI-1970, UI-1971, UI-012
+test("discard between a receipt and the next frame releases only the old send", async () => {
+  const { client, host, actions, call, created } = start();
+  act(() => call.onThreadStart?.(created.id));
+  client.indexEvents({ kind: "thread_upserted", thread: created });
+  await act(async () => call.resolve(created));
+  expect(rows()).toEqual(["draft*", "old"]);
+  expect(host.window.get(DRAFT_CREATING)).toBe(true);
+  act(() => {
+    actions.discardDraft();
+    actions.openDraft("w1");
+    host.window.set(DRAFT_THREAD, { workspaceId: "w1", harness });
+    host.window.set(DRAFT_MESSAGE, { ...message, text: "second message" });
+  });
+  fireEvent.keyDown(screen.getByTestId("composer-input"), { key: "Enter" });
+  const second = client.callsTo("harnesses.create")[1];
+  if (!second) throw new Error("Discarding a send before the frame must allow a new draft to start.");
+  await act(async () => host.frames.commit());
+  expect(rows()).toEqual(["draft*", "mine", "old"]);
+  expect(host.window.get(DRAFT_CREATING)).toBe(true);
+  expect(screen.getByTestId("composer-input")).toHaveProperty("value", "second message");
+  expect(screen.getByTestId("send-status").textContent).toBe("Starting thread…");
+  const next = { ...created, id: "next" };
+  act(() => second.onThreadStart?.(next.id));
+  client.indexEvents({ kind: "thread_upserted", thread: next });
+  await act(async () => host.frames.commit());
+  await act(async () => second.resolve(next));
+  expect(rows()).toEqual(["mine", "next*", "old"]);
+  expect(host.window.get(DRAFT_CREATING)).toBe(false);
+});
+
+// spec: UI-1749, UI-2179, UI-1971, UI-1975, UI-2181
+test.each(["accepted", "refused"] as const)(
+  "a row removed before the next frame cannot take the draft (%s)",
+  async (reply) => {
+    const { client, host, call, created } = start();
+    act(() => call.onThreadStart?.(created.id));
+    client.indexEvents({ kind: "thread_upserted", thread: created });
+    await act(async () => {
+      if (reply === "accepted") return call.resolve(created);
+      return call.reject(
+        new CallError({
+          kind: "daemon",
+          error: { code: "omp_error", message: "refused", details: { threadId: created.id } },
+        }),
+      );
+    });
+    client.indexEvents({ kind: "thread_removed", threadId: created.id });
+    await act(async () => host.frames.commit());
+    expect(rows()).toEqual(["draft*", "old"]);
+    expect(host.window.get(SELECTED_THREAD)).toBeUndefined();
+    expect(host.window.get(DRAFT_MESSAGE)).toEqual(message);
+    expect(host.window.get(draftKey(created.id)).text).toBe("");
+    expect(host.window.get(DRAFT_CREATING)).toBe(false);
+    expect(screen.getByTestId("composer-input")).toHaveProperty("value", message.text);
+    if (reply === "accepted") {
+      expect(host.window.get(ERRORS).at(-1)?.text).toMatch(/accepted.+check.+before sending again/i);
+      expect(screen.getByTestId("send-status").textContent).toContain("was accepted");
+      fireEvent.change(screen.getByTestId("composer-input"), { target: { value: "new work" } });
+      expect(screen.getByTestId("send-status").textContent).toBe("");
+    }
+    expect(client.callsTo("harnesses.create")).toHaveLength(1);
+    expect(client.callsTo("thread.prompt")).toHaveLength(0);
+  },
+);
+
+// spec: UI-1749, UI-2179, UI-1971, UI-2181
+test("a late acceptance cannot select a thread already removed from the screen", async () => {
+  const { client, host, call, created, publish, flush } = start();
+  act(() => call.onThreadStart?.(created.id));
+  publish();
   expect(rows()).toEqual(["mine*", "old"]);
+  client.indexEvents({ kind: "thread_removed", threadId: created.id });
+  flush();
+  expect(rows()).toEqual(["draft*", "old"]);
+  await act(async () => call.resolve(created));
+  expect(rows()).toEqual(["draft*", "old"]);
+  expect(host.window.get(DRAFT_MESSAGE)).toEqual(message);
+  expect(host.window.get(ERRORS).at(-1)?.text).toMatch(/accepted.+check.+before sending again/i);
+  expect(host.window.get(DRAFT_CREATING)).toBe(false);
 });
 
 // spec: UI-2179, UI-1970, UI-1971
@@ -267,11 +371,12 @@ test("a host rollback restores the original draft and unlocks the editor", async
   expect(screen.getByTestId("send-status").textContent).not.toContain("Sent");
 });
 
-// spec: UI-2179, UI-023
+// spec: UI-2179, UI-023, UI-012
 test("rollback before the removal frame cannot show the failed row beside the restored draft", async () => {
-  const { client, call, created, publish } = start();
+  const { client, call, created, publish, host } = start();
   act(() => call.onThreadStart?.(created.id));
   publish();
+  const before = host.frames.getSnapshot();
   client.indexEvents({ kind: "thread_removed", threadId: created.id });
   await act(async () =>
     call.reject(
@@ -281,6 +386,9 @@ test("rollback before the removal frame cannot show the failed row beside the re
       }),
     ),
   );
+  expect(host.frames.getSnapshot().frame).toBe(before.frame);
+  expect(rows()).toEqual(["mine*", "old"]);
+  await act(async () => host.frames.commit());
   expect(rows()).toEqual(["draft*", "old"]);
   expect(screen.getByTestId("composer-input")).toHaveProperty("value", message.text);
 });

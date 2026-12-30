@@ -237,6 +237,7 @@ export const chat = {
     switching: "Switching model…",
     reading: "Attaching files…",
     checkThreads: "This may have been sent. Check your threads.",
+    accepted: "This was accepted. Check your threads before sending again.",
     checkThread: "This may have been sent. Check this thread.",
     unavailable: "Send unavailable. Your draft is here.",
     sending: (count: number) => (count === 1 ? "Sending…" : `Sending ${count} messages…`),

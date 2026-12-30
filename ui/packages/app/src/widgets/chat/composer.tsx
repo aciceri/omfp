@@ -102,6 +102,7 @@ import {
   useDraftComposer,
   useHost,
   usePromptReminder,
+  usePromptReview,
   useReportError,
   useSupports,
   useThread,
@@ -315,7 +316,7 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
   const swarms = useSupports("swarms.start");
   const actions = useThreadActions();
   const [message, setMessage] = useWindowState(DRAFT_MESSAGE);
-  const checkFirst = usePromptReminder(DRAFT_MESSAGE);
+  const review = usePromptReview(DRAFT_MESSAGE);
   const [reads, setReads] = useWindowState(DRAFT_READS);
   const reportError = useReportError();
   const host = useHost();
@@ -439,7 +440,7 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
         )}
         <SendStatus
           waiting={creating ? (reading ? labels.preparing : labels.starting) : reading ? text.reading : undefined}
-          reminder={checkFirst && !creating ? text.checkThreads : undefined}
+          reminder={review && !creating ? (review === "accepted" ? text.accepted : text.checkThreads) : undefined}
           notice={blank || canSend ? undefined : connected && !draft.harness ? labels.needAccount : text.unavailable}
         />
         <KitComposer mode={insert ? "insert" : "normal"}>

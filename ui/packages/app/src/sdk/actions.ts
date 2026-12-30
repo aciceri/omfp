@@ -127,12 +127,18 @@ export function mayHaveRun(error: unknown): boolean {
   return error instanceof CallError && effectUnknown(error.failure);
 }
 
-const reminderKey = (field: WindowKey<Draft>) => windowKey(`check-before-resending/${field.name}`, false);
+type PromptReview = "unknown" | "accepted";
+const reminderKey = (field: WindowKey<Draft>) =>
+  windowKey<PromptReview | undefined>(`check-before-resending/${field.name}`, undefined);
 
-/** Whether this draft still contains a message whose reply was lost (UI-1975). */
-export function usePromptReminder(field: WindowKey<Draft>): boolean {
+/** Why this draft requires review before another send (UI-1975, UI-2181). */
+export function usePromptReview(field: WindowKey<Draft>): PromptReview | undefined {
   const key = useMemo(() => reminderKey(field), [field]);
   return useWindowState(key)[0];
+}
+
+export function usePromptReminder(field: WindowKey<Draft>): boolean {
+  return usePromptReview(field) !== undefined;
 }
 
 /** Publish a restoration with its warning. Another refusal can add to an uncertain draft.
@@ -141,17 +147,19 @@ export function restorePromptDraft(
   window: OmfpHost["window"],
   field: WindowKey<Draft>,
   restored: Draft,
-  result: "refused" | "unknown",
+  result: "refused" | PromptReview,
 ): void {
   const key = reminderKey(field);
-  const warn = result === "unknown" || window.get(key);
+  const warn = result === "refused" ? window.get(key) : result;
   window.set(field, restored);
-  if (!warn || window.get(field) !== restored || window.get(key)) return;
-  const stop = window.subscribe(field, () => {
-    stop();
-    window.reset(key);
-  });
-  window.set(key, true);
+  if (!warn || window.get(field) !== restored) return;
+  if (!window.get(key)) {
+    const stop = window.subscribe(field, () => {
+      stop();
+      window.reset(key);
+    });
+  }
+  window.set(key, warn);
 }
 
 /** The daemon's own message of a failed call, without its code; any other error's message. */
@@ -649,7 +657,7 @@ async function createFromDraft(
       }
     }
     if (!current) return;
-    return await submitDraft(host, chosen, action, created, () => current);
+    return await submitDraft(host, chosen, action, created, { current: () => current, discarded: discarded.promise });
   } finally {
     stop();
     stopStarting();
@@ -668,9 +676,10 @@ function followStart(
   id: string,
   ownsDraft: () => boolean,
   identify: (value: unknown) => string | undefined,
-): () => void {
+) {
   const { window, frames } = host;
   let previous: ThreadSummary | undefined;
+  let shown = false;
   const follow = () => {
     if (!ownsDraft()) return;
     const snapshot = frames.getSnapshot();
@@ -683,6 +692,7 @@ function followStart(
     }
     const open = window.get(DRAFT_THREAD);
     if (!open) return;
+    shown = true;
     // Keep the original choices for rollback. A tab chosen on the new row survives acceptance.
     window.set(TAB_CHOICES, (choices) => ({ ...adoptDraft(choices, draft.workspaceId, id), drafts: choices.drafts }));
     adoptView(host, draft, id);
@@ -691,7 +701,7 @@ function followStart(
     if (window.get(SELECTED_THREAD) === undefined) window.set(SELECTED_THREAD, id);
   };
   follow();
-  return frames.subscribe(follow);
+  return { stop: frames.subscribe(follow), wasShown: () => shown } as const;
 }
 
 /** Submit only the prepared draft. An index event can open the created thread before its reply (UI-1749, UI-1971). */
@@ -700,7 +710,7 @@ async function submitDraft(
   draft: DraftThread,
   action: "send" | "create",
   created: ((threadId: string) => void) | undefined,
-  current: () => boolean,
+  { current, discarded }: Readonly<{ current: () => boolean; discarded: Promise<void> }>,
 ): Promise<string | undefined> {
   const { client, window } = host;
   const message = window.get(DRAFT_MESSAGE);
@@ -715,25 +725,32 @@ async function submitDraft(
   const identify = (value: unknown) => createdThreadId(value, draft.workspaceId, draft.harness?.identity);
   const ownsDraft = () => current() && window.get(DRAFT_MESSAGE) === message;
   let announced: string | undefined;
-  let stopFollowing: (() => void) | undefined;
+  let following: ReturnType<typeof followStart> | undefined;
   const onThreadStart = (id: string) => {
     if (announced !== undefined || !ownsDraft()) return;
     announced = id;
-    if (!before.has(id)) stopFollowing = followStart(host, draft, id, ownsDraft, identify);
+    if (!before.has(id)) {
+      following = followStart(host, draft, id, ownsDraft, identify);
+      void discarded.then(following.stop);
+    }
   };
   const matches = (id: string) => !before.has(id) && (announced === undefined || announced === id);
-  const warnAboutFirst = () => {
+  // Join only a change already received by the model (UI-012, UI-2179). Waiting for a future publication
+  // could strand a failed start. Forcing a commit here would also flush other chats' streaming deltas.
+  const queuedFrame = (id: string | undefined) => {
+    if (!id || !ownsDraft() || !matches(id)) return;
+    if (client.model.index.threads.has(id) === host.frames.getSnapshot().index.threads.has(id)) return;
+    const frame = Promise.withResolvers<void>();
+    const stop = host.frames.subscribe(frame.resolve);
+    return Promise.race([frame.promise, discarded]).finally(stop);
+  };
+  const warnAboutFirst = (reason: PromptReview = "unknown") => {
     if ((prompt !== "" || images.length > 0) && ownsDraft()) {
-      restorePromptDraft(window, DRAFT_MESSAGE, message, "unknown");
+      restorePromptDraft(window, DRAFT_MESSAGE, message, reason);
     }
   };
   const adopt = (id: string, retry: boolean) => {
     if (!ownsDraft()) return;
-    // A receipt can beat the scheduled paint of an already indexed row. Publish the handoff together.
-    if (client.model.index.threads.has(id) && !host.frames.getSnapshot().index.threads.has(id)) {
-      host.frames.commit();
-      if (!ownsDraft()) return;
-    }
     const starting = window.get(STARTING_THREAD);
     if (!starting) {
       window.set(TAB_CHOICES, (choices) => adoptDraft(choices, draft.workspaceId, id));
@@ -777,11 +794,21 @@ async function submitDraft(
             onThreadStart,
           );
     const id = identify(thread);
+    const paint = queuedFrame(id);
+    if (paint) await paint;
     const indexed = id && client.model.index.threads.get(id);
     if (!id || !matches(id) || (indexed && identify(indexed) !== id)) {
       warnAboutFirst();
       reportError(host, strings.shell.handoff.uncertain);
       return;
+    }
+    // A reply alone is valid. A row already received or shown and then removed is a different case.
+    if (!indexed && (paint || following?.wasShown())) {
+      if (ownsDraft()) {
+        warnAboutFirst("accepted");
+        reportError(host, strings.shell.draft.removed(prompt !== "" || images.length > 0));
+      }
+      return action === "send" ? id : undefined;
     }
     accepted = id;
   } catch (error) {
@@ -789,7 +816,9 @@ async function submitDraft(
     if (ownsDraft() && error instanceof CallError && error.failure.kind === "daemon") {
       const details = error.failure.error.details;
       const threadId = isObject(details) ? details.threadId : undefined;
-      if (typeof threadId === "string" && threadId.trim() !== "") {
+      const paint = queuedFrame(announced ?? (typeof threadId === "string" ? threadId : undefined));
+      if (paint) await paint;
+      if (ownsDraft() && typeof threadId === "string" && threadId.trim() !== "") {
         // A failure only supplies an id. Use the independent index before attaching any unsent text or images.
         if (!matches(threadId) || identify(client.model.index.threads.get(threadId)) !== threadId) {
           warnAboutFirst();
@@ -807,11 +836,7 @@ async function submitDraft(
     reportError(host, uncertain ? strings.shell.draft.maybeSent(errorMessage(error)) : error);
     return undefined;
   } finally {
-    stopFollowing?.();
-    // The daemon removes a failed start before the refusal. Do not reopen beside a stale row for one frame.
-    if (ownsDraft() && announced && window.get(STARTING_THREAD) && !client.model.index.threads.has(announced)) {
-      host.frames.commit();
-    }
+    following?.stop();
   }
   // The daemon already accepted the first message. A broken widget cannot undo that fact or make a resend safe.
   if (!current()) return action === "send" ? accepted : undefined;

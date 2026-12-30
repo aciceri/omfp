@@ -143,6 +143,10 @@ export const shell = {
     preparing: "Preparing message…",
     wait: "Wait for the first message to finish before starting a thread in another workspace.",
     review: "Message not sent. Review the remaining attachments and send again.",
+    removed: (sent: boolean) =>
+      sent
+        ? "Your message was accepted, but the thread left the list. We kept your draft. Check your threads before sending again."
+        : "The thread was created, but it left the list. Check your threads before starting another.",
     receiptFailed: (why: string) =>
       `The thread was created, but a widget could not update. Check the thread before sending again. ${why}`,
     needAccount: "Choose an account to send",

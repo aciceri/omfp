@@ -16,7 +16,7 @@ import {
   useWindowState,
   windowKey,
 } from "omfp/sdk";
-import { type RefObject, useEffect, useMemo } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useMemo } from "react";
 
 const text = strings.chat.composer;
 const CONFIRM_MS = 2_000;
@@ -109,22 +109,49 @@ function resumeWhenOpen(window: OmfpHost["window"], threadId: string): void {
   });
 }
 
-/** The index can expose this chat before the create reply. Keep any later delivery already in that chat. */
-export function useFirstReceipt(field: Field, desktop: boolean) {
+/** The index can expose this chat before the create reply. Keep any later delivery already in that chat.
+ * `typing` says whether the draft's editor has the desktop focus now: the field that sent may have remounted. */
+export function useFirstReceipt(typing: () => boolean) {
   const { window } = useHost();
   const clock = useClock();
   return (threadId: string) => {
     const key = deliveryKey(threadId);
     if (window.get(key) !== undefined) return;
-    if (desktop && field.current !== null && field.current === document.activeElement) resumeWhenOpen(window, threadId);
+    if (typing()) resumeWhenOpen(window, threadId);
     window.set(key, { kind: "sent", total: 1, until: clock.now() + CONFIRM_MS });
   };
 }
 
+/** Remember a move to another field even if that field closes before the transcript arrives (UI-1973). */
+export function useLoadingDelivery(threadId: string) {
+  const { window } = useHost();
+  useLayoutEffect(() => {
+    if (window.get(RESUME) !== threadId) return;
+    const cancel = () => {
+      if (window.get(RESUME) === threadId) window.reset(RESUME);
+    };
+    if (document.activeElement !== document.body) return cancel();
+    document.addEventListener("focusin", cancel, { once: true });
+    return () => document.removeEventListener("focusin", cancel);
+  }, [window, threadId]);
+  return useDelivery(threadId, true);
+}
+
+/** Consume the request when the real editor opens. A layout or focus change during loading takes priority. */
+export function useResumeTyping(threadId: string, field: Field, canFocus: boolean) {
+  const { window } = useHost();
+  useEffect(() => {
+    if (window.get(RESUME) !== threadId) return;
+    window.reset(RESUME);
+    if (canFocus && window.get(SELECTED_THREAD) === threadId && document.activeElement === document.body) {
+      field.current?.focus();
+    }
+  }, [window, threadId, field, canFocus]);
+}
+
 /** Count outstanding calls in this window, even while the thread's widget is unmounted.
  * A group with a lost or refused reply must never get an all-sent confirmation. */
-export function useDelivery(threadId: string, blank: boolean, field?: Field) {
-  const { window } = useHost();
+export function useDelivery(threadId: string, blank: boolean) {
   const key = useMemo(() => deliveryKey(threadId), [threadId]);
   const [delivery, set] = useWindowState(key);
   const clock = useClock();
@@ -143,13 +170,6 @@ export function useDelivery(threadId: string, blank: boolean, field?: Field) {
       return failed ? undefined : { kind: "sent", total: state.total, until: clock.now() + CONFIRM_MS };
     });
   };
-  useEffect(() => {
-    if (!field || window.get(RESUME) !== threadId) return;
-    window.reset(RESUME);
-    if (blank && window.get(SELECTED_THREAD) === threadId && document.activeElement === document.body) {
-      field.current?.focus();
-    }
-  }, [window, threadId, field, blank]);
   useEffect(() => {
     if (delivery?.kind !== "sent") return;
     const dismiss = () => set((current) => (current === delivery ? undefined : current));

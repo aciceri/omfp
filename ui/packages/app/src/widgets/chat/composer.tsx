@@ -109,6 +109,7 @@ import {
   useThreadActions,
   useThreadSummary,
   useWindowState,
+  type WindowKey,
   type WordGhost,
   withSlashCommand,
 } from "omfp/sdk";
@@ -136,7 +137,7 @@ import { trackPending } from "./pending.tsx";
 import { testId, type WidgetProps } from "./props.ts";
 import { QueueChips } from "./queue.tsx";
 import { RunButton } from "./run.tsx";
-import { SendStatus, trackPrompt, useDelivery, useFirstReceipt } from "./sending.tsx";
+import { SendStatus, trackPrompt, useDelivery, useFirstReceipt, useResumeTyping } from "./sending.tsx";
 import { clearedDraftKey, useClock, useObservedElapsed, useSelectedThread } from "./state.ts";
 import { SwarmLaunch } from "./swarm.tsx";
 import { useCoarsePointer, useTouchTyping } from "./touch.ts";
@@ -340,7 +341,7 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
   const [layout] = useWindowState(FRAME_LAYOUT);
   const keyless = touch || layout === "mobile";
   const labels = strings.shell.draft;
-  const accepted = useFirstReceipt(inputRef, !keyless);
+  const accepted = useFirstReceipt(() => hasDesktopComposerFocus(host, DRAFT_MESSAGE));
   // biome-ignore lint/correctness/useExhaustiveDependencies: `draft` is a new object each time the draft is opened
   useEffect(() => {
     // The open switcher changes the draft too, and keeps the focus.
@@ -381,7 +382,7 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
     locked,
     bindings: composerBindings.bindings,
   });
-  useComposerCommands(inputRef, pastes.onChange, () => send(), false, touch, locked);
+  useComposerCommands(inputRef, DRAFT_MESSAGE, pastes.onChange, () => send(), false, touch, locked);
   const attach = (files: readonly File[]) => {
     if (locked || host.window.get(DRAFT_CREATING) || files.length === 0) return;
     // A read belongs to the draft it started in: once that draft is gone (sent, discarded, its workspace removed),
@@ -673,6 +674,8 @@ interface ActiveKey {
 
 interface ComposerCommandTarget {
   readonly input: () => HTMLTextAreaElement | null;
+  /** Whether it edits the draft kept in `slot` of `window`. */
+  readonly edits: (window: OmfpHost["window"], slot: WindowKey<Draft>) => boolean;
   readonly onChange: (value: string) => void;
   readonly send: (mode: SendMode) => void;
   readonly busy: () => boolean;
@@ -689,6 +692,12 @@ function focusedComposerTarget(): ComposerCommandTarget | undefined {
     if (input !== null && input === document.activeElement) return target;
   }
   return undefined;
+}
+
+/** The focused field may have remounted since a send began. Check its current window, draft and keyboard. */
+function hasDesktopComposerFocus({ window }: OmfpHost, slot: WindowKey<Draft>): boolean {
+  const target = focusedComposerTarget();
+  return target?.edits(window, slot) === true && !target.touch() && window.get(FRAME_LAYOUT) !== "mobile";
 }
 
 function recordComposerKey(input: HTMLTextAreaElement, activeKey: ActiveKey): void {
@@ -760,17 +769,20 @@ function useComposerBindings() {
 /** Registers rebindable `composer.send`, `composer.queue` and `composer.newline` commands (UI-1987). */
 function useComposerCommands(
   inputRef: RefObject<HTMLTextAreaElement | null>,
+  slot: WindowKey<Draft>,
   onChange: (value: string) => void,
   send: (mode: SendMode) => void,
   busy: boolean,
   touch: boolean,
   locked: boolean,
 ): void {
-  const latest = useRef({ onChange, send, busy, touch, locked });
-  latest.current = { onChange, send, busy, touch, locked };
+  const host = useHost();
+  const latest = useRef({ slot, onChange, send, busy, touch, locked });
+  latest.current = { slot, onChange, send, busy, touch, locked };
   useEffect(() => {
     const target: ComposerCommandTarget = {
       input: () => inputRef.current,
+      edits: (window, kept) => window === host.window && latest.current.slot.name === kept.name,
       onChange: (value) => latest.current.onChange(value),
       send: (mode) => latest.current.send(mode),
       busy: () => latest.current.busy,
@@ -782,7 +794,7 @@ function useComposerCommands(
     return () => {
       composerTargets.delete(target);
     };
-  }, [inputRef]);
+  }, [host.window, inputRef]);
   useCommand({
     id: "composer.send",
     title: text.sendCommand,
@@ -1387,7 +1399,8 @@ export const Composer = memo(function Composer({
   const canSend = useCanSendPrompt();
   const blank = isBlank(draft);
   const disabled = !canSend || switching || reads.length > 0 || blank;
-  const delivery = useDelivery(threadId, blank, inputRef);
+  useResumeTyping(threadId, inputRef, blank && !keyless);
+  const delivery = useDelivery(threadId, blank);
   const watchEcho = useSentEcho(inputRef, threadId, useCoarsePointer());
   const attach = useCallback(
     (files: readonly File[]) => {
@@ -1540,7 +1553,7 @@ export const Composer = memo(function Composer({
   }, [clock, interruptHint]);
 
   useFocusCommands(inputRef, leave);
-  useComposerCommands(inputRef, pastes.onChange, send, busy, touch, false);
+  useComposerCommands(inputRef, draftKey(threadId), pastes.onChange, send, busy, touch, false);
   useCommand({ id: "composer.interrupt", title: text.interruptCommand, scope: "composer", run: interrupt });
   useCommand({
     id: "composer.restore",

@@ -260,11 +260,11 @@ async function closeSwitcher(j: Journey): Promise<void> {
   await j.gone("[data-testid=model-switcher-dialog]");
 }
 
-// spec: UI-2179, UI-1971, PRT-753
-test(
-  "another window can start the same Antigravity account and keep its own row",
-  async () => {
-    const j = await start("two-starts", {
+// spec: UI-2179, UI-1971, UI-1973, UI-2182, PRT-753
+test.each(["away", "back"] as const)(
+  "another window can start the same Antigravity account and keep its own row (%s)",
+  async (visit) => {
+    const j = await start(`two-starts-${visit}`, {
       folders: ["alpha"],
       model: { native: "alpha" },
       size: { width: 1144, height: 850 },
@@ -306,11 +306,25 @@ test(
     await j.screenshot("before-receipt");
     await j.click(otherRow);
     await j.element(`${otherRow}[aria-current=true]`);
-    expect(await deliverReceipt(j, "oldest")).toBe(0);
     await j.element(`[data-testid=thread][data-thread-id="${other.id}"]`);
-    expect(await j.session.execute("return document.querySelector(arguments[0]).value", [FIELD])).toBe("");
-    await j.click(ownRow);
+    const value = () => j.session.execute("return document.querySelector(arguments[0]).value", [FIELD]);
+    if (visit === "back") {
+      await j.click(ownRow);
+      await j.element(STATUS, "Starting thread…");
+      await j.click(FIELD);
+      expect(await value()).toBe("Check the attached image");
+    }
+    expect(await deliverReceipt(j, "oldest")).toBe(0);
+    if (visit === "away") {
+      await j.element(`${otherRow}[aria-current=true]`);
+      expect(await value()).toBe("");
+      await j.click(ownRow);
+    }
     await j.element("[data-testid=message]", "Check the attached image");
+    if (visit === "back") {
+      await j.keys("Follow up");
+      expect(await value()).toBe("Follow up");
+    }
     expect((await j.call<ThreadList>("threads.list", {})).threads).toHaveLength(2);
   },
   JOURNEY_MS,

@@ -8,6 +8,7 @@ import {
   DRAFT_THREAD,
   draftKey,
   ERRORS,
+  FRAME_LAYOUT,
   SELECTED_THREAD,
   threadActions,
 } from "../../src/sdk/index.ts";
@@ -88,7 +89,7 @@ const histories = (["queued", "painted"] as const).flatMap((frame) =>
   ),
 );
 
-// spec: UI-2179, UI-2181, UI-1749, UI-1968, UI-1969, UI-1971, UI-1975, UI-012
+// spec: UI-2179, UI-2181, UI-2182, UI-1749, UI-1968, UI-1969, UI-1971, UI-1973, UI-1975, UI-012
 test.each(histories)("one first send across %p", async ({ frame, visit, reply }) => {
   const { call, client, host, actions, created, publish, flush } = start();
   const check = (primary: "mine" | "draft", away: boolean, review = false) => {
@@ -121,6 +122,8 @@ test.each(histories)("one first send across %p", async ({ frame, visit, reply })
   }
   if (visit === "back") act(() => actions.openDraft("w1"));
   pending(frame === "painted" ? "mine" : "draft", visit === "away");
+  const typing = reply === "accept" && visit !== "away";
+  if (typing) expect(document.activeElement === screen.getByTestId("composer-input")).toBe(true);
 
   const removed = reply === "accept-removed" || reply === "refuse-removed";
   const remove = () => client.indexEvents({ kind: "thread_removed", threadId: created.id });
@@ -166,6 +169,7 @@ test.each(histories)("one first send across %p", async ({ frame, visit, reply })
   expect(host.window.get(DRAFT_MESSAGE).text).toBe(survivor ? "" : message.text);
   expect(host.window.get(draftKey("mine")).text).toBe(reply === "refuse" ? message.text : "");
   expect(host.window.get(draftKey("twin")).text).toBe("");
+  if (typing) expect(document.activeElement === screen.getByTestId("composer-input")).toBe(true);
   if (visit === "away") act(() => (survivor ? actions.select("mine") : actions.openDraft("w1")));
   expect(screen.getByTestId("composer-input")).toHaveProperty("readOnly", false);
   expect(screen.getByTestId("composer-input")).toHaveProperty("value", reply === "accept" ? "" : message.text);
@@ -218,6 +222,62 @@ test("a receipt racing the next paint leaves no gap and cannot flush another cha
   expect(rows()).toEqual(["mine*", "old"]);
   expect(screen.queryAllByTestId("header-empty")).toHaveLength(0);
   expect(screen.getByTestId("thread-loading").textContent).toContain("Sent");
+});
+
+// spec: UI-2179, UI-1973, UI-2182
+test.each(["before receipt", "before transcript"] as const)(
+  "moving to a phone layout %s cancels desktop typing focus",
+  async (when) => {
+    const { client, host, call, created, publish, flush } = start();
+    act(() => call.onThreadStart?.(created.id));
+    publish();
+    expect(document.activeElement === screen.getByTestId("composer-input")).toBe(true);
+    const phone = () => act(() => host.window.set(FRAME_LAYOUT, "mobile"));
+    if (when === "before receipt") phone();
+    await act(async () => call.resolve(created));
+    expect(screen.getByTestId("thread-loading").textContent).toContain("Sent");
+    if (when === "before transcript") phone();
+    client.thread(created.id, []);
+    flush();
+    expect(document.activeElement === screen.getByTestId("composer-input")).toBe(false);
+    act(() => host.window.set(FRAME_LAYOUT, "wide"));
+    expect(document.activeElement === screen.getByTestId("composer-input")).toBe(false);
+  },
+);
+
+// spec: UI-2179, UI-1971, UI-1973, UI-2182
+test("a first receipt respects a later focus choice after the draft reopens", async () => {
+  const { client, actions, call, created, publish, flush } = start();
+  act(() => call.onThreadStart?.(created.id));
+  publish();
+  act(() => actions.select("old"));
+  act(() => actions.openDraft("w1"));
+  const field = screen.getByTestId("composer-input");
+  expect(document.activeElement === field).toBe(true);
+  act(() => field.blur());
+  await act(async () => call.resolve(created));
+  client.thread(created.id, []);
+  flush();
+  expect(rows()).toEqual(["mine*", "old"]);
+  expect(document.activeElement === screen.getByTestId("composer-input")).toBe(false);
+});
+
+// spec: UI-2179, UI-1973, UI-2182
+test("closing a filter while the first transcript loads does not revive typing focus", async () => {
+  const { client, call, created, publish, flush } = start();
+  act(() => call.onThreadStart?.(created.id));
+  publish();
+  await act(async () => call.resolve(created));
+  expect(screen.getByTestId("thread-loading").textContent).toContain("Sent");
+  const filter = screen.getByTestId("thread-filter");
+  act(() => filter.focus());
+  expect(document.activeElement === filter).toBe(true);
+  act(() => filter.blur());
+  expect(document.activeElement === document.body).toBe(true);
+  client.thread(created.id, []);
+  flush();
+  expect(screen.getByTestId("send-status").textContent).toBe("Sent");
+  expect(document.activeElement === screen.getByTestId("composer-input")).toBe(false);
 });
 
 // spec: UI-2179, UI-1970, UI-1971, UI-012

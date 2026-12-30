@@ -94,7 +94,7 @@ import { blockCardKey, MessageRow, NoticeRowView, SystemRowView, stepKey } from 
 import { PendingMessages } from "./pending.tsx";
 import type { WidgetProps } from "./props.ts";
 import { collapsedThinkingHints, NO_MARKS, revealInline, textRanges, useSearchHighlights } from "./search.ts";
-import { useDelivery } from "./sending.tsx";
+import { useLoadingDelivery } from "./sending.tsx";
 import { measurementsKey, pinKey, useChatDetail, useClock, useExpandCards, useSelectedThread } from "./state.ts";
 
 /** Height assumed for an item before it is measured. */
@@ -179,7 +179,7 @@ export function ThreadPlaceholder({ threadId }: { threadId: string | undefined }
 
 /** The creation receipt can precede the first transcript snapshot (UI-1973). */
 function LoadingThread({ threadId }: { threadId: string }) {
-  const delivery = useDelivery(threadId, true);
+  const delivery = useLoadingDelivery(threadId);
   const status = delivery.pending ?? delivery.sent;
   return (
     <div className="omfp-chat__empty" role="status" data-testid="thread-loading" data-thread-id={threadId}>

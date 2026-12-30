@@ -587,14 +587,14 @@
   }
 
   .omfp-app:not([data-layout="mobile"]):has(:where(form.omfp-composer)) .omfp-toasts {
-    --omfp-above-controls: calc(var(--omfp-bar-h) + var(--omfp-ctl-h) + var(--omfp-s5));
-    inset-block-end: var(--omfp-above-controls);
+    --toast-clearance: calc(var(--omfp-bar-h) + var(--omfp-ctl-h) + var(--omfp-s5));
+    inset-block-end: var(--toast-clearance);
 
     @supports (anchor-name: --omfp-composer) {
       /* A very tall message still leaves half the window for the stack. */
       inset-block-end: clamp(
-        var(--omfp-above-controls),
-        calc(anchor(--omfp-composer top, var(--omfp-above-controls)) + var(--omfp-s2)),
+        var(--toast-clearance),
+        calc(anchor(--omfp-composer top, var(--toast-clearance)) + var(--omfp-s2)),
         calc(var(--app-h) / 2)
       );
     }

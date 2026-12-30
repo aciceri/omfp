@@ -44,6 +44,7 @@ import {
   DRAFT_READS,
   DRAFT_THREAD,
   type Draft,
+  type DraftPartProps,
   type DraftThread,
   draftKey,
   EMPTY_DRAFT,
@@ -326,6 +327,7 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
   /** The message is on its way: sent, taken by a part making the thread, or in a `threads.create` still pending
    * after the part gave up. It is read-only and takes no files meanwhile. */
   const locked = creating || held;
+  const partProps: DraftPartProps = { disabled: !canSend || creating, ready: () => Promise.all(reads) };
   useSwarmCommand(swarms && !locked, launch);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const reading = reads.length > 0;
@@ -404,78 +406,77 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
     }
   });
   return (
-    <form
-      className="omfp-composer"
-      data-testid="composer"
-      data-draft="true"
-      data-touch={touch || undefined}
-      data-phone={layout === "mobile" || undefined}
-      data-workspace-id={draft.workspaceId}
-      {...{ [SCOPE_ATTRIBUTE]: "composer" }}
-      onSelect={onSelect}
-      onSubmit={(event) => {
-        event.preventDefault();
-        send();
-      }}
-      onDragOver={(event) => event.preventDefault()}
-      onDrop={dropped.onDrop}
-      onKeyDownCapture={(event) => keyDown(event, { busy: false, send, leave })}
-    >
-      {draft.harness && (
-        <p
-          className="omfp-account"
-          data-testid="draft-account"
-          data-access={draft.harness.identity.access}
-          title={`${strings.shell.header.profileName(draft.harness.identity)} · ${strings.shell.header.profileInfo(draft.harness.identity)}`}
-        >
-          <strong>{strings.shell.header.profileName(draft.harness.identity)}</strong>{" "}
-          <span className="omfp-account__meta">{strings.shell.header.profileInfo(draft.harness.identity)}</span>
-        </p>
-      )}
-      <SendStatus
-        waiting={creating ? (reading ? labels.preparing : labels.starting) : reading ? text.reading : undefined}
-        reminder={checkFirst && !creating ? text.checkThreads : undefined}
-        notice={blank || canSend ? undefined : connected && !draft.harness ? labels.needAccount : text.unavailable}
-      />
-      <KitComposer mode={insert ? "insert" : "normal"}>
-        {field({
-          keys: composerAriaKeys(composerBindings.sendKeys, undefined, composerBindings.newlineKeys, false),
-          placeholder: labels.placeholder,
-          onPaste: dropped.onPaste,
-        })}
-        <ComposerBar
-          lead={<DraftSwitcher key={draft.workspaceId} draft={draft} />}
-          hints={
-            keyless ? undefined : (
-              <KeyHints
-                abortable={false}
-                interruptHint={false}
-                newlineKey={preferredNewlineKey(composerBindings.newlineKeys)}
-              />
-            )
-          }
-        >
-          <AttachmentPicker disabled={locked} onFiles={attach} />
-          {parts.map((part) =>
-            part.DraftButton === undefined ? null : (
-              <part.DraftButton key={part.id} disabled={!canSend || creating} ready={() => Promise.all(reads)} />
-            ),
-          )}
-          <Button
-            type="submit"
-            variant={disabled ? "secondary" : "primary"}
-            size="sm"
-            icon={<Icon name="arrow-up" />}
-            kbd={keyless ? undefined : keyLabel(preferredSendKey(composerBindings.sendKeys))}
-            data-testid="send"
-            data-mode="draft"
-            isDisabled={disabled}
+    <>
+      {parts.map((part) => part.DraftPanel && <part.DraftPanel key={part.id} {...partProps} />)}
+      <form
+        className="omfp-composer"
+        data-testid="composer"
+        data-draft="true"
+        data-touch={touch || undefined}
+        data-phone={layout === "mobile" || undefined}
+        data-workspace-id={draft.workspaceId}
+        {...{ [SCOPE_ATTRIBUTE]: "composer" }}
+        onSelect={onSelect}
+        onSubmit={(event) => {
+          event.preventDefault();
+          send();
+        }}
+        onDragOver={(event) => event.preventDefault()}
+        onDrop={dropped.onDrop}
+        onKeyDownCapture={(event) => keyDown(event, { busy: false, send, leave })}
+      >
+        {draft.harness && (
+          <p
+            className="omfp-account"
+            data-testid="draft-account"
+            data-access={draft.harness.identity.access}
+            title={`${strings.shell.header.profileName(draft.harness.identity)} · ${strings.shell.header.profileInfo(draft.harness.identity)}`}
           >
-            {keyless ? labels.sendShort : labels.send}
-          </Button>
-        </ComposerBar>
-      </KitComposer>
-    </form>
+            <strong>{strings.shell.header.profileName(draft.harness.identity)}</strong>{" "}
+            <span className="omfp-account__meta">{strings.shell.header.profileInfo(draft.harness.identity)}</span>
+          </p>
+        )}
+        <SendStatus
+          waiting={creating ? (reading ? labels.preparing : labels.starting) : reading ? text.reading : undefined}
+          reminder={checkFirst && !creating ? text.checkThreads : undefined}
+          notice={blank || canSend ? undefined : connected && !draft.harness ? labels.needAccount : text.unavailable}
+        />
+        <KitComposer mode={insert ? "insert" : "normal"}>
+          {field({
+            keys: composerAriaKeys(composerBindings.sendKeys, undefined, composerBindings.newlineKeys, false),
+            placeholder: labels.placeholder,
+            onPaste: dropped.onPaste,
+          })}
+          <ComposerBar
+            lead={<DraftSwitcher key={draft.workspaceId} draft={draft} />}
+            hints={
+              keyless ? undefined : (
+                <KeyHints
+                  abortable={false}
+                  interruptHint={false}
+                  newlineKey={preferredNewlineKey(composerBindings.newlineKeys)}
+                />
+              )
+            }
+          >
+            <AttachmentPicker disabled={locked} onFiles={attach} />
+            {parts.map((part) => part.DraftButton && <part.DraftButton key={part.id} {...partProps} />)}
+            <Button
+              type="submit"
+              variant={disabled ? "secondary" : "primary"}
+              size="sm"
+              icon={<Icon name="arrow-up" />}
+              kbd={keyless ? undefined : keyLabel(preferredSendKey(composerBindings.sendKeys))}
+              data-testid="send"
+              data-mode="draft"
+              isDisabled={disabled}
+            >
+              {keyless ? labels.sendShort : labels.send}
+            </Button>
+          </ComposerBar>
+        </KitComposer>
+      </form>
+    </>
   );
 }
 

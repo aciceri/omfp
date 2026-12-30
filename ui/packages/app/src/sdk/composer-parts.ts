@@ -1,6 +1,6 @@
 /**
  * What window modules add to the chat composer (`omfp.composer(part)`): a panel above a thread's composer, a button
- * among its buttons, a button of the draft thread's composer, and whether the part holds the composer now — a held
+ * among its buttons, the same two for the draft thread's composer, and whether the part holds the composer now — a held
  * thread composer gives its place to the part's panel (only `thread.abort` stays registered), a held draft is
  * read-only. With no part the composer is the core's alone. The flavor's live voice is one (its mic and live panel).
  */
@@ -14,7 +14,7 @@ export interface ComposerPartProps {
   readonly state: ThreadState;
 }
 
-/** What a part's draft button gets. */
+/** What a part's draft components get. */
 export interface DraftPartProps {
   /** The draft's message is being sent: nothing may start. */
   readonly disabled: boolean;
@@ -30,6 +30,8 @@ export interface ComposerPart {
   readonly Panel?: ComponentType<ComposerPartProps>;
   /** Among the thread composer's buttons. */
   readonly Button?: ComponentType<ComposerPartProps>;
+  /** Above the draft thread's composer (UI-2178). */
+  readonly DraftPanel?: ComponentType<DraftPartProps>;
   /** Among the draft thread composer's buttons. */
   readonly DraftButton?: ComponentType<DraftPartProps>;
   /** Whether the part holds the composer of `threadId` (`undefined`: the draft thread's) now. */

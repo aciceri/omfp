@@ -15,10 +15,11 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 *AI-assisted migration and harness notes by OpenAI Codex (GPT-6). Reasoning effort unavailable.*
 *AI-assisted context menu notes by OpenAI Codex (GPT-6). Reasoning effort unavailable.*
 *AI-assisted hidden chat fix note by Claude (Fable 5.2, `claude-fable-5-2`). Reasoning effort 80.*
-*AI-assisted note on busy icon buttons by Claude (Opus 5.6, `claude-opus-5-6`). Reasoning effort max.*
+*AI-assisted notes on busy icon buttons and composer parts' draft panels by Claude (Opus 5.6, `claude-opus-5-6`). Reasoning effort max.*
 
 ### Added
 
+- A composer part can show a panel above the message of a new chat too: `DraftPanel` (`omfp.composer`).
 - Persistent SQLite FTS5 full-text search index for `threads.search` across both Pi sessions and native journals (skipping
   unchanged files and supporting multi-term queries across messages, titles and workspace names), paired with Command-K
   palette recency ranking, harness/folder metadata indexing, workspace + relative age beside conversation snippets, and

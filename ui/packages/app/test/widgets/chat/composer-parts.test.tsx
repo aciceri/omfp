@@ -1,4 +1,4 @@
-/** L4: what window modules add to the chat composer (`omfp.composer(part)`, UI-1078) over a fake client. */
+/** L4: what window modules add to the chat composer (`omfp.composer(part)`, UI-1078, UI-2178) over a fake client. */
 
 import { afterEach, describe, expect, test } from "bun:test";
 import { act, cleanup, screen } from "@testing-library/react";
@@ -6,7 +6,9 @@ import userEvent from "@testing-library/user-event";
 import {
   type ComposerPart,
   type ComposerPartProps,
+  DRAFT_CREATING,
   DRAFT_MESSAGE,
+  DRAFT_READS,
   type DraftPartProps,
   threadActions,
 } from "../../../src/sdk/index.ts";
@@ -18,9 +20,11 @@ import { renderThread, THREAD } from "./harness.tsx";
 
 afterEach(cleanup);
 
-/** A part whose hold the test switches; its components name the thread and its message count. */
+/** A part whose hold the test switches; its components name the thread and its message count, `drafts` holds what its
+ * draft panel was given. */
 function testPart(id: string) {
   const listeners = new Set<() => void>();
+  const drafts: DraftPartProps[] = [];
   let held: string | undefined | null = null;
   const part: ComposerPart = {
     id,
@@ -34,6 +38,11 @@ function testPart(id: string) {
         {threadId}
       </button>
     ),
+    // biome-ignore lint/correctness/noComponentHookFactories: a test part, made once per test
+    DraftPanel: (props: DraftPartProps) => {
+      drafts.push(props);
+      return <div data-testid={`${id}-draft-panel`} />;
+    },
     // biome-ignore lint/correctness/noComponentHookFactories: a test part, made once per test
     DraftButton: ({ disabled }: DraftPartProps) => (
       <button type="button" data-testid={`${id}-draft-button`} disabled={disabled}>
@@ -51,7 +60,7 @@ function testPart(id: string) {
       held = threadId;
       for (const listener of listeners) listener();
     });
-  return { part, hold };
+  return { part, hold, drafts };
 }
 
 describe("composer parts", () => {
@@ -120,5 +129,44 @@ describe("composer parts", () => {
     expect(rendered.client.callsTo("threads.create")).toEqual([]);
     a.hold(null);
     expect((screen.getByTestId("composer-input") as HTMLTextAreaElement).readOnly).toBe(false);
+  });
+
+  // spec: UI-2178
+  test("the parts' draft panels stand above the draft's composer in the order added, told what their buttons are", async () => {
+    const rendered = renderWithHost(<ChatWidget />);
+    rendered.client.connected();
+    rendered.client.index({ workspaces: [workspace("w1")], threads: [thread("t1", "older", "w1")] });
+    rendered.flush();
+    const a = testPart("a");
+    const b = testPart("b");
+    act(() => {
+      rendered.host.composer.add(a.part);
+      rendered.host.composer.add(b.part);
+      threadActions(rendered.host).openDraft("w1");
+    });
+    const shown = () =>
+      [...document.querySelectorAll("[data-testid$=-panel], [data-testid=composer]")].map((element) =>
+        element.getAttribute("data-testid"),
+      );
+    expect(shown()).toEqual(["a-draft-panel", "b-draft-panel", "composer"]);
+    expect(a.drafts.at(-1)?.disabled).toBe(false);
+
+    let read = (_done: boolean) => {};
+    act(() => {
+      rendered.host.window.set(DRAFT_READS, [new Promise<boolean>((resolve) => (read = resolve))]);
+      rendered.host.window.set(DRAFT_CREATING, true);
+    });
+    const { disabled, ready } = a.drafts.at(-1) ?? {};
+    expect([disabled, (screen.getByTestId("a-draft-button") as HTMLButtonElement).disabled]).toEqual([true, true]);
+    let complete = false;
+    const waiting = ready?.().then(() => (complete = true));
+    await Promise.resolve();
+    expect(complete).toBe(false);
+    read(true);
+    await waiting;
+    expect(complete).toBe(true);
+
+    act(() => threadActions(rendered.host).select("t1"));
+    expect(shown().filter((id) => id?.includes("draft"))).toEqual([]);
   });
 });

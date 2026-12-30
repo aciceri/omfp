@@ -77,6 +77,88 @@ function rows() {
   ).sort();
 }
 
+// Bounded replays of startup.qnt. Each run starts with a real submit. An indistinguishable
+// sibling arrives first. Vary when the next paint runs, where the user goes and how the call ends.
+const histories = (["queued", "painted"] as const).flatMap((frame) =>
+  (["stay", "away", "back"] as const).flatMap((visit) =>
+    (["accept", "refuse", "rollback", "lost"] as const).map((reply) => Object.freeze({ frame, visit, reply })),
+  ),
+);
+
+// spec: UI-2179, UI-1749, UI-1968, UI-1969, UI-1971, UI-1975
+test.each(histories)("one first send across %p", async ({ frame, visit, reply }) => {
+  const { call, client, host, actions, created, publish, flush } = start();
+  const check = (primary: "mine" | "draft", away: boolean, review = false) => {
+    const expected = [primary, "old", "twin"];
+    // When the reply is lost, the review draft can coexist with an unconfirmed delivery.
+    if (review) expected.push("mine");
+    const selected = away ? "old" : primary;
+    expect(rows()).toEqual(expected.map((id) => (id === selected ? `${id}*` : id)).sort());
+    expect(screen.queryAllByTestId("header-empty")).toHaveLength(0);
+    expect(client.callsTo("harnesses.create")).toHaveLength(1);
+    expect(client.callsTo("thread.prompt")).toHaveLength(0);
+  };
+  const pending = (primary: "mine" | "draft", away: boolean) => {
+    check(primary, away);
+    expect(screen.getByTestId("composer-input")).toHaveProperty("readOnly", !away);
+    expect(screen.getByTestId("composer-input")).toHaveProperty("value", away ? "" : message.text);
+    expect(screen.getByTestId("send-status").textContent).toBe(away ? "" : "Starting thread…");
+  };
+  publish({ ...created, id: "twin" });
+  pending("draft", false);
+  act(() => call.onThreadStart?.(created.id));
+  pending("draft", false);
+  if (visit !== "stay") act(() => actions.select("old"));
+  client.indexEvents({ kind: "thread_upserted", thread: created });
+  client.thread(created.id, []);
+  pending("draft", visit !== "stay");
+  if (frame === "painted") {
+    flush();
+    pending("mine", visit !== "stay");
+  }
+  if (visit === "back") act(() => actions.openDraft("w1"));
+  pending(frame === "painted" ? "mine" : "draft", visit === "away");
+
+  if (reply === "rollback") client.indexEvents({ kind: "thread_removed", threadId: created.id });
+  await act(async () => {
+    switch (reply) {
+      case "accept":
+        return call.resolve(created);
+      case "refuse":
+        return call.reject(
+          new CallError({
+            kind: "daemon",
+            error: { code: "omp_error", message: "refused", details: { threadId: created.id } },
+          }),
+        );
+      case "rollback":
+        return call.reject(
+          new CallError({
+            kind: "daemon",
+            error: { code: "thread_failed", message: "No thread started." },
+          }),
+        );
+      case "lost":
+        return call.reject(new CallError({ kind: "connection_lost" }));
+    }
+  });
+  const survivor = reply === "accept" || reply === "refuse";
+  const primary = survivor ? "mine" : "draft";
+  check(primary, visit === "away", reply === "lost" && frame === "painted");
+  flush();
+  check(primary, visit === "away", reply === "lost");
+  expect(host.window.get(DRAFT_CREATING)).toBe(false);
+  expect(host.window.get(DRAFT_MESSAGE).text).toBe(survivor ? "" : message.text);
+  expect(host.window.get(draftKey("mine")).text).toBe(reply === "refuse" ? message.text : "");
+  expect(host.window.get(draftKey("twin")).text).toBe("");
+  if (visit === "away") act(() => (survivor ? actions.select("mine") : actions.openDraft("w1")));
+  expect(screen.getByTestId("composer-input")).toHaveProperty("readOnly", false);
+  expect(screen.getByTestId("composer-input")).toHaveProperty("value", reply === "accept" ? "" : message.text);
+  const notice = screen.getByTestId("send-status").textContent;
+  expect(notice === "Sent").toBe(reply === "accept");
+  expect(notice?.includes("may have been sent")).toBe(reply === "lost");
+});
+
 // spec: UI-2179, UI-023, UI-1968, UI-1973
 test.each([true, false])("one selected row throughout an index-first start (native %p)", async (native) => {
   const { client, call, created, publish, flush, method, host } = start(native);

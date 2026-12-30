@@ -274,6 +274,41 @@ export default (ctx) => {
   return { folders: ["alpha"], flavor: { init } };
 }
 
+// spec: UI-2179, UI-023, UI-1971, DMN-211
+test(
+  "a slow host failure replaces the one selected starting row with its editable draft",
+  async () => {
+    await using server = FakeLlm.start({ model: "one", steps: [] });
+    const j = await start("host-rollback", { ...modelsAt(server.baseUrl), model: "fail-init-released" });
+    await j.click("[data-testid=add-thread]");
+    await j.click("[data-testid=model-switcher]:enabled");
+    await j.click("[role=option]", "First model");
+    await closeSwitcher(j);
+    await j.type(FIELD, "Review the attachment");
+    await pickFile(j);
+    await j.click(`${SEND}:enabled`);
+    await j.element("[data-testid=thread-row][aria-current=true]");
+    await j.element(STATUS, "Starting thread…");
+    await j.element(`${FIELD}[readonly]`);
+    expect(await j.texts("[data-testid=draft-thread]")).toEqual([]);
+    expect((await j.call<ThreadList>("threads.list", {})).threads).toHaveLength(1);
+    await j.screenshot("waiting");
+    writeFileSync(join(j.home, "alpha", ".release-init"), "");
+    await j.element("[data-testid=draft-thread][aria-current=true]");
+    await j.element(`${SEND}:enabled`);
+    await j.gone("[data-testid=thread-row]");
+    await j.element(`${ATTACHMENT} img`);
+    expect(await j.session.execute("return document.querySelector(arguments[0]).value", [FIELD])).toBe(
+      "Review the attachment",
+    );
+    expect(await j.texts(STATUS)).toEqual([""]);
+    expect((await j.call<ThreadList>("threads.list", {})).threads).toEqual([]);
+    expect(server.requests()).toHaveLength(0);
+    await j.screenshot("restored");
+  },
+  JOURNEY_MS,
+);
+
 // spec: UI-064, UI-1727, UI-1968, UI-1969, UI-1975, UI-2094
 test(
   "when a success reply is lost the window warns before retry and reconnects without sending again",

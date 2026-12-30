@@ -55,8 +55,9 @@ export interface JourneyOptions {
   home?: Record<string, string>;
   /** Names of empty workspace folders in the root. */
   folders?: string[];
-  /** Default to faux Pi. Use false for first-run login, or a workspace name for two scripted native accounts without Pi. */
-  model?: false | { readonly native: string };
+  /** Default to faux Pi. Use false for first-run login, a workspace name for two scripted native accounts without
+   * Pi, or the fake host that fails startup when the journey writes .release-init in its workspace. */
+  model?: false | { readonly native: string } | "fail-init-released";
   /** The window's size; default 1400 × 1000. */
   size?: { width: number; height: number };
   /**
@@ -124,14 +125,19 @@ export class Journey {
     mkdirSync(configDir);
     const userInit = options.flavor === false ? undefined : join(configDir, "init.ts");
     if (userInit) writeFileSync(userInit, options.flavor ? options.flavor.init : FLAVOR_INIT);
-    if (options.model) installProfiles(configDir, join(home, options.model.native));
+    const nativeWorkspace = typeof options.model === "object" ? options.model.native : undefined;
+    if (nativeWorkspace !== undefined) installProfiles(configDir, join(home, nativeWorkspace));
     const daemon = await startDaemon({
       dataDir: join(dir, "data"),
       home,
       webDir: web,
       ...(userInit === undefined ? {} : { userInit }),
       configDir,
-      ...(options.model && { pi: false }),
+      ...(nativeWorkspace !== undefined && { pi: false }),
+      ...(options.model === "fail-init-released" && {
+        threadHost: new URL("../../daemon/test/fixtures/fake-thread-host.ts", import.meta.url),
+        model: { provider: "fake", id: options.model },
+      }),
       ...(options.model === undefined && { model: { faux: FAUX } }),
       log: (line) => console.error(`[${name}] ${line}`),
     });

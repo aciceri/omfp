@@ -14,6 +14,7 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 *AI-assisted migration and harness notes by OpenAI Codex (GPT-6). Reasoning effort unavailable.*
 *AI-assisted context menu notes by OpenAI Codex (GPT-6). Reasoning effort unavailable.*
+*AI-assisted hidden chat fix note by Claude (Fable 5.2, `claude-fable-5-2`). Reasoning effort 80.*
 
 ### Added
 
@@ -137,6 +138,9 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Fixed
 
+- A long chat read far above its end no longer turns into `Widget omfp:chat failed` (React error #185) when it is
+  hidden, as on a phone by switching to **Side** after a change of view or tab. Messages out of sight keep the
+  heights they were measured with.
 - Right-clicking highlighted text in a chat and choosing **Copy** copies just the selection, even if the reply
   changes while the menu is open.
 - Long Codex, Claude Code and Antigravity turns can keep working past 4,096 tool calls. Codex also stays connected

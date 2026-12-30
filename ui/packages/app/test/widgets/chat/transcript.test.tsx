@@ -21,7 +21,7 @@ import { renderWithHost } from "../../support/host.tsx";
 import { installResizeObserver, resize } from "../../support/resize.ts";
 import { fixtureEvents, isEvent } from "./fixtures.ts";
 import { ManualClock, renderThread, THREAD } from "./harness.tsx";
-import { fakeLayout, LIST_TOP, pagedLayout } from "./layout.ts";
+import { fakeLayout, hiddenRows, LIST_TOP, pagedLayout } from "./layout.ts";
 import "../../../../kit/test/support/mermaid.ts";
 
 let restoreLayout: () => void = () => {};
@@ -942,6 +942,69 @@ describe("transcript", () => {
     const saved = host.window.entries("chat/measurements/").find(([name]) => name.endsWith(THREAD))?.[1];
     expect(Array.isArray(saved)).toBe(true);
     expect((saved as readonly unknown[]).length).toBeLessThan(30);
+  });
+
+  // spec: UI-2174
+  test("hiding the chat of a long thread read far above its end leaves the rows their heights", () => {
+    const restore = installResizeObserver();
+    try {
+      const { client, flush, host } = renderThread(<TranscriptWidget />, longHistory(600));
+      fireEvent.wheel(transcript(), { deltaY: -120 });
+      scrollTo(transcript(), 2000, 60_000);
+      // To another thread and back: the transcript rests where it was read, hundreds of rows above its end.
+      act(() => host.window.set(SELECTED_THREAD, "02T"));
+      client.thread("02T", longHistory(3));
+      flush();
+      act(() => host.window.set(SELECTED_THREAD, THREAD));
+      client.thread(THREAD, longHistory(600));
+      flush();
+      const element = transcript();
+      expect(element.dataset.pinned).toBe("false");
+      const rows = () => screen.getAllByTestId("transcript-item");
+      const laidOut = () => ({
+        rows: rows().map((row) => row.dataset.index),
+        height: element.querySelector<HTMLElement>(".omfp-transcript__list")?.style.height,
+      });
+      const before = laidOut();
+      // `display: none` on the chat: the browser reports every rendered row 0 px tall before it reports the
+      // transcript's own height, and a row mounted in between has no height either.
+      const layOut = hiddenRows();
+      try {
+        for (const row of rows()) {
+          resize(row, 0);
+        }
+        expect(laidOut()).toEqual(before);
+      } finally {
+        layOut();
+      }
+    } finally {
+      restore();
+    }
+  });
+
+  // spec: UI-2174
+  test("rows mounted while their chat is hidden are not measured: one window of them, none taken as 0 px tall", () => {
+    const layOut = hiddenRows();
+    try {
+      renderThread(<TranscriptWidget />, longHistory(600));
+      const rendered = screen.getAllByTestId("transcript-item").length;
+      expect(rendered).toBeGreaterThan(0);
+      expect(rendered).toBeLessThan(30);
+    } finally {
+      layOut();
+    }
+  });
+
+  // spec: UI-2174
+  test("a row laid out with no height is that tall: only a row without a layout box keeps a height it had", () => {
+    const restore = fakeLayout(0);
+    try {
+      renderThread(<TranscriptWidget />, longHistory(3));
+      expect(screen.getAllByTestId("transcript-item")).toHaveLength(3);
+      expect(transcript().querySelector<HTMLElement>(".omfp-transcript__list")?.style.height).toBe("0px");
+    } finally {
+      restore();
+    }
   });
 
   // spec: UI-042

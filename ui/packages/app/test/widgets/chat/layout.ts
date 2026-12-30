@@ -60,6 +60,41 @@ export function fakeLayout(itemHeight = 100): () => void {
   };
 }
 
+/**
+ * Over {@link fakeLayout}, the transcript's rows as a browser reports them while `display: none` hides the chat they
+ * are in (a phone's other area, UI-204): no height and no client rect (UI-2174). The transcript's own height stays the
+ * one the virtualizer last heard of, as it does until the browser reports that change too. Call the returned function
+ * to lay the rows out again.
+ */
+export function hiddenRows(): () => void {
+  const proto = HTMLElement.prototype;
+  const saved = {
+    offsetHeight: Object.getOwnPropertyDescriptor(proto, "offsetHeight"),
+    rects: Object.getOwnPropertyDescriptor(Element.prototype, "getClientRects"),
+  };
+  const isItem = (element: Element) => element.getAttribute("data-testid") === "transcript-item";
+  const laidOutRects = Element.prototype.getClientRects;
+  Object.defineProperty(proto, "offsetHeight", { configurable: true, get: () => 0 });
+  Object.defineProperty(Element.prototype, "getClientRects", {
+    configurable: true,
+    value(this: Element) {
+      return isItem(this) ? ([] as unknown as DOMRectList) : laidOutRects.call(this);
+    },
+  });
+  return () => {
+    if (saved.offsetHeight === undefined) {
+      Reflect.deleteProperty(proto, "offsetHeight");
+    } else {
+      Object.defineProperty(proto, "offsetHeight", saved.offsetHeight);
+    }
+    if (saved.rects === undefined) {
+      Reflect.deleteProperty(Element.prototype, "getClientRects");
+    } else {
+      Object.defineProperty(Element.prototype, "getClientRects", saved.rects);
+    }
+  };
+}
+
 /** Where the list starts in the transcript's content (its padding). */
 export const LIST_TOP = 16;
 

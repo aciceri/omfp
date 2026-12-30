@@ -11,7 +11,7 @@
 
 // View models, strings and helpers the built-in widgets use (AGT-016, AGT-021): a copied built-in imports them from
 // `omfp/sdk` like any agent widget.
-export { elementScroll, useVirtualizer, type VirtualItem } from "@tanstack/react-virtual";
+export { elementScroll, type VirtualItem } from "@tanstack/react-virtual";
 export { type Binding, keyLabel, keyToken } from "../keymap/keymap.ts";
 export type { Noun } from "../strings/chat.ts";
 export { strings } from "../strings/index.ts";
@@ -646,6 +646,7 @@ export {
   TranscriptViewScope,
   useTranscriptView,
 } from "./transcript-view.ts";
+export { measureLaidOut, useVirtualizer } from "./virtual.ts";
 export {
   useWidget,
   type WidgetComponent,

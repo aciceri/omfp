@@ -149,6 +149,7 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 - Starting a chat now shows one row throughout startup. Your first message and attachments stay visible while the
   agent starts. If startup fails, you get the draft back.
+- On desktop, a failed send or a lost reply no longer puts the error notice over the Start or Send button.
 - An icon button spins while it is busy, as other buttons do (`isPending` of `IconButton`, `omfp/kit`).
 - A long chat read far above its end no longer turns into `Widget omfp:chat failed` (React error #185) when it is
   hidden, as on a phone by switching to **Side** after a change of view or tab. Messages out of sight keep the

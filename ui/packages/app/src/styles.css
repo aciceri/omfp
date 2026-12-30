@@ -580,6 +580,26 @@
     --omfp-gutter: var(--omfp-s2);
   }
 
+  /* The lower right is also where a failed send becomes editable again (UI-2180).
+   * Reserve the controls in older browsers. Follow the actual form as attachments and text change its height. */
+  .omfp-app:not([data-layout="mobile"]) form.omfp-composer {
+    anchor-name: --omfp-composer;
+  }
+
+  .omfp-app:not([data-layout="mobile"]):has(:where(form.omfp-composer)) .omfp-toasts {
+    --omfp-above-controls: calc(var(--omfp-bar-h) + var(--omfp-ctl-h) + var(--omfp-s5));
+    inset-block-end: var(--omfp-above-controls);
+
+    @supports (anchor-name: --omfp-composer) {
+      /* A very tall message still leaves half the window for the stack. */
+      inset-block-end: clamp(
+        var(--omfp-above-controls),
+        calc(anchor(--omfp-composer top, var(--omfp-above-controls)) + var(--omfp-s2)),
+        calc(var(--app-h) / 2)
+      );
+    }
+  }
+
   /* Below the mode line, across the phone (UI-1875): the bottom has the composer, the keyboard and the tab bar. */
   .omfp-app[data-layout="mobile"] .omfp-toasts {
     inset: calc(env(safe-area-inset-top, 0px) + var(--omfp-bar-h) + var(--omfp-s2)) var(--omfp-gutter) auto;

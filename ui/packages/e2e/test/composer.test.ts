@@ -274,7 +274,25 @@ export default (ctx) => {
   return { folders: ["alpha"], flavor: { init } };
 }
 
-// spec: UI-2179, UI-023, UI-1971, DMN-211
+/** The message must remain readable and the whole action must receive clicks during recovery. */
+async function expectUncoveredComposer(j: Journey) {
+  await j.element("[data-testid=error]");
+  const overlap = await j.session.execute(
+    `
+    const toast = document.querySelector('[data-testid=toasts]').getBoundingClientRect();
+    return Array.from(arguments, selector => {
+      const box = document.querySelector(selector).getBoundingClientRect();
+      const width = Math.max(0, Math.min(toast.right, box.right) - Math.max(toast.left, box.left));
+      const height = Math.max(0, Math.min(toast.bottom, box.bottom) - Math.max(toast.top, box.top));
+      return Math.round(width * height);
+    });
+  `,
+    [COMPOSER, SEND],
+  );
+  expect(overlap).toEqual([0, 0]);
+}
+
+// spec: UI-2179, UI-023, UI-1971, DMN-211, UI-2180
 test(
   "a slow host failure replaces the one selected starting row with its editable draft",
   async () => {
@@ -305,11 +323,25 @@ test(
     expect((await j.call<ThreadList>("threads.list", {})).threads).toEqual([]);
     expect(server.requests()).toHaveLength(0);
     await j.screenshot("restored");
+    await expectUncoveredComposer(j);
+    await j.session.resize(1144, 715);
+    await expectUncoveredComposer(j);
+    expect(
+      await j.session.execute(
+        `
+      const send = document.querySelector(arguments[0]);
+      const box = send.getBoundingClientRect();
+      return send.contains(document.elementFromPoint(box.right - 5, box.top + box.height / 2));
+    `,
+        [SEND],
+      ),
+    ).toBe(true);
+    await j.screenshot("restored-narrow");
   },
   JOURNEY_MS,
 );
 
-// spec: UI-064, UI-1727, UI-1968, UI-1969, UI-1975, UI-2094
+// spec: UI-064, UI-1727, UI-1968, UI-1969, UI-1975, UI-2094, UI-2180
 test(
   "when a success reply is lost the window warns before retry and reconnects without sending again",
   async () => {
@@ -333,6 +365,7 @@ test(
     await j.element(STATUS, "Starting thread…");
     await first("lose-reply");
     await j.element("[data-testid=toasts]", "Your first message may have been sent. Check your threads");
+    await expectUncoveredComposer(j);
     await j.click("[data-testid=error] [data-testid=toast-dismiss]");
     await j.gone("[data-testid=error]");
     await j.connected();
@@ -351,6 +384,7 @@ test(
     await j.element(PENDING, "Missing second receipt");
     await second("lose-reply");
     await j.element("[data-testid=toasts]", "Message may have been sent");
+    await expectUncoveredComposer(j);
     await j.click("[data-testid=error] [data-testid=toast-dismiss]");
     await j.gone("[data-testid=error]");
     await j.connected();

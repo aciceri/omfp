@@ -385,8 +385,7 @@ async function createThread(
         workspaceId,
         ...(title === "" ? {} : { title }),
         client: call.client,
-        createdBy:
-          spawningThread !== undefined ? { kind: "thread", threadId: spawningThread.id } : { kind: "user" },
+        createdBy: spawningThread !== undefined ? { kind: "thread", threadId: spawningThread.id } : { kind: "user" },
         harness: selectedNative.harness,
       });
       const thinkingLevel = choice.thinkingLevel ?? selectedNative.thinkingLevel;

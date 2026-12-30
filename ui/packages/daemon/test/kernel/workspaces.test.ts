@@ -128,6 +128,44 @@ test("local declarations share command-line identities and restore the workspace
   );
 });
 
+// spec: DMN-1714, DMN-933
+test("new home folders cannot take a declared workspace's stored name", async () => {
+  const paths = testDaemonPaths();
+  const userInit = join(paths.dir, "init.ts");
+  const folder = join(paths.dir, "outside");
+  writeFileSync(userInit, `export default ctx => ctx.workspaces.local(${JSON.stringify(folder)})`);
+  const options = { userInit, workspaces: [] };
+  const first = await started(options, paths);
+  const user = client(first);
+  const [local] = (await user.call("workspaces.list", {})).workspaces;
+  await user.call("workspaces.update", { workspaceId: local?.id ?? "", name: "docs" });
+  await first.stop();
+  running.splice(running.indexOf(first), 1);
+
+  mkdirSync(join(paths.dir, "home", "docs"));
+  const again = client(await started(options, paths));
+  expect((await again.call("workspaces.list", {})).workspaces.map(({ path, name }) => [path, name])).toEqual([
+    [folder, "docs"],
+    [join(paths.dir, "home", "docs"), "docs 2"],
+  ]);
+});
+
+// spec: DMN-1714
+test("a workspace not declared again does not reserve a name forever", async () => {
+  const paths = testDaemonPaths();
+  const userInit = join(paths.dir, "init.ts");
+  writeFileSync(userInit, `export default ctx => ctx.workspaces.local(${JSON.stringify(join(paths.dir, "outside"))})`);
+  const options = { userInit, workspaces: [] };
+  const first = await started(options, paths);
+  expect(await names(client(first))).toEqual(["outside"]);
+  await first.stop();
+  running.splice(running.indexOf(first), 1);
+
+  writeFileSync(userInit, "export default ctx => {}");
+  mkdirSync(join(paths.dir, "home", "outside"));
+  expect(await names(client(await started(options, paths)))).toEqual(["outside"]);
+});
+
 // spec: DMN-1714
 test("removing a declared workspace lasts until the next init reload", async () => {
   const paths = testDaemonPaths();

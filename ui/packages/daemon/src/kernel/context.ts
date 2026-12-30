@@ -226,6 +226,10 @@ export interface ThreadRegistry {
   require(id: string): ThreadRuntime;
   /** Oldest first. */
   list(): ThreadRuntime[];
+  /** Stored threads still awaiting a user-declared workspace, not deleted threads. */
+  unboundIds(): ReadonlySet<string>;
+  /** At install with the current threads, then with each batch restored by user declarations before publication. */
+  onRestore(listener: (threads: readonly ThreadRuntime[]) => void): void;
   /** At install, recover interruption marks even for stored threads awaiting a user-declared workspace. */
   recoverInterruptions(recover: (id: string, interruptedAt: number | null) => number | null): void;
   /** Stores a thread in an existing workspace (`not_found` otherwise), publishes it and its workspace. */

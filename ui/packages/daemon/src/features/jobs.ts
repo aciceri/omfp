@@ -136,8 +136,10 @@ export function install(k: KernelContext): void {
     if (log === undefined) throw new RpcFailure("not_found", `job ${id} not found`);
     return log;
   });
-  k.topics.define("jobs", (id) => {
+  k.topics.define("jobs", async (id) => {
     if (id === undefined) throw new RpcFailure("bad_request", "unknown topic `jobs`");
+    // A reconnect can race the user host's local workspace declarations (DMN-1714).
+    if (k.workspaces.get(id) === undefined) await k.user.ready();
     return declared.log(id);
   });
 

@@ -289,10 +289,21 @@ class Subagents {
   constructor(private readonly k: KernelContext) {
     // Before this feature's own listener: its prompts' ends are known when that listener runs.
     this.#settled = new SettledTimes(k);
-    this.#load();
-    const unfinished = [...this.children.values()].filter((child) => child.status === null);
-    // The `threads` feature, installed before this one, resumes interrupted turns first.
-    if (unfinished.length > 0) void resumedAtStart(k).then(() => this.#recover(unfinished));
+    const pending = this.#load();
+    k.threads.onRestore(() => {
+      const unfinished: Child[] = [];
+      // Keep task order even when several children were created in the same millisecond.
+      for (const [id, row] of pending) {
+        const thread = k.threads.get(id);
+        if (thread === undefined) continue;
+        pending.delete(id);
+        const child = this.#restore(thread, row);
+        this.children.set(thread.id, child);
+        if (child.status === null) unfinished.push(child);
+      }
+      // Restore agent metadata before any host starts, but judge the outcome only after the resume pass.
+      if (unfinished.length > 0) void resumedAtStart(k).then(() => this.#recover(unfinished));
+    });
     k.threads.extendInit((thread) => {
       const child = this.children.get(thread.id);
       if (child === undefined) return {};
@@ -467,7 +478,7 @@ class Subagents {
     return { text: "Nothing to wait for: none of your subagents runs.", results: [] };
   }
 
-  #load(): void {
+  #load(): Map<string, StoredChild> {
     const rows = this.k.store.db
       .query<StoredChild, []>(
         `SELECT thread_id AS threadId, parent_id AS parentId, tool_call_id AS toolCallId, key, agent, task,
@@ -476,36 +487,39 @@ class Subagents {
          FROM subagents ORDER BY started_at, rowid`,
       )
       .all();
+    const unbound = this.k.threads.unboundIds();
+    const pending = new Map<string, StoredChild>();
     for (const row of rows) {
-      const thread = this.k.threads.get(row.threadId);
-      if (thread === undefined) {
-        this.#forget(row.threadId);
-        continue;
-      }
-      this.children.set(row.threadId, {
-        threadId: row.threadId,
-        parentId: row.parentId,
-        rootId: row.rootId ?? rootOf(this.k, thread).id,
-        toolCallId: row.toolCallId,
-        key: row.key,
-        agent: JSON.parse(row.agent) as ChildAgent,
-        task: row.task,
-        startedAt: row.startedAt,
-        status: row.status,
-        result: row.result === null ? null : (JSON.parse(row.result) as JsonObject),
-        delivered: row.delivered !== 0,
-        userMessaged: row.userMessaged !== 0,
-        begun: row.status !== null,
-        promptId: undefined,
-        toolCount: 0,
-        currentToolIntent: undefined,
-        lastIntent: undefined,
-        budget: row.budget ?? undefined,
-        effort: row.effort ?? undefined,
-        requests: undefined,
-        noticed: false,
-      });
+      if (this.k.threads.get(row.threadId) !== undefined || unbound.has(row.threadId)) pending.set(row.threadId, row);
+      else this.k.store.db.query("DELETE FROM subagents WHERE thread_id = ?").run(row.threadId);
     }
+    return pending;
+  }
+
+  #restore(thread: ThreadRuntime, row: StoredChild): Child {
+    return {
+      threadId: row.threadId,
+      parentId: row.parentId,
+      rootId: row.rootId ?? rootOf(this.k, thread).id,
+      toolCallId: row.toolCallId,
+      key: row.key,
+      agent: JSON.parse(row.agent) as ChildAgent,
+      task: row.task,
+      startedAt: row.startedAt,
+      status: row.status,
+      result: row.result === null ? null : (JSON.parse(row.result) as JsonObject),
+      delivered: row.delivered !== 0,
+      userMessaged: row.userMessaged !== 0,
+      begun: row.status !== null,
+      promptId: undefined,
+      toolCount: 0,
+      currentToolIntent: undefined,
+      lastIntent: undefined,
+      budget: row.budget ?? undefined,
+      effort: row.effort ?? undefined,
+      requests: undefined,
+      noticed: false,
+    };
   }
 
   /**
@@ -522,11 +536,6 @@ class Subagents {
         this.#check(child, thread);
       } else this.#end(child, thread, "aborted", "interrupted by a daemon restart and not resumed");
     }
-  }
-
-  #forget(threadId: string): void {
-    this.children.delete(threadId);
-    this.k.store.db.query("DELETE FROM subagents WHERE thread_id = ?").run(threadId);
   }
 
   /** An event of any thread: as a parent its deliveries may go on, as a child it may have progressed or ended. */

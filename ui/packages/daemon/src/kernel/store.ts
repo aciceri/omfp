@@ -139,6 +139,14 @@ export class Store {
     }
   }
 
+  /** Names already assigned to workspaces, including ones only the user host can discover (DMN-1714). */
+  workspaceNames(): Set<string> {
+    const rows = this.#db
+      .query<{ name: string }, []>("SELECT name FROM workspaces WHERE name IS NOT NULL AND removed_at IS NULL")
+      .all();
+    return new Set(rows.map(({ name }) => name));
+  }
+
   /** The workspace at `path`, recorded now with `id` when it is new. */
   workspace(id: string, path: string, now: number): WorkspaceRow {
     this.#db

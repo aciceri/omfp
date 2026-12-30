@@ -141,6 +141,8 @@ export async function promptThread(
 export function install(k: KernelContext): void {
   k.topics.define("thread", async (id) => {
     if (id === undefined) throw new RpcFailure("bad_request", "unknown topic `thread`");
+    // A reconnect can race the user host's local workspace declarations (DMN-1714).
+    if (k.threads.get(id) === undefined) await k.user.ready();
     const thread = k.threads.require(id);
     await thread.hydrate();
     return thread.log;

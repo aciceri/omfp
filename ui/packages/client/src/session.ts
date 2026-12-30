@@ -20,6 +20,7 @@ import {
   EFFECT_UNKNOWN,
   type ErrorBody,
   type HelloParams,
+  isThreadCreation,
   type MethodName,
   type ParamsOf,
   PROTOCOL_VERSION,
@@ -27,6 +28,7 @@ import {
   type Response,
   type ResultOf,
   type ServerFrame,
+  type ThreadCreation,
   type Topic,
   type TransientFrame,
   type WindowRequestFrame,
@@ -171,6 +173,7 @@ export interface ClientOptions {
 interface Call {
   readonly method: MethodName;
   readonly params: unknown;
+  readonly onThreadStart?: (threadId: string) => void;
   readonly resolve: (result: unknown) => void;
   readonly reject: (error: CallError) => void;
 }
@@ -178,7 +181,7 @@ interface Call {
 /** What a sent request waits for. */
 type Pending =
   | { kind: "hello" }
-  | { kind: "call"; call: Call }
+  | { kind: "call"; call: Call; notified?: true }
   | { kind: "subscribe"; topic: Topic }
   | { kind: "unsubscribe" }
   | { kind: "watch" };
@@ -307,8 +310,13 @@ export class Client {
    * Sends `method` now, or once connected, and resolves to its result; rejects with a {@link CallError}. A call made
    * while disconnected waits for the next connection; one in flight when the connection drops fails with
    * `connection_lost`. The result is the daemon's, typed by the protocol's method table but not validated.
+   * For creation, `onThreadStart` can learn the provisional ID once, before the index. Only the reply settles the call.
    */
-  call<M extends CallMethod>(method: M, params: ParamsOf<M>): Promise<ResultOf<M>> {
+  call<M extends CallMethod>(
+    method: M,
+    params: ParamsOf<M>,
+    onThreadStart?: M extends ThreadCreation ? (threadId: string) => void : never,
+  ): Promise<ResultOf<M>> {
     if (Object.hasOwn(SESSION_METHODS, method)) {
       return Promise.reject(new CallError({ kind: "reserved", method }));
     }
@@ -317,7 +325,13 @@ export class Client {
     }
     return new Promise<ResultOf<M>>((resolve, reject) => {
       // The daemon's result for `method` is `ResultOf<M>` (PRT-010).
-      const call: Call = { method, params, resolve: resolve as (result: unknown) => void, reject };
+      const call: Call = {
+        method,
+        params,
+        resolve: resolve as (result: unknown) => void,
+        reject,
+        ...(isThreadCreation(method) && onThreadStart && { onThreadStart }),
+      };
       this.#command((link) => {
         if (link === undefined) {
           this.#queued.push(call);
@@ -598,7 +612,8 @@ export class Client {
     link.nextId += 1;
     let text: string;
     try {
-      text = JSON.stringify({ type: "request", id, method, params });
+      const notifyThreadStart = pending?.kind === "call" && pending.call.onThreadStart !== undefined;
+      text = JSON.stringify({ type: "request", id, method, params, ...(notifyThreadStart && { notifyThreadStart }) });
     } catch (error) {
       if (pending?.kind === "call") {
         pending.call.reject(new CallError({ kind: "codec", message: String(error) }));
@@ -696,6 +711,14 @@ export class Client {
 
   #onFrame(link: Link, frame: ServerFrame): Outcome | undefined {
     switch (frame.type) {
+      case "thread_starting": {
+        const pending = link.pending.get(frame.id);
+        if (pending?.kind === "call" && !pending.notified && pending.call.onThreadStart) {
+          link.pending.set(frame.id, { ...pending, notified: true });
+          pending.call.onThreadStart(frame.threadId);
+        }
+        return undefined;
+      }
       case "response":
         return this.#onResponse(link, frame);
       case "event":

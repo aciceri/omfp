@@ -93,6 +93,64 @@ function reconnect(rig: Rig, server: ServerEnd): [ServerEnd, Frame[]] {
 }
 
 describe("session", () => {
+  // spec: PRT-753, PRT-010
+  test("a private thread start names one pending create and never settles it", async () => {
+    const rig = new Rig();
+    const [server] = rig.connect();
+    const seen: string[] = [];
+    const params = { workspace: { id: "w" }, prompt: "same" };
+    const first = rig.client.call("threads.create", params, (id) => seen.push(`pi/${id}`));
+    const second = rig.client.call(
+      "harnesses.create",
+      { workspaceId: "w", offer: "a".repeat(64), access: "full", prompt: "same" },
+      (id) => seen.push(`native/${id}`),
+    );
+    const old = rig.client.call("threads.create", params);
+    const [pi, native, legacy] = server.frames();
+    expect(pi?.notifyThreadStart).toBe(true);
+    expect(native?.notifyThreadStart).toBe(true);
+    expect(legacy?.notifyThreadStart).toBeUndefined();
+    expect(pi?.params).toEqual(params);
+    const start = (id: unknown, threadId: unknown) => server.send({ type: "thread_starting", id, threadId });
+    start(pi?.id, "../bad");
+    start(1, "other");
+    start("unknown", "other");
+    start(legacy?.id, "unasked");
+    start(native?.id, "n");
+    start(native?.id, "duplicate");
+    start(pi?.id, "p");
+    expect(seen).toEqual(["native/n", "pi/p"]);
+    server.respond(native?.id, summary("n", "native"));
+    server.respond(legacy?.id, summary("l", "legacy"));
+    server.fail(pi?.id, { code: "thread_failed", message: "not started" });
+    start(pi?.id, "late");
+    await expect(first).rejects.toMatchObject({ failure: { error: { code: "thread_failed" } } });
+    expect((await second).id).toBe("n");
+    expect((await old).id).toBe("l");
+    expect(seen).toEqual(["native/n", "pi/p"]);
+    rig.client.close();
+  });
+
+  // spec: PRT-753, PRT-635
+  test("a start on a lost connection cannot follow a reused call ID or replace a legacy reply", async () => {
+    const rig = new Rig();
+    const [server] = rig.connect();
+    const seen: string[] = [];
+    const create = () => rig.client.call("threads.create", { workspace: { id: "w" } }, (id) => seen.push(id));
+    const first = create();
+    const id = server.frames()[0]?.id;
+    server.send({ type: "thread_starting", id, threadId: "early" });
+    const [other] = reconnect(rig, server);
+    await expect(first).rejects.toMatchObject({ failure: { kind: "connection_lost" } });
+    const second = create();
+    expect(other.frames()[0]?.id).toBe(id);
+    server.send({ type: "thread_starting", id, threadId: "obsolete" });
+    other.respond(id, summary("legacy", ""));
+    expect((await second).id).toBe("legacy");
+    expect(seen).toEqual(["early"]);
+    rig.client.close();
+  });
+
   // spec: PRT-001, PRT-002
   test("the first frame is hello with the token and its answer connects", () => {
     const rig = new Rig();

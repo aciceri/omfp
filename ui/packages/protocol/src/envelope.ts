@@ -17,10 +17,25 @@ import type {
 } from "./generated.ts";
 import type { JobEvent, JobsEvent, TerminalEvent } from "./jobs.ts";
 
+/** Only these calls can ask to see their own provisional ID (PRT-753). */
+export type ThreadCreation = "threads.create" | "harnesses.create";
+export function isThreadCreation(method: string): method is ThreadCreation {
+  return method === "threads.create" || method === "harnesses.create";
+}
+
 /** A client request (PRT-010); `id` is chosen by the client, unique per connection, and echoed by the response. */
 export type Request<M extends MethodName = MethodName> = {
-  [K in M]: { type: "request"; id: string; method: K; params: ParamsOf<K> };
+  [K in M]: {
+    type: "request";
+    id: string;
+    method: K;
+    params: ParamsOf<K>;
+    notifyThreadStart?: K extends ThreadCreation ? true : never;
+  };
 }[M];
+
+/** A private progress frame, before publication. Startup can still fail and remove this ID (PRT-753, DMN-211). */
+export type ThreadStarting = Readonly<{ type: "thread_starting"; id: string; threadId: string }>;
 
 /** A successful response: `result` is the method's result (`ResultOf<M>` of the request's method). */
 export type SuccessResponse = { type: "response"; id: string; ok: true; result: unknown };
@@ -59,7 +74,7 @@ export type TransientFrame = { type: "transient"; topic: Topic; event: Transient
 export type WindowRequestFrame = { type: "window_request"; id: string; request: WindowRequest };
 
 /** A frame from the daemon. */
-export type ServerFrame = Response | EventFrame | ResyncRequired | TransientFrame | WindowRequestFrame;
+export type ServerFrame = Response | EventFrame | ResyncRequired | TransientFrame | WindowRequestFrame | ThreadStarting;
 
 /** A request frame for `method`. */
 export function request<M extends MethodName>(id: string, method: M, params: ParamsOf<M>): Request<M> {

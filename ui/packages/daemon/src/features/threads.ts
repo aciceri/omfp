@@ -172,7 +172,7 @@ export function install(k: KernelContext): void {
     // Taken before anything is created: a chat that cannot be read leaves no thread behind (DMN-1921).
     const chat = source && params.optionalString("context") === "chat" ? await chatOf(k, source) : undefined;
     const handoff = admit?.();
-    const thread = k.threads.create(spec);
+    const thread = k.threads.create(spec, call.onThreadStart);
     if (handoff) {
       try {
         handoff.attach(thread.id);
@@ -381,13 +381,16 @@ async function createThread(
       );
     }
     if (selectedNative !== undefined) {
-      const thread = k.threads.create({
-        workspaceId,
-        ...(title === "" ? {} : { title }),
-        client: call.client,
-        createdBy: spawningThread !== undefined ? { kind: "thread", threadId: spawningThread.id } : { kind: "user" },
-        harness: selectedNative.harness,
-      });
+      const thread = k.threads.create(
+        {
+          workspaceId,
+          ...(title === "" ? {} : { title }),
+          client: call.client,
+          createdBy: spawningThread !== undefined ? { kind: "thread", threadId: spawningThread.id } : { kind: "user" },
+          harness: selectedNative.harness,
+        },
+        call.onThreadStart,
+      );
       const thinkingLevel = choice.thinkingLevel ?? selectedNative.thinkingLevel;
       rememberCreatedChoice(k, thread.id, {
         ...(selectedNative.model !== undefined && {
@@ -410,18 +413,21 @@ async function createThread(
   }
   // Read before the thread exists, so its host never starts without the workspace's defaults (DMN-1362).
   const agents = await creationAgents(k, workspaceId, call.principal);
-  const thread = k.threads.create({
-    workspaceId,
-    ...(title === "" ? {} : { title }),
-    client: call.client,
-    createdBy:
-      call.principal.kind === "agent" ? { kind: "thread", threadId: call.principal.threadId } : { kind: "user" },
-    ...(parent === undefined
-      ? {}
-      : { parent: { threadId: parent.id, readOnly: params.optionalBoolean("readOnly") ?? true } }),
-    ...(tools === undefined ? {} : { tools }),
-    ...(ephemeral && { ephemeral: true }),
-  });
+  const thread = k.threads.create(
+    {
+      workspaceId,
+      ...(title === "" ? {} : { title }),
+      client: call.client,
+      createdBy:
+        call.principal.kind === "agent" ? { kind: "thread", threadId: call.principal.threadId } : { kind: "user" },
+      ...(parent === undefined
+        ? {}
+        : { parent: { threadId: parent.id, readOnly: params.optionalBoolean("readOnly") ?? true } }),
+      ...(tools === undefined ? {} : { tools }),
+      ...(ephemeral && { ephemeral: true }),
+    },
+    call.onThreadStart,
+  );
   if (mode !== undefined) rememberApprovalMode(k, thread.id, mode);
   // A Pi thread spawning another Pi thread inherits its creator's model when none was specified.
   if (spawningThread !== undefined && spawningThread.row.harness === undefined && choice.modelId === undefined) {

@@ -1,5 +1,5 @@
 /**
- * Thread actions shared by widgets, commands and the frame (UI-023, UI-026, UI-030, UI-1969..1971, UI-1973, UI-1975).
+ * Thread actions shared by widgets, commands and the frame (UI-023, UI-026, UI-030, UI-1969..1971, UI-1973, UI-1975, UI-2179).
  * Keep a submitted draft with its destination. Failures land in the {@link ERRORS} slot the frame shows.
  */
 
@@ -79,8 +79,8 @@ export interface ThreadActions {
   /**
    * Creates the daemon thread as {@link ThreadActions.sendDraft} does — the draft's message, if any, its first one,
    * an empty draft too — then selects it; resolves to its id, `undefined` when that failed (reported, the draft kept).
-   * `created` hears of the thread before it is selected. A window module's draft button uses it (the live voice's mic
-   * makes the thread to talk to, UI-023).
+   * `created` hears of acceptance before the draft composer closes. A window module's draft button uses it (the
+   * live voice's mic makes the thread to talk to, UI-023).
    */
   createDraft(created?: (threadId: string) => void): Promise<string | undefined>;
   archive(threadId: string): Promise<void>;
@@ -439,10 +439,38 @@ function forget(host: OmfpHost, threadId: string): void {
   window.reset(draftKey(threadId));
 }
 
+/** One first send, now represented by its indexed row. The message is still in the locked draft composer.
+ * This window owns the association only until its own create settles (UI-2179). */
+const STARTING_THREAD = windowKey<Readonly<{ id: string; draft: DraftThread }> | undefined>(
+  "startingThread",
+  undefined,
+);
+
+/** The first composer stays mounted through the change of row, including while its transcript loads. */
+export function useDraftComposer(selected: string | undefined): DraftThread | undefined {
+  const [draft] = useWindowState(DRAFT_THREAD);
+  const [starting] = useWindowState(STARTING_THREAD);
+  return selected === undefined ? draft : starting?.id === selected ? starting.draft : undefined;
+}
+
+function activeDraft(window: OmfpHost["window"]) {
+  return window.get(DRAFT_THREAD) ?? window.get(STARTING_THREAD)?.draft;
+}
+
+/** Undo only the provisional selection. A later choice in this window wins (UI-1971). */
+function returnToDraft(window: OmfpHost["window"]): void {
+  const starting = window.get(STARTING_THREAD);
+  if (!starting) return;
+  window.set(DRAFT_THREAD, starting.draft);
+  window.reset(STARTING_THREAD);
+  if (window.get(SELECTED_THREAD) === starting.id) window.reset(SELECTED_THREAD);
+}
+
 /** Drops the draft thread with its message, the tabs it selected (UI-372) and the view chosen on it (UI-367). */
 function discardDraft(host: OmfpHost): void {
-  const draft = host.window.get(DRAFT_THREAD);
+  const draft = activeDraft(host.window);
   host.window.set(DRAFT_THREAD, undefined);
+  host.window.reset(STARTING_THREAD);
   host.window.reset(DRAFT_MESSAGE);
   host.window.reset(DRAFT_READS);
   host.window.set(currentViewChoices(host), dropDraftView);
@@ -511,9 +539,14 @@ export function defaultDraft(
 function openDraft(host: OmfpHost, workspaceId: string): void {
   const { window } = host;
   if (window.get(WORKSPACE_APP) !== undefined) return;
-  const current = window.get(DRAFT_THREAD);
+  const current = activeDraft(window);
   if (window.get(DRAFT_CREATING) && current !== undefined && current.workspaceId !== workspaceId) {
     reportError(host, strings.shell.draft.wait);
+    return;
+  }
+  const starting = window.get(STARTING_THREAD);
+  if (starting) {
+    window.set(SELECTED_THREAD, starting.id);
     return;
   }
   // A new draft opens on the default view; returning to the workspace's draft keeps the view chosen on it (UI-367).
@@ -534,8 +567,8 @@ function openDraft(host: OmfpHost, workspaceId: string): void {
  * Creates the daemon thread of the draft with its message (text, images or both) as the first one, then selects it;
  * resolves to its id. Without a message nothing is created, unless called by {@link ThreadActions.createDraft}. A
  * failed creation keeps the draft; a failed first prompt carrying a surviving thread ID transfers the unsent draft
- * there for retry. Failures are reported. {@link DRAFT_CREATING} holds the draft read-only meanwhile. `created` hears
- * of the thread before it is selected.
+ * there for retry. Failures are reported. {@link DRAFT_CREATING} holds the draft read-only meanwhile. Only a
+ * successful reply calls `created`, even if the index has already published the thread.
  */
 async function createFromDraft(
   host: OmfpHost,
@@ -557,19 +590,24 @@ async function createFromDraft(
   if (action === "send" && reads.length === 0 && isBlank(original)) return;
   const discarded = Promise.withResolvers<undefined>();
   let current = true;
-  const stop = window.subscribe(DRAFT_THREAD, () => {
-    const next = window.get(DRAFT_THREAD);
+  const changed = () => {
+    if (!current) return;
+    const next = activeDraft(window);
     if (
       next?.workspaceId !== draft.workspaceId ||
+      next.pi !== draft.pi ||
       next.model !== draft.model ||
       next.selection !== draft.selection ||
       next.thinkingLevel !== draft.thinkingLevel ||
       next.harness !== draft.harness
     ) {
       current = false;
+      window.reset(DRAFT_CREATING);
       discarded.resolve(undefined);
     }
-  });
+  };
+  const stop = window.subscribe(DRAFT_THREAD, changed);
+  const stopStarting = window.subscribe(STARTING_THREAD, changed);
   window.set(DRAFT_CREATING, true);
   try {
     // Sent before the accounts loaded: ask for the default rather than let the message reach Pi (UI-2050).
@@ -614,8 +652,46 @@ async function createFromDraft(
     return await submitDraft(host, chosen, action, created, () => current);
   } finally {
     stop();
-    window.set(DRAFT_CREATING, false);
+    stopStarting();
+    if (current) {
+      returnToDraft(window);
+      window.reset(DRAFT_CREATING);
+    }
   }
+}
+
+/** Follow a private notice until the create settles. A row on its own cannot identify the sender.
+ * Two windows can start indistinguishable chats in the same workspace (PRT-753, UI-2179). */
+function followStart(
+  host: OmfpHost,
+  draft: DraftThread,
+  id: string,
+  ownsDraft: () => boolean,
+  identify: (value: unknown) => string | undefined,
+): () => void {
+  const { window, frames } = host;
+  let previous: ThreadSummary | undefined;
+  const follow = () => {
+    if (!ownsDraft()) return;
+    const snapshot = frames.getSnapshot();
+    const row = snapshot.index.threads.get(id);
+    if (row === previous || !indexLive(snapshot)) return;
+    previous = row;
+    if (identify(row) !== id) {
+      returnToDraft(window);
+      return;
+    }
+    const open = window.get(DRAFT_THREAD);
+    if (!open) return;
+    // Keep the original choices for rollback. A tab chosen on the new row survives acceptance.
+    window.set(TAB_CHOICES, (choices) => ({ ...adoptDraft(choices, draft.workspaceId, id), drafts: choices.drafts }));
+    adoptView(host, draft, id);
+    window.set(STARTING_THREAD, Object.freeze({ id, draft: open }));
+    window.reset(DRAFT_THREAD);
+    if (window.get(SELECTED_THREAD) === undefined) window.set(SELECTED_THREAD, id);
+  };
+  follow();
+  return frames.subscribe(follow);
 }
 
 /** Submit only the prepared draft. An index event can open the created thread before its reply (UI-1749, UI-1971). */
@@ -637,19 +713,35 @@ async function submitDraft(
   if (action === "send" && prompt === "" && images.length === 0) return;
   const before = client.model.index.threads;
   const identify = (value: unknown) => createdThreadId(value, draft.workspaceId, draft.harness?.identity);
+  const ownsDraft = () => current() && window.get(DRAFT_MESSAGE) === message;
+  let announced: string | undefined;
+  let stopFollowing: (() => void) | undefined;
+  const onThreadStart = (id: string) => {
+    if (announced !== undefined || !ownsDraft()) return;
+    announced = id;
+    if (!before.has(id)) stopFollowing = followStart(host, draft, id, ownsDraft, identify);
+  };
+  const matches = (id: string) => !before.has(id) && (announced === undefined || announced === id);
   const warnAboutFirst = () => {
-    if ((prompt !== "" || images.length > 0) && current() && window.get(DRAFT_MESSAGE) === message) {
+    if ((prompt !== "" || images.length > 0) && ownsDraft()) {
       restorePromptDraft(window, DRAFT_MESSAGE, message, "unknown");
     }
   };
   const adopt = (id: string, retry: boolean) => {
-    if (!current() || window.get(DRAFT_MESSAGE) !== message) return;
-    window.set(TAB_CHOICES, (choices) => adoptDraft(choices, draft.workspaceId, id));
-    adoptView(host, draft, id);
+    if (!ownsDraft()) return;
+    // A receipt can beat the scheduled paint of an already indexed row. Publish the handoff together.
+    if (client.model.index.threads.has(id) && !host.frames.getSnapshot().index.threads.has(id)) {
+      host.frames.commit();
+      if (!ownsDraft()) return;
+    }
+    const starting = window.get(STARTING_THREAD);
+    if (!starting) {
+      window.set(TAB_CHOICES, (choices) => adoptDraft(choices, draft.workspaceId, id));
+      adoptView(host, draft, id);
+    }
     discardDraft(host);
-    if (window.get(SELECTED_THREAD) !== undefined) return;
-    window.set(SELECTED_THREAD, id);
-    if (retry) window.set(FOCUS_COMPOSER, id);
+    if (!starting && window.get(SELECTED_THREAD) === undefined) window.set(SELECTED_THREAD, id);
+    if (retry && window.get(SELECTED_THREAD) === id) window.set(FOCUS_COMPOSER, id);
   };
   let accepted: string;
   try {
@@ -661,24 +753,32 @@ async function submitDraft(
     const nativeModel = draft.model === undefined ? undefined : splitModel(draft.model)?.modelId;
     const thread =
       draft.harness === undefined
-        ? await client.call("threads.create", {
-            workspace: { id: draft.workspaceId },
-            ...input,
-            ...(draft.model === undefined ? {} : { model: draft.model }),
-            ...(draft.thinkingLevel === undefined ? {} : { thinkingLevel: draft.thinkingLevel }),
-          })
-        : await client.call("harnesses.create", {
-            workspaceId: draft.workspaceId,
-            offer: draft.harness.offer,
-            access: draft.harness.identity.access,
-            ...(draft.selection && { selection: draft.selection }),
-            ...(nativeModel === undefined ? {} : { model: nativeModel }),
-            ...(draft.thinkingLevel === undefined ? {} : { thinkingLevel: draft.thinkingLevel }),
-            ...input,
-          });
+        ? await client.call(
+            "threads.create",
+            {
+              workspace: { id: draft.workspaceId },
+              ...input,
+              ...(draft.model === undefined ? {} : { model: draft.model }),
+              ...(draft.thinkingLevel === undefined ? {} : { thinkingLevel: draft.thinkingLevel }),
+            },
+            onThreadStart,
+          )
+        : await client.call(
+            "harnesses.create",
+            {
+              workspaceId: draft.workspaceId,
+              offer: draft.harness.offer,
+              access: draft.harness.identity.access,
+              ...(draft.selection && { selection: draft.selection }),
+              ...(nativeModel === undefined ? {} : { model: nativeModel }),
+              ...(draft.thinkingLevel === undefined ? {} : { thinkingLevel: draft.thinkingLevel }),
+              ...input,
+            },
+            onThreadStart,
+          );
     const id = identify(thread);
     const indexed = id && client.model.index.threads.get(id);
-    if (!id || before.has(id) || (indexed && identify(indexed) !== id)) {
+    if (!id || !matches(id) || (indexed && identify(indexed) !== id)) {
       warnAboutFirst();
       reportError(host, strings.shell.handoff.uncertain);
       return;
@@ -686,12 +786,12 @@ async function submitDraft(
     accepted = id;
   } catch (error) {
     const uncertain = (prompt !== "" || images.length > 0) && mayHaveRun(error);
-    if (error instanceof CallError && error.failure.kind === "daemon") {
+    if (ownsDraft() && error instanceof CallError && error.failure.kind === "daemon") {
       const details = error.failure.error.details;
       const threadId = isObject(details) ? details.threadId : undefined;
       if (typeof threadId === "string" && threadId.trim() !== "") {
         // A failure only supplies an id. Use the independent index before attaching any unsent text or images.
-        if (before.has(threadId) || identify(client.model.index.threads.get(threadId)) !== threadId) {
+        if (!matches(threadId) || identify(client.model.index.threads.get(threadId)) !== threadId) {
           warnAboutFirst();
           reportError(host, `${strings.shell.handoff.uncertain} ${daemonMessage(error)}`);
           return;
@@ -706,8 +806,15 @@ async function submitDraft(
     if (uncertain) warnAboutFirst();
     reportError(host, uncertain ? strings.shell.draft.maybeSent(errorMessage(error)) : error);
     return undefined;
+  } finally {
+    stopFollowing?.();
+    // The daemon removes a failed start before the refusal. Do not reopen beside a stale row for one frame.
+    if (ownsDraft() && announced && window.get(STARTING_THREAD) && !client.model.index.threads.has(announced)) {
+      host.frames.commit();
+    }
   }
   // The daemon already accepted the first message. A broken widget cannot undo that fact or make a resend safe.
+  if (!current()) return action === "send" ? accepted : undefined;
   try {
     if (typeof created === "function") created(accepted);
   } catch (error) {
@@ -792,7 +899,7 @@ export async function removeWorkspace(
   workspaceId: string,
   threadIds: readonly string[],
 ): Promise<boolean> {
-  if (host.window.get(DRAFT_THREAD)?.workspaceId === workspaceId) {
+  if (activeDraft(host.window)?.workspaceId === workspaceId) {
     discardDraft(host);
   }
   try {

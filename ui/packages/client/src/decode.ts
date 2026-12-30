@@ -456,6 +456,13 @@ export function decodeServerFrame(value: unknown): Decoded<ServerFrame> {
     return invalid("a frame must be a JSON object");
   }
   switch (value.type) {
+    case "thread_starting": {
+      const { id, threadId } = value;
+      const thread = decode.decodeOrUndefined(ProfileName, threadId);
+      return typeof id === "string" && thread !== undefined
+        ? valid(Object.freeze({ type: "thread_starting", id, threadId: thread }))
+        : invalid("A thread start needs the create request ID and a valid provisional thread ID.");
+    }
     case "response": {
       const { id, ok } = value;
       if (typeof id !== "string" || typeof ok !== "boolean") {

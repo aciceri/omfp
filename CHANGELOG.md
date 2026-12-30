@@ -13,6 +13,7 @@ To roll back, reconcile outstanding runs and Git updates, stop the new daemon an
 the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a backup cannot undo a push.
 
 *AI-assisted migration and harness notes by OpenAI Codex (GPT-6). Reasoning effort unavailable.*
+*AI-assisted thread startup note by OpenAI Codex (GPT-6). Reasoning effort unavailable.*
 *AI-assisted context menu notes by OpenAI Codex (GPT-6). Reasoning effort unavailable.*
 *AI-assisted hidden chat fix note by Claude (Fable 5.2, `claude-fable-5-2`). Reasoning effort 80.*
 *AI-assisted notes on busy icon buttons and composer parts' draft panels by Claude (Opus 5.6, `claude-opus-5-6`). Reasoning effort max.*
@@ -146,6 +147,8 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Fixed
 
+- Starting a chat now shows one row throughout startup. Your first message and attachments stay visible while the
+  agent starts. If startup fails, you get the draft back.
 - An icon button spins while it is busy, as other buttons do (`isPending` of `IconButton`, `omfp/kit`).
 - A long chat read far above its end no longer turns into `Widget omfp:chat failed` (React error #185) when it is
   hidden, as on a phone by switching to **Side** after a change of view or tab. Messages out of sight keep the

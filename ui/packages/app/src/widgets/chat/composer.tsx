@@ -99,6 +99,7 @@ import {
   useCommand,
   useComposerHeld,
   useComposerParts,
+  useDraftComposer,
   useHost,
   usePromptReminder,
   useReportError,
@@ -160,13 +161,13 @@ function ChatSwarm({ workspaceId }: { workspaceId: string }) {
 
 export function ComposerWidget(_props: WidgetProps) {
   const { threadId, view } = useSelectedThread();
-  const [draft] = useWindowState(DRAFT_THREAD);
+  const draft = useDraftComposer(threadId);
   const host = useHost();
   const parts = useComposerParts(host.composer);
   const held = useComposerHeld(host.composer, threadId);
   const summary = useThreadSummary(threadId);
   const [launch, setLaunch] = useState(false);
-  if (threadId === undefined && draft !== undefined) {
+  if (draft !== undefined) {
     return (
       <div className="omfp-composer-area">
         <DraftComposer draft={draft} launch={() => setLaunch(true)} />

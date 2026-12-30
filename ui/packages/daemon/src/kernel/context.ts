@@ -78,6 +78,8 @@ export type Principal =
 
 /** One call of a method. */
 export interface CallContext {
+  /** PRT-753. Only the requesting window receives this ID, before the thread enters the index. */
+  readonly onThreadStart?: (threadId: string) => void;
   /**
    * A window's `system.hello` client name; `thread/<id>` for an agent, `workspace/<id>` for a workspace host, `user`
    * for the user host.
@@ -231,7 +233,7 @@ export interface ThreadRegistry {
   /** Oldest first. */
   list(): ThreadRuntime[];
   /** Stores a thread in an existing workspace (`not_found` otherwise), publishes it and its workspace. */
-  create(thread: NewThread): ThreadRuntime;
+  create(thread: NewThread, onThreadStart?: CallContext["onThreadStart"]): ThreadRuntime;
   /** Stops its host, deletes it, publishes its removal and its workspace; `onStopped` listeners hear it. */
   remove(id: string): void;
   /**

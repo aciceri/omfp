@@ -25,7 +25,15 @@
  * buffers: the frame with its WebSocket header (`wireSize`).
  */
 
-import { type ErrorBody, type HelloResult, PROTOCOL_VERSION, type Response, type ResyncRequired } from "@omfp/protocol";
+import {
+  type ErrorBody,
+  type HelloResult,
+  isThreadCreation,
+  PROTOCOL_VERSION,
+  type Response,
+  type ResyncRequired,
+  type ThreadStarting,
+} from "@omfp/protocol";
 import type { ServerWebSocket } from "bun";
 import { RpcFailure } from "../rpc.ts";
 import type { CdpSocketData } from "./cdp-relay.ts";
@@ -80,6 +88,7 @@ interface Request {
   id: string;
   method: string;
   params: unknown;
+  readonly notifyThreadStart?: true;
 }
 
 /** A live subscription: closing it stops its delivery and ends its watch. */
@@ -158,7 +167,7 @@ export class Connection implements WindowLink {
           return;
         }
         default:
-          void this.#dispatch(id, method, params);
+          void this.#dispatch(request);
       }
     } catch (error) {
       this.#respond(id, { error: toErrorBody(error) });
@@ -400,12 +409,16 @@ export class Connection implements WindowLink {
     this.context.releasePermit();
   }
 
-  async #dispatch(id: string, method: string, params: unknown): Promise<void> {
+  async #dispatch({ id, method, params, notifyThreadStart }: Request): Promise<void> {
     this.context.windows.touch(this.number);
     const call: CallContext = {
       client: this.client,
       connection: this.number,
       principal: { kind: "window", connection: this.number },
+      ...(notifyThreadStart && {
+        onThreadStart: (threadId: string) =>
+          this.#write(JSON.stringify({ type: "thread_starting", id, threadId } satisfies ThreadStarting), true),
+      }),
     };
     try {
       const result = await this.context.methods.call(method, params, call);
@@ -479,5 +492,12 @@ function decodeRequest(text: string): Request | { id: string; error: ErrorBody }
   if (typeof method !== "string") return failure(id, "a request needs a string `method`");
   const params = frame.params ?? {};
   if (typeof params !== "object" || Array.isArray(params)) return failure(id, "`params` must be an object");
-  return { id, method, params };
+  const notifyThreadStart = frame.notifyThreadStart;
+  if (notifyThreadStart !== undefined && (notifyThreadStart !== true || !isThreadCreation(method))) {
+    return failure(
+      id,
+      "Only a thread creation request can ask for startup progress with notifyThreadStart set to true.",
+    );
+  }
+  return { id, method, params, ...(notifyThreadStart && { notifyThreadStart }) };
 }

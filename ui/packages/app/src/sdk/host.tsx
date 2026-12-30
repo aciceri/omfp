@@ -4,16 +4,8 @@
  * reach it only through the hooks of `./hooks.ts`.
  */
 
-import type { CallMethod } from "@omfp/client";
-import {
-  INDEX_TOPIC,
-  type ParamsOf,
-  parseTopic,
-  type ResultOf,
-  type Topic,
-  type TransientFrame,
-  type WindowRequestFrame,
-} from "@omfp/protocol";
+import type { Client } from "@omfp/client";
+import { INDEX_TOPIC, parseTopic, type Topic, type TransientFrame, type WindowRequestFrame } from "@omfp/protocol";
 import { createContext, type ReactNode, useContext } from "react";
 import { strings } from "../strings/index.ts";
 import { type AppRoute, appPath } from "../vm/launch.ts";
@@ -32,8 +24,7 @@ import { ResultCache } from "./results.ts";
 import { type KeyValueStorage, WindowStore } from "./window-store.ts";
 
 /** What the SDK needs from `@omfp/client`'s `Client` (tests pass a fake over a real `Model`). */
-export interface SdkClient extends ModelSource {
-  call<M extends CallMethod>(method: M, params: ParamsOf<M>): Promise<ResultOf<M>>;
+export interface SdkClient extends ModelSource, Pick<Client, "call"> {
   /** Follows `topic`; a no-op while it is followed, unless its subscription failed (then it is retried). */
   subscribe(topic: Topic): void;
   unsubscribe(topic: Topic): void;

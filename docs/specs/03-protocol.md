@@ -2,6 +2,7 @@
 
 AI-assisted updates to the agent contracts by OpenAI Codex (GPT-6). Reasoning effort unavailable.
 AI-assisted update to new chat defaults by OpenAI Codex (GPT-6). Reasoning effort unavailable.
+AI-assisted update to thread startup by OpenAI Codex (GPT-6). Reasoning effort unavailable.
 
 One WebSocket per client; JSON frames. Windows subscribe to topics and call methods; a thread's topic carries pi's
 session events as the reducer of `@omfp/core` consumes them (D-26). Methods a workspace defines are reached through
@@ -114,6 +115,7 @@ session events as the reducer of `@omfp/core` consumes them (D-26). Methods a wo
 | ID | Requirement |
 | --- | --- |
 | PRT-010 | Every request MUST have a client-chosen `id`, unique per connection; the response echoes it. Responses MAY arrive out of request order. |
+| PRT-753 | A window MAY put `notifyThreadStart: true` on a `threads.create` or `harnesses.create` request frame. Before first publishing the new thread, send only that connection `{ type: "thread_starting", id, threadId }` once for that request. This provisional ID does not confirm acceptance. Reject invalid opt-ins before creation. Older daemons ignore the field. Windows MUST still handle a reply alone. |
 | PRT-635 | **An effect that is not known**: an error for a request the daemon passed to a host that then answered too late or went away MUST carry `details: { effect: "unknown" }`: what was asked may have been done. An error for a request that was never passed on (refused, or its host not running) MUST NOT carry it. A client treats a response it never got (the connection dropped after the request was sent) the same way. |
 | PRT-658 | A native prompt blocked before dispatch by an unresolved earlier turn MUST carry `details.previousEffect` set to `unknown` and omit `details.effect`. Keep `effect` for the current request (PRT-635). Neither marker authorizes retry or release of the original reservation. |
 | PRT-670 | The `index` state MAY carry `release`: `web`, the mark of the page the daemon serves now (`null` when that page has none), and `pending`, the update waiting for a restart with its title, or `null`. `release_changed` replaces it. A client MUST read a missing `release` as unknown. |

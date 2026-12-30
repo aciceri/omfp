@@ -435,7 +435,7 @@ export class Kernel implements KernelContext {
         return thread;
       },
       list: () => [...this.#threads.values()],
-      create: (spec: NewThread) => {
+      create: (spec: NewThread, onThreadStart) => {
         const workspace = this.workspaces.require(spec.workspaceId);
         const title = spec.title?.trim() ?? "";
         const parent = spec.parent === undefined ? undefined : this.threads.require(spec.parent.threadId);
@@ -475,6 +475,8 @@ export class Kernel implements KernelContext {
         thread.initialize();
         this.#store.insertThread(row);
         this.#threads.set(row.id, thread);
+        // PRT-753. The private frame must precede even the first untitled summary. Never persist its request ID.
+        onThreadStart?.(row.id);
         if (top) {
           existing.forEach((sibling, index) => {
             const position = index + 1;

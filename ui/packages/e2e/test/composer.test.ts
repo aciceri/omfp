@@ -123,7 +123,7 @@ async function pickFile(journey: Journey): Promise<void> {
  * pass through, wait for the test to deliver it, or be lost on disconnect. Keep events live. */
 async function holdRequest(
   journey: Journey,
-  method: "harnesses.list" | "threads.create" | "thread.prompt" | "thread.set_model",
+  method: "harnesses.list" | "harnesses.create" | "threads.create" | "thread.prompt" | "thread.set_model",
 ) {
   await journey.session.execute(
     `
@@ -189,7 +189,36 @@ function deliverReceipt(journey: Journey, which: "oldest" | "newest") {
   );
 }
 
-// spec: UI-1737, UI-1967, UI-1976
+/** Let the real index and transcript arrive, withholding only the receipt. Sample each visible frame from
+ * the submitted draft through acceptance. Counting just the final rows missed the original race. */
+async function expectFirstRow(j: Journey, release: Awaited<ReturnType<typeof holdRequest>>, text: string) {
+  await j.session.execute(`
+    const rows = '[data-testid=draft-thread], [data-testid=thread-row]';
+    window.rowFaults = [];
+    const observe = () => {
+      const all = [...document.querySelectorAll(rows)].filter(row => row.getClientRects().length > 0);
+      if ((all.length !== 1 || all[0].getAttribute('aria-current') !== 'true') && !window.rowFaults.length) {
+        window.rowFaults.push(all.map(row => [row.dataset.testid, row.getAttribute('aria-current')]));
+      }
+      window.rowObservation = requestAnimationFrame(observe);
+    };
+    observe();
+  `);
+  await release("hold-reply");
+  await j.element("html[data-held-receipts='1']");
+  await j.element("[data-testid=thread-row]");
+  await j.screenshot("indexed-before-receipt");
+  expect(await j.texts("[data-testid=draft-thread]")).toEqual([]);
+  await j.element("[data-testid=thread-row][aria-current=true]");
+  await j.element(STATUS, "Starting thread…");
+  await j.element(`${FIELD}[readonly]`);
+  expect(await j.session.execute("return document.querySelector(arguments[0]).value", [FIELD])).toBe(text);
+  expect(await deliverReceipt(j, "oldest")).toBe(0);
+  await j.element("[data-testid=thread]");
+  expect(await j.session.execute("cancelAnimationFrame(window.rowObservation); return window.rowFaults;")).toEqual([]);
+}
+
+// spec: UI-1737, UI-1967, UI-1976, UI-2179
 test(
   "one click opens the native account picker before discovery returns",
   async () => {
@@ -214,7 +243,10 @@ test(
       await j.session.execute("return document.activeElement === document.querySelector(arguments[0])", [FIELD]),
     ).toBe(true);
     expect((await j.call<ThreadList>("threads.list", {})).threads).toHaveLength(0);
+    const first = await holdRequest(j, "harnesses.create");
     await j.keys(Keys.enter);
+    await j.element("html[data-held-composer-request='harnesses.create']");
+    await expectFirstRow(j, first, "First native message");
     await j.element("[data-testid=message]", "First native message");
     await j.element("[data-testid=harness-account]", "business");
     expect((await j.call<ThreadList>("threads.list", {})).threads).toHaveLength(1);
@@ -300,7 +332,7 @@ test(
   JOURNEY_MS,
 );
 
-// spec: UI-023, UI-030, UI-060, UI-1967, UI-1968, UI-1972, UI-1973, UI-1979
+// spec: UI-023, UI-030, UI-060, UI-1967, UI-1968, UI-1972, UI-1973, UI-1979, UI-2179
 test(
   "the send button lights up and Enter shows progress before each reply",
   async () => {
@@ -343,7 +375,7 @@ test(
     await j.element(`${FIELD}[readonly]`);
     await j.element(`${SEND}:disabled`);
     await j.screenshot("starting");
-    await releaseFirst();
+    await expectFirstRow(j, releaseFirst, "First message");
     await j.element(`${STATUS}, [data-testid=thread-loading][role=status]`, "Sent");
     await j.element("[data-testid=message]", "First reply.");
     await j.element(`${COMPOSER}[data-busy=false]`);

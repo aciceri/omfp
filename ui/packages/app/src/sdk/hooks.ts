@@ -161,7 +161,7 @@ export function useCall<M extends CallMethod>(
   params?: ParamsOf<M> | null,
 ): SdkClient["call"] | CallState<ResultOf<M>> {
   const { client, results } = useHost();
-  const call = useCallback<SdkClient["call"]>((name, args) => client.call(name, args), [client]);
+  const call = useCallback<SdkClient["call"]>((name, args, start) => client.call(name, args, start), [client]);
   const scope = useContext(WidgetScope);
   const request = method === undefined || params === null || params === undefined ? undefined : JSON.stringify(params);
   const key = method === undefined || request === undefined ? undefined : resultKey(scope, method, request);

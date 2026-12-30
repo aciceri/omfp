@@ -1,0 +1,299 @@
+/** UI-2179, UI-023, UI-1971. Render the sidebar, header and composer together across a slow first send. */
+import { afterEach, expect, test } from "bun:test";
+import { CallError } from "@omfp/client";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import {
+  DRAFT_CREATING,
+  DRAFT_MESSAGE,
+  DRAFT_THREAD,
+  draftKey,
+  SELECTED_THREAD,
+  threadActions,
+} from "../../src/sdk/index.ts";
+import { ChatWidget } from "../../src/widgets/chat/index.ts";
+import { HeaderWidget } from "../../src/widgets/header/index.ts";
+import { ThreadsWidget } from "../../src/widgets/threads/index.ts";
+import { thread, workspace } from "../support/fixtures.ts";
+import { renderWithHost } from "../support/host.tsx";
+
+afterEach(cleanup);
+
+const harness = {
+  identity: {
+    id: "Work",
+    kind: "antigravity",
+    node: "desk",
+    account: "office",
+    access: "full",
+    tools: "omfp",
+    checksLogin: false,
+  },
+  offer: "a".repeat(64),
+} as const;
+const message = {
+  text: "check both",
+  images: [],
+  pastes: [],
+  files: [{ name: "notes.pdf", path: "/data/uploads/1/notes.pdf", size: 100 }],
+};
+
+function start(native = true) {
+  const view = renderWithHost(
+    <>
+      <ThreadsWidget />
+      <HeaderWidget />
+      <ChatWidget />
+    </>,
+  );
+  const { host, client, flush } = view;
+  const actions = threadActions(host);
+  client.connected();
+  client.index({ workspaces: [workspace("w1"), workspace("w2")], threads: [thread("old", "older", "w1")] });
+  client.thread("old", []);
+  flush();
+  act(() => {
+    actions.openDraft("w1");
+    host.window.set(DRAFT_THREAD, native ? { workspaceId: "w1", harness } : { workspaceId: "w1", pi: true });
+    host.window.set(DRAFT_MESSAGE, message);
+  });
+  const field = screen.getByTestId<HTMLTextAreaElement>("composer-input");
+  field.focus();
+  fireEvent.keyDown(field, { key: "Enter" });
+  const method: "harnesses.create" | "threads.create" = native ? "harnesses.create" : "threads.create";
+  const call = client.callsTo(method)[0];
+  if (!call) throw new Error("The test composer did not submit its first message.");
+  const created = thread("mine", "", "w1", native ? { harness: harness.identity } : {});
+  const publish = (summary = created) => {
+    client.indexEvents({ kind: "thread_upserted", thread: summary });
+    flush();
+  };
+  return { ...view, actions, method, call, created, publish };
+}
+
+function rows() {
+  return Array.from(
+    document.querySelectorAll<HTMLElement>('[data-testid="draft-thread"], [data-testid="thread-row"]'),
+    (row) => `${row.dataset.threadId ?? "draft"}${row.getAttribute("aria-current") === "true" ? "*" : ""}`,
+  ).sort();
+}
+
+// spec: UI-2179, UI-023, UI-1968, UI-1973
+test.each([true, false])("one selected row throughout an index-first start (native %p)", async (native) => {
+  const { client, call, created, publish, flush, method, host } = start(native);
+  expect(rows()).toEqual(["draft*", "old"]);
+  act(() => call.onThreadStart?.(created.id));
+  expect(rows()).toEqual(["draft*", "old"]);
+  publish();
+  expect(rows()).toEqual(["mine*", "old"]);
+  expect(screen.getByTestId("send-status").textContent).toBe("Starting thread…");
+  expect(screen.getByTestId("composer-input")).toHaveProperty("readOnly", true);
+  expect(screen.getByTestId("composer-input")).toHaveProperty("value", message.text);
+  expect(screen.getByText("notes.pdf")).toBeDefined();
+  client.thread(created.id, []);
+  flush();
+  fireEvent.keyDown(screen.getByTestId("composer-input"), { key: "Enter" });
+  expect(client.callsTo(method)).toHaveLength(1);
+  expect(client.callsTo("thread.prompt")).toHaveLength(0);
+  await act(async () => call.resolve(created));
+  expect(rows()).toEqual(["mine*", "old"]);
+  expect(host.window.get(DRAFT_CREATING)).toBe(false);
+  expect(host.window.get(DRAFT_THREAD)).toBeUndefined();
+  expect(screen.getByTestId("send-status").textContent).toBe("Sent");
+  expect(screen.getByTestId("composer-input")).toHaveProperty("value", "");
+  expect(document.activeElement === screen.getByTestId("composer-input")).toBe(true);
+});
+
+// spec: UI-2179, UI-1973
+test("a receipt racing the next paint never leaves the sidebar and header empty", async () => {
+  const { client, call, created, flush } = start();
+  act(() => call.onThreadStart?.(created.id));
+  client.indexEvents({ kind: "thread_upserted", thread: created });
+  await act(async () => call.resolve(created));
+  expect(rows()).toEqual(["mine*", "old"]);
+  expect(screen.queryAllByTestId("header-empty")).toHaveLength(0);
+  expect(screen.getByTestId("thread-loading").textContent).toContain("Sent");
+  flush();
+  expect(rows()).toEqual(["mine*", "old"]);
+});
+
+// spec: UI-2179, UI-1970, UI-1971
+test("returning during startup shows the same locked message and a late receipt respects navigation", async () => {
+  const { client, call, created, publish, actions, host } = start();
+  act(() => call.onThreadStart?.(created.id));
+  publish();
+  act(() => actions.select("old"));
+  expect(screen.getByTestId("composer-input")).toHaveProperty("value", "");
+  act(() => actions.openDraft("w2"));
+  expect(host.window.get(SELECTED_THREAD)).toBe("old");
+  act(() => actions.openDraft("w1"));
+  expect(rows()).toEqual(["mine*", "old"]);
+  expect(screen.getByTestId("composer-input")).toHaveProperty("value", message.text);
+  expect(screen.getByTestId("composer-input")).toHaveProperty("readOnly", true);
+  act(() => actions.select("old"));
+  await act(async () => call.resolve(created));
+  expect(rows()).toEqual(["mine", "old*"]);
+  expect(client.callsTo("harnesses.create")).toHaveLength(1);
+});
+
+// spec: UI-2179, UI-1971, UI-1749
+test("another identical creation and later navigation keep their own rows through refusal", async () => {
+  const { call, created, publish, actions, host, client } = start();
+  const other = { ...created, id: "other" };
+  act(() => call.onThreadStart?.(created.id));
+  publish(other);
+  expect(rows()).toEqual(["draft*", "old", "other"]);
+  act(() => actions.select("old"));
+  publish();
+  expect(rows()).toEqual(["mine", "old*", "other"]);
+  act(() => host.window.set(draftKey(created.id), { text: "later", images: [], pastes: [] }));
+  await act(async () =>
+    call.reject(
+      new CallError({
+        kind: "daemon",
+        error: { code: "omp_error", message: "refused", details: { threadId: created.id } },
+      }),
+    ),
+  );
+  expect(rows()).toEqual(["mine", "old*", "other"]);
+  expect(host.window.get(draftKey(created.id)).text).toBe("check both\n\nlater");
+  expect(host.window.get(draftKey(created.id)).files).toEqual(message.files);
+  expect(host.window.get(draftKey(other.id)).text).toBe("");
+  expect(client.callsTo("thread.prompt")).toHaveLength(0);
+});
+
+// spec: UI-2179, UI-023, UI-1971
+test("a host rollback restores the original draft and unlocks the editor", async () => {
+  const { client, call, created, publish, flush, host } = start();
+  act(() => call.onThreadStart?.(created.id));
+  publish();
+  expect(rows()).toEqual(["mine*", "old"]);
+  client.indexEvents({ kind: "thread_removed", threadId: created.id });
+  flush();
+  await act(async () =>
+    call.reject(
+      new CallError({
+        kind: "daemon",
+        error: { code: "thread_failed", message: "No thread started." },
+      }),
+    ),
+  );
+  expect(rows()).toEqual(["draft*", "old"]);
+  expect(host.window.get(SELECTED_THREAD)).toBeUndefined();
+  expect(host.window.get(DRAFT_MESSAGE)).toEqual(message);
+  expect(host.window.get(DRAFT_THREAD)?.harness).toEqual(harness);
+  expect(screen.getByTestId("composer-input")).toHaveProperty("readOnly", false);
+  expect(screen.getByTestId("send-status").textContent).not.toContain("Sent");
+});
+
+// spec: UI-2179, UI-023
+test("rollback before the removal frame cannot show the failed row beside the restored draft", async () => {
+  const { client, call, created, publish } = start();
+  act(() => call.onThreadStart?.(created.id));
+  publish();
+  client.indexEvents({ kind: "thread_removed", threadId: created.id });
+  await act(async () =>
+    call.reject(
+      new CallError({
+        kind: "daemon",
+        error: { code: "thread_failed", message: "No thread started." },
+      }),
+    ),
+  );
+  expect(rows()).toEqual(["draft*", "old"]);
+  expect(screen.getByTestId("composer-input")).toHaveProperty("value", message.text);
+});
+
+// spec: UI-2179, UI-1970, UI-1971, UI-1975
+test("discard releases only that draft and a late refusal cannot write or unlock its replacement", async () => {
+  const { actions, client, call, created, host, publish } = start();
+  act(() => call.onThreadStart?.(created.id));
+  publish();
+  act(() => {
+    actions.discardDraft();
+    actions.openDraft("w1");
+    host.window.set(DRAFT_THREAD, { workspaceId: "w1", harness });
+    host.window.set(DRAFT_MESSAGE, { ...message, text: "replacement" });
+  });
+  expect(screen.getByTestId("composer-input")).toHaveProperty("readOnly", false);
+  fireEvent.keyDown(screen.getByTestId("composer-input"), { key: "Enter" });
+  const replacement = client.callsTo("harnesses.create")[1];
+  if (!replacement) throw new Error("The replacement draft could not start while its predecessor was outstanding.");
+  const next = { ...created, id: "next" };
+  act(() => replacement.onThreadStart?.(next.id));
+  publish(next);
+  await act(async () =>
+    call.reject(
+      new CallError({
+        kind: "daemon",
+        error: { code: "omp_error", message: "refused", details: { threadId: created.id } },
+      }),
+    ),
+  );
+  expect(rows()).toEqual(["mine", "next*", "old"]);
+  expect(host.window.get(draftKey(created.id)).text).toBe("");
+  expect(host.window.get(DRAFT_CREATING)).toBe(true);
+  expect(screen.getByTestId("composer-input")).toHaveProperty("readOnly", true);
+  expect(screen.getByTestId("composer-input")).toHaveProperty("value", "replacement");
+  await act(async () => replacement.resolve(next));
+  expect(rows()).toEqual(["mine", "next*", "old"]);
+  expect(host.window.get(DRAFT_CREATING)).toBe(false);
+});
+
+// spec: UI-2179, UI-1749, UI-1975
+test("a private notice cannot adopt a different account, even after a matching reply", async () => {
+  const { host, call, publish, created } = start();
+  const unexpected = { ...created, harness: { ...harness.identity, account: "other" } };
+  act(() => call.onThreadStart?.(created.id));
+  publish(unexpected);
+  expect(rows()).toEqual(["draft*", "mine", "old"]);
+  await act(async () => call.resolve(created));
+  expect(host.window.get(DRAFT_MESSAGE)).toEqual(message);
+  expect(host.window.get(draftKey(created.id)).text).toBe("");
+  expect(screen.getByTestId("send-status").textContent).toContain("may have been sent");
+});
+
+// spec: UI-2179, UI-1749, UI-1975
+test("a matching notice and receipt cannot adopt a thread that predates this submit", async () => {
+  const { host, call } = start(false);
+  const old = thread("old", "older", "w1");
+  act(() => call.onThreadStart?.(old.id));
+  expect(rows()).toEqual(["draft*", "old"]);
+  await act(async () => call.resolve(old));
+  expect(rows()).toEqual(["draft*", "old"]);
+  expect(host.window.get(DRAFT_MESSAGE)).toEqual(message);
+  expect(host.window.get(draftKey(old.id)).text).toBe("");
+  expect(screen.getByTestId("send-status").textContent).toContain("may have been sent");
+});
+
+// spec: UI-2179, UI-1749, UI-1975
+test("a refusal naming the other window's identical thread cannot redirect the message", async () => {
+  const { host, call, publish, created } = start();
+  act(() => call.onThreadStart?.(created.id));
+  publish();
+  publish({ ...created, id: "other" });
+  await act(async () =>
+    call.reject(
+      new CallError({
+        kind: "daemon",
+        error: { code: "omp_error", message: "refused", details: { threadId: "other" } },
+      }),
+    ),
+  );
+  expect(rows()).toEqual(["draft*", "mine", "old", "other"]);
+  expect(host.window.get(DRAFT_MESSAGE)).toEqual(message);
+  expect(host.window.get(draftKey("other")).text).toBe("");
+  expect(screen.getByTestId("send-status").textContent).toContain("may have been sent");
+});
+
+// spec: UI-2179, UI-1969, UI-1975
+test("losing the reply after a provisional handoff retains the full message for review", async () => {
+  const { host, client, call, publish, created } = start();
+  act(() => call.onThreadStart?.(created.id));
+  publish();
+  await act(async () => call.reject(new CallError({ kind: "connection_lost" })));
+  expect(host.window.get(DRAFT_MESSAGE)).toEqual(message);
+  expect(host.window.get(DRAFT_CREATING)).toBe(false);
+  expect(screen.getByTestId("send-status").textContent).toContain("may have been sent");
+  expect(client.callsTo("harnesses.create")).toHaveLength(1);
+  expect(client.callsTo("thread.prompt")).toHaveLength(0);
+});

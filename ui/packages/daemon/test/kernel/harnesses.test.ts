@@ -639,7 +639,7 @@ test("a supervised install asks before applying and cannot spend an approval aft
   }
 }, 20000);
 
-// spec: DMN-1781, DMN-1782, DMN-211
+// spec: DMN-1781, DMN-1782, DMN-211, PRT-753
 test("a refused first native prompt returns the refusal and cleanup evidence and leaves no thread", async () => {
   const f = configured();
   f.write([{ ...f.claude, model: "paired" }]);
@@ -648,9 +648,16 @@ test("a refused first native prompt returns the refusal and cleanup evidence and
   try {
     const workspaceId = (await c.call("workspaces.list", {})).workspaces[0]?.id ?? "";
     const offer = (await c.call("harnesses.list", { workspaceId })).profiles[0]?.offer ?? "";
+    const starts: string[] = [];
+    c.subscribe(INDEX_TOPIC);
+    await until(c, "the live index", (m) => m.topic(INDEX_TOPIC)?.sync.kind === "live");
     const failure: unknown = await c
-      .call("harnesses.create", { workspaceId, offer, access: "full", prompt: "never accepted" })
+      .call("harnesses.create", { workspaceId, offer, access: "full", prompt: "never accepted" }, (id) => {
+        if (!c.model.index.threads.has(id)) starts.push(id);
+      })
       .catch((e: unknown) => e);
+    expect(starts).toEqual([expect.any(String)]);
+    expect(c.model.index.threads.size).toBe(0);
     expect(failure).toMatchObject({
       failure: {
         kind: "daemon",

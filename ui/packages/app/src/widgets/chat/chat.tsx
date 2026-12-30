@@ -5,7 +5,15 @@
  * `omfp:thinking` is the same conversation with all of the agent's work in it, to read beside the chat (UI-2133).
  */
 
-import { DRAFT_CREATING, DRAFT_MESSAGE, DRAFT_READS, DRAFT_THREAD, isBlank, strings, useWindowState } from "omfp/sdk";
+import {
+  DRAFT_CREATING,
+  DRAFT_MESSAGE,
+  DRAFT_READS,
+  isBlank,
+  strings,
+  useDraftComposer,
+  useWindowState,
+} from "omfp/sdk";
 import { ComposerWidget } from "./composer.tsx";
 import { Interactions } from "./interactions.tsx";
 import { InterruptedTurn } from "./interrupted.tsx";
@@ -25,8 +33,8 @@ function DraftHint() {
 export function ChatWidget(_props: WidgetProps) {
   const { threadId, view } = useSelectedThread();
   const detail = useChatDetail();
-  const [draft] = useWindowState(DRAFT_THREAD);
-  if (threadId === undefined && draft !== undefined) {
+  const draft = useDraftComposer(threadId);
+  if (draft !== undefined) {
     return (
       <section className="omfp-chat" data-testid="draft-thread-view" data-workspace-id={draft.workspaceId}>
         <div className="omfp-chat__empty" data-testid="draft-empty">

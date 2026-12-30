@@ -20,6 +20,7 @@ import {
   useThreads,
   useWorkspaces,
 } from "../sdk/index.ts";
+import { liveModulesBlocked, usePageMark, useReleaseGate } from "../sdk/release.tsx";
 import { strings } from "../strings/index.ts";
 import { useWidgetBase } from "../view/slot.tsx";
 import { threadNotices } from "./notifications.ts";
@@ -48,6 +49,8 @@ export function InitLoader({
   const host = useHost();
   const { init } = host;
   const door = useDoor();
+  const pageMark = usePageMark();
+  const { blocked } = useReleaseGate();
   const base = useWidgetBase();
   const hello = useSnapshot((snapshot) =>
     snapshot.connection.kind === "connected" ? snapshot.connection.hello : undefined,
@@ -71,6 +74,9 @@ export function InitLoader({
       ) {
         return true;
       }
+      if (liveModulesBlocked(pageMark, host.frames.getSnapshot()) || liveModulesBlocked(pageMark, host.client.model)) {
+        return true;
+      }
       if (typeof document !== "undefined" && document.visibilityState === "hidden") {
         return true;
       }
@@ -83,7 +89,7 @@ export function InitLoader({
       }
       return false;
     },
-    [host, door],
+    [host, door, pageMark],
   );
   const user = useSnapshot((snapshot) => snapshot.index.init);
   const workspace = views?.init ?? null;
@@ -101,19 +107,19 @@ export function InitLoader({
   useEffect(() => init.setContext(context), [init, context]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `hello` and `visibleTick` trigger retries after reconnect or foreground resume
   useEffect(() => {
-    if (base !== undefined && connected && !doorExpired) {
+    if (base !== undefined && connected && !doorExpired && !blocked) {
       void init.load("user", user === null ? undefined : initUrl(base, "user", user), undefined, {
         suppressImportError,
       });
     }
-  }, [init, base, user, connected, doorExpired, hello, visibleTick, suppressImportError]);
+  }, [init, base, user, connected, doorExpired, blocked, hello, visibleTick, suppressImportError]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `hello` and `visibleTick` trigger retries after reconnect or foreground resume
   useEffect(() => {
-    if (base !== undefined && connected && !doorExpired) {
+    if (base !== undefined && connected && !doorExpired && !blocked) {
       const url = workspaceId === undefined || workspace === null ? undefined : initUrl(base, workspaceId, workspace);
       void init.load("workspace", url, workspaceId, { suppressImportError });
     }
-  }, [init, base, workspaceId, workspace, connected, doorExpired, hello, visibleTick, suppressImportError]);
+  }, [init, base, workspaceId, workspace, connected, doorExpired, blocked, hello, visibleTick, suppressImportError]);
   const threads = useThreads();
   const previous = useRef<ReadonlyMap<string, ThreadSummary> | undefined>(undefined);
   useEffect(() => {

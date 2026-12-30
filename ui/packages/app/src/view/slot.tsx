@@ -19,6 +19,7 @@ import {
   WidgetScope,
 } from "../sdk/index.ts";
 import { indexLive } from "../sdk/launch-cache.ts";
+import { liveModulesBlocked, usePageMark, useReleaseGate } from "../sdk/release.tsx";
 import { strings } from "../strings/index.ts";
 import { resolveWidget, type WidgetRegistry, widgetModulePath, widgetScope, widgetUrl } from "./resolve.ts";
 
@@ -95,6 +96,8 @@ function useWidgetModule(
   const host = useHost();
   const { modules } = host;
   const door = useDoor();
+  const pageMark = usePageMark();
+  const { blocked } = useReleaseGate();
   const hello = useSnapshot((snapshot) =>
     snapshot.connection.kind === "connected" ? snapshot.connection.hello : undefined,
   );
@@ -122,7 +125,7 @@ function useWidgetModule(
     if (url === undefined || folder === undefined || version === undefined || modules.get(url) !== undefined) {
       return;
     }
-    if (!offline && (!connected || doorExpired)) {
+    if (!offline && (!connected || doorExpired || blocked)) {
       return;
     }
     let live = true;
@@ -133,6 +136,12 @@ function useWidgetModule(
             if (
               host.frames.getSnapshot().connection.kind !== "connected" ||
               host.client.model.connection.kind !== "connected"
+            ) {
+              return true;
+            }
+            if (
+              liveModulesBlocked(pageMark, host.frames.getSnapshot()) ||
+              liveModulesBlocked(pageMark, host.client.model)
             ) {
               return true;
             }
@@ -157,7 +166,21 @@ function useWidgetModule(
     return () => {
       live = false;
     };
-  }, [host, modules, door, url, folder, version, offline, connected, doorExpired, hello, visibleTick]);
+  }, [
+    host,
+    modules,
+    door,
+    pageMark,
+    url,
+    folder,
+    version,
+    offline,
+    connected,
+    doorExpired,
+    blocked,
+    hello,
+    visibleTick,
+  ]);
 
   if (folder === undefined || version === undefined) {
     return undefined;
@@ -167,7 +190,7 @@ function useWidgetModule(
   }
   const settled = url === undefined ? undefined : modules.get(url);
   if (settled !== undefined) {
-    if (!offline && (!connected || doorExpired) && settled.kind === "error" && settled.error.importFailed) {
+    if (!offline && (!connected || doorExpired || blocked) && settled.kind === "error" && settled.error.importFailed) {
       return shown?.folder === folder && shown.loaded.kind === "component" ? shown : undefined;
     }
     return { folder, version, loaded: settled, offline };
@@ -178,7 +201,12 @@ function useWidgetModule(
   if (!offline && shown.offline === true && shown.loaded.kind === "error") {
     return undefined;
   }
-  if (!offline && (!connected || doorExpired) && shown.loaded.kind === "error" && shown.loaded.error.importFailed) {
+  if (
+    !offline &&
+    (!connected || doorExpired || blocked) &&
+    shown.loaded.kind === "error" &&
+    shown.loaded.error.importFailed
+  ) {
     return undefined;
   }
   return shown;
@@ -319,6 +347,7 @@ export function WidgetSlot({
   const liveBase = useWidgetBase();
   const alias = usingCache ? chrome.widgetAlias : undefined;
   const base = usingCache ? undefined : liveBase;
+  const { outdated } = useReleaseGate();
   const module = useWidgetModule(widget, workspaceId, user, base, alias);
   const element = useRef<HTMLDivElement>(null);
   const report = useModuleReport(widget, module, reference, instance, workspaceId, element, reporter, user, base);
@@ -345,7 +374,9 @@ export function WidgetSlot({
       const offlineMiss = module?.offline === true && module.loaded.kind === "error";
       if (
         Builtin !== undefined &&
-        (offlineMiss || (base === undefined && chrome !== undefined && alias === undefined))
+        (offlineMiss ||
+          (module === undefined && outdated) ||
+          (base === undefined && chrome !== undefined && alias === undefined))
       ) {
         body = (
           <WidgetBoundary reference={reference}>
@@ -458,9 +489,10 @@ export function SourceSlot({ code, props, path, workspaceId }: SourceSlotProps):
 /** The module of the card source `code`, compiled and imported once per source; `undefined` while it loads. */
 function useSourceModule(code: string): LoadedWidget | undefined {
   const { client, modules } = useHost();
+  const { blocked } = useReleaseGate();
   const [shown, setShown] = useState<{ code: string; loaded: LoadedWidget } | undefined>(undefined);
   useEffect(() => {
-    if (modules.getSource(code) !== undefined) {
+    if (modules.getSource(code) !== undefined || blocked) {
       return;
     }
     let live = true;
@@ -474,7 +506,7 @@ function useSourceModule(code: string): LoadedWidget | undefined {
     return () => {
       live = false;
     };
-  }, [client, modules, code]);
+  }, [client, modules, code, blocked]);
   return modules.getSource(code) ?? (shown?.code === code ? shown.loaded : undefined);
 }
 

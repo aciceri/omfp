@@ -52,6 +52,7 @@ import { WORKSPACE_APP } from "../sdk/keys.ts";
 import { APP_VIEW, LAUNCHING } from "../sdk/launch.ts";
 import { indexLive } from "../sdk/launch-cache.ts";
 import { GENERAL, MODUS, modiOf, withModus } from "../sdk/modus.ts";
+import { PageMarkScope } from "../sdk/release.tsx";
 import { type ShellViews, ShellViewsScope } from "../sdk/shell-controls.ts";
 import { type ShellSlotProps, ShellSlotScope } from "../sdk/shell-slot.tsx";
 import { strings } from "../strings/index.ts";
@@ -335,214 +336,221 @@ export function Frame({
   // registry (UI-920); so do the shell slots widgets draw, the chat's rail (UI-1250).
   const doorState = useDoorState(door);
   return (
-    <DoorScope value={doorState}>
-      <WidgetRegistryScope value={registry}>
-        <CardWidgetScope value={CardWidgetView}>
-          <ShellSlotScope value={WidgetShellSlot}>
-            <div
-              ref={appRef}
-              className="omfp-app"
-              data-testid="app"
-              data-layout={breakpoint}
-              data-zen={zen.active || undefined}
-              data-views={state ? "daemon" : cached ? "cache" : "fallback"}
-              data-launching={(launching && !launched) || undefined}
-            >
-              <ConnectionBanner door={door} />
-              {updates !== undefined && <UpdateNotice updates={updates} />}
-              {standalone && (
-                <nav className="omfp-banner" aria-label={strings.shell.standalone.navigation}>
-                  <a href="/">{strings.shell.standalone.back}</a>
-                  {workspaceId !== undefined && (
-                    <>
-                      {" "}
-                      ·{" "}
-                      <a href={`/#workspace=${encodeURIComponent(workspaceId)}`}>
-                        {strings.shell.standalone.newThread}
-                      </a>
-                    </>
-                  )}
-                </nav>
-              )}
-              {standalone && !launching && view === undefined && views.error === undefined && (
-                <div className="omfp-banner" data-tone="error" role="alert">
-                  {appView === undefined
-                    ? strings.shell.standalone.invalidAddress
-                    : workspaceId === undefined
-                      ? strings.shell.launch.unknownWorkspace(appView.workspace)
-                      : strings.shell.layout.noView(workspaceApp.viewId)}
-                </div>
-              )}
-              {views.error !== undefined && (
-                <div className="omfp-banner" data-tone="error" role="alert" data-testid="view-error">
-                  {strings.shell.frame.invalidView(views.error)}
-                </div>
-              )}
-              <InitErrors errors={init.errors} />
-              {!standalone && <NoFlavorHint settings={settings} />}
-              {settings.error !== null && settings.error !== undefined && (
-                <div className="omfp-banner" data-tone="error" role="alert" data-testid="settings-error">
-                  {strings.shell.settings.error(settings.error)}
-                </div>
-              )}
-              <main className="omfp-shell" data-testid="shell">
-                {breakpoint === "narrow" && left && <LeftStrip />}
-                {left && (
-                  <aside
-                    ref={asideRef}
-                    id={LEFT_COLUMN_ID}
-                    className="omfp-frame__left"
-                    data-testid="left-column"
-                    {...{ [THREADS_ATTRIBUTE]: "" }}
-                    data-open={(breakpoint !== "wide" && leftOpen) || undefined}
-                    data-collapsed={collapsed || undefined}
-                    hidden={collapsed}
-                  >
-                    <div className="omfp-frame__threads">
-                      {leftSlot === THREADS_REFERENCE ? (
-                        <WidgetBoundary reference={THREADS_REFERENCE}>
-                          <ThreadsWidget reveal={revealColumn} />
-                        </WidgetBoundary>
-                      ) : (
-                        <WidgetSlot
-                          reference={leftSlot}
-                          props={NO_PROPS}
-                          path="shell.left"
-                          workspaceId={workspaceId}
-                          views={state}
-                          registry={registry}
-                        />
-                      )}
-                    </div>
-                    {breakpoint === "wide" && (
-                      <div className="omfp-frame__left-foot">
-                        <HideThreadsButton />
-                        <DaemonVersion />
-                      </div>
+    <PageMarkScope value={updates?.mark ?? null}>
+      <DoorScope value={doorState}>
+        <WidgetRegistryScope value={registry}>
+          <CardWidgetScope value={CardWidgetView}>
+            <ShellSlotScope value={WidgetShellSlot}>
+              <div
+                ref={appRef}
+                className="omfp-app"
+                data-testid="app"
+                data-layout={breakpoint}
+                data-zen={zen.active || undefined}
+                data-views={state ? "daemon" : cached ? "cache" : "fallback"}
+                data-launching={(launching && !launched) || undefined}
+              >
+                <ConnectionBanner door={door} />
+                {updates !== undefined && <UpdateNotice updates={updates} />}
+                {standalone && (
+                  <nav className="omfp-banner" aria-label={strings.shell.standalone.navigation}>
+                    <a href="/">{strings.shell.standalone.back}</a>
+                    {workspaceId !== undefined && (
+                      <>
+                        {" "}
+                        ·{" "}
+                        <a href={`/#workspace=${encodeURIComponent(workspaceId)}`}>
+                          {strings.shell.standalone.newThread}
+                        </a>
+                      </>
                     )}
-                  </aside>
+                  </nav>
                 )}
-                {breakpoint === "wide" && !collapsed && left && <LeftSplitter aside={asideRef} />}
-                <div className="omfp-frame__main">
-                  {mainSlot === undefined ? (
-                    keeping.views.map((entry) => {
-                      const shown = !welcome && view !== undefined && entry.id === view.id;
-                      return (
-                        <Activity key={entry.key} mode={shown ? "visible" : "hidden"}>
-                          <ViewRenderer
-                            view={entry.view}
-                            registry={registry}
+                {standalone && !launching && view === undefined && views.error === undefined && (
+                  <div className="omfp-banner" data-tone="error" role="alert">
+                    {appView === undefined
+                      ? strings.shell.standalone.invalidAddress
+                      : workspaceId === undefined
+                        ? strings.shell.launch.unknownWorkspace(appView.workspace)
+                        : strings.shell.layout.noView(workspaceApp.viewId)}
+                  </div>
+                )}
+                {views.error !== undefined && (
+                  <div className="omfp-banner" data-tone="error" role="alert" data-testid="view-error">
+                    {strings.shell.frame.invalidView(views.error)}
+                  </div>
+                )}
+                <InitErrors errors={init.errors} />
+                {!standalone && <NoFlavorHint settings={settings} />}
+                {settings.error !== null && settings.error !== undefined && (
+                  <div className="omfp-banner" data-tone="error" role="alert" data-testid="settings-error">
+                    {strings.shell.settings.error(settings.error)}
+                  </div>
+                )}
+                <main className="omfp-shell" data-testid="shell">
+                  {breakpoint === "narrow" && left && <LeftStrip />}
+                  {left && (
+                    <aside
+                      ref={asideRef}
+                      id={LEFT_COLUMN_ID}
+                      className="omfp-frame__left"
+                      data-testid="left-column"
+                      {...{ [THREADS_ATTRIBUTE]: "" }}
+                      data-open={(breakpoint !== "wide" && leftOpen) || undefined}
+                      data-collapsed={collapsed || undefined}
+                      hidden={collapsed}
+                    >
+                      <div className="omfp-frame__threads">
+                        {leftSlot === THREADS_REFERENCE ? (
+                          <WidgetBoundary reference={THREADS_REFERENCE}>
+                            <ThreadsWidget reveal={revealColumn} />
+                          </WidgetBoundary>
+                        ) : (
+                          <WidgetSlot
+                            reference={leftSlot}
+                            props={NO_PROPS}
+                            path="shell.left"
                             workspaceId={workspaceId}
                             views={state}
-                            area={breakpoint === "mobile" ? (side ? area : "chat") : undefined}
-                            shown={shown}
+                            registry={registry}
                           />
-                        </Activity>
-                      );
-                    })
-                  ) : (
-                    <ShellSlot
-                      slot="main"
-                      reference={mainSlot}
+                        )}
+                      </div>
+                      {breakpoint === "wide" && (
+                        <div className="omfp-frame__left-foot">
+                          <HideThreadsButton />
+                          <DaemonVersion />
+                        </div>
+                      )}
+                    </aside>
+                  )}
+                  {breakpoint === "wide" && !collapsed && left && <LeftSplitter aside={asideRef} />}
+                  <div className="omfp-frame__main">
+                    {mainSlot === undefined ? (
+                      keeping.views.map((entry) => {
+                        const shown = !welcome && view !== undefined && entry.id === view.id;
+                        return (
+                          <Activity key={entry.key} mode={shown ? "visible" : "hidden"}>
+                            <ViewRenderer
+                              view={entry.view}
+                              registry={registry}
+                              workspaceId={workspaceId}
+                              views={state}
+                              area={breakpoint === "mobile" ? (side ? area : "chat") : undefined}
+                              shown={shown}
+                            />
+                          </Activity>
+                        );
+                      })
+                    ) : (
+                      <ShellSlot
+                        slot="main"
+                        reference={mainSlot}
+                        workspaceId={workspaceId}
+                        views={state}
+                        registry={registry}
+                      />
+                    )}
+                    {welcome && <Welcome />}
+                    {(mainSlot !== undefined || (view !== undefined && !hasMainSlot(view.tree))) && (
+                      <FloatingFile workspaceId={workspaceId} views={state} registry={registry} />
+                    )}
+                    <FloatingWidgets
+                      panels={views.panels}
                       workspaceId={workspaceId}
                       views={state}
                       registry={registry}
                     />
-                  )}
-                  {welcome && <Welcome />}
-                  {(mainSlot !== undefined || (view !== undefined && !hasMainSlot(view.tree))) && (
-                    <FloatingFile workspaceId={workspaceId} views={state} registry={registry} />
-                  )}
-                  <FloatingWidgets panels={views.panels} workspaceId={workspaceId} views={state} registry={registry} />
-                  <RevealedWidget
-                    view={view}
-                    phone={breakpoint === "mobile"}
-                    panels={views.panels}
-                    workspaceId={workspaceId}
-                    views={state}
-                    registry={registry}
-                  />
-                  <FrameModeLine
-                    appRef={appRef}
-                    bindings={bindings}
-                    views={modeViews}
-                    whichKey={whichKey}
-                    threadsCollapsed={collapsed}
-                    phone={breakpoint === "mobile"}
-                    app={app}
-                    standalone={standalone}
-                    slot={
-                      modeLineSlot === undefined ? undefined : (
-                        <ShellSlot
-                          slot="modeLine"
-                          reference={modeLineSlot}
-                          workspaceId={workspaceId}
-                          views={state}
-                          registry={registry}
-                        />
-                      )
-                    }
-                  />
-                </div>
-              </main>
-              <PaletteOverlay active={zen.active} phone={breakpoint === "mobile"} hint={zen.hint} />
-              <SidePanelCommand panel={sidePanel} />
-              {breakpoint === "mobile" && phoneBarSlot !== undefined && (
-                <PhoneBar key={phoneBarSlot} side={side} threads={left}>
-                  <ShellSlot
-                    slot="phoneBar"
-                    reference={phoneBarSlot}
-                    workspaceId={workspaceId}
-                    views={state}
-                    registry={registry}
-                  />
-                </PhoneBar>
-              )}
-              {left && <LeftColumnCommands breakpoint={breakpoint} />}
-              {view !== undefined && (
-                <SafetyNet view={view} workspaceId={workspaceId} views={state} registry={registry} />
-              )}
-              <Toasts />
-              <Login />
-              <StatusLiveRegion />
-              <DeleteWorkspaceDialog />
-              <ResetViewsDialog />
-              <CloseThreadDialog />
-              <GuestMediaDialog />
-              {!standalone && <HandoffWindow />}
-              <Help bindings={bindings} now={now} />
-              <Messages />
-              <Describe bindings={bindings} />
-              <PaletteWindow
-                key={workspaceId}
-                workspaceId={workspaceId}
-                state={palette}
-                views={modeViews}
-                phone={breakpoint === "mobile"}
-                standalone={standalone}
-              />
-              <GlobalCommands
-                viewIds={viewIds}
-                currentView={view?.id}
-                widgets={widgetReferences(registry, state)}
-                addWidget={addWidget}
-              />
-              <ViewAppCommand view={view} />
-              {!standalone && <ModusCommands modi={modi} active={modus?.id ?? GENERAL} />}
-              <PaneCommands />
-              <ContextMenuLayer />
-              <Notifier port={notifications} hasFocus={hasFocus} focusWindow={focusWindow} />
-              <PushCommand push={push} />
-              {!standalone && <AgentFiles />}
-              <AgentNotices />
-              <OpenedUrls />
-              <InitLoader workspaceId={workspaceId} views={state} />
-              <WindowRequests workspaceId={workspaceId} views={state} registry={registry} timers={checkTimers} />
-            </div>
-          </ShellSlotScope>
-        </CardWidgetScope>
-      </WidgetRegistryScope>
-    </DoorScope>
+                    <RevealedWidget
+                      view={view}
+                      phone={breakpoint === "mobile"}
+                      panels={views.panels}
+                      workspaceId={workspaceId}
+                      views={state}
+                      registry={registry}
+                    />
+                    <FrameModeLine
+                      appRef={appRef}
+                      bindings={bindings}
+                      views={modeViews}
+                      whichKey={whichKey}
+                      threadsCollapsed={collapsed}
+                      phone={breakpoint === "mobile"}
+                      app={app}
+                      standalone={standalone}
+                      slot={
+                        modeLineSlot === undefined ? undefined : (
+                          <ShellSlot
+                            slot="modeLine"
+                            reference={modeLineSlot}
+                            workspaceId={workspaceId}
+                            views={state}
+                            registry={registry}
+                          />
+                        )
+                      }
+                    />
+                  </div>
+                </main>
+                <PaletteOverlay active={zen.active} phone={breakpoint === "mobile"} hint={zen.hint} />
+                <SidePanelCommand panel={sidePanel} />
+                {breakpoint === "mobile" && phoneBarSlot !== undefined && (
+                  <PhoneBar key={phoneBarSlot} side={side} threads={left}>
+                    <ShellSlot
+                      slot="phoneBar"
+                      reference={phoneBarSlot}
+                      workspaceId={workspaceId}
+                      views={state}
+                      registry={registry}
+                    />
+                  </PhoneBar>
+                )}
+                {left && <LeftColumnCommands breakpoint={breakpoint} />}
+                {view !== undefined && (
+                  <SafetyNet view={view} workspaceId={workspaceId} views={state} registry={registry} />
+                )}
+                <Toasts />
+                <Login />
+                <StatusLiveRegion />
+                <DeleteWorkspaceDialog />
+                <ResetViewsDialog />
+                <CloseThreadDialog />
+                <GuestMediaDialog />
+                {!standalone && <HandoffWindow />}
+                <Help bindings={bindings} now={now} />
+                <Messages />
+                <Describe bindings={bindings} />
+                <PaletteWindow
+                  key={workspaceId}
+                  workspaceId={workspaceId}
+                  state={palette}
+                  views={modeViews}
+                  phone={breakpoint === "mobile"}
+                  standalone={standalone}
+                />
+                <GlobalCommands
+                  viewIds={viewIds}
+                  currentView={view?.id}
+                  widgets={widgetReferences(registry, state)}
+                  addWidget={addWidget}
+                />
+                <ViewAppCommand view={view} />
+                {!standalone && <ModusCommands modi={modi} active={modus?.id ?? GENERAL} />}
+                <PaneCommands />
+                <ContextMenuLayer />
+                <Notifier port={notifications} hasFocus={hasFocus} focusWindow={focusWindow} />
+                <PushCommand push={push} />
+                {!standalone && <AgentFiles />}
+                <AgentNotices />
+                <OpenedUrls />
+                <InitLoader workspaceId={workspaceId} views={state} />
+                <WindowRequests workspaceId={workspaceId} views={state} registry={registry} timers={checkTimers} />
+              </div>
+            </ShellSlotScope>
+          </CardWidgetScope>
+        </WidgetRegistryScope>
+      </DoorScope>
+    </PageMarkScope>
   );
 }
 

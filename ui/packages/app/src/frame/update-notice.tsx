@@ -7,6 +7,7 @@
 import { Button } from "@omfp/kit";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { reportError, reportSuccess, useCommand, useHost, useIndex, useSupports } from "../sdk/index.ts";
+import { isPageOutdated } from "../sdk/release.tsx";
 import { strings } from "../strings/index.ts";
 import { hasDrafts, ReloadFailure, type Updates } from "./updates.ts";
 
@@ -25,7 +26,7 @@ export function UpdateNotice({ updates }: { readonly updates: Updates }): ReactN
   const [status, setStatus] = useState<"ready" | "leaving" | "reloadFailed" | ReloadFailure["reason"]>("ready");
 
   const served = release?.web ?? null;
-  const outdated = updates.mark !== null && served !== null && served !== updates.mark;
+  const outdated = isPageOutdated(updates.mark, release);
 
   const reload = useCallback(() => {
     if (leaving.current) return;

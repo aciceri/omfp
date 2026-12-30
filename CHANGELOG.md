@@ -18,6 +18,7 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 *AI-assisted hidden chat fix note by Claude (Fable 5.2, `claude-fable-5-2`). Reasoning effort 80.*
 *AI-assisted notes on busy icon buttons and composer parts' draft panels by Claude (Opus 5.6, `claude-opus-5-6`). Reasoning effort max.*
 *AI-assisted note on views as Android apps by Claude (Fable 5.2, `claude-fable-5-2`). Reasoning effort max.*
+*AI-assisted note on keeping loaded modules in outdated windows by Antigravity (Gemini).*
 
 ### Added
 
@@ -153,6 +154,11 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 - On desktop, returning to a pending first message lets you type a follow-up as soon as the chat opens.
   Moving to another field while the chat loads cancels that focus change.
 - On desktop, a failed send or a lost reply no longer puts the error notice over the Start or Send button.
+- Open windows waiting to reload after an `omfp evolve` update no longer break with missing `omfp/sdk` or `omfp/kit`
+  export errors (such as `Init file the user's init.ts failed … does not provide an export named 'focusComposer'`).
+  Outdated windows—and reconnecting windows before `index` confirms the restarted daemon's release—now keep their
+  already-loaded init registrations and rendered widgets intact until reloaded instead of importing modules built for a
+  newer bundle.
 - An icon button spins while it is busy, as other buttons do (`isPending` of `IconButton`, `omfp/kit`).
 - A long chat read far above its end no longer turns into `Widget omfp:chat failed` (React error #185) when it is
   hidden, as on a phone by switching to **Side** after a change of view or tab. Messages out of sight keep the

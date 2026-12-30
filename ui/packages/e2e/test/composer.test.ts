@@ -260,6 +260,62 @@ async function closeSwitcher(j: Journey): Promise<void> {
   await j.gone("[data-testid=model-switcher-dialog]");
 }
 
+// spec: UI-2179, UI-1971, PRT-753
+test(
+  "another window can start the same Antigravity account and keep its own row",
+  async () => {
+    const j = await start("two-starts", {
+      folders: ["alpha"],
+      model: { native: "alpha" },
+      size: { width: 1144, height: 850 },
+    });
+    const workspaceId = await j.workspaceId("alpha");
+    const dir = mkdtempSync(join(j.dir, "profiles-"));
+    const profiles = installProfiles(dir, join(j.home, "alpha"));
+    profiles.write([{ ...profiles.antigravity, id: "Work", account: "local", tools: "omfp" }], "Mac");
+    copyFileSync(join(dir, "harnesses.json"), join(j.dir, "config", "harnesses.json"));
+    const {
+      profiles: [profile],
+    } = await j.call<HarnessCatalog>("harnesses.list", { workspaceId });
+    if (!profile) throw new Error("Expected the test workspace to offer Antigravity.");
+    await j.click("[data-testid=add-thread]");
+    await j.click("[data-testid=model-switcher]:enabled");
+    await j.click("[role=option]", "Work · Antigravity");
+    await closeSwitcher(j);
+    await pickFile(j);
+    const release = await holdRequest(j, "harnesses.create");
+    await j.type(FIELD, "Check the attached image", { enter: true });
+    await j.element("html[data-held-composer-request='harnesses.create']");
+    // A separate socket wins the race to publish an untitled thread on the same account.
+    const other = await j.call<ThreadSummary>("harnesses.create", {
+      workspaceId,
+      offer: profile.offer,
+      access: "full",
+    });
+    const otherRow = `[data-testid=thread-row][data-thread-id="${other.id}"]`;
+    await j.element(otherRow);
+    await j.element("[data-testid=draft-thread][aria-current=true]");
+    await release("hold-reply");
+    await j.element("html[data-held-receipts='1']");
+    const ownRow = `[data-testid=thread-row]:not([data-thread-id="${other.id}"])`;
+    await j.element(`${ownRow}[aria-current=true]`);
+    expect(await j.texts("[data-testid=draft-thread]")).toEqual([]);
+    expect(await j.texts("[data-testid=thread-row]")).toHaveLength(2);
+    await j.element(STATUS, "Starting thread…");
+    await j.element(`${ATTACHMENT} img`);
+    await j.screenshot("before-receipt");
+    await j.click(otherRow);
+    await j.element(`${otherRow}[aria-current=true]`);
+    expect(await deliverReceipt(j, "oldest")).toBe(0);
+    await j.element(`[data-testid=thread][data-thread-id="${other.id}"]`);
+    expect(await j.session.execute("return document.querySelector(arguments[0]).value", [FIELD])).toBe("");
+    await j.click(ownRow);
+    await j.element("[data-testid=message]", "Check the attached image");
+    expect((await j.call<ThreadList>("threads.list", {})).threads).toHaveLength(2);
+  },
+  JOURNEY_MS,
+);
+
 function modelsAt(baseUrl: string) {
   const models = [
     { id: "one", name: "First model" },

@@ -345,6 +345,37 @@ describe("a new chat's switcher", () => {
     await shown("Big 5medium");
     expect(screen.queryAllByTestId("models-login")).toHaveLength(0);
   });
+
+  // spec: UI-2050, UI-2140
+  test("never displays Pi's default model while native accounts are loading or after harnesses.list fails", async () => {
+    const pending = Promise.withResolvers<unknown>();
+    const glm = { id: "glm-5.4", name: "GLM 5.4", provider: "zai", isDefault: true };
+    openDraft({
+      "harnesses.list": pending.promise,
+      "auth.models": { models: [glm] },
+    });
+    // While harnesses.list is still pending (e.g. cold allowance probe), never flash GLM 5.4 / Pi.
+    await shown("Loading accounts…");
+    expect(switcher().textContent).not.toContain("GLM 5.4");
+
+    // Once harnesses.list resolves with a frontier automatic choice, it goes straight to that model.
+    await act(async () => {
+      pending.resolve(automatic);
+    });
+    await shown("Big 5medium");
+    cleanup();
+
+    // If harnesses.list fails, show Select account instead of falling back to Pi's GLM 5.4; explicit Pi pick still works.
+    const failed = openDraft({
+      "harnesses.list": Promise.reject(new Error("offline")),
+      "auth.models": { models: [glm] },
+    });
+    await shown("Select account");
+    expect(switcher().textContent).not.toContain("GLM 5.4");
+    await pick(failed.user, /^Pi/);
+    await shown("GLM 5.4");
+    expect(failed.host.window.get(DRAFT_THREAD)).toEqual({ workspaceId: "w1", pi: true });
+  });
 });
 
 describe("an existing chat's switcher", () => {

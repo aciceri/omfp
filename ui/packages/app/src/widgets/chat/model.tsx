@@ -387,6 +387,11 @@ export function DraftSwitcher({ draft }: { draft: DraftThread }): ReactNode {
 
   const offered = useSupports("harnesses.models");
   const answered = useCall("harnesses.models", harness && offered ? { workspaceId, offer: harness.offer } : null);
+  // Do not display Pi (e.g. GLM 5.4) on an undecided draft while native accounts are loading, failed, or pending a
+  // default/manual choice; Pi only becomes the implicit switcher model once the catalog confirms no default.
+  const awaitingAccounts =
+    native && undecided(draft) && ((catalog === undefined && !failed) || (preset !== undefined && preset !== "choose"));
+  const blocked = native && undecided(draft) && (catalog === undefined || failed || preset !== undefined);
   const piDetails = useThreadDetails(undefined, pi && harness === undefined);
   const models = harness
     ? decodeModels(answered.data).map(modelOption).map(nativeOption)
@@ -413,7 +418,6 @@ export function DraftSwitcher({ draft }: { draft: DraftThread }): ReactNode {
     });
   }, [goneModel, goneLevel, creating, draft, setDraft]);
 
-  const blocked = preset === "choose" && undecided(draft);
   const noModels = !blocked && harness === undefined && pi && piDetails.modelsLoaded && models.length === 0;
   const changeOpen = (next: boolean) => {
     setOpen(next);
@@ -486,30 +490,34 @@ export function DraftSwitcher({ draft }: { draft: DraftThread }): ReactNode {
     <>
       <Switcher
         fallback={
-          blocked
-            ? header.chooseAccount
-            : harness
-              ? header.profileTitle(harness.identity)
-              : pi
-                ? noModels
-                  ? header.noModels
-                  : text.piDefault
-                : header.chooseAccount
+          awaitingAccounts
+            ? header.loadingAccounts
+            : blocked
+              ? header.chooseAccount
+              : harness
+                ? header.profileTitle(harness.identity)
+                : pi
+                  ? noModels
+                    ? header.noModels
+                    : text.piDefault
+                  : header.chooseAccount
         }
         owner={harness ? header.profileName(harness.identity) : pi && !blocked ? header.pi : undefined}
         models={blocked ? [] : models}
         empty={
-          blocked || (harness === undefined && !pi)
-            ? header.chooseAccount
-            : harness && !offered
-              ? text.noList
-              : harness && answered.error !== undefined
-                ? text.listFailed
-                : noModels
-                  ? header.noModels
-                  : settled
-                    ? text.noList
-                    : text.loading
+          awaitingAccounts
+            ? header.loadingAccounts
+            : blocked || (harness === undefined && !pi)
+              ? header.chooseAccount
+              : harness && !offered
+                ? text.noList
+                : harness && answered.error !== undefined
+                  ? text.listFailed
+                  : noModels
+                    ? header.noModels
+                    : settled
+                      ? text.noList
+                      : text.loading
         }
         model={blocked ? undefined : (draft.model ?? effective?.value)}
         levels={blocked ? [] : levels}

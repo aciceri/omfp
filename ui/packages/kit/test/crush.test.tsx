@@ -23,6 +23,7 @@ import {
   HelpDialog,
   HelpRow,
   HelpSection,
+  IconButton,
   InteractionCard,
   Log,
   Markdown,
@@ -95,6 +96,26 @@ describe("Button", () => {
     expect(button.querySelector(".omfp-button__spinner")).not.toBeNull();
     await user.click(button);
     expect(onPress).not.toHaveBeenCalled();
+  });
+
+  // spec: UI-149
+  test("a busy icon button spins in place of its icon and ignores presses", async () => {
+    const user = userEvent.setup();
+    const onPress = mock(() => undefined);
+    const button = (busy: boolean) => (
+      <IconButton label="Rescan" icon={<svg data-testid="icon" />} isPending={busy} onPress={onPress} />
+    );
+    const { rerender } = render(button(true));
+    const shown = screen.getByRole("button");
+    expect(shown.querySelector(".omfp-button__spinner")).not.toBeNull();
+    expect(screen.queryByTestId("icon")).toBeNull();
+    await user.click(shown);
+    expect(onPress).not.toHaveBeenCalled();
+    rerender(button(false));
+    expect(shown.querySelector(".omfp-button__spinner")).toBeNull();
+    expect(screen.queryByTestId("icon")).not.toBeNull();
+    await user.click(shown);
+    expect(onPress).toHaveBeenCalledTimes(1);
   });
 });
 

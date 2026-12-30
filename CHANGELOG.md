@@ -15,6 +15,7 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 *AI-assisted migration and harness notes by OpenAI Codex (GPT-6). Reasoning effort unavailable.*
 *AI-assisted context menu notes by OpenAI Codex (GPT-6). Reasoning effort unavailable.*
 *AI-assisted hidden chat fix note by Claude (Fable 5.2, `claude-fable-5-2`). Reasoning effort 80.*
+*AI-assisted note on busy icon buttons by Claude (Opus 5.6, `claude-opus-5-6`). Reasoning effort max.*
 
 ### Added
 
@@ -138,6 +139,7 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Fixed
 
+- An icon button spins while it is busy, as other buttons do (`isPending` of `IconButton`, `omfp/kit`).
 - A long chat read far above its end no longer turns into `Widget omfp:chat failed` (React error #185) when it is
   hidden, as on a phone by switching to **Side** after a change of view or tab. Messages out of sight keep the
   heights they were measured with.

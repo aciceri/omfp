@@ -61,7 +61,8 @@ export interface IconButtonProps extends Omit<ButtonProps, "children" | "aria-la
   icon: ReactNode;
 }
 
-/** A square button that shows only an icon (UI-149); `label` names it for screen readers. */
+/** A square button that shows only an icon (UI-149), a spinning one while `isPending`; `label` names it for screen
+ * readers. */
 export function IconButton({ label, icon, variant = "quiet", size = "sm", className, ...props }: IconButtonProps) {
   return (
     <AriaButton
@@ -72,7 +73,7 @@ export function IconButton({ label, icon, variant = "quiet", size = "sm", classN
       data-size={size}
     >
       <span className="omfp-icon" aria-hidden="true">
-        {icon}
+        {props.isPending === true ? <Icon name="loader-circle" className="omfp-button__spinner" /> : icon}
       </span>
     </AriaButton>
   );

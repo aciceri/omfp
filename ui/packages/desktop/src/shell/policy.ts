@@ -172,8 +172,13 @@ export function savesDownload(url: string, origin: string): boolean {
 }
 
 /** Only conversation exports cross the app origin boundary (UI-1728). */
-export function savesRemoteExport(url: string, file: string, panel: string | undefined): boolean {
-  return panel !== undefined && /^[\p{L}\p{N}-]{1,80}\.md$/u.test(file) && savesDownload(url, panel);
+export function savesRemoteExport(url: string, file: string, panel: string | undefined, mime: string): boolean {
+  return (
+    panel !== undefined &&
+    /^text\/markdown(?:\s*;|$)/i.test(mime) &&
+    /^[\p{L}\p{N}-]{1,80}\.md$/u.test(file) &&
+    savesDownload(url, panel)
+  );
 }
 
 /** Where a download named `name` goes in `directory`: the name, else `name (1).ext`, `name (2).ext`, … (UI-791). */

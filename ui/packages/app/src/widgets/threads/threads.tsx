@@ -35,12 +35,12 @@ import { INDEX_TOPIC, type ThreadSummary, type Workspace } from "@omfp/protocol"
 import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ImportRow } from "../../frame/remote.tsx";
 import { modeAt } from "../../keymap/handler.ts";
+import { useVisibleThreadId, visibleThreadId } from "../../sdk/actions.ts";
 import {
   currentWorkspaceId,
   DELETE_WORKSPACE,
   DRAFT_THREAD,
   FOCUS_COMPOSER,
-  SELECTED_THREAD,
   useCall,
   useCommand,
   useCurrentWorkspaceId,
@@ -96,8 +96,7 @@ export function ThreadsWidget({
 }: WidgetProps & { readonly reveal?: () => void; imports?: readonly ImportRow[] }): ReactNode {
   const threads = useThreadList();
   const workspaces = useWorkspaceList();
-  const [selected] = useWindowState(SELECTED_THREAD);
-  const [remote] = useWindowState(REMOTE_TARGET);
+  const selected = useVisibleThreadId();
   const [query] = useWindowState(THREAD_QUERY);
   const [collapsed] = useWindowState(COLLAPSED_WORKSPACES);
   const [collapsedParents] = useWindowState(COLLAPSED_PARENTS);
@@ -196,7 +195,7 @@ export function ThreadsWidget({
             filter={filter}
             byId={byId}
             seen={seen}
-            selected={remote ? undefined : selected}
+            selected={selected}
             counts={counts}
             drag={drag}
             start={start}
@@ -298,7 +297,7 @@ function useStepCommands(
         current.sections,
         current.collapsed,
         current.filter,
-        host.window.get(SELECTED_THREAD),
+        visibleThreadId(host),
         currentWorkspaceId(host),
         move,
       );
@@ -364,9 +363,7 @@ function useSectionCommands(root: RefObject<HTMLElement | null>): void {
     run: () => {
       const element = inColumn();
       const threadId =
-        element === null
-          ? host.window.get(SELECTED_THREAD)
-          : element.closest<HTMLElement>("[data-thread-id]")?.dataset.threadId;
+        element === null ? visibleThreadId(host) : element.closest<HTMLElement>("[data-thread-id]")?.dataset.threadId;
       const workspaceId = sectionOf(element);
       if (threadId !== undefined) {
         void actions.remove(threadId);

@@ -190,6 +190,12 @@ function useOpenNotice(): () => void {
   return open;
 }
 
+/** Keep local notices below the peer while the local mode line and its key bindings are hidden (UI-1727). */
+export function RemoteNotice(): ReactNode {
+  const open = useOpenNotice();
+  return <NoticeSlot bindings={[]} open={open} />;
+}
+
 /** The newest notice and how many more wait behind it. */
 function NoticeSlot({ bindings, open }: { bindings: readonly Binding[]; open: () => void }): ReactNode {
   const [shown] = useWindowState(NOTICES);

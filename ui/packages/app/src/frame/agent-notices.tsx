@@ -11,7 +11,8 @@
  */
 
 import { type ReactNode, useEffect, useRef } from "react";
-import { type NoticeRequest, type OmfpHost, SELECTED_THREAD, useHost, useSnapshot } from "../sdk/index.ts";
+import { visibleThreadId } from "../sdk/actions.ts";
+import { type NoticeRequest, type OmfpHost, useHost, useSnapshot } from "../sdk/index.ts";
 import { strings } from "../strings/index.ts";
 
 /** Hands a notification to the window's notices, naming its thread when the window does not show it. */
@@ -19,7 +20,7 @@ function notifyAbout(host: OmfpHost, request: NoticeRequest): void {
   const { threadId, title } = request;
   const thread = threadId === undefined ? undefined : host.frames.getSnapshot().index.threads.get(threadId);
   const named =
-    thread === undefined || host.window.get(SELECTED_THREAD) === threadId
+    thread === undefined || visibleThreadId(host) === threadId
       ? title
       : strings.shell.notices.agentTitle(thread.title, title);
   host.notices.notify({ ...request, title: named }, "info", { onThread: true });

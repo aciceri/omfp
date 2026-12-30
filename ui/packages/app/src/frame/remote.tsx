@@ -43,25 +43,29 @@ export function useRemoteWorkspaces(enabled: boolean) {
   const methods = useSettings().remoteIndexes;
   // Settings snapshots recreate arrays. Restart only when the actual set of imports changes.
   const key = enabled ? (methods?.join(" ") ?? "") : "";
-  const connected = useConnection().kind === "connected";
-  const [rows, setRows] = useState<Record<string, ImportRow>>({});
+  // A new hello confirms only the local connection. Each peer must answer on it before
+  // its cached row can become interactive, even if React batched the disconnect and hello.
+  const connection = useConnection();
+  type Cache = Record<string, { connection: typeof connection; row: ImportRow }>;
+  const [rows, setRows] = useState<Cache>({});
   const latest = useRef(rows);
   const [target, setTarget] = useWindowState(REMOTE_TARGET);
   useEffect(() => {
     const names = key ? key.split(" ") : [];
-    const publish = (next: Record<string, ImportRow>) => {
+    const publish = (next: Cache) => {
       latest.current = next;
       setRows(next);
     };
     const kept = Object.entries(latest.current).filter(([method]) => names.includes(method));
     if (kept.length !== Object.keys(latest.current).length) publish(Object.fromEntries(kept));
-    if (!connected || !names.length) return;
+    if (connection.kind !== "connected" || !names.length) return;
     let active = true;
     const pending = new Set<string>();
     const read = async (method: string) => {
       if (pending.has(method) || !method.startsWith("remote.index.")) return;
       pending.add(method);
-      const previous = latest.current[method];
+      const cached = latest.current[method];
+      const previous = cached?.row;
       let next: ImportRow | undefined;
       try {
         const row = await callUser<RemoteWorkspaceIndex>(host, method);
@@ -71,8 +75,8 @@ export function useRemoteWorkspaces(enabled: boolean) {
       } finally {
         pending.delete(method);
       }
-      if (active && next && JSON.stringify(next) !== JSON.stringify(previous))
-        publish({ ...latest.current, [method]: next });
+      if (active && next && (cached?.connection !== connection || JSON.stringify(next) !== JSON.stringify(previous)))
+        publish({ ...latest.current, [method]: { connection, row: next } });
     };
     const refresh = () => {
       for (const method of names) void read(method);
@@ -83,11 +87,12 @@ export function useRemoteWorkspaces(enabled: boolean) {
       active = false;
       stop();
     };
-  }, [host, connected, key]);
+  }, [host, connection, key]);
   const imports = enabled
     ? (methods ?? []).flatMap((method) => {
-        const row = rows[method];
-        return row ? [connected ? row : { ...row, online: false }] : [];
+        const cached = rows[method];
+        if (!cached) return [];
+        return [cached.connection === connection ? cached.row : { ...cached.row, online: false }];
       })
     : [];
   const current = imports.find((row) => row.method === target?.method && row.workspaceId === target.workspaceId);

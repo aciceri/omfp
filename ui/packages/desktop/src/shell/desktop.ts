@@ -616,11 +616,11 @@ const saving = new Set<string>();
  */
 function downloads(
   target: Session,
-  saves: (url: string, contents: Electron.WebContents, file: string) => boolean,
+  saves: (url: string, contents: Electron.WebContents, file: string, mime: string) => boolean,
   host: (contents: Electron.WebContents) => Host | undefined,
 ): void {
   target.on("will-download", (_event, item, contents) => {
-    if (!saves(item.getURL(), contents, item.getFilename())) {
+    if (!saves(item.getURL(), contents, item.getFilename(), item.getMimeType())) {
       item.cancel();
       return;
     }
@@ -781,9 +781,9 @@ function setupSessions(): void {
   guestPermissions(guests, sites);
   downloads(
     own,
-    (url, contents, file) =>
+    (url, contents, file, mime) =>
       savesDownload(url, new URL(contents.getURL()).origin) ||
-      savesRemoteExport(url, file, pageHost(contents)?.remotePanel),
+      savesRemoteExport(url, file, pageHost(contents)?.remotePanel, mime),
     pageHost,
   );
   downloads(guests, () => true, guestHost);

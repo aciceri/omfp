@@ -82,7 +82,7 @@ import { InitErrors, InitLoader, useInit } from "./init.tsx";
 import { useAddWidget, widgetReferences } from "./layout.tsx";
 import { Login } from "./login.tsx";
 import { Messages } from "./messages.tsx";
-import { useMode, WindowModeLine } from "./mode-line.tsx";
+import { RemoteNotice, useMode, WindowModeLine } from "./mode-line.tsx";
 import type { NotificationPort } from "./notifications.ts";
 import { Notifier } from "./notifier.tsx";
 import { OpenedUrls } from "./opened-urls.tsx";
@@ -392,6 +392,7 @@ export function Frame({
               {remote && (
                 <div className="omfp-frame__main">
                   <RemotePanel row={remote} collapsed={collapsed} phone={breakpoint === "mobile"} />
+                  <RemoteNotice />
                 </div>
               )}
               <Activity mode={remote ? "hidden" : "visible"}>

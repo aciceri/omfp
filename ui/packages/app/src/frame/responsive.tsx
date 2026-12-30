@@ -9,13 +9,14 @@ import { ModeButton, type StripItem, ThreadStrip, useMediaQuery, useWidthClass }
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
 import { THREADS_ATTRIBUTE } from "../keymap/handler.ts";
+import { useVisibleThreadId } from "../sdk/actions.ts";
 import {
   DRAFT_THREAD,
   REVEAL_WIDGET,
-  SELECTED_THREAD,
   useCommand,
   useHost,
   useSnapshot,
+  useThreadActions,
   useThreads,
   useWindowState,
 } from "../sdk/index.ts";
@@ -79,7 +80,7 @@ function focusColumn(column: HTMLElement | null): void {
 export function useLeftDrawer(breakpoint: Breakpoint, aside: RefObject<HTMLElement | null>): void {
   const [open, setOpen] = useWindowState(LEFT_OPEN);
   const [, setArea] = useWindowState(MOBILE_AREA);
-  const [selected] = useWindowState(SELECTED_THREAD);
+  const selected = useVisibleThreadId();
   const [draft] = useWindowState(DRAFT_THREAD);
   const [reveal] = useWindowState(REVEAL_WIDGET);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new selection (or draft) closes the drawer and shows the chat.
@@ -289,7 +290,8 @@ export function SidePanelButton({ panel }: { panel: string }): ReactNode {
 /** The strip of a narrow frame (UI-201): brand, toggle, and the threads needing the user or running. */
 export function LeftStrip(): ReactNode {
   const [open, setOpen] = useWindowState(LEFT_OPEN);
-  const [selected, select] = useWindowState(SELECTED_THREAD);
+  const selected = useVisibleThreadId();
+  const { select } = useThreadActions();
   const threads = useThreads();
   const items = useMemo(
     (): StripItem[] =>
@@ -311,7 +313,7 @@ export function LeftStrip(): ReactNode {
       toggleLabel={open ? text.hideThreads : text.showThreads}
       controls={LEFT_COLUMN_ID}
       threads={items}
-      onSelect={(id) => select(id)}
+      onSelect={select}
     />
   );
 }

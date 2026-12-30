@@ -324,6 +324,33 @@ test("unchanged peer snapshots do not re-render the frame or restart polling wit
 });
 
 // spec: UI-1726, UI-1727
+test("a local reconnect keeps the cached panel inert until the peer answers again", async () => {
+  const { client, flush } = inWorkspace();
+  client.answers.set("user.call", () => imported);
+  client.index({
+    workspaces: [workspace("w1")],
+    threads,
+    settings: { ...FLAVOR_SETTINGS, remoteIndexes: ["remote.index.example"] },
+  });
+  flush();
+  fireEvent.click(await screen.findByText("Publish"));
+  const panel = screen.getByTestId("remote-workspace");
+  expect(panel.hasAttribute("inert")).toBe(false);
+  client.model.setConnection({ kind: "reconnecting", attempt: 1, retryInMs: 1000, error: "closed" });
+  client.notify();
+  flush();
+  expect(panel.hasAttribute("inert")).toBe(true);
+  const fresh = Promise.withResolvers<typeof imported>();
+  client.answers.set("user.call", () => fresh.promise);
+  client.connected();
+  flush();
+  expect(screen.getByTestId("remote-workspace") === panel).toBe(true);
+  expect(panel.hasAttribute("inert")).toBe(true);
+  await act(async () => fresh.resolve(imported));
+  expect(panel.hasAttribute("inert")).toBe(false);
+});
+
+// spec: UI-1726, UI-1727
 test("a reconnecting import keeps its frame and list until removed or definitively refused", async () => {
   let poll!: () => void;
   const { client, flush } = inWorkspace(

@@ -28,13 +28,16 @@ import {
 test("only the active remote panel can export a Markdown blob", () => {
   const origin = "https://build.test";
   const url = "blob:https://build.test/uuid";
-  expect(savesRemoteExport(url, "notes.md", origin)).toBe(true);
-  expect(savesRemoteExport(url, "notes.md", undefined)).toBe(false);
-  expect(savesRemoteExport(url, "notes.md", "https://build.test:8443")).toBe(false);
-  expect(savesRemoteExport("blob:https://guest.test/uuid", "notes.md", origin)).toBe(false);
-  expect(savesRemoteExport("https://build.test/notes.md", "notes.md", origin)).toBe(false);
-  expect(savesRemoteExport(url, "notes.md.exe", origin)).toBe(false);
-  expect(savesRemoteExport(url, "../notes.md", origin)).toBe(false);
+  expect(savesRemoteExport(url, "notes.md", origin, "text/markdown")).toBe(true);
+  expect(savesRemoteExport(url, "notes.md", undefined, "text/markdown")).toBe(false);
+  expect(savesRemoteExport(url, "notes.md", "https://build.test:8443", "text/markdown")).toBe(false);
+  expect(savesRemoteExport("blob:https://guest.test/uuid", "notes.md", origin, "text/markdown")).toBe(false);
+  expect(savesRemoteExport("https://build.test/notes.md", "notes.md", origin, "text/markdown")).toBe(false);
+  expect(savesRemoteExport(url, "notes.md.exe", origin, "text/markdown")).toBe(false);
+  expect(savesRemoteExport(url, "../notes.md", origin, "text/markdown")).toBe(false);
+  expect(savesRemoteExport(url, "notes.md", origin, "text/markdown;charset=utf-8")).toBe(true);
+  expect(savesRemoteExport(url, "notes.md", origin, "text/html")).toBe(false);
+  expect(savesRemoteExport(url, "notes.md", origin, "text/markdown-other")).toBe(false);
 });
 
 test("a daemon that cannot start shows its error and log tail in a data: page", () => {

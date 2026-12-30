@@ -352,7 +352,9 @@ async function createThread(
     ephemeral ||
     parent !== undefined ||
     explicitApproval !== undefined;
-  const wantsNative = !piOnly && (spawningThread?.row.harness !== undefined || call.client === "omfp/cli");
+  const wantsNative =
+    !piOnly &&
+    (spawningThread?.row.harness !== undefined || (spawningThread === undefined && call.client !== "omfp/web"));
   if (wantsNative) {
     const workspace = k.workspaces.require(workspaceId);
     const { profiles, preferences } = machine(k.paths.configDir, workspace.path);

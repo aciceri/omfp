@@ -204,10 +204,20 @@ test("CLI and native-agent thread spawning preserve frontier intelligence instea
     const catalog = await web.call("harnesses.list", { workspaceId: wsId });
     const workOffer = catalog.profiles.find((p) => p.identity.id === "Work")?.offer ?? "";
 
-    // 1. CLI `threads.create` without explicit Pi model picks the live frontier native harness & model.
+    // 1. CLI and non-web callers (e.g. omfp/buddy, plugins) calling `threads.create` without explicit Pi model
+    // pick the live frontier native harness & model instead of falling back to Pi.
     const cliThread = await cli.call("threads.create", { workspace: { id: wsId }, title: "CLI frontier" });
     expect(cliThread.harness?.id).toBe("Home");
     expect(await web.call("thread.state", { threadId: cliThread.id })).toMatchObject({ model: { id: home.model } });
+
+    const buddy = client(live.daemon, { name: "omfp/buddy" });
+    try {
+      const buddyThread = await buddy.call("threads.create", { workspace: { id: wsId }, title: "Buddy frontier" });
+      expect(buddyThread.harness?.id).toBe("Home");
+      expect(await web.call("thread.state", { threadId: buddyThread.id })).toMatchObject({ model: { id: home.model } });
+    } finally {
+      buddy.close();
+    }
 
     // 2. Native thread spawning via CLI (`spawningThreadId`) uses live frontier when available,
     // and keeps its own profile & stored model when allowances are stale (never falling back to Pi).

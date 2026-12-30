@@ -11,5 +11,5 @@
     <!-- The activity that only hands a finished sign-in back draws nothing. -->
     <style name="Omfp.Unseen" parent="android:Theme.Translucent.NoTitleBar" />
 
-    <color name="icon_background">#12141A</color>
+    <!-- The colour behind the icon, `icon_background`, comes from the build: a view's app may have its own. -->
 </resources>

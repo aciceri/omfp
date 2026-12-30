@@ -17,12 +17,14 @@ lint:
 
 check: test lint
 
-# A debug build, signed with the key Android keeps on this machine for that.
-debug:
-    {{gradle}} :app:assembleDebug
+# Signed with the key Android keeps on this machine for that. With a file `view` that describes the app of a view
+# (README.md, "A view as an app"), it is that app.
+# A debug build: of omfp, or of the app of the view that `view` describes.
+debug view="":
+    {{gradle}} {{ if view == "" { "" } else { "-Pomfp.view=" + quote(view) } }} :app:assembleDebug
 
 # Puts the debug build on the device or emulator that `adb devices` shows.
-install: debug
+install view="": (debug view)
     adb install -r {{apk}}/debug/app-debug.apk
 
 [private]
@@ -35,24 +37,44 @@ signer:
 release build: signer
     {{gradle}} --no-configuration-cache -Pomfp.build={{build}} :core:test :app:lintDebug :app:assembleRelease :app:bundleRelease
 
-# Stops unless every sign-in service of gradle.properties names this app with the key that signed `file`: without that
-# the pages of the app are refused every passkey, and nothing says why.
+# One app for every description `<name>.properties` in `folder` (README.md, "A view as an app"), each a release with
+# build number `build`, signed and checked as `release` is. An app is handed over only once the built file says what
+# its description says: build/views/release/omfp-view-<name>.apk.
+# Signed releases of the apps of the views that `folder` describes.
+views build folder="views": signer
+    #!/bin/sh
+    set -eu
+    described=""
+    for description in "{{folder}}"/*.properties; do
+        test -f "$description" || continue
+        described="$described $(basename "$description" .properties)"
+        {{gradle}} --no-configuration-cache -Pomfp.build={{build}} -Pomfp.view="$description" \
+            :core:test :app:lintDebug :app:viewReleaseApk
+    done
+    test -n "$described" || { echo "{{folder}} describes no view: it holds no file named <name>.properties with the lines workspace, view and title (README.md, \"A view as an app\")." >&2; exit 1; }
+    echo "Built the apps of these views into build/views/release:$described"
+
+# Without that the pages of the app are refused every passkey, and nothing says why. The app of a view is an app of
+# its own to Android, with a name of its own, so each is asked about by its file.
+# Stops unless every sign-in service of gradle.properties names the app in `file` with the key that signed it.
 passkeys file=(apk / "release/app-release.apk"):
     #!/bin/sh
     set -eu
+    app=$("$ANDROID_HOME"/cmdline-tools/*/bin/apkanalyzer manifest application-id "{{file}}")
+    test -n "$app" || { echo "{{file}} does not say which app it is, so no sign-in service can be asked about it." >&2; exit 1; }
     signed=$("$ANDROID_HOME"/build-tools/*/apksigner verify --print-certs "{{file}}" \
         | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | tr 'a-f' 'A-F' | sed 's/../&:/g; s/:$//')
     test -n "$signed" || { echo "{{file}} is not signed, so no sign-in service can name it." >&2; exit 1; }
     services=$(sed -n 's/^omfp\.passkeyServices=//p' gradle.properties | tr ',' ' ')
     for service in $services; do
-        named=$(curl -fsS --max-redirs 0 "https://$service/.well-known/assetlinks.json" | jq -r '
-            .[] | select(.target.namespace == "android_app" and .target.package_name == "tech.okashi.omfp")
+        named=$(curl -fsS --max-redirs 0 "https://$service/.well-known/assetlinks.json" | jq -r --arg app "$app" '
+            .[] | select(.target.namespace == "android_app" and .target.package_name == $app)
                 | select(.relation | index("delegate_permission/common.get_login_creds"))
                 | .target.sha256_cert_fingerprints[]' | tr 'a-f' 'A-F') || named=""
-        echo "$named" | grep -qx "$signed" && { echo "$service names this app with the key of {{file}}."; continue; }
-        echo "$service does not name this app with the key that signed {{file}}, so its passkeys would be refused in" \
-            "the app. The key's fingerprint is $signed; https://$service/.well-known/assetlinks.json names:" \
-            "${named:-none}. Publish the fingerprint there (README.md), then run this again." >&2
+        echo "$named" | grep -qx "$signed" && { echo "$service names $app with the key of {{file}}."; continue; }
+        echo "$service does not name $app with the key that signed {{file}}, so its passkeys would be refused in" \
+            "the app. The key's fingerprint is $signed; https://$service/.well-known/assetlinks.json names for" \
+            "$app: ${named:-none}. Publish the app's name with the fingerprint there (README.md), then run this again." >&2
         exit 1
     done
 

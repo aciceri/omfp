@@ -99,13 +99,23 @@ internal fun addressScreen(context: Context, choose: (ServerAddress) -> Unit): V
     return context.column(title, label, field, note, button)
 }
 
+/**
+ * Says that this build was made for a view it cannot name, in place of opening anything else: what is wrong with its
+ * description, that nothing was opened, and who can mend it.
+ */
+internal fun misbuiltScreen(context: Context, explanation: String): View {
+    val title = context.text(22f, bold = true).apply { setText(R.string.misbuilt_title) }
+    val detail = context.text(15f).apply { text = context.getString(R.string.misbuilt_detail, explanation) }
+    return context.column(title, detail)
+}
+
 /** What went wrong with a window, what it means for the person's work, and what they can do. */
 internal class Problem(val kind: Kind, val title: String, val detail: String, val action: String) {
     enum class Kind { Unreachable, SignedOut, Outdated }
 }
 
-/** Shows a [Problem] over the page. */
-internal class ProblemPanel(context: Context, recover: () -> Unit, changeAddress: () -> Unit) {
+/** Shows a [Problem] over the page. An app that was built for one server offers no other address. */
+internal class ProblemPanel(context: Context, recover: () -> Unit, changeAddress: (() -> Unit)?) {
     private val title = context.text(22f, bold = true).apply { gravity = Gravity.CENTER }
     private val detail = context.text(15f).apply { gravity = Gravity.CENTER }
     private val action = Button(context).apply {
@@ -114,7 +124,8 @@ internal class ProblemPanel(context: Context, recover: () -> Unit, changeAddress
     }
     private val change = Button(context, null, android.R.attr.borderlessButtonStyle).apply {
         setText(R.string.change_address)
-        setOnClickListener { changeAddress() }
+        setOnClickListener { changeAddress?.invoke() }
+        visibility = if (changeAddress == null) View.GONE else View.VISIBLE
     }
     val view: View = context.column(title, detail, action, change).apply {
         // Over the page and whatever it shows, and nothing under it takes a tap.

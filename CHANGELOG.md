@@ -16,6 +16,7 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 *AI-assisted context menu notes by OpenAI Codex (GPT-6). Reasoning effort unavailable.*
 *AI-assisted hidden chat fix note by Claude (Fable 5.2, `claude-fable-5-2`). Reasoning effort 80.*
 *AI-assisted notes on busy icon buttons and composer parts' draft panels by Claude (Opus 5.6, `claude-opus-5-6`). Reasoning effort max.*
+*AI-assisted note on views as Android apps by Claude (Fable 5.2, `claude-fable-5-2`). Reasoning effort max.*
 
 ### Added
 
@@ -35,6 +36,11 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
   come back to their chat. It draws `omfp:web`, the built-in browser and every widget's `WebView` as real web views,
   where sites that refuse to be framed show too, and lets their pages use a passkey of a sign-in service that names
   the app. `android/README.md` says how to build it and what such a service publishes.
+- A view as an Android app of its own. Describe a view in a small file (its workspace, its id, a title, and where
+  wanted the server, a colour for the icon and whether omfp shows around it), and `just views <build>` in `android/`
+  makes one signed app per file: a few hundred kilobytes each, with its own icon and name beside omfp's, opening on
+  that view. An app built with its server's address asks for none. `android/README.md`, "A view as an app", has the
+  lines of a description and what each app needs from a sign-in service.
 - The iOS app on an iPad: open chats in windows of their own, side by side, with **Open in a new window** in a chat's
   menu or `:openwindow` (also in a browser and on the desktop). Every window comes back to its own chat after a restart.
   With a hardware keyboard Enter sends and the key hints show; ⌘N opens another window, ⌘R reloads.

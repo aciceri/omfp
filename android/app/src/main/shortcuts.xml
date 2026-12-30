@@ -1,17 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
     What touching and holding the app's icon offers. The address is changed there, out of the page's way, as an
-    iPhone changes it in Settings. The package is the `applicationId` of app/build.gradle.kts.
+    iPhone changes it in Settings; an app that was built for one server has no address to change.
+
+    Android takes the app's own name here only when it is spelled out, so every build gets this file with its
+    `applicationId` in it (app/build.gradle.kts, the task `iconShortcuts`).
 -->
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut
-        android:enabled="true"
+        android:enabled="${asksAddress}"
         android:icon="@drawable/ic_shortcut_address"
         android:shortcutId="address"
         android:shortcutShortLabel="@string/change_address">
         <intent
             android:action="tech.okashi.omfp.CHANGE_ADDRESS"
             android:targetClass="tech.okashi.omfp.OmfpActivity"
-            android:targetPackage="tech.okashi.omfp" />
+            android:targetPackage="${applicationId}" />
     </shortcut>
 </shortcuts>

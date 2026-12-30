@@ -1,0 +1,51 @@
+[
+  {
+    "workspace": "shop",
+    "view": "review",
+    "title": "Review",
+    "mode": "plain",
+    "path": "/app/shop/review?name=Review"
+  },
+  {
+    "workspace": "shop",
+    "view": "review",
+    "title": "Review",
+    "mode": "full",
+    "path": "/app/shop/review?name=Review&full=1"
+  },
+  {
+    "workspace": "shop",
+    "view": "review",
+    "title": "Review",
+    "mode": "standalone",
+    "path": "/app/shop/review?name=Review&standalone=1"
+  },
+  {
+    "workspace": "/home/andrea/.omfp/shop",
+    "view": "finops:overview",
+    "title": "Ops · Night & day?",
+    "mode": "standalone",
+    "path": "/app/%2Fhome%2Fandrea%2F.omfp%2Fshop/finops%3Aoverview?name=Ops%20%C2%B7%20Night%20%26%20day%3F&standalone=1"
+  },
+  {
+    "workspace": "a b&c=d#é/?%",
+    "view": "x+y",
+    "title": "50% + more = \"all\" of Andrea's",
+    "mode": "full",
+    "path": "/app/a%20b%26c%3Dd%23%C3%A9%2F%3F%25/x%2By?name=50%25%20%2B%20more%20%3D%20%22all%22%20of%20Andrea%27s&full=1"
+  },
+  {
+    "workspace": "...",
+    "view": "full=1",
+    "title": "standalone=1&full=1",
+    "mode": "plain",
+    "path": "/app/.../full%3D1?name=standalone%3D1%26full%3D1"
+  },
+  {
+    "workspace": "511a8a4b780ab3af7ee8d11fcd",
+    "view": "обзор",
+    "title": "Обзор 🧭",
+    "mode": "plain",
+    "path": "/app/511a8a4b780ab3af7ee8d11fcd/%D0%BE%D0%B1%D0%B7%D0%BE%D1%80?name=%D0%9E%D0%B1%D0%B7%D0%BE%D1%80%20%F0%9F%A7%AD"
+  }
+]

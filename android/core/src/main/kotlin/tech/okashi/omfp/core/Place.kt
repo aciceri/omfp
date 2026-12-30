@@ -86,9 +86,12 @@ class WindowPlace internal constructor(val window: WindowId, val origin: String,
 /** [window] at [place] on this server. */
 fun ServerAddress.at(place: Place, window: WindowId): WindowPlace = WindowPlace(window, origin, place)
 
-/** The page a window opens. A place kept from another server means nothing on this one. */
-fun ServerAddress.page(at: WindowPlace?): String =
-    if (at == null || at.origin != origin) origin else "$origin#${at.place.fragment}"
+/**
+ * The page a window opens: its own place where it kept one, else where the app starts, which in the app of a view is
+ * that view (UI-1008). A place kept from another server means nothing on this one.
+ */
+fun ServerAddress.page(at: WindowPlace?, app: ViewApp? = null): String =
+    if (at == null || at.origin != origin) start(app) else "$origin#${at.place.fragment}"
 
 /** The place a link to a new window names, when it is omfp itself opened on one: `/#thread=…`. */
 fun ServerAddress.place(opened: Url): Place? {

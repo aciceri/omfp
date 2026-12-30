@@ -37,9 +37,12 @@ import tech.okashi.omfp.core.AppWord
 import tech.okashi.omfp.core.Place
 import tech.okashi.omfp.core.ServerAddress
 import tech.okashi.omfp.core.Url
+import tech.okashi.omfp.core.ViewApp
+import tech.okashi.omfp.core.ViewAppFile
 import tech.okashi.omfp.core.WindowId
 import tech.okashi.omfp.core.WindowPlace
 import tech.okashi.omfp.core.at
+import java.io.FileNotFoundException
 import java.util.UUID
 
 internal const val TAG = "omfp"
@@ -47,10 +50,19 @@ internal const val TAG = "omfp"
 /**
  * One window of omfp on a phone or a tablet: asks for the server's address, then shows that server. Who may enter is
  * the server's to say. A tablet opens as many windows as the person likes, and the system keeps the place of each.
+ *
+ * A build made from the description of a view is the app of that view (README.md, "A view as an app"): its windows
+ * start on the view where omfp's start on omfp, and it asks for no address when its description names the server.
  */
 class OmfpActivity : ComponentActivity(), WindowHost {
     private lateinit var root: FrameLayout
     private lateinit var settings: SharedPreferences
+
+    /** The view this build is the app of; `null` in omfp itself. */
+    private var app: ViewApp? = null
+
+    /** Why this build's description of its view cannot be read. The build checks it, so this is a fault of the build. */
+    private var misbuilt: ViewApp.Refusal? = null
     private var server: ServerAddress? = null
     private var window: ServerWindow? = null
     private var screen: View? = null
@@ -114,6 +126,14 @@ class OmfpActivity : ComponentActivity(), WindowHost {
         // A debug build's pages can be inspected from a computer (chrome://inspect), a release's cannot.
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) WebView.setWebContentsDebuggingEnabled(true)
         settings = getSharedPreferences("omfp", MODE_PRIVATE)
+        when (val built = built()) {
+            null -> Unit
+            is ViewApp.Read.App -> app = built.app
+            is ViewApp.Read.Refused -> {
+                Log.e(TAG, "this build's description of its view cannot be read: ${built.refusal.explanation}")
+                misbuilt = built.refusal
+            }
+        }
         // A window the system brings back carries what it kept; one this app just opened carries its place. Any app
         // can start this activity with a place of its choosing, so only a window this app asked for is believed.
         place = (keptPlace ?: intent.getStringExtra(PLACE))?.let(WindowPlace::fromKept)
@@ -144,13 +164,28 @@ class OmfpActivity : ComponentActivity(), WindowHost {
         if (intent.action != CHANGE_ADDRESS) return
         // Once: the system hands the same intent to the window again when it brings the window back.
         setIntent(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClass(this, OmfpActivity::class.java))
-        changeAddress()
+        changeAddress?.invoke()
+    }
+
+    /** What the build says of the view it is the app of; `null` in omfp itself, which was told of none. */
+    private fun built(): ViewApp.Read? = try {
+        assets.open(ViewAppFile.NAME).use { ViewApp.read(it.readBytes().toString(Charsets.UTF_8)) }
+    } catch (_: FileNotFoundException) {
+        null
     }
 
     /** The address screen, or the server the address names. */
     private fun show() {
+        misbuilt?.let { refusal ->
+            // Nothing is opened in place of the view the build was made for.
+            if (screen == null) {
+                paint(null)
+                screen = misbuiltScreen(this, refusal.explanation).also(root::addView)
+            }
+            return
+        }
         val typed = settings.getString(ADDRESS, "") ?: ""
-        val now = (ServerAddress.typed(typed) as? ServerAddress.Typed.Address)?.server
+        val now = app?.server ?: (ServerAddress.typed(typed) as? ServerAddress.Typed.Address)?.server
         if (screen != null && now == server && (now == null) == (window == null)) return
         closeWindow()
         server = now
@@ -167,7 +202,7 @@ class OmfpActivity : ComponentActivity(), WindowHost {
     private fun open(server: ServerAddress) {
         closeWindow()
         paint(null)
-        val opened = ServerWindow(this, server, place?.takeIf { it.origin == server.origin }, word(), this)
+        val opened = ServerWindow(this, server, app, place?.takeIf { it.origin == server.origin }, word(), this)
         window = opened
         screen = opened.view
         root.addView(opened.view, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -305,7 +340,11 @@ class OmfpActivity : ComponentActivity(), WindowHost {
         back.isEnabled = can || fullscreen != null
     }
 
-    override fun changeAddress() {
+    /** The address is the person's to change where they typed it, not where the build names the server. */
+    override val changeAddress: (() -> Unit)?
+        get() = if (app?.server != null) null else ::forgetAddress
+
+    private fun forgetAddress() {
         settings.edit().putString(ADDRESS, "").apply()
     }
 
@@ -428,7 +467,8 @@ interface WindowHost {
 
     fun canGoBack(can: Boolean)
 
-    fun changeAddress()
+    /** Asks for the server's address anew; none in an app that was built for one server. */
+    val changeAddress: (() -> Unit)?
 
     fun rebuild()
 

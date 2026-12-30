@@ -32,9 +32,11 @@ import tech.okashi.omfp.core.Route
 import tech.okashi.omfp.core.Scripts
 import tech.okashi.omfp.core.ServerAddress
 import tech.okashi.omfp.core.Url
+import tech.okashi.omfp.core.ViewApp
 import tech.okashi.omfp.core.WindowPlace
 import tech.okashi.omfp.core.page
 import tech.okashi.omfp.core.place
+import tech.okashi.omfp.core.start
 
 /**
  * One web view on one server, and the system's sign-in window when that server sends the person elsewhere.
@@ -51,6 +53,8 @@ import tech.okashi.omfp.core.place
 internal class ServerWindow(
     private val activity: Activity,
     private val server: ServerAddress,
+    /** The view this build is the app of, where the window starts; `null` in omfp itself. */
+    private val app: ViewApp?,
     place: WindowPlace?,
     private var word: AppWord,
     private val host: WindowHost,
@@ -58,7 +62,7 @@ internal class ServerWindow(
     private val frame = FrameLayout(activity)
     private val web = WebView(activity)
     private val overlay = FrameLayout(activity)
-    private val panel = ProblemPanel(activity, ::recover, host::changeAddress)
+    private val panel = ProblemPanel(activity, ::recover, host.changeAddress)
     private val guests = GuestViews(activity, server, web, overlay, host)
     private val main = Handler(Looper.getMainLooper())
 
@@ -99,7 +103,7 @@ internal class ServerWindow(
         passkeys(web)
         web.webViewClient = Pages()
         web.webChromeClient = Chrome()
-        if (connect()) open(server.page(place)) else outdated()
+        if (connect()) open(server.page(place, app)) else outdated()
     }
 
     /** Lets omfp's page, and no other, speak with the app; `false` where this device's web view cannot. */
@@ -187,7 +191,7 @@ internal class ServerWindow(
         }
         problem = null
         guests.dispatch(GuestEvent.HostReloaded)
-        open(server.origin)
+        open(server.start(app))
     }
 
     /** Back in front: a page that failed while the device was offline is tried again. A page that is up reconnects by itself. */

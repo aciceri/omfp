@@ -2,6 +2,8 @@
 
 *AI-generated text: model Claude Fable 5.2 (claude-fable-5-2); reasoning effort 80.*
 
+*AI-assisted update ("A view as an app", and its recipes under "Build"): model claude-fable-5-2; reasoning effort max.*
+
 A small app that asks for the address of your omfp and shows it, as the [iPhone and iPad app](../ios/README.md) does.
 It knows no server: who may enter is the server's to say, and omfp then asks for its own token as in any browser.
 
@@ -93,6 +95,68 @@ a build, asks every service and says which of them does not name it. Google's se
 keep what they got for a while, so publish it first and install the build after it. On any other site, sign in another
 way there, or open the page in a browser.
 
+## A view as an app
+
+A view of a workspace can be an app of its own: a second icon beside omfp's, under the view's name, that opens on
+that view. It is this same app built once more, a few hundred kilobytes, so everything above holds for it too. Only
+its windows start elsewhere, on the address that omfp itself gives a view's app (`:app`, `/app/<workspace>/<view>`).
+
+Each such app is described in a file of its own, a properties file in UTF-8:
+
+```properties
+# review.properties
+workspace = shop
+view = review
+title = Review
+```
+
+| Line | What it says |
+| --- | --- |
+| `workspace` | The workspace, by its name, its id or its folder. |
+| `view` | The view's id, as `:view` takes it. A view of a modus is `<modus>:<view>`. |
+| `title` | The app's name under its icon. |
+| `mode` | What shows around the view. `plain`, also without the line: the view alone on a new chat of its workspace, as `:app` opens it. `full`: all of omfp around it, as `:app-full`. `standalone`: the view without any chat, as `:app-standalone`, which suits a dashboard. |
+| `server` | The address of the omfp that the app opens, as you would type it into the app. Without the line the app asks for it once, as omfp does. With it the app asks nothing and offers no other address. |
+| `colour` | The colour behind the icon, such as `#27695a`, so that the apps can be told apart. |
+
+The first three lines are needed. A line that is none of these six, a line said twice, or a value that ends in a
+space stops the build, which says what is wrong: nothing is guessed about what an app should open.
+
+The file's name is the app's name for Android: `review.properties` makes `tech.okashi.omfp.view.review`. It takes
+a small letter followed by small letters, digits and `_`. Android updates an app only under the same name and key, so
+a renamed file makes another app beside the old one.
+
+```sh
+just install views/review.properties   # a debug build of that app, on the device that adb shows
+just views 2                           # a signed release with build number 2 of every description in views/
+just views 2 ~/my-views                # the same, of the descriptions in another folder
+```
+
+`just views` signs with the key of `just release` and leaves each app in `build/views/release/omfp-view-<name>.apk`.
+The folder `views` here is not kept in git: a description names your workspaces and may name your server.
+
+Two checks stand between a description and an app, because a wrong one is hard to see on a phone. The description is
+read by the code that reads it again inside the app, so what the build takes, the app takes. And the finished file is
+asked what Android will make of it: its name, its title and the description inside must be the ones asked for, or it
+is not handed over.
+
+What differs from omfp itself:
+
+- **Android keeps every app apart.** Each app signs in for itself and is asked for the microphone for itself.
+- **Passkeys in embedded pages** need each app named by the sign-in service, with the same fingerprint:
+  `tech.okashi.omfp.view.review` beside `tech.okashi.omfp` in its `assetlinks.json`.
+  `just passkeys build/views/release/omfp-view-review.apk` asks the services about that app.
+- **A browser without a sign-in window** sends the person back through Android, which then asks which of the
+  installed apps should go on. Choose the one the sign-in began in; the others open nothing.
+- **The icon opens the view.** From there the links of the page lead on into the rest of omfp. A window that Android
+  puts away and brings back returns to the chat it was on, and to the view when it was on none.
+- **An app with a `server` line tells that address** to whoever gets the file. Keep such an app to those who may know
+  it.
+
+When the server no longer has the view, a `standalone` app says so and shows nothing in its place; a `plain` or
+`full` one shows the workspace's default view, as omfp does with a view that is gone. A workspace that the server no
+longer has is named in the page.
+
 ## Build
 
 Everything runs in the flake's Android shell, which brings a JDK, Gradle and Google's Android SDK. Entering it accepts
@@ -105,6 +169,7 @@ just check                 # those, and Android's lint
 just debug                 # a debug build
 just install               # puts it on the device or emulator that adb shows
 just release 2             # a signed release with build number 2: an APK and a bundle for Google Play
+just views 2               # signed releases of the apps of the views described in views/
 just passkeys              # whether every sign-in service names that release
 ```
 

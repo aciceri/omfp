@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name" translatable="false">OMFP</string>
-
+    <!-- The app's name, `app_name`, comes from the build: OMFP, or the title of the view it is the app of. -->
     <string name="address_title">Address of your omfp</string>
     <string name="address_hint" translatable="false">omfp.example.com</string>
     <string name="address_note">Your server asks you to sign in. To change the address later, touch and hold the app\'s icon.</string>
@@ -24,6 +23,8 @@
     <string name="outdated_title">Update Android System WebView</string>
     <string name="outdated_detail">This device draws web pages with a version that cannot tell omfp which window it is in. Update Android System WebView in the Play Store, then try again. Nothing on your server changed.</string>
     <string name="outdated_action">Try again</string>
+    <string name="misbuilt_title">This app was not built right</string>
+    <string name="misbuilt_detail">It was made to show one view of an omfp, but what it was told about that view cannot be read. %1$s Nothing was opened, and nothing on any server changed. Whoever built the app can build it again from a description that reads.</string>
 
     <string name="shortcuts_group">OMFP</string>
     <string name="shortcut_new_window">New window</string>

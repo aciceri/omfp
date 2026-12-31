@@ -177,6 +177,8 @@ interface Native {
   generation: number;
   hidden: boolean;
   fullscreen: boolean;
+  /** This HTML entry is waiting for its own AppKit transition (UI-1725). */
+  entering?: symbol | undefined;
   /** Muted by omfp while no placeholder has it. */
   muted: boolean;
   /** Its page's finds in flight: Electron's request id → who awaits it. */
@@ -283,6 +285,8 @@ export class Host {
   desktopPolicyReady = false;
   /** When the window last finished leaving fullscreen (UI-1725). */
   leftFullscreenAt = 0;
+  /** The native completion events, since the macOS style mask can change before the transition finishes. */
+  #nativeFullscreen: boolean;
   /** When the window last took the focus (UI-1721): the next owner of a page whose owner goes. */
   focusedAt = 0;
   /** Whether the window has the focus, as its last focus or blur said (UI-1721). */
@@ -338,7 +342,12 @@ export class Host {
     // wait, their views outliving the window's.
     window.on("closed", () => this.#detachAll());
     contents.on("enter-html-full-screen", () => this.#media?.finish());
+    this.#nativeFullscreen = window.isFullScreen();
+    window.on("enter-full-screen", () => {
+      this.#nativeFullscreen = true;
+    });
     window.on("leave-full-screen", () => {
+      this.#nativeFullscreen = false;
       this.leftFullscreenAt = performance.now();
       this.#fullscreenGuest = undefined;
     });
@@ -459,6 +468,11 @@ export class Host {
     if (id === undefined || this.#fullscreenGuest !== id) return;
     this.#fullscreenGuest = undefined;
     if (!this.window.isDestroyed()) this.window.setFullScreen(false);
+  }
+
+  /** Only a new AppKit space needs an asynchronous entry before the page can leave. */
+  waitsForNativeEntry(): boolean {
+    return process.platform === "darwin" && !this.#nativeFullscreen && !this.window.isSimpleFullScreen();
   }
 
   /** Whether guest `id` took the window into fullscreen (UI-1613, UI-1725). */
@@ -1335,7 +1349,9 @@ function leaveFullscreen(native: Native, host: Host): Promise<boolean> {
     const windowWas = host.tookFullscreen(contents.id) && !host.window.isDestroyed() && host.window.isFullScreen();
     unconfirm(native, host, true, windowWas);
     // Through the page's isolated preload: no user activation for the page, nothing of its own world to call.
-    contents.send("omfp:exit-fullscreen", true);
+    // During AppKit entry an immediate exit can leave the DOM fullscreen after Electron reports a leave.
+    // The same entry's native event will send the request. The original deadline still runs below.
+    if (native.entering === undefined) contents.send("omfp:exit-fullscreen", true);
   }
   const exiting = new Promise<boolean>((resolve) => {
     const timer = setTimeout(() => {
@@ -1366,7 +1382,9 @@ function unconfirm(native: Native, host: Host, guest: boolean, window: boolean):
   if (window && !pending.window) {
     pending.window = true;
     pending.host = host;
-    host.window.once("leave-full-screen", () => confirm(native, "window"));
+    host.window.once("leave-full-screen", () => {
+      if (native.unconfirmed === pending) confirm(native, "window");
+    });
   }
   native.unconfirmed = pending;
   if (!pending.guest && !pending.window) confirm(native, "guest");
@@ -1465,21 +1483,36 @@ function watchNative(native: Native): void {
     // Its window's script watches the whole window for omfp's dialogs now.
     native.owner.host.report("fullscreened", native.owner.id, true);
     // Above the window's other native views too, and as large as its window, whose own fullscreen comes later.
-    const window = native.owner.host.window;
+    const host = native.owner.host;
+    const window = host.window;
+    const entry = host.waitsForNativeEntry() ? Symbol() : undefined;
+    native.entering = entry;
     window.contentView.addChildView(native.view);
     const resized = () => {
       if (native.fullscreen && native.owner !== undefined && native.owner.host.window === window)
         show(native, native.owner);
     };
+    const entered = () => {
+      if (entry !== undefined && native.entering === entry) {
+        native.entering = undefined;
+        if (native.unconfirmed?.guest && !contents.isDestroyed()) {
+          // A covered entry can begin its exit before the permission callback records who took the window.
+          if (host.tookFullscreen(id)) unconfirm(native, host, true, true);
+          contents.send("omfp:exit-fullscreen", true);
+        }
+      }
+      resized();
+    };
     window.on("resize", resized);
-    window.on("enter-full-screen", resized);
+    window.on("enter-full-screen", entered);
     const forget = () => {
+      if (native.entering === entry) native.entering = undefined;
       contents.removeListener("leave-html-full-screen", forget);
       contents.removeListener("destroyed", forget);
       contents.removeListener("render-process-gone", forget);
       if (window.isDestroyed()) return;
       window.removeListener("resize", resized);
-      window.removeListener("enter-full-screen", resized);
+      window.removeListener("enter-full-screen", entered);
     };
     contents.once("leave-html-full-screen", forget);
     contents.once("destroyed", forget);
@@ -1511,8 +1544,10 @@ function watchNative(native: Native): void {
     if (native.tookWindow !== undefined && !windowLeft && native.unconfirmed?.window !== true) {
       // Its window still leaves fullscreen (asynchronously on macOS): nothing moves the page before (UI-1725).
       unconfirm(native, owner.host, false, true);
+      const pending = native.unconfirmed;
       setImmediate(() => {
-        if (!window.isDestroyed() && window.isFullScreen() && native.unconfirmed?.window) window.setFullScreen(false);
+        if (pending?.window && native.unconfirmed === pending && !window.isDestroyed() && window.isFullScreen())
+          window.setFullScreen(false);
       });
     }
     owner.host.leftFullscreen(id, false);

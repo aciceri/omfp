@@ -8,6 +8,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { withBrowserFonts } from "../../../test/browser-fonts.ts";
 import type { AgentToolDefinition, ToolResult, ToolRunCall } from "../../daemon/src/workspace/api.ts";
 import { agents, callTool, newThread, stateOf } from "../../daemon/test/agents/support.ts";
 import { within } from "../../daemon/test/kernel/support.ts";
@@ -19,6 +20,9 @@ import type { TabInfo } from "../src/widget/tab.ts";
 const chromium = findChromium();
 /** Off Linux the dev shell has no Chromium: the tests needing one skip there without one. On Linux they always run. */
 const noChromium = chromium === undefined && process.platform !== "linux";
+
+// Include the workspace worker that runs the plugin and the separate browser we attach to.
+withBrowserFonts();
 
 const PAGES: Record<string, string> = {
   "/": `<!doctype html><title>Fixture</title><h1>Hello</h1><a href="/next">Next page</a>

@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type Subprocess, spawn } from "bun";
+import { withBrowserFonts } from "../../../../test/browser-fonts.ts";
 import { parseReady } from "../../src/daemon.ts";
 import { Bus } from "../../src/dbus.ts";
 import { Connection } from "../../src/remote.ts";
@@ -79,6 +80,7 @@ let display: string | undefined;
  */
 export function onVirtualDisplay(): void {
   if (!LINUX) return;
+  withBrowserFonts();
   let started: { display: string; stop(): Promise<void> } | undefined;
   beforeAll(async () => {
     started = await startDisplay();

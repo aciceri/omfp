@@ -7,7 +7,7 @@ import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CallError } from "../../../client/src/index.ts";
 import { snippet } from "../../src/features/search.ts";
-import { INDEX_FILENAME } from "../../src/features/search-index.ts";
+import { INDEX_FILENAME, parseSearchTerms, SearchIndex } from "../../src/features/search-index.ts";
 import { createJournal, openJournal } from "../../src/native/journal.ts";
 import { cleanup, client, messageEntry, started, workspaceIds, writeSession } from "./support.ts";
 
@@ -125,17 +125,57 @@ test("replayed text is indexed once per thread and the first snippet survives a 
       }
     });
   }
-  for (const query of ["comet", "comet", "comet telescope"]) {
+  // A short infix can be the only message match, even when the longer term is in metadata.
+  for (const query of ["et telescope", "et telescope", "et op", "comet", "comet telescope"]) {
     const { results } = await user.call("threads.search", { query });
     expect(results.map((hit) => hit.threadId).sort()).toEqual([...owners].sort());
     expect(results.map((hit) => hit.snippet)).toEqual([first, first]);
   }
+  const [one] = owners;
+  if (one === undefined) throw new Error("missing first indexed thread");
+  expect((await user.call("threads.search", { query: "one et" })).results).toEqual([{ threadId: one, snippet: first }]);
+  expect((await user.call("threads.search", { query: "two zz" })).results).toEqual([]);
   using db = new Database(join(kernel.paths.dataDir, INDEX_FILENAME), { readonly: true, strict: true });
   const indexed = db.query<{ text: string }, [string]>(
     "SELECT text FROM indexed_messages WHERE thread_id = ? ORDER BY seq",
   );
   for (const id of owners) {
     expect(indexed.all(id).map((row) => row.text)).toEqual([first, second, "First COMET", "Telescope"]);
+  }
+});
+
+// spec: DMN-076, DMN-2112
+test("reopening a v2 index preserves hits across repeated, compact and repeated rows again", async () => {
+  const { kernel } = await started();
+  const path = join(kernel.paths.dataDir, "compat.sqlite");
+  const thread = {
+    threadId: "legacy",
+    sessionDir: kernel.paths.dataDir,
+    title: "new",
+    workspaceName: "test",
+    updatedAt: 1,
+  };
+  const fresh = new Map([[thread.threadId, 1]]);
+  const copies = ["First comet", "First comet", "Telescope"];
+  for (const [revision, rows] of [copies, ["First comet", "Telescope"], copies].entries()) {
+    const index = new SearchIndex(path);
+    try {
+      index.upsertThread(thread, String(revision), 1, rows);
+    } finally {
+      index.close();
+    }
+    const reopened = new SearchIndex(path);
+    try {
+      for (const query of ["comet", "et telescope", "et op", "et new"]) {
+        expect(reopened.queryFresh(fresh, query, parseSearchTerms(query))).toEqual([
+          { threadId: thread.threadId, snippet: "First comet", modified: 1 },
+        ]);
+      }
+      expect(reopened.queryFresh(fresh, "ne ew", ["ne", "ew"])).toEqual([]);
+      expect(reopened.queryFresh(new Map([["other", 1]]), "et op", ["et", "op"])).toEqual([]);
+    } finally {
+      reopened.close();
+    }
   }
 });
 

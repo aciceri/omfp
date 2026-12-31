@@ -529,9 +529,13 @@ export class SearchIndex {
     }
 
     // Path 3: Multi-term full-text match across messages, title, and workspace name (at least one term in messages).
+    // A prefix index cannot rule out a one- or two-character infix. Narrow by
+    // trigrams first and check all terms together on each remaining thread.
+    // Even an all-short query needs only one pass through its candidate texts.
     const msgSets: Set<string>[] = [];
     const anySets: Set<string>[] = [];
     for (const term of terms) {
+      if ([...term].length < 3) continue;
       const msgMatches = this.#threadsMatchingMessageTerm(term, freshModified);
       const metaMatches = this.#threadsMatchingMetaTerm(term, freshModified);
       msgSets.push(msgMatches);
@@ -544,15 +548,6 @@ export class SearchIndex {
     // Intersect `anySets` starting from the smallest set for speed.
     anySets.sort((a, b) => a.size - b.size);
     const [smallest, ...rest] = anySets;
-    if (smallest === undefined) return [...hits.values()];
-    const candidates: string[] = [];
-    for (const id of smallest) {
-      if (hits.has(id)) continue;
-      if (!rest.every((set) => set.has(id))) continue;
-      // DMN-076: at least one query term must match in conversation messages.
-      if (!msgSets.some((set) => set.has(id))) continue;
-      candidates.push(id);
-    }
 
     const loadMeta = this.#db.query<{ title: string; workspace_name: string }, { threadId: string }>(
       "SELECT title, workspace_name FROM indexed_threads WHERE thread_id = $threadId",
@@ -560,7 +555,10 @@ export class SearchIndex {
     const loadMessages = this.#db.query<{ text: string }, { threadId: string }>(
       "SELECT text FROM indexed_messages WHERE thread_id = $threadId ORDER BY seq ASC",
     );
-    for (const threadId of candidates) {
+    for (const threadId of smallest ?? freshModified.keys()) {
+      if (hits.has(threadId) || !rest.every((set) => set.has(threadId))) continue;
+      // A skipped short term can still be the sole conversation match (DMN-076).
+      if (msgSets.length === terms.length && !msgSets.some((set) => set.has(threadId))) continue;
       const modified = freshModified.get(threadId);
       if (modified === undefined) continue;
       const meta = loadMeta.get({ threadId });
@@ -617,26 +615,15 @@ export class SearchIndex {
         if (allowed.has(row.thread_id)) result.add(row.thread_id);
       }
     }
-    if ([...term].length >= 3) {
-      const triRows = this.#safeQuery<{ thread_id: string }>(
-        `SELECT DISTINCT m.thread_id
-         FROM messages_trigram f
-         JOIN indexed_messages m ON m.id = f.rowid
-         WHERE messages_trigram MATCH $expr`,
-        { expr: trigramMatchExpr(term) },
-      );
-      for (const row of triRows) {
-        if (allowed.has(row.thread_id)) result.add(row.thread_id);
-      }
-    } else if (expr === undefined) {
-      const rows = this.#db
-        .query<{ thread_id: string }, { term: string }>(
-          "SELECT DISTINCT thread_id FROM indexed_messages WHERE instr(lower(text), $term) > 0",
-        )
-        .all({ term });
-      for (const row of rows) {
-        if (allowed.has(row.thread_id)) result.add(row.thread_id);
-      }
+    const triRows = this.#safeQuery<{ thread_id: string }>(
+      `SELECT DISTINCT m.thread_id
+       FROM messages_trigram f
+       JOIN indexed_messages m ON m.id = f.rowid
+       WHERE messages_trigram MATCH $expr`,
+      { expr: trigramMatchExpr(term) },
+    );
+    for (const row of triRows) {
+      if (allowed.has(row.thread_id)) result.add(row.thread_id);
     }
     return result;
   }

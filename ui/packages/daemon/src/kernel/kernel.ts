@@ -117,8 +117,13 @@ export class Kernel implements KernelContext {
   readonly #store: Store;
   readonly #indexLog: EventLog<IndexEvent, IndexSnapshot>;
   readonly #workspaces = new Map<string, WorkspaceRuntime>();
+  /** New folders given a suffix while stored names await the user's declarations. */
+  readonly #provisionalNames = new Map<WorkspaceRuntime, string>();
   /** Every thread of a known workspace, oldest first. */
   readonly #threads = new Map<string, ThreadRuntime>();
+  /** Stored threads whose workspace may still be declared by the user host (DMN-1714). */
+  readonly #unbound = new Map<string, ThreadRow[]>();
+  readonly #restoreListeners: ((threads: readonly ThreadRuntime[]) => void)[] = [];
   readonly #threadListeners = new Set<(thread: ThreadRuntime, event: ThreadEvent) => void>();
   /** Listeners of one thread's events, by thread id: an event reaches only its own thread's. */
   readonly #threadEventListeners = new Map<string, Set<(event: ThreadEvent, thread: ThreadRuntime) => void>>();
@@ -167,16 +172,37 @@ export class Kernel implements KernelContext {
       handlers: this.hosts,
       log: (line) => this.log(line),
       telemetry: this.telemetry,
+      loaded: ({ localWorkspaces }) => {
+        if (!this.#started) return;
+        if (localWorkspaces !== undefined) this.#declareWorkspaces(localWorkspaces);
+        // A stored workspace not discovered this time must not keep its name reserved.
+        for (const [workspace, provisional] of this.#provisionalNames) {
+          if (this.#workspaces.get(workspace.id) !== workspace || workspace.name !== provisional) continue;
+          const name = uniqueName(basename(workspace.row.path), (n) => n !== provisional && this.#nameTaken(n));
+          if (name === provisional) continue;
+          workspace.name = name;
+          this.#storeWorkspace(workspace);
+          this.workspaces.publish(workspace.id);
+        }
+        this.#provisionalNames.clear();
+      },
     });
     this.user.onChange(() => this.#configureThreadStandby());
     this.#loadWorkspaces(Date.now());
     for (const row of this.#store.threads()) {
       const workspace = this.#workspaces.get(row.workspaceId);
       if (workspace !== undefined) this.#threads.set(row.id, this.#thread(row, workspace));
+      else if (config.paths.userInit !== undefined) {
+        const rows = this.#unbound.get(row.workspaceId) ?? [];
+        rows.push(row);
+        this.#unbound.set(row.workspaceId, rows);
+      }
     }
     this.#indexLog = this.topics.log("index", this.#snapshot(), applyIndex, INDEX_CAPACITY);
-    this.topics.define("index", (id) => {
+    this.topics.define("index", async (id) => {
       if (id !== undefined) throw new RpcFailure("bad_request", `unknown topic \`index/${id}\``);
+      // Windows restore their destination from the very first snapshot, not subsequent upserts.
+      await this.user.ready();
       return this.#indexLog;
     });
     this.methods.define("windows.answer", (params, call) => this.windows.answer(params, call));
@@ -280,17 +306,61 @@ export class Kernel implements KernelContext {
       if (row.removedAt !== null && !fromCommandLine.includes(path)) continue;
       rows.set(id, row);
     }
+    const reserved = this.paths.userInit === undefined ? undefined : this.#store.workspaceNames();
     const placed = [...rows.values()].filter((row) => row.position !== null);
     placed.sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
     for (const row of [...placed, ...[...rows.values()].filter((row) => row.position === null)]) {
-      this.#addWorkspace(row);
+      this.#addWorkspace(row, reserved);
+    }
+  }
+
+  /**
+   * The user host loads after the initial scan, before the first index snapshot reaches a client. Bring
+   * back each newly declared workspace with its stored name, place and threads, then start its host (DMN-1714).
+   * A reload or a lost user host never tears down a workspace.
+   */
+  #declareWorkspaces(paths: string[]): void {
+    const added: WorkspaceRuntime[] = [];
+    const reserved = this.#store.workspaceNames();
+    const ordered = this.#ordered();
+    for (const path of paths) {
+      const id = workspaceId(path);
+      if (this.#workspaces.has(id)) continue;
+      try {
+        added.push(this.#addWorkspace(this.#store.workspace(id, path, Date.now()), reserved));
+      } catch (error) {
+        this.log(`workspaces.local(${path}): ${String(error)}`);
+      }
+    }
+    if (added.length === 0) return;
+    added.sort((a, b) => (a.row.position ?? Infinity) - (b.row.position ?? Infinity));
+    const restored: ThreadRuntime[] = [];
+    for (const workspace of added) {
+      ordered.splice(workspace.row.position ?? ordered.length, 0, workspace);
+      for (const row of this.#unbound.get(workspace.id) ?? []) {
+        const thread = this.#thread(row, workspace);
+        this.#threads.set(row.id, thread);
+        restored.push(thread);
+      }
+      this.#unbound.delete(workspace.id);
+    }
+    if (restored.length > 0) for (const restore of this.#restoreListeners) restore(restored);
+    this.#place(ordered, new Set(added));
+    for (const thread of restored) this.threads.publish(thread.id);
+    for (const workspace of added) {
+      workspace.host.start().catch(() => {}); // Logged by the host's `exited` hook.
     }
   }
 
   /** Makes `row` a workspace, last in the column, named by its stored name or its folder's, made unique. */
-  #addWorkspace(row: WorkspaceRow): WorkspaceRuntime {
+  #addWorkspace(row: WorkspaceRow, reserved?: ReadonlySet<string>): WorkspaceRuntime {
     const name =
-      row.name !== null && !this.#nameTaken(row.name) ? row.name : uniqueName(basename(row.path), this.#nameTaken);
+      row.name !== null && !this.#nameTaken(row.name)
+        ? row.name
+        : uniqueName(
+            basename(row.path),
+            (candidate) => this.#nameTaken(candidate) || reserved?.has(candidate) === true,
+          );
     const workspace = new WorkspaceRuntime(row, name, this.#workspaces.size, {
       entry: this.config.workspaceHost,
       timing: this.config.timing,
@@ -310,6 +380,9 @@ export class Kernel implements KernelContext {
       },
     });
     this.#workspaces.set(row.id, workspace);
+    if (reserved !== undefined && row.name === null && name !== basename(row.path)) {
+      this.#provisionalNames.set(workspace, name);
+    }
     this.#storeWorkspace(workspace);
     return workspace;
   }
@@ -333,12 +406,13 @@ export class Kernel implements KernelContext {
     return [...this.#workspaces.values()].sort((a, b) => a.position - b.position);
   }
 
-  /** Numbers `ordered` from 0, storing and publishing the workspaces whose place changed. */
-  #place(ordered: WorkspaceRuntime[]): void {
+  /** Numbers `ordered` from 0, publishing new workspaces and those whose place changed. */
+  #place(ordered: WorkspaceRuntime[], added?: Set<WorkspaceRuntime>): void {
     ordered.forEach((workspace, position) => {
-      if (workspace.position === position) return;
-      workspace.position = position;
-      this.#storeWorkspace(workspace);
+      if (workspace.position !== position) {
+        workspace.position = position;
+        this.#storeWorkspace(workspace);
+      } else if (!added?.has(workspace)) return;
       this.index.upsertWorkspace(this.workspaces.dto(workspace));
     });
   }
@@ -430,6 +504,22 @@ export class Kernel implements KernelContext {
         return thread;
       },
       list: () => [...this.#threads.values()],
+      unboundIds: () => new Set([...this.#unbound.values()].flatMap((rows) => rows.map((row) => row.id))),
+      onRestore: (listener) => {
+        listener(this.threads.list());
+        this.#restoreListeners.push(listener);
+      },
+      recoverInterruptions: (recover) => {
+        const restore = (row: ThreadRow) => {
+          const at = recover(row.id, row.interruptedAt);
+          if (at === row.interruptedAt) return;
+          row.interruptedAt = at;
+          this.#store.updateThread(row);
+          if (this.#threads.has(row.id)) this.threads.publish(row.id);
+        };
+        for (const thread of this.#threads.values()) restore(thread.row);
+        for (const rows of this.#unbound.values()) rows.forEach(restore);
+      },
       create: (spec: NewThread) => {
         const workspace = this.workspaces.require(spec.workspaceId);
         const title = spec.title?.trim() ?? "";

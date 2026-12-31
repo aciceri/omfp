@@ -513,6 +513,8 @@ export interface ToolUpdate {
 
 /** Workspace host → kernel: notices. */
 export const WorkspaceNotices = {
+  /** Private user-host notice only; never part of a registry or settings. */
+  peers: "user.peers",
   /** `Registry`: everything the workspace defines now, sent after every change. */
   registry: "workspace.registry",
   /** `JobOutput`: a line a running job logged. */
@@ -522,6 +524,13 @@ export const WorkspaceNotices = {
   /** `ToolUpdate`: a partial result of an agent tool's run (`call.update`). */
   toolUpdate: "workspace.tool_update",
 } as const;
+
+/** User host to kernel only (PRT-634). */
+export interface PeerTarget {
+  method: string;
+  origin: string;
+  token: string;
+}
 
 /** Payload of `workspace.job_output`. */
 export interface JobOutput {
@@ -701,6 +710,8 @@ export interface Registry {
   settings: { declared: DeclaredSettings; origin: string }[];
   /** Chat model providers; sent only by the user host when it has any. */
   modelProviders?: DeclaredModelProvider[];
+  /** Resolved local workspace directories, declared only in the user host (DMN-1714). */
+  localWorkspaces?: string[];
   /** The init files that failed at the last load. */
   errors: InitError[];
 }

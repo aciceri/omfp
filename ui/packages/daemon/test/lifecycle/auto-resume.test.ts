@@ -3,12 +3,13 @@
 // thread whose host crashed is resumed once its host runs again, at most `autoResumeCrashLimit` times within the
 // window on the daemon's clock.
 
+import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { autoResumeSettings } from "../../src/features/settings.ts";
-import { CRASH_RESUME_NOTICE, RESUME_NOTICE } from "../../src/features/threads/interrupted.ts";
+import { CRASH_RESUME_NOTICE, RESUME_NOTICE, resumedAtStart } from "../../src/features/threads/interrupted.ts";
 import type { ThreadRuntime } from "../../src/kernel/threads.ts";
 import { within } from "../kernel/support.ts";
 import { cleanup } from "../threads/support.ts";
@@ -96,6 +97,66 @@ test("at start the turns the last run interrupted are resumed with their notice 
     expect(resumed.row.interruptedAt).toBeNull();
     expect(transcript(resumed).filter((line) => line === `user: ${RESUME_NOTICE}`)).toHaveLength(1);
   }
+});
+
+// spec: DMN-1714, DMN-1370, DMN-1228
+test("declared workspaces recover cut runs and resume both fresh and surviving marks", async () => {
+  const first = await lifecycle();
+  const cut = first.k.threads.create({ workspaceId: first.workspaceId, client: null });
+  const marked = first.k.threads.create({ workspaceId: first.workspaceId, client: null });
+  first.k.threads.update(marked.id, { interruptedAt: 123 });
+  await first.test.stop();
+  // What a kill would leave in the store.
+  {
+    using db = new Database(join(first.test.dataDir, "omfp.sqlite"));
+    db.run("INSERT INTO thread_runs (thread_id, started_at) VALUES (?, 1)", [cut.id]);
+  }
+  const [outside, ...workspaces] = first.test.workspaces;
+  const options = { ...config({}), workspaces };
+  for (const autoResume of [false, true]) {
+    writeFileSync(
+      options.userInit,
+      `export default ctx => {
+        ctx.workspaces.local(${JSON.stringify(outside)});
+        ctx.settings({threads: {autoResume: ${autoResume}}});
+      }`,
+    );
+    const { k, test } = await lifecycle(options, first.test);
+    await within("startup recovery", resumedAtStart(k));
+    if (!autoResume) {
+      expect(k.threads.require(marked.id).row.interruptedAt).toBe(123);
+      expect(k.threads.require(cut.id).row.interruptedAt).toBeNumber();
+    } else {
+      for (const { id } of [marked, cut]) {
+        const thread = k.threads.require(id);
+        expect(thread.row.interruptedAt).toBeNull();
+        await untilThread(k, thread, "the resumed answer", (t) => answeredNotice(t, RESUME_NOTICE));
+        expect(transcript(thread).filter((line) => line === `user: ${RESUME_NOTICE}`)).toHaveLength(1);
+      }
+    }
+    await test.stop();
+  }
+});
+
+// spec: DMN-1370, DMN-1228
+test("startup recovery leaves a new run started during user init alone", async () => {
+  let id = "";
+  const { k } = await lifecycle({
+    ...config({ autoResume: true }),
+    features: [
+      {
+        install(kernel) {
+          const workspaceId = kernel.workspaces.list()[0]?.id ?? "";
+          const thread = kernel.threads.create({ workspaceId, client: null });
+          id = thread.id;
+          thread.push({ kind: "pi", event: { type: "agent_start" } });
+        },
+      },
+    ],
+  });
+  await within("startup recovery", resumedAtStart(k));
+  expect(k.threads.require(id).row.interruptedAt).toBeNull();
+  expect(k.store.db.query("SELECT thread_id FROM thread_runs").all()).toEqual([{ thread_id: id }]);
 });
 
 // spec: DMN-1228

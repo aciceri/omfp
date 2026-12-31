@@ -9,7 +9,7 @@
  * `ctx.threads.follow` follows. `ctx.auth` exists in the user host only.
  */
 
-import { mkdirSync } from "node:fs";
+import { mkdirSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import type { ThreadEvent } from "@omfp/core";
 import type {
@@ -52,6 +52,7 @@ import {
   type Origins,
   type Stacks,
 } from "./registry.ts";
+import { registerRemote } from "./remote-workspaces.ts";
 import { currentJobCallSignal } from "./runs.ts";
 import { checkSearchProvider, type SearchProvider, type SearchProviderDefinition } from "./search-providers.ts";
 import { checkSettings, type DeclaredSettings, type SettingsDeclaration } from "./settings.ts";
@@ -91,6 +92,8 @@ declare module "cordis" {
     auth: AuthService;
     /** Declares chat-model providers from the user's init file. */
     models: ModelsService;
+    /** Local and remote workspaces declared in the user's init file. */
+    workspaces: WorkspacesService;
     /** Declares settings (DMN-1203). */
     settings: SettingsFunction;
     /**
@@ -530,6 +533,40 @@ export class SettingsService extends DeclaringService {
   }
 }
 
+/** `ctx.workspaces` (DMN-1714). The user's init also runs in every workspace and check host, without side effects. */
+export class WorkspacesService extends DeclaringService {
+  constructor(
+    ctx: Context,
+    registrar: Registrar,
+    private readonly daemonWide: (origin: string) => boolean,
+    private readonly userHost: boolean,
+  ) {
+    super(ctx, "workspaces", registrar);
+  }
+
+  private active(): boolean {
+    const { label } = this.origin();
+    if (!isAbsolute(label) || !this.daemonWide(label)) {
+      throw new TypeError("workspaces: declare workspaces in the user's init.ts");
+    }
+    return this.userHost;
+  }
+
+  local(path: string): void {
+    if (!this.active()) return;
+    if (!isAbsolute(path) || !statSync(path, { throwIfNoEntry: false })?.isDirectory()) {
+      throw new TypeError(`workspaces.local: expected an existing absolute directory, got ${path}`);
+    }
+    const folder = realpathSync(path);
+    this.record(this.registrar.declarations.localWorkspaces, folder, folder, `workspaces.local(${folder})`);
+  }
+
+  remote(name: string, config: { machine: string; origin: string; tokenFile: string }): void {
+    const peer = registerRemote(this.active() ? this.ctx : undefined, name, config);
+    if (peer) this.record(this.registrar.declarations.peers, peer.method, peer, "workspaces.remote");
+  }
+}
+
 /** `ctx.models`: daemon-wide providers of OpenAI Chat Completions models. */
 export class ModelsService extends DeclaringService {
   constructor(
@@ -804,6 +841,7 @@ export function provideServices(
   new McpService(root, registrar);
   new SettingsService(root, registrar, daemonWide);
   new ModelsService(root, registrar, daemonWide, workspace === undefined);
+  new WorkspacesService(root, registrar, daemonWide, workspace === undefined);
   new CallService(root, (method, params) => kernel(KernelMethodsForHosts.call, { method, params }));
   if (workspace !== undefined) new OmfpService(root, workspace.workspaceId, workspace.path);
   if (auth) new AuthService(root, kernel, auth.agentDir);

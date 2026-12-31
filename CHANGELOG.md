@@ -9,6 +9,8 @@ The version's section is also the source of the GitHub release notes.
 
 ### Added
 
+- Declare existing local folders and import individual remote workspaces in the user init file. Remote threads
+  use the same window, theme and shortcuts without another login. Drafts survive switching between machines (experimental).
 - Desktop web pages ask before using the microphone or camera, with an option to remember the choice for that site.
 - Desktop `WebView` widgets can reserve shortcuts with `shortcuts` and `onShortcut`, even when a cross-origin child
   frame has keyboard focus. Other keys stay with the page; widget scripts and messaging remain top-frame only.

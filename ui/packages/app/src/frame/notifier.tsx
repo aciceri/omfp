@@ -11,15 +11,14 @@
 
 import type { ThreadSummary } from "@omfp/protocol";
 import { type ReactNode, useCallback, useEffect, useRef } from "react";
+import { currentWorkspaceId, useVisibleThreadId, visibleThreadId } from "../sdk/actions.ts";
 import {
   DEFAULT_NOTIFICATIONS,
-  SELECTED_THREAD,
   useAnnounce,
   useHost,
   useSettings,
   useThreadActions,
   useThreads,
-  useWindowState,
 } from "../sdk/index.ts";
 import { WORKSPACE_APP } from "../sdk/keys.ts";
 import { threadLaunchPath } from "../sdk/thread-link.tsx";
@@ -41,7 +40,7 @@ export function Notifier({ port, hasFocus, focusWindow }: NotifierProps): ReactN
   const actions = useThreadActions();
   const announce = useAnnounce();
   const mode = useSettings().ui.notifications ?? DEFAULT_NOTIFICATIONS;
-  const [selected] = useWindowState(SELECTED_THREAD);
+  const selected = useVisibleThreadId();
   const previous = useRef<ReadonlyMap<string, ThreadSummary> | undefined>(undefined);
   useAskPermission(mode === "never" ? undefined : port);
   const open = useCallback(
@@ -62,6 +61,12 @@ export function Notifier({ port, hasFocus, focusWindow }: NotifierProps): ReactN
   useEffect(
     () =>
       notices.route((notice) => {
+        if (
+          host.peer &&
+          notice.threadId !== undefined &&
+          host.frames.getSnapshot().index.threads.get(notice.threadId)?.workspaceId !== currentWorkspaceId(host)
+        )
+          return;
         if (mode === "never") {
           return;
         }
@@ -70,7 +75,7 @@ export function Notifier({ port, hasFocus, focusWindow }: NotifierProps): ReactN
           focused &&
           notice.onThread !== true &&
           notice.threadId !== undefined &&
-          notice.threadId === window.get(SELECTED_THREAD)
+          notice.threadId === visibleThreadId(host)
         ) {
           return;
         }
@@ -89,7 +94,7 @@ export function Notifier({ port, hasFocus, focusWindow }: NotifierProps): ReactN
           notices.remember(notice.tone, notice.body, notice.title);
         }
       }),
-    [notices, window, port, mode, hasFocus, open, announce],
+    [notices, host, port, mode, hasFocus, open, announce],
   );
   useEffect(() => port?.onWorkerClick?.(open), [port, open]);
   useEffect(() => {

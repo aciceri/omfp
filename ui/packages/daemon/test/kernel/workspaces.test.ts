@@ -3,11 +3,12 @@
 // and what of it a restart keeps.
 
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, lstatSync, mkdirSync, readlinkSync, symlinkSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readlinkSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { INDEX_TOPIC } from "@omfp/protocol";
+import { INDEX_TOPIC, type IndexSnapshot } from "@omfp/protocol";
 import { CallError, type Client } from "../../../client/src/index.ts";
 import type { DaemonOptions } from "../../src/index.ts";
+import type { Feature } from "../../src/kernel/context.ts";
 import {
   removeDir,
   type TestDaemon,
@@ -63,6 +64,169 @@ async function failure(call: Promise<unknown>): Promise<unknown> {
 async function names(user: Client): Promise<string[]> {
   return (await user.call("workspaces.list", {})).workspaces.map(({ name }) => name);
 }
+
+// spec: DMN-1714
+test("local declarations share command-line identities and restore the workspace and its threads", async () => {
+  const paths = testDaemonPaths();
+  const userInit = join(paths.dir, "init.ts");
+  const folder = join(paths.dir, "outside");
+  const alias = join(paths.dir, "alpha", "linked");
+  const declare = (...folders: string[]) =>
+    writeFileSync(
+      userInit,
+      `export default ctx => { for (const dir of ${JSON.stringify(folders)}) ctx.workspaces.local(dir) }`,
+    );
+  declare(folder, alias, join(paths.dir, "alpha"));
+  const options = { userInit, workspaceHost: new URL("../../src/hosts/workspace.ts", import.meta.url) };
+  const first = await started(options, paths);
+  const user = client(first);
+  expect(await names(user)).toEqual(["alpha", "beta", "outside"]);
+  const [alpha, , local] = (await user.call("workspaces.list", {})).workspaces;
+  const id = local?.id ?? "";
+  const thread = await user.call("threads.create", { workspace: { id }, title: "Kept" });
+  await user.call("workspaces.update", { workspaceId: id, name: "kept" });
+  await user.call("workspaces.reorder", { workspaceId: id, beforeId: alpha?.id ?? "" });
+  await first.stop();
+  running.splice(running.indexOf(first), 1);
+
+  declare(alias);
+  // Open the same source as a window subscribing immediately, before the user worker can answer.
+  const initial = Promise.withResolvers<IndexSnapshot>();
+  const capture: Feature = {
+    install(k) {
+      initial.resolve(
+        k.topics.open("index").then((source) => {
+          const subscription = source.subscribe(undefined, () => {});
+          subscription.close();
+          if (subscription.result.mode !== "snapshot") throw new Error("expected an initial snapshot");
+          return subscription.result.state as IndexSnapshot;
+        }),
+      );
+    },
+  };
+  const again = client(await started({ ...options, features: [capture] }, paths));
+  const snapshot = await initial.promise;
+  expect(snapshot.workspaces.find((w) => w.id === id)?.threadIds).toEqual([thread.id]);
+  expect(snapshot.threads.find((t) => t.id === thread.id)?.title).toBe("Kept");
+  expect(await names(again)).toEqual(["kept", "alpha", "beta"]);
+  expect((await again.call("workspaces.list", {})).workspaces[0]).toMatchObject({
+    id,
+    path: folder,
+    threadIds: [thread.id],
+  });
+  again.subscribe(INDEX_TOPIC);
+  await until(again, "the restored thread", (model) => model.index.threads.get(thread.id)?.title === "Kept");
+  const extra = join(paths.dir, "extra");
+  mkdirSync(extra);
+  declare(extra);
+  const reload = await again.call("workspaces.reload_init", {});
+  expect(reload.workspaces.flatMap((w) => w.errors)).toEqual([]);
+  await again.call("workspaces.reload_init", {});
+  expect(await names(again)).toEqual(["kept", "alpha", "beta", "extra"]);
+  await until(again, "the added workspace", (model) =>
+    [...model.index.workspaces.values()].some((w) => w.path === extra),
+  );
+});
+
+// spec: DMN-1714, DMN-933
+test("new home folders cannot take a declared workspace's stored name", async () => {
+  const paths = testDaemonPaths();
+  const userInit = join(paths.dir, "init.ts");
+  const folder = join(paths.dir, "outside");
+  writeFileSync(userInit, `export default ctx => ctx.workspaces.local(${JSON.stringify(folder)})`);
+  const options = { userInit, workspaces: [] };
+  const first = await started(options, paths);
+  const user = client(first);
+  const [local] = (await user.call("workspaces.list", {})).workspaces;
+  await user.call("workspaces.update", { workspaceId: local?.id ?? "", name: "docs" });
+  await first.stop();
+  running.splice(running.indexOf(first), 1);
+
+  mkdirSync(join(paths.dir, "home", "docs"));
+  const again = client(await started(options, paths));
+  expect((await again.call("workspaces.list", {})).workspaces.map(({ path, name }) => [path, name])).toEqual([
+    [folder, "docs"],
+    [join(paths.dir, "home", "docs"), "docs 2"],
+  ]);
+});
+
+// spec: DMN-1714
+test("a workspace not declared again does not reserve a name forever", async () => {
+  const paths = testDaemonPaths();
+  const userInit = join(paths.dir, "init.ts");
+  writeFileSync(userInit, `export default ctx => ctx.workspaces.local(${JSON.stringify(join(paths.dir, "outside"))})`);
+  const options = { userInit, workspaces: [] };
+  const first = await started(options, paths);
+  expect(await names(client(first))).toEqual(["outside"]);
+  await first.stop();
+  running.splice(running.indexOf(first), 1);
+
+  writeFileSync(userInit, "export default ctx => {}");
+  mkdirSync(join(paths.dir, "home", "outside"));
+  expect(await names(client(await started(options, paths)))).toEqual(["outside"]);
+});
+
+// spec: DMN-1714
+test("removing a declared workspace lasts until the next init reload", async () => {
+  const paths = testDaemonPaths();
+  const userInit = join(paths.dir, "init.ts");
+  writeFileSync(
+    userInit,
+    `export default ctx => {
+      ctx.workspaces.local(${JSON.stringify(join(paths.dir, "outside"))});
+      ctx.methods.define("probe.change", () => { ctx.methods.define("probe.extra", () => 42); return true });
+    }`,
+  );
+  const user = client(await started({ userInit, workspaces: [] }, paths));
+  const [local] = (await user.call("workspaces.list", {})).workspaces;
+  const workspaceId = local?.id ?? "";
+  await user.call("workspaces.remove", { workspaceId });
+  expect(await names(user)).toEqual([]);
+  await user.call("user.call", { method: "probe.change", params: {} });
+  expect(await user.call("user.call", { method: "probe.extra", params: {} })).toBe(42);
+  expect(await names(user)).toEqual([]);
+  await user.call("workspaces.reload_init", {});
+  expect((await user.call("workspaces.list", {})).workspaces.map(({ id }) => id)).toEqual([workspaceId]);
+});
+
+// spec: DMN-1714
+test("the user host can declare the first workspace and call workspaces.list during startup", async () => {
+  const paths = testDaemonPaths();
+  const userInit = join(paths.dir, "init.ts");
+  writeFileSync(
+    userInit,
+    `export default async ctx => {
+      const { workspaces } = await ctx.call("workspaces.list", {});
+      if (!workspaces.length) ctx.workspaces.local(${JSON.stringify(join(paths.dir, "outside"))});
+    }`,
+  );
+  const user = client(await started({ userInit, workspaces: [] }, paths));
+  expect(await names(user)).toEqual(["outside"]);
+});
+
+// spec: DMN-1714
+test("local declarations require an existing absolute directory and a user init origin", async () => {
+  const paths = testDaemonPaths();
+  const userInit = join(paths.dir, "init.ts");
+  const init = (path: string) => `export default ctx => { ctx.workspaces.local(${JSON.stringify(path)}) }`;
+  writeFileSync(userInit, init("relative"));
+  const test = await started(
+    { userInit, workspaceHost: new URL("../../src/hosts/workspace.ts", import.meta.url) },
+    paths,
+  );
+  const user = client(test);
+  expect((await user.call("settings.get", {})).error).toContain("absolute");
+  writeFileSync(userInit, init(userInit));
+  await user.call("workspaces.reload_init", {});
+  expect((await user.call("settings.get", {})).error).toContain("directory");
+  writeFileSync(userInit, "export default () => {}");
+  const config = join(paths.dir, "alpha", ".omfp");
+  mkdirSync(config);
+  writeFileSync(join(config, "init.ts"), init(join(paths.dir, "outside")));
+  const reload = await user.call("workspaces.reload_init", {});
+  expect(reload.workspaces.flatMap((w) => w.errors)[0]?.message).toContain("user's init.ts");
+  expect(await names(user)).toEqual(["alpha", "beta"]);
+});
 
 // spec: DMN-930
 test("a new workspace is a new folder under the workspaces root, with unique names and an optional link", async () => {

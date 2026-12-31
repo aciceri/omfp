@@ -87,7 +87,7 @@ export function installInterruptions(k: KernelContext): void {
       k.log(`thread ${thread.id}: cannot record its run: ${String(error)}`);
     }
   };
-  markCutRuns(k);
+  const marked = markCutRuns(k);
 
   const autoResume = async (thread: ThreadRuntime): Promise<void> => {
     if (stopping || thread.row.interruptedAt === null || k.threads.get(thread.id) !== thread) return;
@@ -142,11 +142,12 @@ export function installInterruptions(k: KernelContext): void {
 
   // At start, once the user's declarations say whether: every turn the last run left interrupted (a crash marking a
   // thread meanwhile is the crash path's, under its limit).
-  const marked = k.threads.list().filter((thread) => thread.row.interruptedAt !== null);
   startResumes.set(
     k,
     autoResumeSettings(k).then(async ({ enabled }) => {
-      if (enabled) await Promise.all(marked.map(autoResume));
+      if (!enabled || stopping) return;
+      const pending = k.threads.list().filter((thread) => marked.get(thread.id) === thread.row.interruptedAt);
+      await Promise.all(pending.map(autoResume));
     }),
   );
 }
@@ -155,17 +156,25 @@ export function installInterruptions(k: KernelContext): void {
  * Marks the threads whose run the last daemon left under way, cut by its exit without a stop (DMN-1370), unless they
  * carry a mark already; erases those runs.
  */
-function markCutRuns(k: KernelContext): void {
+function markCutRuns(k: KernelContext): Map<string, number> {
   const runs = k.store.db.query<{ threadId: string }, []>("SELECT thread_id AS threadId FROM thread_runs").all();
-  if (runs.length === 0) return;
+  const cut = new Set(runs.map(({ threadId }) => threadId));
   const at = Date.now();
-  for (const { threadId } of runs) {
-    const thread = k.threads.get(threadId);
-    if (thread === undefined || thread.row.interruptedAt !== null) continue;
-    k.log(`thread ${threadId}: its turn was cut by a daemon exit`);
-    mark(k, thread, "daemon_stop", at);
-  }
-  k.store.db.run("DELETE FROM thread_runs");
+  // Capture before the kernel starts accepting work. Waiting to scan until after user init would also
+  // consume runs started during init, or mistake a new crash for a mark inherited from the last daemon.
+  const marked = new Map<string, number>();
+  k.threads.recoverInterruptions((id, previous) => {
+    if (previous !== null) marked.set(id, previous);
+    else if (cut.has(id)) {
+      k.log(`thread ${id}: its turn was cut by a daemon exit`);
+      storeCause(k, id, "daemon_stop");
+      marked.set(id, at);
+      return at;
+    }
+    return previous;
+  });
+  if (cut.size > 0) k.store.db.run("DELETE FROM thread_runs");
+  return marked;
 }
 
 /** A message reached the thread's agent: its interrupted turn, if any, is continued (DMN-373). */
@@ -202,15 +211,19 @@ export async function resume(k: KernelContext, thread: ThreadRuntime): Promise<{
   return accepted;
 }
 
+function storeCause(k: KernelContext, id: string, cause: Cause): void {
+  k.store.db
+    .query(
+      `INSERT INTO thread_interruptions (thread_id, cause) VALUES ($id, $cause)
+       ON CONFLICT (thread_id) DO UPDATE SET cause = $cause`,
+    )
+    .run({ id, cause });
+}
+
 /** Marks the thread's turn interrupted by `cause` at `at` (now by default); a failure is only logged. */
 function mark(k: KernelContext, thread: ThreadRuntime, cause: Cause, at = Date.now()): void {
   try {
-    k.store.db
-      .query(
-        `INSERT INTO thread_interruptions (thread_id, cause) VALUES ($id, $cause)
-         ON CONFLICT (thread_id) DO UPDATE SET cause = $cause`,
-      )
-      .run({ id: thread.id, cause });
+    storeCause(k, thread.id, cause);
     k.threads.update(thread.id, { interruptedAt: at });
   } catch (error) {
     k.log(`thread ${thread.id}: cannot mark its turn interrupted: ${String(error)}`);

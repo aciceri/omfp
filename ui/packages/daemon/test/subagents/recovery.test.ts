@@ -6,7 +6,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runningChildren } from "../../src/features/subagents.ts";
+import { localRootOf, runningChildren } from "../../src/features/subagents.ts";
 import { RESUME_NOTICE, resumedAtStart } from "../../src/features/threads/interrupted.ts";
 import type { CallContext } from "../../src/kernel/context.ts";
 import { SubagentKernelMethods, type WaitAnswer } from "../../src/pi/features/subagents/contract.ts";
@@ -34,7 +34,10 @@ function autoResume(enabled: boolean): { configDir: string; userInit: string } {
  * A daemon whose parent thread has a `task` child mid-turn when the daemon stops (stored as the `task` call stores it),
  * then the daemon started again on the same data; the parent's and the child's ids.
  */
-async function restartedWithChild(enabled: boolean): Promise<{ life: Lifecycle; parentId: string; childId: string }> {
+async function restartedWithChild(
+  enabled: boolean,
+  declared = false,
+): Promise<{ life: Lifecycle; parentId: string; childId: string }> {
   const options = autoResume(enabled);
   const first = await lifecycle(options);
   const parent = await created(first, "hello");
@@ -55,9 +58,32 @@ async function restartedWithChild(enabled: boolean): Promise<{ life: Lifecycle; 
   // Both mid-turn when the daemon stops: their turns are marked interrupted.
   for (const thread of [parent, child]) thread.push({ kind: "pi", event: { type: "agent_start" } });
   await first.test.daemon.stop();
-  const life = await lifecycle(options, first.test);
+  if (declared) {
+    writeFileSync(
+      options.userInit,
+      `export default ctx => {
+        ctx.settings({ threads: { autoResume: ${enabled} } });
+        ctx.workspaces.local(${JSON.stringify(first.test.workspaces[0])});
+      }`,
+    );
+  }
+  const life = await lifecycle(
+    declared ? { ...options, workspaces: first.test.workspaces.slice(1) } : options,
+    first.test,
+  );
+  await life.k.user.ready();
   return { life, parentId: parent.id, childId: child.id };
 }
+
+// spec: DMN-1714, AGT-382, AGT-424
+test("a declared workspace restores its task children before resuming them", async () => {
+  const { life, parentId, childId } = await restartedWithChild(true, true);
+  expect(localRootOf(life.k, childId)).toBe(parentId);
+  const waited = await within("task_wait to answer", taskWait(life, parentId, childId));
+  expect(waited.results).toEqual([
+    expect.objectContaining({ threadId: childId, status: "completed", output: `echo: ${RESUME_NOTICE}` }),
+  ]);
+});
 
 /** `task_wait` for `childId`, as the parent's agent calls it. */
 function taskWait(life: Lifecycle, parentId: string, childId: string): Promise<WaitAnswer> {

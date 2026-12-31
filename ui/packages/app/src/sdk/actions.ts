@@ -30,6 +30,7 @@ import {
   ERRORS,
   FOCUS_COMPOSER,
   LOGIN,
+  REMOTE_TARGET,
   RENAMING_THREAD,
   SELECTED_THREAD,
   SUCCESSES,
@@ -203,6 +204,17 @@ export function useUrlActions(): UrlActions {
   );
 }
 
+/** A peer panel retains the local selection for Back, but that thread isn't on screen (UI-1727). */
+export function visibleThreadId(host: OmfpHost): string | undefined {
+  return host.window.get(REMOTE_TARGET) ? undefined : host.window.get(SELECTED_THREAD);
+}
+
+export function useVisibleThreadId(): string | undefined {
+  const [selected] = useWindowState(SELECTED_THREAD);
+  const [remote] = useWindowState(REMOTE_TARGET);
+  return remote ? undefined : selected;
+}
+
 /** The workspace this window works in, live: the selected thread's, else the draft thread's (UI-100). */
 export function useCurrentWorkspaceId(): string | undefined {
   const [selected] = useWindowState(SELECTED_THREAD);
@@ -290,6 +302,7 @@ function discardDraft(host: OmfpHost): void {
 function openDraft(host: OmfpHost, workspaceId: string): void {
   const { window } = host;
   if (window.get(WORKSPACE_APP) !== undefined) return;
+  window.reset(REMOTE_TARGET);
   const current = window.get(DRAFT_THREAD);
   // A new draft opens on the default view; returning to the workspace's draft keeps the view chosen on it (UI-367).
   if (current?.workspaceId !== workspaceId) {
@@ -411,7 +424,7 @@ export async function closeThread(
   const next = selectionAfterClosing(index.threads.values(), threadId);
   try {
     await host.client.call(method, jobs === undefined ? { threadId } : { threadId, jobs });
-    const shown = host.window.get(SELECTED_THREAD) === threadId;
+    const shown = visibleThreadId(host) === threadId;
     forget(host, threadId);
     if (shown && next !== undefined) {
       host.window.set(SELECTED_THREAD, next);
@@ -465,6 +478,7 @@ export function threadActions(host: OmfpHost): ThreadActions {
   return {
     select: (threadId) => {
       if (window.get(WORKSPACE_APP) !== undefined) return;
+      window.reset(REMOTE_TARGET);
       const draft = window.get(DRAFT_MESSAGE);
       if (threadId !== undefined && draft.text.trim() === "" && draft.images.length === 0) {
         discardDraft(host);

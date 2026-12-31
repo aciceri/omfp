@@ -10,10 +10,10 @@
 import { HintRow, Icon, IconButton, NestedRow, RowList, StateMark, ToggleRow } from "@omfp/kit";
 import type { JobCounts, ThreadSummary } from "@omfp/protocol";
 import type { ReactNode } from "react";
+import { useVisibleThreadId } from "../../sdk/actions.ts";
 import {
   OPEN_JOB,
   REVEAL_WIDGET,
-  SELECTED_THREAD,
   useHost,
   useJobs,
   useReportError,
@@ -21,6 +21,7 @@ import {
   useThreadActions,
   useWindowState,
 } from "../../sdk/index.ts";
+import { REMOTE_TARGET } from "../../sdk/keys.ts";
 import { strings } from "../../strings/index.ts";
 import { jobCountsView, jobSideRow } from "../../vm/jobs.ts";
 import { toggled } from "../../vm/threads.ts";
@@ -99,11 +100,12 @@ function JobList({ workspaceId, threads }: { workspaceId: string; threads: reado
   const host = useHost();
   const { jobs, error, loaded, run, kill } = useJobs(workspaceId);
   const actions = useThreadActions();
-  const [selected] = useWindowState(SELECTED_THREAD);
+  const selected = useVisibleThreadId();
   const report = useReportError();
   const now = Date.now();
   const reveal = (job: string) => {
     const nonce = Date.now();
+    host.window.reset(REMOTE_TARGET);
     host.window.set(OPEN_JOB, { workspaceId, job, nonce });
     host.window.set(REVEAL_WIDGET, { reference: "omfp:jobs", nonce, workspaceId });
   };

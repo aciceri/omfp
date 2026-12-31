@@ -13,6 +13,46 @@ A **thread** is one conversation: a pi session with its own model, history and a
 Threads keep working when no window is open; the left column shows which are running, waiting for you, failed or
 unread.
 
+## Declare workspaces in your user init
+
+In `~/.config/omfp/init.ts` (or your `--user-init` file), add calls inside the existing function, alongside
+`ctx.plugin(flavor)`. Run `:reload-init` after editing it.
+
+```ts
+ctx.workspaces.local("/srv/projects/notes");
+ctx.workspaces.remote("docs", {
+  machine: "build",
+  origin: "https://build.example.org",
+  tokenFile: "/run/secrets/build-token",
+});
+```
+
+- **Local**: use an existing directory's absolute path. Like `--workspace`, this keeps the directory in place
+  and restores its threads. Declaring the same directory twice does not duplicate it. Removing a declaration
+  does not remove a running workspace; on restart only the usual discovery rules and current declarations apply.
+- **Remote (experimental)**: import one workspace by its exact name. The sidebar shows **docs ↗ build**
+  beside local workspaces. Select a thread or **+ thread** to work on the peer without a second login.
+  The window keeps its theme and user keymap. Widgets, commands, files and terminals use the peer.
+  Switch back by selecting a local thread. Unsent drafts stay in memory while the window is open.
+  Peer thread links stay in this window. Opening a view as a separate app is available only locally.
+- **Two-way setup**: on the other machine add a remote declaration naming a local workspace from this one.
+  Sidebar lists include native workspaces only, so reciprocal imports do not repeat. If the connection drops, the last list is dimmed and disabled until
+  reconnection. There is no offline queue.
+
+Use compatible daemons and an HTTPS root origin reachable from the local daemon. HTTP is for loopback only
+(for example a local port forwarded through SSH). The absolute token file path is on the local daemon's
+machine. Protect it like a password and reload the init after rotating it.
+
+**Use only mutually trusted machines.** The token grants full access to the peer. The workspace name
+selects what to show, not what clients are allowed to access. Peer widgets and window modules run in
+the local page with the same privileges as local code. The local daemon handles authentication; the
+window does not need a separate peer token. A client with a daemon's token can use that daemon's
+configured connections to other machines, even when those imports are absent from the sidebar list.
+
+Widget, file and image URLs use the same secret capability as on the peer, not the local session token.
+Anyone who can reach the local daemon can send asset requests through it. Keep these URLs private
+and restrict network access to the daemon.
+
 ## Child threads
 
 An agent delegates with the `task` tool: each task becomes a **child thread** nested under its parent, running in

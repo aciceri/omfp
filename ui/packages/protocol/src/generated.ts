@@ -4,6 +4,18 @@
 
 import type { ProcessState } from "@omfp/core";
 
+/** A sidebar import from the user's init file (PRT-633). Not a local Workspace or a forwarding target. */
+export type RemoteWorkspaceIndex = {
+  machine: string;
+  origin: string;
+  name: string;
+  online: boolean;
+  /** A definitive refusal or absence, not a transient loss of the peer connection. */
+  reason?: "unauthorized" | "version_mismatch" | "workspace_not_found";
+  workspaceId?: string;
+  threads: Pick<ThreadSummary, "id" | "title" | "needsAttention" | "settled" | "updatedAt">[];
+};
+
 /** Protocol version announced in `system.hello` (PRT-004). */
 export const PROTOCOL_VERSION = 1;
 
@@ -1799,6 +1811,8 @@ export type SetWidgetStateParams = {
  * `ctx.keys.bind`), with the runtime changes of `settings.set` over it.
  */
 export type Settings = {
+  /** User methods supplying individual remote workspace indexes (PRT-633). */
+  remoteIndexes?: string[];
   /** What the user's init file declares for every workspace's agents (DMN-1204); absent when it declares none. */
   agents?: AgentsSettings | null;
   /** Daemon-wide values a window may change live (PRT-231); absent when nothing sets them. */
@@ -2690,6 +2704,8 @@ export type Workspace = {
 
 /** One key binding a workspace's init files or evals declare (`ctx.keys.bind`, `ctx.keys.bindIn`). */
 export type WorkspaceBinding = {
+  /** Declared by the user init, not by this workspace (UI-1728). */
+  fromUser?: boolean;
   /** Arguments passed to the command. */
   args?: string[];
   /** Command id, built-in or registered by a widget (`useCommand`); `""` removes the binding of `keys`. */

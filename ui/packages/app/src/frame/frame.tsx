@@ -30,6 +30,7 @@ import { useBindings } from "../keymap/workspace.tsx";
 import { useShownView } from "../sdk/active-view.ts";
 import { CardWidgetScope } from "../sdk/card.tsx";
 import {
+  type CommandRegistry,
   chooseView,
   EDITOR_MODE,
   FRAME_LAYOUT,
@@ -82,13 +83,14 @@ import { InitErrors, InitLoader, useInit } from "./init.tsx";
 import { useAddWidget, widgetReferences } from "./layout.tsx";
 import { Login } from "./login.tsx";
 import { Messages } from "./messages.tsx";
-import { useMode, WindowModeLine } from "./mode-line.tsx";
+import { RemoteNotice, useMode, WindowModeLine } from "./mode-line.tsx";
 import type { NotificationPort } from "./notifications.ts";
 import { Notifier } from "./notifier.tsx";
 import { OpenedUrls } from "./opened-urls.tsx";
 import { PaneCommands } from "./pane-commands.tsx";
 import type { PushBrowser } from "./push.ts";
 import { PushCommand } from "./push-command.tsx";
+import { type OpenPeer, peerNotifications, RemotePanel, useRemoteWorkspaces } from "./remote.tsx";
 import { LEFT_OPEN, MOBILE_AREA } from "./responsive.ts";
 import {
   DaemonVersion,
@@ -122,6 +124,14 @@ const THREADS_REFERENCE = "omfp:threads";
 const NO_PROPS = {};
 
 export interface FrameProps {
+  readonly openPeer?: OpenPeer;
+  /** A native peer uses the outer document's theme, user keymap and sidebar. */
+  readonly peer?: {
+    offline: boolean;
+    sidebar: CommandRegistry;
+    keymap: Settings["keymap"];
+    user: ReturnType<typeof useInit>["bindings"]["user"];
+  };
   /** Built-in widgets by reference; {@link BUILTIN_WIDGETS} by default. */
   readonly registry?: WidgetRegistry;
   /** The defaults the daemon's keymap entries (`Settings.keymap`) apply to; {@link CORE_BINDINGS} by default. */
@@ -145,6 +155,8 @@ const documentHasFocus = () => document.hasFocus();
 const focusThisWindow = () => window.focus();
 
 export function Frame({
+  openPeer,
+  peer,
   registry = BUILTIN_WIDGETS,
   bindings: defaults = CORE_BINDINGS,
   now = performanceNow,
@@ -167,7 +179,12 @@ export function Frame({
   // `Settings.shell`), so they show before any workspace exists; an empty slot leaves its part out.
   const settings = useSettings();
   const slotOf = (slot: string) => shellSlot(manifest, slot) ?? settings.shell?.[slot] ?? undefined;
-  const leftSlot = slotOf("left");
+  const leftSlot = peer ? undefined : slotOf("left");
+  const { imports, current: remote, states } = useRemoteWorkspaces(!standalone && leftSlot === THREADS_REFERENCE);
+  const peerPort = useMemo(
+    () => (remote && notifications ? peerNotifications(notifications, remote, host, focusWindow) : undefined),
+    [remote, notifications, host, focusWindow],
+  );
   const mainSlot = standalone ? undefined : slotOf("main");
   const modeLineSlot = slotOf("modeLine");
   const phoneBarSlot = slotOf("phoneBar");
@@ -228,15 +245,29 @@ export function Frame({
   useFileErrorReports(fileErrors);
   // The defaults < the daemon's keymap entries (`Settings.keymap`) < the current workspace's `ctx.keys.bind` < the
   // init files', live (UI-097, UI-210, UI-262).
-  const bindings = useBindings(defaults, settings.keymap, state, init.bindings);
+  const bindings = useBindings(
+    defaults,
+    peer?.keymap ?? settings.keymap,
+    state,
+    peer ? { ...init.bindings, user: peer.user } : init.bindings,
+    !!peer,
+  );
   const [whichKey] = useState(() => new WhichKeyState());
-  useKeymap(bindings, now, keyTimers, whichKey);
+  useKeymap(
+    bindings,
+    now,
+    keyTimers,
+    whichKey,
+    peer ? "peer" : remote ? "local" : "only",
+    peer?.offline === true,
+    peer?.sidebar,
+  );
   const [selectedThread] = useWindowState(SELECTED_THREAD);
   const welcome = useWelcome(selectedThread, !standalone);
   const focused = useWindowFocus(hasFocus);
   useWindowStateReport({
     workspaceId,
-    threadId: selectedThread,
+    threadId: remote ? undefined : selectedThread,
     focused,
     views,
     shown: view,
@@ -247,12 +278,7 @@ export function Frame({
   });
   // The page's title names the thread, else the view shown (UI-1230): the desktop shell titles its window with it.
   const selectedSummary = useThreadSummary(selectedThread);
-  useDocumentTitle(
-    selectedSummary === undefined ? undefined : displayTitle(selectedSummary),
-    workspaceId === undefined ? undefined : view?.title,
-  );
-  useAppearance();
-  useUserTheme();
+
   const appRef = useRef<HTMLDivElement>(null);
   const asideRef = useRef<HTMLElement>(null);
   // The frame's own width picks the layout (UI-200); a short touch screen is a phone (UI-414).
@@ -262,7 +288,6 @@ export function Frame({
   const [, setLayout] = useWindowState(FRAME_LAYOUT);
   useLayoutEffect(() => setLayout(breakpoint), [breakpoint, setLayout]);
   const revealColumn = useRevealColumn(breakpoint);
-  useVisualViewport(breakpoint);
   const [leftOpen] = useWindowState(LEFT_OPEN);
   // A view's app (UI-1009) shows its view alone: no left column, no view tabs, no thread in the mode line; a full one
   // (UI-1021) shows all of them.
@@ -311,10 +336,17 @@ export function Frame({
           <div
             ref={appRef}
             className="omfp-app"
-            data-testid="app"
+            data-testid={peer ? "peer-view" : "app"}
             data-layout={breakpoint}
             data-launching={(launching && !launched) || undefined}
           >
+            {!peer && (
+              <DocumentTheme
+                breakpoint={breakpoint}
+                thread={remote?.name ?? (selectedSummary === undefined ? undefined : displayTitle(selectedSummary))}
+                view={workspaceId === undefined || remote ? undefined : view?.title}
+              />
+            )}
             <ConnectionBanner />
             {standalone && (
               <nav className="omfp-banner" aria-label={strings.shell.standalone.navigation}>
@@ -365,7 +397,7 @@ export function Frame({
                   <div className="omfp-frame__threads">
                     {leftSlot === THREADS_REFERENCE ? (
                       <WidgetBoundary reference={THREADS_REFERENCE}>
-                        <ThreadsWidget reveal={revealColumn} />
+                        <ThreadsWidget reveal={revealColumn} imports={imports} />
                       </WidgetBoundary>
                     ) : (
                       <WidgetSlot
@@ -387,70 +419,96 @@ export function Frame({
                 </aside>
               )}
               {breakpoint === "wide" && !collapsed && left && <LeftSplitter aside={asideRef} />}
-              <div className="omfp-frame__main">
-                {mainSlot === undefined ? (
-                  keeping.views.map((entry) => {
-                    const shown = !welcome && view !== undefined && entry.id === view.id;
-                    return (
-                      <Activity key={entry.key} mode={shown ? "visible" : "hidden"}>
-                        <ViewRenderer
-                          view={entry.view}
-                          registry={registry}
-                          workspaceId={workspaceId}
-                          views={state}
-                          area={breakpoint === "mobile" ? (side ? area : "chat") : undefined}
-                          shown={shown}
-                        />
-                      </Activity>
-                    );
-                  })
-                ) : (
-                  <ShellSlot
-                    slot="main"
-                    reference={mainSlot}
+              {remote && (
+                <div className="omfp-frame__main">
+                  <RemotePanel
+                    key={remote.method}
+                    row={remote}
+                    collapsed={collapsed}
+                    phone={breakpoint === "mobile"}
+                    openPeer={openPeer}
+                    states={states}
+                  >
+                    {(offline) => (
+                      <Frame
+                        registry={registry}
+                        bindings={defaults}
+                        hasFocus={hasFocus}
+                        focusWindow={focusWindow}
+                        {...(peerPort && { notifications: peerPort })}
+                        peer={{ offline, sidebar: host.commands, keymap: settings.keymap, user: init.bindings.user }}
+                      />
+                    )}
+                  </RemotePanel>
+                  <RemoteNotice />
+                </div>
+              )}
+              <Activity mode={remote ? "hidden" : "visible"}>
+                <div className="omfp-frame__main">
+                  {mainSlot === undefined ? (
+                    keeping.views.map((entry) => {
+                      const shown = !welcome && view !== undefined && entry.id === view.id;
+                      return (
+                        <Activity key={entry.key} mode={shown ? "visible" : "hidden"}>
+                          <ViewRenderer
+                            view={entry.view}
+                            registry={registry}
+                            workspaceId={workspaceId}
+                            views={state}
+                            area={breakpoint === "mobile" ? (side ? area : "chat") : undefined}
+                            shown={shown}
+                          />
+                        </Activity>
+                      );
+                    })
+                  ) : (
+                    <ShellSlot
+                      slot="main"
+                      reference={mainSlot}
+                      workspaceId={workspaceId}
+                      views={state}
+                      registry={registry}
+                    />
+                  )}
+                  {welcome && <Welcome />}
+                  {(mainSlot !== undefined || (view !== undefined && !hasMainSlot(view.tree))) && (
+                    <FloatingFile workspaceId={workspaceId} views={state} registry={registry} />
+                  )}
+                  <FloatingWidgets panels={views.panels} workspaceId={workspaceId} views={state} registry={registry} />
+                  <RevealedWidget
+                    view={view}
+                    phone={breakpoint === "mobile"}
+                    panels={views.panels}
                     workspaceId={workspaceId}
                     views={state}
                     registry={registry}
                   />
-                )}
-                {welcome && <Welcome />}
-                {(mainSlot !== undefined || (view !== undefined && !hasMainSlot(view.tree))) && (
-                  <FloatingFile workspaceId={workspaceId} views={state} registry={registry} />
-                )}
-                <FloatingWidgets panels={views.panels} workspaceId={workspaceId} views={state} registry={registry} />
-                <RevealedWidget
-                  view={view}
-                  phone={breakpoint === "mobile"}
-                  panels={views.panels}
-                  workspaceId={workspaceId}
-                  views={state}
-                  registry={registry}
-                />
-                <FrameModeLine
-                  appRef={appRef}
-                  bindings={bindings}
-                  views={modeViews}
-                  whichKey={whichKey}
-                  threadsCollapsed={collapsed}
-                  trail={sidePanel === undefined ? undefined : <SidePanelButton panel={sidePanel} />}
-                  phone={breakpoint === "mobile"}
-                  app={app}
-                  standalone={standalone}
-                  slot={
-                    modeLineSlot === undefined ? undefined : (
-                      <ShellSlot
-                        slot="modeLine"
-                        reference={modeLineSlot}
-                        workspaceId={workspaceId}
-                        views={state}
-                        registry={registry}
-                      />
-                    )
-                  }
-                />
-              </div>
+                  <FrameModeLine
+                    appRef={appRef}
+                    bindings={bindings}
+                    views={modeViews}
+                    whichKey={whichKey}
+                    threadsCollapsed={collapsed}
+                    trail={sidePanel === undefined ? undefined : <SidePanelButton panel={sidePanel} />}
+                    phone={breakpoint === "mobile"}
+                    app={app}
+                    standalone={standalone}
+                    slot={
+                      modeLineSlot === undefined ? undefined : (
+                        <ShellSlot
+                          slot="modeLine"
+                          reference={modeLineSlot}
+                          workspaceId={workspaceId}
+                          views={state}
+                          registry={registry}
+                        />
+                      )
+                    }
+                  />
+                </div>
+              </Activity>
             </main>
-            {breakpoint === "mobile" && phoneBarSlot !== undefined && (
+            {!remote && breakpoint === "mobile" && phoneBarSlot !== undefined && (
               <PhoneBar key={phoneBarSlot} side={side} threads={left}>
                 <ShellSlot
                   slot="phoneBar"
@@ -462,7 +520,7 @@ export function Frame({
               </PhoneBar>
             )}
             {left && <LeftColumnCommands breakpoint={breakpoint} />}
-            {view !== undefined && (
+            {!remote && view !== undefined && (
               <SafetyNet view={view} workspaceId={workspaceId} views={state} registry={registry} />
             )}
             <Toasts />
@@ -471,7 +529,7 @@ export function Frame({
             <DeleteWorkspaceDialog />
             <ResetViewsDialog />
             <CloseThreadDialog />
-            <GuestMediaDialog />
+            {!peer && <GuestMediaDialog />}
             <Help bindings={bindings} now={now} />
             <Messages />
             <Describe bindings={bindings} />
@@ -481,9 +539,9 @@ export function Frame({
               widgets={widgetReferences(registry, state)}
               addWidget={addWidget}
             />
-            <ViewAppCommand view={view} />
+            {!peer && <ViewAppCommand view={view} />}
             <PaneCommands />
-            <ContextMenuLayer />
+            <ContextMenuLayer peer={!!peer} />
             <Notifier port={notifications} hasFocus={hasFocus} focusWindow={focusWindow} />
             <PushCommand push={push} />
             {!standalone && <AgentFiles />}
@@ -496,6 +554,22 @@ export function Frame({
       </CardWidgetScope>
     </WidgetRegistryScope>
   );
+}
+
+function DocumentTheme({
+  breakpoint,
+  thread,
+  view,
+}: {
+  breakpoint: ReturnType<typeof useFrameBreakpoint>;
+  thread: string | undefined;
+  view: string | undefined;
+}) {
+  useDocumentTitle(thread, view);
+  useVisualViewport(breakpoint);
+  useAppearance();
+  useUserTheme();
+  return null;
 }
 
 /** A shell slot a workspace fills (UI-905): its widget in a widget slot, with its error boundary and report. */
@@ -754,26 +828,51 @@ function useFileErrorReports(errors: readonly FileErrorReport[]): void {
  * One global key handler for the window (UI-095), showing waiting sequences in the which-key panel (UI-320); a click
  * or the window losing the focus drops a waiting sequence (UI-322).
  */
-function useKeymap(bindings: readonly Binding[], now: () => number, timers: KeyTimers, whichKey: WhichKeyState): void {
+function useKeymap(
+  bindings: readonly Binding[],
+  now: () => number,
+  timers: KeyTimers,
+  whichKey: WhichKeyState,
+  scope: "peer" | "local" | "only",
+  disabled: boolean,
+  sidebar?: CommandRegistry,
+): void {
   const { commands } = useHost();
   useEffect(() => {
     const handler = createKeyHandler({
       bindings,
-      commands,
+      commands: sidebar
+        ? {
+            run(id, args, scopes) {
+              if (id === "threads.toggle" || id === "threads.collapse") return sidebar.run(id, args);
+              return !disabled && commands.run(id, args, scopes);
+            },
+          }
+        : commands,
       now,
       whichKey: { timers, show: (pending) => whichKey.set(pending) },
     });
     const { cancel } = handler;
-    document.addEventListener("keydown", handler);
+    const keydown = (event: KeyboardEvent) => {
+      // With no focused element, chords belong to the visible conversation.
+      const target = event.target;
+      const inPeer =
+        target === document.body ||
+        target === document ||
+        (target instanceof Element && !!target.closest(".omfp-peer"));
+      if (scope === "only" || (scope === "peer") === inPeer) handler(event);
+      else cancel();
+    };
+    document.addEventListener("keydown", keydown);
     document.addEventListener("pointerdown", cancel, true);
     window.addEventListener("blur", cancel);
     return () => {
-      document.removeEventListener("keydown", handler);
+      document.removeEventListener("keydown", keydown);
       document.removeEventListener("pointerdown", cancel, true);
       window.removeEventListener("blur", cancel);
       cancel();
     };
-  }, [bindings, commands, now, timers, whichKey]);
+  }, [bindings, commands, now, timers, whichKey, scope, disabled, sidebar]);
 }
 
 interface SafetyNetProps {

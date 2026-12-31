@@ -204,6 +204,39 @@
     min-inline-size: 0;
   }
 
+  .omfp-wsection[data-remote-offline] {
+    opacity: 0.65;
+  }
+
+  .omfp-remote-bar {
+    display: flex;
+    align-items: center;
+    gap: var(--omfp-s2);
+    padding: var(--omfp-s1) var(--omfp-s2);
+    border-block-end: 1px solid var(--omfp-outline-variant);
+  }
+
+  .omfp-remote-bar > span {
+    flex: 1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .omfp-peer {
+    flex: 1;
+    min-block-size: 0;
+  }
+
+  .omfp-peer > .omfp-app {
+    block-size: 100%;
+  }
+
+  .omfp-peer[inert] {
+    pointer-events: none;
+    opacity: 0.6;
+  }
+
   /* The first run's welcome in place of the view (UI-500): centred, one primary action. */
   .omfp-welcome {
     flex: 1 1 auto;
@@ -323,6 +356,16 @@
   }
 
   /* A link to a thread (UI-046): the state mark before the title sits on the text's line, the title underlined only. */
+  button.omfp-thread-link {
+    background: none;
+    border: 0;
+    padding: 0;
+    font: inherit;
+    color: var(--omfp-primary);
+    text-decoration: underline;
+    cursor: pointer;
+  }
+
   .omfp-thread-link .omfp-state-mark {
     margin-inline-end: var(--omfp-s1);
     vertical-align: -0.1em;

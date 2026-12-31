@@ -176,6 +176,9 @@ function effective(k: KernelContext, state: State): Settings {
   const declared = registry.settings.reduce<DeclaredSettings>((all, { declared }) => mergeSettings(all, declared), {});
   const { ui, daemon, agents, threads } = mergeSettings(declared, state.overrides);
   const error = registry.errors[0];
+  const remoteIndexes = registry.methods
+    .map(({ name }) => name)
+    .filter((name) => /^remote\.index\.[a-f0-9]{64}$/.test(name));
   // The user's slots reach every window: a widget reference as declared, a module path as the user's widget
   // `shell.<slot>`, served under the `user` scope (DMN-1441).
   const shell = registry.slots.map(({ name, ref }) => [name, slotReference(name, ref)]);
@@ -189,6 +192,7 @@ function effective(k: KernelContext, state: State): Settings {
     ...(daemon === undefined ? {} : { daemon }),
     ...(agents === undefined ? {} : { agents }),
     ...(threads === undefined ? {} : { threads }),
+    ...(remoteIndexes.length === 0 ? {} : { remoteIndexes }),
     ...(shell.length === 0 ? {} : { shell: Object.fromEntries(shell) }),
     ...(view === undefined ? {} : { views: { default: { id: view.id, title: view.title, layout: view.layout } } }),
   };

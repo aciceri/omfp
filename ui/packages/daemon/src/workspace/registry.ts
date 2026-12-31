@@ -14,6 +14,7 @@ import type {
   DeclaredModelProvider,
   InitError,
   MethodCaller,
+  PeerTarget,
   Registry,
   ToolCall,
   ToolDecision,
@@ -160,13 +161,19 @@ export class Declarations {
   readonly readers: Stacks<AgentReader>;
   readonly settings: Stacks<DeclaredSettings>;
   readonly modelProviders: Stacks<DeclaredModelProvider>;
+  readonly localWorkspaces: Stacks<string>;
+  readonly peers: Stacks<PeerTarget>;
   readonly vcs: Stacks<VcsProvider>;
   private errors: InitError[] = [];
   private scheduled = false;
   private jobsBeforeReload: Registry["jobs"] | undefined;
+  private reloadingImports = false;
   private sent: string | undefined;
 
-  constructor(private readonly send: (registry: Registry) => void) {
+  constructor(
+    private readonly send: (registry: Registry) => void,
+    private readonly sendPeers?: (peers: PeerTarget[]) => void,
+  ) {
     const changed = () => this.changed();
     this.methods = new Stacks(changed);
     this.views = new Stacks(changed);
@@ -185,6 +192,8 @@ export class Declarations {
     this.readers = new Stacks(changed);
     this.settings = new Stacks(changed);
     this.modelProviders = new Stacks(changed);
+    this.localWorkspaces = new Stacks(changed);
+    this.peers = new Stacks(changed);
     this.vcs = new Stacks(changed);
   }
 
@@ -201,6 +210,7 @@ export class Declarations {
   }
 
   registry(): Registry {
+    const localWorkspaces = this.localWorkspaces.ordered().map(([path]) => path);
     const modelProviders = this.modelProviders.sorted().map(([, { value }]) => value);
     return {
       ...(this.vcs.live().length === 0 ? {} : { vcs: true as const }),
@@ -220,6 +230,7 @@ export class Declarations {
       readers: this.readers.sorted().map(([, { value, origin }]) => ({ ...value.declared, origin })),
       settings: this.settings.live().map(([, { value, origin }]) => ({ declared: value, origin })),
       ...(modelProviders.length === 0 ? {} : { modelProviders }),
+      ...(localWorkspaces.length === 0 ? {} : { localWorkspaces }),
       errors: this.errors,
     };
   }
@@ -234,13 +245,19 @@ export class Declarations {
     }));
   }
 
-  /** Hides intermediate job removals during a reload (DMN-1452), not other declarations init-time calls may need. */
+  /**
+   * Hide intermediate job removals (DMN-1452). Workspace init-time calls still need live tools.
+   * In the user host an import and its sidebar slots have to survive or disappear together
+   * (UI-1726): don't publish the unload part of a reload as a change of settings.
+   */
   async batchJobs<T>(load: () => Promise<T>): Promise<T> {
     this.jobsBeforeReload = this.jobRegistry();
+    this.reloadingImports = this.methods.sorted().some(([name]) => name.startsWith("remote.index."));
     try {
       return await load();
     } finally {
       this.jobsBeforeReload = undefined;
+      this.reloadingImports = false;
       this.publish();
     }
   }
@@ -260,6 +277,9 @@ export class Declarations {
 
   /** Sends the registry unless the kernel already has this one. */
   private publish(): void {
+    if (this.reloadingImports) return;
+    // A token can change even when no public declaration changed.
+    this.sendPeers?.(this.peers.sorted().map(([, { value }]) => value));
     const registry = this.registry();
     const key = JSON.stringify(registry);
     if (key === this.sent) return;

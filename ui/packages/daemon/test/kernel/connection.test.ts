@@ -73,6 +73,7 @@ function draining(
   const closes: number[] = [];
   let buffered = 0;
   const waiters: (() => void)[] = [];
+  let touches = 0;
   const socket = {
     send(frame: string) {
       sent.push(frame);
@@ -90,7 +91,13 @@ function draining(
       call: async (method: string) => (method === "large" ? "l".repeat(LIMIT * 8) : { answered: true }),
     },
     topics: { open: async (topic: string) => topics[topic] },
-    windows: { attach() {}, detach() {}, touch() {} },
+    windows: {
+      attach() {},
+      detach() {},
+      touch() {
+        touches++;
+      },
+    },
     tokenMatches: () => true,
     hello: {},
     nextNumber: () => 1,
@@ -119,6 +126,9 @@ function draining(
   request("h", "system.hello", { token: "t", protocol: PROTOCOL_VERSION, client: "test" });
   return {
     sent,
+    get touches() {
+      return touches;
+    },
     closes,
     connection,
     request,
@@ -131,6 +141,16 @@ function draining(
     },
   };
 }
+
+// spec: PRT-634
+test("polling a remote sidebar index is not window activity", () => {
+  const socket = draining({});
+  socket.request("a", "user.call", { method: `remote.index.${"a".repeat(64)}` });
+  expect(socket.touches).toBe(0);
+  socket.request("b", "user.call", { method: "other" });
+  expect(socket.touches).toBe(1);
+  socket.connection.closed();
+});
 
 // spec: PRT-630
 test("a thread's snapshot far beyond the outbound limit does not hold back the connection's other topics", async () => {

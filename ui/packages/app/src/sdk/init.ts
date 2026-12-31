@@ -281,6 +281,16 @@ export class InitFiles {
   #transformErrors: Record<InitFile, string | undefined> = { user: undefined, workspace: undefined };
   #context: InitContext = NO_CONTEXT;
   #queue: Promise<void> = Promise.resolve();
+  #disposed = false;
+
+  /** Release both scopes before a peer's transport closes, without waiting for pending imports. */
+  dispose(): void {
+    this.#disposed = true;
+    for (const run of [this.#runs.workspace, this.#runs.user]) {
+      run.live = false;
+      this.#dispose(run);
+    }
+  }
   #snapshot: InitSnapshot = EMPTY;
   readonly #listeners = new Set<() => void>();
 
@@ -377,6 +387,7 @@ export class InitFiles {
   }
 
   async #load(file: InitFile, url: string | undefined, workspaceId: string | undefined, again: boolean): Promise<void> {
+    if (this.#disposed) return;
     const current = this.#runs[file];
     if (current.url === url && current.workspaceId === workspaceId && !again) {
       return;
@@ -398,6 +409,7 @@ export class InitFiles {
       this.#changed();
       return;
     }
+    if (!run.live) return;
     const entries =
       typeof scope === "object" && scope !== null && "windowModules" in scope ? scope.windowModules : undefined;
     if (!Array.isArray(entries) || !entries.every(isWindowEntry)) {
@@ -410,15 +422,19 @@ export class InitFiles {
       if (loaded.kind === "error") this.#errors[file] = loadError(loaded.error);
       this.#changed();
     }
+    // A peer serves the same root-relative module list it serves to its own windows. Keep the bridge prefix of
+    // the init URL; the browser then resolves the module's relative imports under that prefix too.
+    const bridge = /^(\/api\/peers\/[^/]+)\/widgets\//.exec(url)?.[1];
     for (const { file: name, url: entry } of entries) {
       const module = this.#module(run, name);
       let imported: unknown;
       try {
-        imported = await this.#importer(entry);
+        imported = await this.#importer(bridge && entry.startsWith("/widgets/") ? bridge + entry : entry);
       } catch (error) {
         this.#fail(module, text.load(errorMessage(error)));
         continue;
       }
+      if (!run.live) return;
       this.#execute(module, imported);
     }
   }

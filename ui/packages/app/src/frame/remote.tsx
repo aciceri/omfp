@@ -1,0 +1,210 @@
+/**
+ * Imported workspaces (UI-1726..1728). Keep sidebar projections on the local host.
+ * The native view and its widgets run against the selected peer's own client and window state.
+ */
+import { Button } from "@omfp/kit";
+import type { RemoteWorkspaceIndex } from "@omfp/protocol";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  callUser,
+  type OmfpHost,
+  OmfpProvider,
+  SELECTED_THREAD,
+  threadActions,
+  useConnection,
+  useHost,
+  useSettings,
+  useSnapshot,
+  useWindowState,
+} from "../sdk/index.ts";
+import { REMOTE_TARGET } from "../sdk/keys.ts";
+import { indexLive } from "../sdk/launch-cache.ts";
+import { WindowStore } from "../sdk/window-store.ts";
+import { type NotificationPort, noticeTag } from "./notifications.ts";
+import { LEFT_OPEN } from "./responsive.ts";
+import { ShowThreadsButton } from "./responsive.tsx";
+
+export type ImportRow = RemoteWorkspaceIndex & { method: string };
+
+export type OpenPeer = (method: string, state: WindowStore) => { host: OmfpHost; close(): void };
+
+function snapshot(method: string, row: RemoteWorkspaceIndex, previous?: ImportRow): ImportRow | undefined {
+  // A method identifies one origin and workspace. Never navigate an open panel elsewhere.
+  if (previous && (previous.origin !== row.origin || previous.name !== row.name)) {
+    const { name, machine, origin } = previous;
+    return { name, machine, origin, method, online: false, threads: [] };
+  }
+  const url = new URL(row.origin);
+  const loopback = /^(localhost|127(?:\.\d{1,3}){3}|\[::1\])$/.test(url.hostname);
+  if (url.origin !== row.origin || !(url.protocol === "https:" || (url.protocol === "http:" && loopback)))
+    return undefined;
+  // A reloaded declaration starts with an empty index. Retain the last sidebar list while it reconnects,
+  // but not after the peer confirms that the workspace is gone or access was refused.
+  if (previous && !row.online && !row.workspaceId && !row.reason)
+    return { ...previous, machine: row.machine, online: false };
+  return { ...row, method };
+}
+
+export function useRemoteWorkspaces(enabled: boolean) {
+  const host = useHost();
+  const methods = useSettings().remoteIndexes;
+  // Settings snapshots recreate arrays. Restart only when the actual set of imports changes.
+  const key = enabled ? (methods?.join(" ") ?? "") : "";
+  // A new hello confirms only the local connection. Each peer must answer on it before
+  // its cached row can become interactive, even if React batched the disconnect and hello.
+  const connection = useConnection();
+  type Cache = Record<string, { connection: typeof connection; row: ImportRow }>;
+  const [rows, setRows] = useState<Cache>({});
+  const latest = useRef(rows);
+  const [target, setTarget] = useWindowState(REMOTE_TARGET);
+  useEffect(() => {
+    const names = key ? key.split(" ") : [];
+    const publish = (next: Cache) => {
+      latest.current = next;
+      setRows(next);
+    };
+    const kept = Object.entries(latest.current).filter(([method]) => names.includes(method));
+    if (kept.length !== Object.keys(latest.current).length) publish(Object.fromEntries(kept));
+    if (connection.kind !== "connected" || !names.length) return;
+    let active = true;
+    const pending = new Set<string>();
+    const read = async (method: string) => {
+      if (pending.has(method) || !method.startsWith("remote.index.")) return;
+      pending.add(method);
+      const cached = latest.current[method];
+      const previous = cached?.row;
+      let next: ImportRow | undefined;
+      try {
+        const row = await callUser<RemoteWorkspaceIndex>(host, method);
+        next = snapshot(method, row, previous);
+      } catch {
+        if (previous?.online) next = { ...previous, online: false };
+      } finally {
+        pending.delete(method);
+      }
+      if (active && next && (cached?.connection !== connection || JSON.stringify(next) !== JSON.stringify(previous)))
+        publish({ ...latest.current, [method]: { connection, row: next } });
+    };
+    const refresh = () => {
+      for (const method of names) void read(method);
+    };
+    refresh();
+    const stop = host.filePoll(refresh);
+    return () => {
+      active = false;
+      stop();
+    };
+  }, [host, connection, key]);
+  const imports = enabled
+    ? (methods ?? []).flatMap((method) => {
+        const cached = rows[method];
+        if (!cached) return [];
+        return [cached.connection === connection ? cached.row : { ...cached.row, online: false }];
+      })
+    : [];
+  const current = imports.find((row) => row.method === target?.method && row.workspaceId === target.workspaceId);
+  useEffect(() => {
+    if (target && !current) setTarget(undefined);
+  }, [target, current, setTarget]);
+  const states = useRef(new Map<string, WindowStore>());
+  // A temporary loss of the user registry must not erase drafts during this window's lifetime.
+  return { imports, current, states: states.current };
+}
+
+/** Only the local port handles worker pushes. A peer click reopens its import even after switching away.
+ * Never give the worker a bare peer thread ID or a URL it would resolve against the local daemon. */
+export function peerNotifications(
+  port: NotificationPort,
+  row: ImportRow,
+  local: OmfpHost,
+  focus: () => void,
+): NotificationPort {
+  const { method, workspaceId, machine } = row;
+  return {
+    permission: () => port.permission(),
+    requestPermission: () => port.requestPermission(),
+    show(notice) {
+      const { threadId, url: _url, ...rest } = notice;
+      port.show({ ...rest, title: `${notice.title} ↗ ${machine}`, tag: `${method}:${noticeTag(notice)}` }, () => {
+        focus();
+        if (workspaceId && threadId) local.window.set(REMOTE_TARGET, { method, workspaceId, threadId });
+      });
+    },
+  };
+}
+
+export function RemotePanel({
+  row,
+  collapsed,
+  phone,
+  openPeer,
+  states,
+  children,
+}: {
+  row: ImportRow;
+  collapsed: boolean;
+  phone: boolean;
+  openPeer: OpenPeer | undefined;
+  states: Map<string, WindowStore>;
+  children: (offline: boolean) => ReactNode;
+}) {
+  const [target, setTarget] = useWindowState(REMOTE_TARGET);
+  const [, setOpen] = useWindowState(LEFT_OPEN);
+  const [peer, setPeer] = useState<OmfpHost>();
+  const connected = useConnection().kind === "connected";
+  const method = row.method;
+  useLayoutEffect(() => {
+    if (!openPeer) return;
+    const state = states.get(method) ?? new WindowStore();
+    states.set(method, state);
+    const session = openPeer(method, state);
+    setPeer(session.host);
+    return () => {
+      session.host.init.dispose();
+      session.close();
+    };
+  }, [method, openPeer, states]);
+  useLayoutEffect(() => {
+    if (!peer || !target) return;
+    const { workspaceId, threadId } = target;
+    const actions = threadActions(peer);
+    if (threadId === undefined) actions.openDraft(workspaceId);
+    else actions.select(threadId);
+    // Keep the sidebar in sync when the peer creates a thread from a draft or navigates itself.
+    return peer.window.subscribe(SELECTED_THREAD, () => {
+      const id = peer.window.get(SELECTED_THREAD);
+      setTarget({ method, workspaceId, ...(id === undefined ? {} : { threadId: id }) });
+    });
+  }, [peer, target, setTarget, method]);
+  return (
+    <>
+      <div className="omfp-remote-bar">
+        {collapsed && <ShowThreadsButton />}
+        {phone && <Button onPress={() => setOpen(true)}>Threads</Button>}
+        <span>
+          {row.name} ↗ {row.machine}
+          {!row.online && " · offline"}
+        </span>
+        <Button onPress={() => setTarget(undefined)}>Back to local</Button>
+      </div>
+      {peer ? (
+        <OmfpProvider host={peer}>
+          <PeerView online={connected}>{children}</PeerView>
+        </OmfpProvider>
+      ) : (
+        <div data-testid="remote-workspace" inert={!row.online} />
+      )}
+    </>
+  );
+}
+
+function PeerView({ online, children }: { online: boolean; children: (offline: boolean) => ReactNode }) {
+  const live = useSnapshot((s) => s.connection.kind === "connected" && indexLive(s));
+  // The sidebar projection may restart on reload while this session remains live.
+  const offline = !online || !live;
+  return (
+    <div className="omfp-peer" data-testid="remote-workspace" inert={offline}>
+      {children(offline)}
+    </div>
+  );
+}

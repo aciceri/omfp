@@ -33,13 +33,14 @@ import {
 } from "@omfp/kit";
 import { INDEX_TOPIC, type ThreadSummary, type Workspace } from "@omfp/protocol";
 import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { ImportRow } from "../../frame/remote.tsx";
 import { modeAt } from "../../keymap/handler.ts";
+import { useVisibleThreadId, visibleThreadId } from "../../sdk/actions.ts";
 import {
   currentWorkspaceId,
   DELETE_WORKSPACE,
   DRAFT_THREAD,
   FOCUS_COMPOSER,
-  SELECTED_THREAD,
   useCall,
   useCommand,
   useCurrentWorkspaceId,
@@ -51,6 +52,7 @@ import {
   useWorkspaces,
   type WidgetProps,
 } from "../../sdk/index.ts";
+import { REMOTE_TARGET } from "../../sdk/keys.ts";
 import { strings } from "../../strings/index.ts";
 import type { ReorderSource } from "../../vm/order.ts";
 import {
@@ -75,6 +77,7 @@ import {
 import { AgentJobItem, useAgentJobs } from "./agent-job-row.tsx";
 import { WorkspaceJobs } from "./job-rows.tsx";
 import { ARCHIVED_OPEN, COLLAPSED_PARENTS, COLLAPSED_WORKSPACES, SEEN, SPAWNED_BY, THREAD_QUERY } from "./keys.ts";
+import { matchingImports, RemoteSection } from "./remote.tsx";
 import { type DragStart, type DragState, useMoveCommands, useReorder, useReorderDrag } from "./reorder.ts";
 import { SummaryRow } from "./summary-row.tsx";
 import { AddWorkspace, RenameWorkspace } from "./workspace-fields.tsx";
@@ -87,10 +90,13 @@ const NO_SNIPPETS: ReadonlyMap<string, string> = new Map();
 
 /** The frame's hook into its column: `reveal` showing a collapsed column before a command focuses inside it
  * (UI-987). */
-export function ThreadsWidget({ reveal }: WidgetProps & { readonly reveal?: () => void }): ReactNode {
+export function ThreadsWidget({
+  reveal,
+  imports = [],
+}: WidgetProps & { readonly reveal?: () => void; imports?: readonly ImportRow[] }): ReactNode {
   const threads = useThreadList();
   const workspaces = useWorkspaceList();
-  const [selected] = useWindowState(SELECTED_THREAD);
+  const selected = useVisibleThreadId();
   const [query] = useWindowState(THREAD_QUERY);
   const [collapsed] = useWindowState(COLLAPSED_WORKSPACES);
   const [collapsedParents] = useWindowState(COLLAPSED_PARENTS);
@@ -128,6 +134,7 @@ export function ThreadsWidget({ reveal }: WidgetProps & { readonly reveal?: () =
   const newWorkspace = useRef<HTMLInputElement>(null);
   const [addingWorkspace, setAddingWorkspace] = useState(false);
   const filtering = isFiltering(filter);
+  const visibleImports = spawnedRoot ? [] : matchingImports(imports, query);
   const nameOf = useCallback(
     (source: ReorderSource) => {
       if (source.kind === "workspace") {
@@ -195,7 +202,12 @@ export function ThreadsWidget({ reveal }: WidgetProps & { readonly reveal?: () =
             last={index === sections.length - 1}
           />
         ))}
-        {workspaces.length > 0 && sections.length === 0 && <HintRow data-testid="no-threads">{text.noMatch}</HintRow>}
+        {visibleImports.map((row) => (
+          <RemoteSection key={row.method} row={row} filtering={filtering} />
+        ))}
+        {(workspaces.length > 0 || imports.length > 0) && sections.length === 0 && visibleImports.length === 0 && (
+          <HintRow data-testid="no-threads">{text.noMatch}</HintRow>
+        )}
         <AddWorkspace open={addingWorkspace} onOpenChange={setAddingWorkspace} inputRef={newWorkspace} />
       </div>
     </nav>
@@ -285,7 +297,7 @@ function useStepCommands(
         current.sections,
         current.collapsed,
         current.filter,
-        host.window.get(SELECTED_THREAD),
+        visibleThreadId(host),
         currentWorkspaceId(host),
         move,
       );
@@ -351,9 +363,7 @@ function useSectionCommands(root: RefObject<HTMLElement | null>): void {
     run: () => {
       const element = inColumn();
       const threadId =
-        element === null
-          ? host.window.get(SELECTED_THREAD)
-          : element.closest<HTMLElement>("[data-thread-id]")?.dataset.threadId;
+        element === null ? visibleThreadId(host) : element.closest<HTMLElement>("[data-thread-id]")?.dataset.threadId;
       const workspaceId = sectionOf(element);
       if (threadId !== undefined) {
         void actions.remove(threadId);
@@ -501,7 +511,8 @@ function WorkspaceGroup({
     head.current?.focus();
   };
   const collapsed = isCollapsed(workspace.id, collapsedIds, filter);
-  const current = useCurrentWorkspaceId() === workspace.id;
+  const [remote] = useWindowState(REMOTE_TARGET);
+  const current = useCurrentWorkspaceId() === workspace.id && !remote;
   const target = drag?.target;
   const placedHere =
     target?.kind !== "workspace"
@@ -606,7 +617,8 @@ function WorkspaceRows({
   const [collapsedParents, setCollapsedParents] = useWindowState(COLLAPSED_PARENTS);
   const [draft] = useWindowState(DRAFT_THREAD);
   const showArchived = archivedOpen.includes(workspace.id);
-  const draftHere = draft?.workspaceId === workspace.id && !isFiltering(filter);
+  const [remote] = useWindowState(REMOTE_TARGET);
+  const draftHere = !remote && draft?.workspaceId === workspace.id && !isFiltering(filter);
   const snippets = isFiltering(filter) ? filter.conversation : NO_SNIPPETS;
   const target = drag?.target?.kind === "thread" && drag.target.workspaceId === workspace.id ? drag.target : undefined;
   const row = (id: string, archived: boolean) => {

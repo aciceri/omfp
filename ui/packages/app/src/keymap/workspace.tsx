@@ -16,11 +16,15 @@ export function useBindings(
   global: readonly KeymapOverride[],
   views: ViewsState | undefined,
   init: InitBindings,
+  peer = false,
 ): readonly Binding[] {
   // Empty, asynchronously loaded layers must not rebuild the key handler and cancel an in-flight chord.
   const configured = useMemo(() => mergeBindings(defaults, global, "config"), [defaults, global]);
   const entries = views?.keymap;
-  const workspace = useMemo(() => mergeBindings(configured, entries ?? [], "workspace"), [configured, entries]);
+  const workspace = useMemo(() => {
+    const overrides = entries ?? [];
+    return mergeBindings(configured, peer ? overrides.filter((entry) => !entry.fromUser) : overrides, "workspace");
+  }, [configured, entries, peer]);
   const user = useMemo(() => mergeBindings(workspace, init.user, "init:user"), [workspace, init.user]);
   return useMemo(() => mergeBindings(user, init.workspace, "init:workspace"), [user, init.workspace]);
 }

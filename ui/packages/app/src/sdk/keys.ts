@@ -7,6 +7,12 @@ import { decodeTabChoices, NO_TAB_CHOICES, type TabChoices } from "../vm/tab-cho
 import { decodeViewChoices, NO_VIEW_CHOICES, type ViewChoices } from "../vm/view-choices.ts";
 import { type WindowKey, windowKey } from "./window-store.ts";
 
+/** Remote selection never becomes a local protocol id, even when two machines have identical ids (UI-1727). */
+export const REMOTE_TARGET = windowKey<{ method: string; workspaceId: string; threadId?: string } | undefined>(
+  "remoteTarget",
+  undefined,
+);
+
 /** The thread this window shows; `undefined` for none. */
 export const SELECTED_THREAD = windowKey<string | undefined>("selectedThread", undefined);
 

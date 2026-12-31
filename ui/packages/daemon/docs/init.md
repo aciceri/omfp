@@ -55,6 +55,8 @@ the files in a throwaway host first, without touching what runs (omfp://docs/che
 | `on("tool/before", hook)` | A hook asked before an agent's tool call. | agent-tools |
 | `on("agent/call", (call) => …)` | Told after each call an agent made of a protocol method: `{ at, threadId, client, method, params, error }`, strings in `params` over 200 characters cut. In the user's own host every agent's, in a workspace host its own agents'. Never waited for. | |
 | `dataDir` | The calling plugin's own folder, made on first use and never emptied (not a declaration): `<data>/plugins/<name>/` in the user's own host, `<data>/workspaces/<id>/plugins/<name>/` in a workspace's. `name` is the nearest named plugin's (`ctx.plugin({ name, apply })`); an init file's own code has none and gets an error. Keep files or your own `bun:sqlite` database there. | |
+| `workspaces.local(absolutePath)` | Adds an existing folder as a local workspace. User init only. | |
+| `workspaces.remote(name, { machine, origin, tokenFile })` | Imports one named workspace from a trusted peer into the threads column. User init only; HTTPS (HTTP only on loopback), absolute token file path. The local daemon signs in. Only import fully trusted peers: their widgets run in the local page. | |
 | `settings({ ui?, daemon?, agents? })` | Settings. | settings |
 | `shell.slot(name, ref)` | Fills a slot of the window's shell (`left`, `modeLine`, `phoneBar`, `main`, and the chat's `transcriptRail`) with a widget name or a module path (the widget `shell.<slot>`); from the user's init file every window's, a window without a workspace too. | flavor |
 | `omfp` | `{ workspaceId, path }` of the workspace (not a declaration). | |

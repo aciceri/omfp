@@ -3,8 +3,8 @@
 // stop left it behind.
 
 import { afterEach, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { KernelContext } from "../../src/kernel/context.ts";
 import { within } from "../kernel/support.ts";
 import { cleanup, client, started, workspaceIds } from "./support.ts";
@@ -64,6 +64,25 @@ test("an ephemeral thread stays while a dialog waits for the user, and goes once
   thread.push({ kind: "interaction_cancelled", id: "d1" } as never);
   thread.push({ kind: "pi", event: { type: "agent_settled", aborted: false } } as never);
   await gone(kernel, created.id);
+});
+
+// spec: DMN-1402, DMN-1714
+test("a declared workspace sweeps only the disposable threads whose turns were not interrupted", async () => {
+  const first = await started();
+  const workspaceId = first.kernel.workspaces.list()[0]?.id ?? "";
+  const create = () => first.kernel.threads.create({ workspaceId, client: "test", ephemeral: true });
+  const idle = create();
+  const interrupted = create();
+  await interrupted.start();
+  interrupted.push({ kind: "pi", event: { type: "agent_start" } });
+  await first.test.stop();
+
+  const userInit = join(first.test.dir, "init.ts");
+  writeFileSync(userInit, `export default ctx => ctx.workspaces.local(${JSON.stringify(first.test.workspaces[0])})`);
+  const second = await started({ userInit, workspaces: [] }, first.test);
+  await second.kernel.user.ready();
+  await gone(second.kernel, idle.id);
+  expect(second.kernel.threads.require(interrupted.id).row.interruptedAt).not.toBeNull();
 });
 
 // spec: DMN-1402

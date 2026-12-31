@@ -11,6 +11,7 @@ import ViewsWidget from "../../../flavor/src/widgets/views/index.tsx";
 import { Frame as CoreFrame, type FrameProps } from "../../src/frame/frame.tsx";
 import { LOGIN_RUN } from "../../src/frame/login.tsx";
 import type { NotificationPort } from "../../src/frame/notifications.ts";
+import { useRemoteWorkspaces } from "../../src/frame/remote.tsx";
 import { COARSE_POINTER, SHORT_TOUCH_SCREEN } from "../../src/frame/responsive.ts";
 import { Toasts } from "../../src/frame/status.tsx";
 import {
@@ -19,6 +20,7 @@ import {
   DRAFT_MESSAGE,
   DRAFT_THREAD,
   ERRORS,
+  type FilePoll,
   FOCUS_COMPOSER,
   FRAME_LAYOUT,
   type KeyValueStorage,
@@ -38,6 +40,7 @@ import {
   type WidgetComponent,
 } from "../../src/sdk/index.ts";
 import { VIEW_CHOICES } from "../../src/sdk/keys.ts";
+import { WindowStore } from "../../src/sdk/window-store.ts";
 import { markTabEdges } from "../../src/view/render.tsx";
 import type { WidgetRegistry } from "../../src/view/resolve.ts";
 import { SIDE_COLLAPSED } from "../../src/view/side.ts";
@@ -98,7 +101,11 @@ const Notifying: WidgetComponent = () => {
 
 const threads: ThreadSummary[] = [thread("t1", "checkout", "w1"), thread("t2", "flaky", "w1")];
 
-function setup(props: FrameProps = {}, connect = true, options: { storage?: KeyValueStorage } = {}) {
+function setup(
+  props: FrameProps = {},
+  connect = true,
+  options: { storage?: KeyValueStorage; filePoll?: FilePoll } = {},
+) {
   // Module widgets (workspace overrides) stay loading: these tests are about the frame.
   const timers = new ManualTimers();
   const noticeTimers = new ManualTimers();
@@ -213,7 +220,7 @@ class SystemScreen {
 function inWorkspace(
   state: Partial<ViewsState> = {},
   props: FrameProps = {},
-  options: { storage?: KeyValueStorage } = {},
+  options: { storage?: KeyValueStorage; filePoll?: FilePoll } = {},
 ) {
   const test = setup(props, true, options);
   act(() => test.host.window.set(SELECTED_THREAD, "t1"));
@@ -227,6 +234,334 @@ function select(test: { host: OmfpHost; flush: () => void }, threadId: string | 
   act(() => test.host.window.set(SELECTED_THREAD, threadId));
   test.flush();
 }
+
+// spec: UI-1728, UI-096
+test("a peer system notification reopens its peer, not the local thread of the same id", async () => {
+  const shown: Array<{ notice: Notice; click: () => void }> = [];
+  const notifications: NotificationPort = {
+    permission: () => "granted",
+    requestPermission: async () => "granted",
+    show: (notice, click) => shown.push({ notice, click }),
+  };
+  const peer = testHost();
+  peer.client.connected();
+  peer.client.index({ workspaces: [workspace("w1")], threads });
+  peer.client.views("w1", {});
+  peer.flush();
+  let focused = 0;
+  const { client, flush, host } = inWorkspace(
+    {},
+    {
+      notifications,
+      hasFocus: () => false,
+      focusWindow: () => focused++,
+      openPeer: () => ({ host: peer.host, close: () => {} }),
+    },
+  );
+  client.answers.set("user.call", () => imported);
+  client.index({
+    workspaces: [workspace("w1")],
+    threads,
+    settings: { ...FLAVOR_SETTINGS, remoteIndexes: ["remote.index.example"] },
+  });
+  flush();
+  fireEvent.click(await screen.findByText("Publish"));
+  peer.client.indexEvents({ kind: "thread_upserted", thread: thread("t2", "review", "w1", { needsAttention: true }) });
+  peer.flush();
+  expect(shown).toHaveLength(1);
+  expect(shown[0]?.notice.tag).toContain("remote.index.example");
+  expect(shown[0]?.notice.threadId).toBeUndefined();
+  fireEvent.click(screen.getByText("Back to local"));
+  act(() => shown[0]?.click());
+  expect(focused).toBe(1);
+  expect(screen.getByTestId("remote-workspace")).toBeDefined();
+  expect(host.window.get(SELECTED_THREAD)).toBe("t1");
+  expect(peer.host.window.get(SELECTED_THREAD)).toBe("t2");
+});
+
+// spec: UI-1727, UI-1728
+test("a local row keeps its own menu and keys while a peer with matching ids is open", async () => {
+  const peer = testHost();
+  peer.client.connected();
+  peer.client.index({ workspaces: [workspace("w1")], threads });
+  peer.client.views("w1", {});
+  peer.flush();
+  const { client, flush, host } = inWorkspace({}, { openPeer: () => ({ host: peer.host, close: () => {} }) });
+  client.answers.set("user.call", () => imported);
+  client.index({
+    workspaces: [workspace("w1")],
+    threads,
+    settings: { ...FLAVOR_SETTINGS, remoteIndexes: ["remote.index.example"] },
+  });
+  flush();
+  fireEvent.click(await screen.findByText("Publish"));
+  const panel = screen.getByTestId("peer-view");
+  const sidebarKey = (key: string) => {
+    fireEvent.keyDown(panel, { key: " ", code: "Space" });
+    fireEvent.keyDown(panel, { key, code: `Key${key.toUpperCase()}` });
+  };
+  sidebarKey("b");
+  expect(screen.queryAllByTestId("left-expand").length).toBeGreaterThan(0);
+  sidebarKey("t");
+  expect(screen.queryByTestId("left-expand")).toBeNull();
+  const row = screen.getAllByTestId("thread-row")[0];
+  if (!row) throw new Error("Missing local thread");
+  fireEvent.contextMenu(row, { clientX: 5, clientY: 5 });
+  await userEvent.setup().click(within(screen.getByTestId("context-menu")).getByText("Archive"));
+  await waitFor(() => expect(client.callsTo("threads.archive")).toHaveLength(1));
+  expect(peer.client.callsTo("threads.archive")).toHaveLength(0);
+  expect(screen.getByTestId("remote-workspace")).toBeDefined();
+  await act(async () => {
+    row.focus();
+    fireEvent.keyDown(row, { key: "j", code: "KeyJ", altKey: true });
+  });
+  expect(host.window.get(SELECTED_THREAD)).toBeDefined();
+  expect(screen.queryByTestId("remote-workspace")).toBeNull();
+});
+
+// spec: UI-1728
+test("a live native session stays interactive while the import index reloads", async () => {
+  const navigated: string[] = [];
+  const peer = testHost(undefined, {
+    peerWindow: new WindowStore(),
+    navigate: (url) => {
+      navigated.push(url);
+    },
+  });
+  peer.client.connected();
+  peer.client.index({ workspaces: [workspace("w1")], threads });
+  peer.client.views("w1", {});
+  peer.flush();
+  let poll!: () => void;
+  const { client, flush } = inWorkspace(
+    {},
+    { openPeer: () => ({ host: peer.host, close: () => {} }) },
+    {
+      filePoll: (cb) => {
+        poll = cb;
+        return () => {};
+      },
+    },
+  );
+  client.answers.set("user.call", () => imported);
+  client.index({
+    workspaces: [workspace("w1")],
+    threads,
+    settings: { ...FLAVOR_SETTINGS, remoteIndexes: ["remote.index.example"] },
+  });
+  flush();
+  fireEvent.click(await screen.findByText("Publish"));
+  const panel = screen.getByTestId("remote-workspace");
+  client.answers.set("user.call", () => ({ ...imported, online: false, threads: [] }));
+  await act(async () => poll());
+  expect(panel.hasAttribute("inert")).toBe(false);
+  act(() => {
+    peer.host.notices.notify({ title: "Peer", body: "View", url: "/app/w/v" });
+    peer.host.commands.run("notice.open");
+  });
+  expect(navigated).toEqual([]);
+  peer.client.model.setConnection({ kind: "reconnecting", attempt: 1, retryInMs: 1000, error: "lost" });
+  peer.client.notify();
+  peer.flush();
+  expect(panel.hasAttribute("inert")).toBe(true);
+  for (const key of [" ", "b"]) fireEvent.keyDown(document.body, { key });
+  expect(screen.queryAllByTestId("left-expand").length).toBeGreaterThan(0);
+  for (const key of [" ", "t"]) fireEvent.keyDown(document.body, { key });
+  expect(screen.queryByTestId("left-expand")).toBeNull();
+});
+
+// spec: UI-1727
+test("a remote workspace has a native host even for a colliding thread id", async () => {
+  const events: string[] = [];
+  const peer = testHost(undefined, { importer: async (url) => ({ default: () => () => events.push(url) }) });
+  peer.client.connected();
+  peer.client.index({ workspaces: [workspace("w1")], threads });
+  peer.client.views("w1", {});
+  peer.flush();
+  let closed = 0;
+  const { client, flush, host } = inWorkspace(
+    {},
+    {
+      openPeer: () => ({
+        host: peer.host,
+        close: () => {
+          closed++;
+          events.push("close");
+        },
+      }),
+    },
+  );
+  client.answers.set("user.call", () => imported);
+  client.index({
+    workspaces: [workspace("w1")],
+    threads: threads.slice(0, 1),
+    settings: { ...FLAVOR_SETTINGS, remoteIndexes: ["remote.index.example"] },
+  });
+  flush();
+  const remote = await screen.findByText("Publish");
+  expect(remote.closest(".omfp-wsection")?.textContent).toContain("docs");
+  expect(remote.closest(".omfp-wsection")?.textContent).toContain("build");
+  fireEvent.click(remote);
+  const panel = screen.getByTestId("remote-workspace");
+  expect(panel.tagName).not.toBe("IFRAME");
+  expect(peer.host.commands.resolve("view.app")).toBeUndefined();
+  expect(peer.host.window.get(SELECTED_THREAD)).toBe("t1");
+  expect(host.window.get(SELECTED_THREAD)).toBe("t1");
+  const section = remote.closest(".omfp-wsection");
+  if (!section) throw new Error("Missing remote workspace section");
+  await userEvent.setup().click(within(section as HTMLElement).getByText("+ thread"));
+  expect(peer.host.window.get(DRAFT_THREAD)?.workspaceId).toBe("w1");
+  expect(peer.host.window.get(SELECTED_THREAD)).toBeUndefined();
+  expect(closed).toBe(0);
+  await act(async () => {
+    await peer.host.init.load("user", "/user");
+    await peer.host.init.load("workspace", "/workspace", "w1");
+  });
+  fireEvent.click(screen.getByTestId("thread-row"));
+  expect(events).toEqual(["/workspace", "/user", "close"]);
+  for (const id of ["view.app", "view.appFull", "view.appStandalone"])
+    expect(peer.host.commands.resolve(id)).toBeUndefined();
+  expect(screen.queryByTestId("remote-workspace")).toBeNull();
+});
+
+const imported = {
+  machine: "build",
+  origin: "https://build.test",
+  name: "docs",
+  workspaceId: "w1",
+  online: true,
+  threads: [{ id: "t1", title: "Publish", settled: true, needsAttention: false, updatedAt: 10 }],
+};
+
+// spec: UI-022, UI-1727
+test("the no-match hint counts only imports matching the sidebar search", async () => {
+  const { client, flush } = inWorkspace();
+  client.answers.set("user.call", () => imported);
+  client.index({
+    workspaces: [workspace("w1")],
+    threads,
+    settings: { ...FLAVOR_SETTINGS, remoteIndexes: ["remote.index.example"] },
+  });
+  flush();
+  await screen.findByText("Publish");
+  const user = userEvent.setup();
+  const field = screen.getByTestId("thread-filter");
+  await user.type(field, "PUBL");
+  expect(screen.queryByTestId("no-threads")).toBeNull();
+  expect(screen.getByText("Publish").textContent).toBe("Publish");
+  await user.type(field, "x");
+  expect(screen.queryByText("Publish")).toBeNull();
+  expect(screen.queryByTestId("no-threads") !== null).toBe(true);
+});
+
+function ImportsProbe({ rendered }: { rendered: () => void }) {
+  const { imports } = useRemoteWorkspaces(true);
+  rendered();
+  return <p>{imports[0]?.name}</p>;
+}
+
+// spec: UI-1726, UI-1727
+test("unchanged peer snapshots do not re-render the frame or restart polling with new settings", async () => {
+  let poll!: () => void;
+  let renders = 0;
+  const base = testHost(undefined, {
+    filePoll: (check) => {
+      poll = check;
+      return () => {};
+    },
+  });
+  const { client, flush } = renderWithHost(<ImportsProbe rendered={() => renders++} />, base);
+  client.answers.set("user.call", () => structuredClone(imported));
+  client.connected();
+  const refresh = () => {
+    client.index({ settings: { ...FLAVOR_SETTINGS, remoteIndexes: ["remote.index.example"] } });
+    flush();
+  };
+  refresh();
+  await screen.findByText("docs");
+  const before = renders;
+  await act(async () => poll());
+  expect(renders).toBe(before);
+  refresh();
+  expect(client.callsTo("user.call")).toHaveLength(2);
+});
+
+// spec: UI-1726, UI-1727
+test("a local reconnect keeps the cached panel inert until the peer answers again", async () => {
+  const { client, flush } = inWorkspace();
+  client.answers.set("user.call", () => imported);
+  client.index({
+    workspaces: [workspace("w1")],
+    threads,
+    settings: { ...FLAVOR_SETTINGS, remoteIndexes: ["remote.index.example"] },
+  });
+  flush();
+  fireEvent.click(await screen.findByText("Publish"));
+  const panel = screen.getByTestId("remote-workspace");
+  expect(panel.hasAttribute("inert")).toBe(false);
+  client.model.setConnection({ kind: "reconnecting", attempt: 1, retryInMs: 1000, error: "closed" });
+  client.notify();
+  flush();
+  expect(panel.hasAttribute("inert")).toBe(true);
+  const fresh = Promise.withResolvers<typeof imported>();
+  client.answers.set("user.call", () => fresh.promise);
+  client.connected();
+  flush();
+  expect(screen.getByTestId("remote-workspace") === panel).toBe(true);
+  expect(panel.hasAttribute("inert")).toBe(true);
+  await act(async () => fresh.resolve(imported));
+  expect(panel.hasAttribute("inert")).toBe(false);
+});
+
+// spec: UI-1726, UI-1727
+test("a reconnecting import keeps its frame and list until removed or definitively refused", async () => {
+  let poll!: () => void;
+  const { client, flush } = inWorkspace(
+    {},
+    {},
+    {
+      filePoll: (check) => {
+        poll = check;
+        return () => {};
+      },
+    },
+  );
+  const refresh = (remoteIndexes: string[]) => {
+    client.index({ workspaces: [workspace("w1")], threads, settings: { ...FLAVOR_SETTINGS, remoteIndexes } });
+    flush();
+  };
+  const method = "remote.index.example";
+  client.answers.set("user.call", () => imported);
+  refresh([method]);
+  fireEvent.click(await screen.findByText("Publish"));
+  const panel = screen.getByTestId("remote-workspace");
+  refresh([method]);
+  expect(panel.hasAttribute("inert")).toBe(false);
+  const offline = { machine: "build", origin: imported.origin, name: "docs", online: false, threads: [] };
+  client.answers.set("user.call", () => offline);
+  await act(async () => poll());
+  expect(screen.queryByTestId("remote-workspace") === panel).toBe(true);
+  expect(panel.hasAttribute("inert")).toBe(true);
+  expect(screen.getByText("Publish").textContent).toBe("Publish");
+  client.answers.set("user.call", () => imported);
+  await act(async () => poll());
+  expect(screen.queryByTestId("remote-workspace") === panel).toBe(true);
+  expect(panel.hasAttribute("inert")).toBe(false);
+  client.answers.set("user.call", () => ({ ...offline, reason: "unauthorized" }));
+  await act(async () => poll());
+  expect(screen.queryByTestId("remote-workspace") === null).toBe(true);
+  expect(screen.getByText(/token rejected/i).textContent).toContain("build");
+  client.answers.set("user.call", () => imported);
+  await act(async () => poll());
+  fireEvent.click(screen.getByText("Publish"));
+  refresh([]);
+  expect(screen.queryByTestId("remote-workspace") === null).toBe(true);
+  refresh([method]);
+  fireEvent.click(await screen.findByText("Publish"));
+  client.answers.set("user.call", () => ({ ...imported, origin: "https://different.test" }));
+  await act(async () => poll());
+  expect(screen.queryByTestId("remote-workspace") === null).toBe(true);
+});
 
 function shownView(): string | undefined {
   return screen.getByTestId("view").dataset.view;

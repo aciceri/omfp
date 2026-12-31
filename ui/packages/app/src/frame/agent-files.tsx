@@ -6,7 +6,8 @@
  */
 
 import { type ReactNode, useEffect, useRef } from "react";
-import { openFile, SELECTED_THREAD, threadActions, useHost, useSnapshot } from "../sdk/index.ts";
+import { visibleThreadId } from "../sdk/actions.ts";
+import { openFile, threadActions, useHost, useSnapshot } from "../sdk/index.ts";
 
 export function AgentFiles(): ReactNode {
   const host = useHost();
@@ -23,7 +24,7 @@ export function AgentFiles(): ReactNode {
         continue;
       }
       opened.current.add(request.id);
-      if (host.window.get(SELECTED_THREAD) !== threadId) {
+      if (visibleThreadId(host) !== threadId) {
         threadActions(host).select(threadId);
       }
       openFile(host, request.path, { line: request.line ?? undefined });

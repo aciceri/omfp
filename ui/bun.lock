@@ -59,6 +59,7 @@
         "@earendil-works/pi-ai": "1.11.0",
         "@earendil-works/pi-coding-agent": "1.11.0",
         "@omfp/browser": "workspace:*",
+        "@omfp/client": "workspace:*",
         "@omfp/core": "workspace:*",
         "@omfp/flavor": "workspace:*",
         "@omfp/otel": "workspace:*",

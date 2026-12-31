@@ -47,8 +47,10 @@ export function install(k: KernelContext): void {
     hub.clearOverlay(workspaceId);
   };
 
-  k.topics.define("views", (id) => {
+  k.topics.define("views", async (id) => {
     if (id === undefined) throw new RpcFailure("bad_request", "unknown topic `views`: use views/<workspaceId>");
+    // A reconnect can race the user host's local workspace declarations (DMN-1714).
+    if (k.workspaces.get(id) === undefined) await k.user.ready();
     return hub.log(id);
   });
 

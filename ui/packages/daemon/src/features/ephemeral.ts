@@ -60,10 +60,12 @@ export function install(k: KernelContext): void {
     stopped = true;
     stop();
   });
-  for (const thread of k.threads.list()) {
-    if (thread.row.ephemeral && thread.row.interruptedAt === null) {
-      settled.add(thread.id);
-      later(thread);
+  k.threads.onRestore((threads) => {
+    for (const thread of threads) {
+      if (thread.row.ephemeral && thread.row.interruptedAt === null) {
+        settled.add(thread.id);
+        later(thread);
+      }
     }
-  }
+  });
 }

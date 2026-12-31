@@ -336,6 +336,28 @@ describe("a new chat's switcher", () => {
     expect(host.window.get(DRAFT_THREAD)).toEqual({ workspaceId: "w1", harness: home });
   });
 
+  // spec: UI-1766, UI-2052
+  test("the phone keeps the same account button from discovery through an empty Pi list", async () => {
+    const pending = Promise.withResolvers<unknown>();
+    const { user, host } = openDraft({ "harnesses.list": pending.promise, "auth.models": { models: [] } }, (next) =>
+      next.window.set(FRAME_LAYOUT, "mobile"),
+    );
+    await shown("Loading…");
+    const button = switcher();
+    expect(button.getAttribute("aria-label")).toContain("Loading accounts…");
+    expect(screen.queryByTestId("models-login")).toBeNull();
+
+    await act(async () => {
+      pending.resolve({ profiles: [] });
+    });
+    await shown("No models");
+    expect(switcher() === button).toBe(true);
+    expect(screen.getByTestId("models-login")).toBeDefined();
+    await user.click(button);
+    expect(await screen.findByTestId("model-accounts")).toBeDefined();
+    expect(host.window.get(LOGIN)).toBeUndefined();
+  });
+
   // spec: UI-2052, UI-388
   test("Pi without a usable model offers its login beside the button, and the accounts stay reachable", async () => {
     const { host, user } = openDraft({ "harnesses.list": { profiles: [home] }, "auth.models": { models: [] } });

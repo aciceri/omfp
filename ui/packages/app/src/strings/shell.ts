@@ -297,6 +297,7 @@ export const shell = {
     profile: "Harness and account",
     chooseAccount: "Select account",
     loadingAccounts: "Loading accounts…",
+    loadingAccountsShort: "Loading…",
     noProfiles: "No native profiles for this workspace",
     setupProfiles:
       "Choose a separate profile on this machine for Claude Code, Codex or Antigravity. Use that profile’s CLI sign-in, then add the profile to harnesses.json.",

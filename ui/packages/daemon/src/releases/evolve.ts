@@ -13,6 +13,7 @@ import {
   mkdtemp,
   readdir,
   readlink,
+  realpath,
   rename,
   rm,
   stat,
@@ -21,7 +22,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { type Release, releaseDir, releaseId, releasesDir, type Source } from "./store.ts";
+import { type Release, releaseId, releasesDir, type Source } from "./store.ts";
 import { logicDigest, otherDependencies, PACKAGES, programFiles, treeDigest } from "./tree.ts";
 
 /** How long the new daemon gets to serve on its empty places. */
@@ -195,7 +196,10 @@ export async function evolve({ source, baseUi, dataDir, title, origin, say }: Ev
     );
   }
   await mkdir(releasesDir(dataDir), { recursive: true, mode: 0o700 });
-  const staged = await mkdtemp(join(releasesDir(dataDir), ".staged-"));
+  // One name for the folder, whichever links lead to it (`/tmp` on macOS is one). The type check follows the packages'
+  // links to where the files really are, and would otherwise meet every declaration under two names.
+  const releases = await realpath(releasesDir(dataDir));
+  const staged = await mkdtemp(join(releases, ".staged-"));
   try {
     const ui = join(staged, "ui");
     const web = join(staged, "web");
@@ -221,7 +225,7 @@ export async function evolve({ source, baseUi, dataDir, title, origin, say }: Ev
       ...(origin === undefined ? {} : { source: origin }),
     };
     await writeFile(join(staged, "release.json"), `${JSON.stringify(release, null, 2)}\n`);
-    await rename(staged, releaseDir(dataDir, release.id));
+    await rename(staged, join(releases, release.id));
     return release;
   } finally {
     await rm(staged, { recursive: true, force: true });

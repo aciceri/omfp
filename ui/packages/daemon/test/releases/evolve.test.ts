@@ -11,6 +11,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -75,6 +76,23 @@ test(
     expect(left()).toEqual([release.id]);
     expect(await checkoutAt(join(source, "ui/packages/app"))).toBe(source);
     expect(await checkoutAt(dir)).toBeUndefined();
+  },
+  SLOW,
+);
+
+// spec: DMN-1850
+test(
+  "a data folder reached through a link makes a release like any other",
+  async () => {
+    // As `/tmp` is on macOS: the folder has two names, and the type check must hear only one of them.
+    const linked = join(dir, "linked-data");
+    symlinkSync(dataDir, linked);
+    edit("app/src/strings/shell.ts", (text) => text.replace("omfp was updated.", "Something new."));
+    const release = await evolve({ source, baseUi: BASE, dataDir: linked, title: "A change", say: () => {} });
+    expect(listReleases(linked)).toEqual([release]);
+    expect(listReleases(dataDir)).toEqual([release]);
+    expect(readdirSync(releasesDir(dataDir))).toEqual([release.id]);
+    expect(existsSync(join(releaseWeb(linked, release.id), "index.html"))).toBe(true);
   },
   SLOW,
 );

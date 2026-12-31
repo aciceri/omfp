@@ -165,6 +165,8 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Fixed
 
+- `omfp evolve` no longer fails its type check ("Subsequent property declarations must have the same type") when the
+  data directory is reached through a symbolic link, as anything under `/tmp` is on macOS.
 - Starting a chat now shows one row throughout startup. Your first message and attachments stay visible while the
   agent starts. If startup fails, you get the draft back. If an accepted chat disappears before it opens, the draft
   reminds you to check your threads before sending again.

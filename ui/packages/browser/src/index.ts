@@ -28,7 +28,7 @@ import { fileURLToPath } from "node:url";
 import type { Context } from "@omfp/daemon/workspace";
 import { Browser } from "./browser.ts";
 import { Cdp } from "./cdp.ts";
-import { endpointOf, findChromium, launch } from "./launch.ts";
+import { endpointOf, failedStart, findChromium, launch, STOP_MS } from "./launch.ts";
 import { browserTool, READ_ONLY_ACTIONS } from "./tool.ts";
 
 export { READ_ONLY_ACTIONS } from "./tool.ts";
@@ -66,28 +66,38 @@ function desktopEndpoint(): string {
 }
 
 /** Connects to the browser `options` name, starting it unless it is attached to. */
-async function start(options: BrowserOptions, executable: string | undefined): Promise<Running> {
+async function start(options: BrowserOptions, executable: string | undefined, signal: AbortSignal): Promise<Running> {
   if (options.connect !== undefined) {
     const cdp = await Cdp.connect(
-      options.connect === "desktop" ? desktopEndpoint() : await endpointOf(options.connect),
+      options.connect === "desktop" ? desktopEndpoint() : await endpointOf(options.connect, signal),
+      signal,
     );
     const browser = new Browser(cdp);
     return {
       browser,
       cdp,
       async close() {
-        await browser.closeAll();
-        cdp.close();
+        // An attached browser may stop answering. We own this connection, never the other process.
+        const timer = setTimeout(() => cdp.close(), STOP_MS);
+        try {
+          await browser.closeAll();
+        } finally {
+          clearTimeout(timer);
+          cdp.close();
+        }
       },
     };
   }
-  const launched = await launch(executable ?? "", { headless: options.headless ?? true, args: options.args ?? [] });
+  const launched = await launch(
+    executable ?? "",
+    { headless: options.headless ?? true, args: options.args ?? [] },
+    signal,
+  );
   let cdp: Cdp;
   try {
-    cdp = await Cdp.connect(launched.endpoint);
+    cdp = await Cdp.connect(launched.endpoint, signal);
   } catch (error) {
-    await launched.close();
-    throw error;
+    return failedStart(error, launched.close);
   }
   return {
     browser: new Browser(cdp),
@@ -105,46 +115,52 @@ function apply(ctx: Context, options: BrowserOptions = {}): void {
     console.warn(NO_CHROMIUM);
     return;
   }
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
   let starting: Promise<Running> | undefined;
   let running: Running | undefined;
-  let disposed = false;
+  let stopping: Promise<void> | undefined;
+  // A replacement shares the old browser's cleanup with every concurrent caller, including stop.
+  const open = async (previous: Running | undefined): Promise<Running> => {
+    if (previous !== undefined) await previous.close();
+    signal.throwIfAborted();
+    const next = await start(options, executable, signal);
+    if (!signal.aborted) running = next;
+    return next;
+  };
   const get = async (): Promise<Browser> => {
-    // A browser that went away (closed, crashed) starts again.
-    if (running?.cdp.closed) {
-      const gone = running;
+    signal.throwIfAborted();
+    if (starting === undefined || running?.cdp.closed) {
+      const previous = running;
       running = undefined;
-      starting = undefined;
-      await gone.close();
-    }
-    starting ??= start(options, executable).then(
-      async (started) => {
-        if (disposed) {
-          await started.close();
-          throw new Error("the browser plugin was disposed");
-        }
-        running = started;
-        return started;
-      },
-      (error: unknown) => {
+      starting = open(previous).catch((error: unknown) => {
         starting = undefined;
         throw error;
-      },
-    );
+      });
+    }
     const { browser } = await starting;
+    signal.throwIfAborted();
     // The desktop's widget pages come and go with the widgets: each call takes the new ones.
     if (options.connect === "desktop") await browser.adopt("shown in a widget");
+    signal.throwIfAborted();
     return browser;
   };
-  ctx.effect(
-    () => () => {
-      disposed = true;
-      const closing = running;
-      running = undefined;
-      starting = undefined;
-      return closing?.close();
-    },
-    "browser",
-  );
+  const stop = (): Promise<void> => {
+    if (stopping !== undefined) return stopping;
+    // Cancelling startup is normal. Report any other failure, including a failure to clean up.
+    stopping =
+      starting?.then(
+        (owned) => owned.close(),
+        (error: unknown) => {
+          if (error !== signal.reason) throw error;
+        },
+      ) ?? Promise.resolve();
+    running = undefined;
+    lifetime.abort(new Error("The browser plugin stopped. Retry the action in the active workspace."));
+    return stopping;
+  };
+  ctx.on("daemon/stopping", stop);
+  ctx.effect(() => stop, "browser");
   ctx.agents.tool(
     browserTool(
       { get, peek: () => running?.browser, shared: options.connect === "desktop" },

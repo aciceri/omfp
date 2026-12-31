@@ -35,10 +35,13 @@ export class Cdp {
   }
 
   /** Connects to the browser endpoint `url` (`ws://` or `wss://`). */
-  static async connect(url: string): Promise<Cdp> {
+  static async connect(url: string, signal?: AbortSignal): Promise<Cdp> {
+    signal?.throwIfAborted();
     const socket = new WebSocket(url);
     const { promise, resolve, reject } = Promise.withResolvers<void>();
     const timer = setTimeout(() => reject(new CdpError(`no answer from ${url} within ${CONNECT_MS} ms`)), CONNECT_MS);
+    const stop = () => reject(signal?.reason);
+    signal?.addEventListener("abort", stop, { once: true });
     socket.addEventListener("open", () => resolve(), { once: true });
     socket.addEventListener("error", () => reject(new CdpError(`cannot connect to ${url}`)), { once: true });
     try {
@@ -47,6 +50,7 @@ export class Cdp {
       socket.close();
       throw error;
     } finally {
+      signal?.removeEventListener("abort", stop);
       clearTimeout(timer);
     }
     return new Cdp(socket);

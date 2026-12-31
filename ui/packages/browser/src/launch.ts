@@ -38,8 +38,22 @@ export interface Launched {
 
 /** How long Chromium may take to open its DevTools port. */
 const START_MS = 20_000;
-/** How long `close` waits for the group before killing it. */
-const STOP_MS = 5_000;
+/** Leave time for the group to exit and the profile to be removed inside the host's 3 s stop (DMN-1227). */
+export const STOP_MS = 2_000;
+
+/** The caller receives the startup failure even if ending the partially started browser also failed. */
+export async function failedStart(cause: unknown, close: () => Promise<void>): Promise<never> {
+  try {
+    await close();
+  } catch (cleanup) {
+    throw new AggregateError(
+      [cause, cleanup],
+      "Browser startup and cleanup both failed. Check the workspace for a remaining browser before retrying.",
+      { cause },
+    );
+  }
+  throw cause;
+}
 
 /**
  * The watchdog (`sh -c`, `$1` the profile, then Chromium's command line): Chromium starts before SIGTERM is ignored
@@ -54,7 +68,12 @@ wait
 rm -rf "$dir"`;
 
 /** Starts `executable` headless (or not), with `args` after the plugin's own flags. */
-export async function launch(executable: string, { headless, args }: { headless: boolean; args: string[] }) {
+export async function launch(
+  executable: string,
+  { headless, args }: { headless: boolean; args: readonly string[] },
+  signal: AbortSignal,
+) {
+  signal.throwIfAborted();
   const profile = mkdtempSync(join(tmpdir(), "omfp-browser-"));
   const flags = [
     "--remote-debugging-port=0",
@@ -89,11 +108,10 @@ export async function launch(executable: string, { headless, args }: { headless:
     rmSync(profile, { recursive: true, force: true });
   };
   try {
-    const endpoint = await devToolsEndpoint(profile, exited, () => stderr.trim());
+    const endpoint = await devToolsEndpoint(profile, exited, () => stderr.trim(), signal);
     return { endpoint, pid: child.pid ?? 0, close } satisfies Launched;
   } catch (error) {
-    await close();
-    throw error;
+    return failedStart(error, close);
   }
 }
 
@@ -107,7 +125,12 @@ function kill(child: ChildProcess): void {
 }
 
 /** The endpoint Chromium writes to `<profile>/DevToolsActivePort` (its port, then the browser's path) once it listens. */
-async function devToolsEndpoint(profile: string, exited: Promise<void>, stderr: () => string): Promise<string> {
+async function devToolsEndpoint(
+  profile: string,
+  exited: Promise<void>,
+  stderr: () => string,
+  signal: AbortSignal,
+): Promise<string> {
   const file = join(profile, "DevToolsActivePort");
   let gone = false;
   void exited.then(() => {
@@ -115,6 +138,7 @@ async function devToolsEndpoint(profile: string, exited: Promise<void>, stderr: 
   });
   const deadline = Date.now() + START_MS;
   for (;;) {
+    signal.throwIfAborted();
     let text = "";
     try {
       text = readFileSync(file, "utf8");
@@ -133,14 +157,14 @@ async function devToolsEndpoint(profile: string, exited: Promise<void>, stderr: 
  * The browser endpoint of `connect`: a `ws://` / `wss://` browser endpoint as it is, else an `http(s)://host:port`
  * DevTools address, whose `/json/version` names it.
  */
-export async function endpointOf(connect: string): Promise<string> {
+export async function endpointOf(connect: string, signal: AbortSignal): Promise<string> {
   const url = new URL(connect);
   if (url.protocol === "ws:" || url.protocol === "wss:") return connect;
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     throw new Error(`browser: connect must be an http(s):// DevTools address or a ws(s):// endpoint, not ${connect}`);
   }
   const version = new URL("/json/version", url);
-  const response = await fetch(version);
+  const response = await fetch(version, { signal });
   if (!response.ok) throw new Error(`browser: ${version} answered ${response.status}`);
   const { webSocketDebuggerUrl } = (await response.json()) as { webSocketDebuggerUrl?: string };
   if (typeof webSocketDebuggerUrl !== "string") throw new Error(`browser: ${version} names no webSocketDebuggerUrl`);

@@ -83,7 +83,7 @@ function Root(): ReactNode {
 /** One connection with `token` while mounted; the token screen again when the daemon refuses it. */
 function Connection({ token, onToken }: { token: string; onToken: (token: string) => void }): ReactNode {
   const [{ host, client }] = useState(() => openHost(token));
-  // Only the visible import needs a second full client. Its token never leaves the daemon.
+  // A panel borrows a client for its lifetime; a background sidebar action only for its request.
   const openPeer = useCallback<OpenPeer>(
     (method, windowState) => {
       const connector = peerConnector(webSocketConnector(socketUrl(`/api/peers/${method}`)), method);

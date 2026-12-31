@@ -180,7 +180,11 @@ export function Frame({
   const settings = useSettings();
   const slotOf = (slot: string) => shellSlot(manifest, slot) ?? settings.shell?.[slot] ?? undefined;
   const leftSlot = peer ? undefined : slotOf("left");
-  const { imports, current: remote, states } = useRemoteWorkspaces(!standalone && leftSlot === THREADS_REFERENCE);
+  const {
+    imports,
+    current: remote,
+    sessions,
+  } = useRemoteWorkspaces(!standalone && leftSlot === THREADS_REFERENCE, openPeer);
   const peerPort = useMemo(
     () => (remote && notifications ? peerNotifications(notifications, remote, host, focusWindow) : undefined),
     [remote, notifications, host, focusWindow],
@@ -427,7 +431,7 @@ export function Frame({
                     collapsed={collapsed}
                     phone={breakpoint === "mobile"}
                     openPeer={openPeer}
-                    states={states}
+                    sessions={sessions}
                   >
                     {(offline) => (
                       <Frame
@@ -541,7 +545,7 @@ export function Frame({
             />
             {!peer && <ViewAppCommand view={view} />}
             <PaneCommands />
-            <ContextMenuLayer peer={!!peer} />
+            <ContextMenuLayer peer={!!peer} imports={imports} />
             <Notifier port={notifications} hasFocus={hasFocus} focusWindow={focusWindow} />
             <PushCommand push={push} />
             {!standalone && <AgentFiles />}

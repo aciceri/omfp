@@ -36,6 +36,19 @@ export interface RowChildren {
   readonly toggle: () => void;
 }
 
+export function closeOnMiddleClick(close: () => void) {
+  const middleClick = (event: MouseEvent) => {
+    if (event.button === 1) {
+      // Prevent autoscroll on press; close only on release, without selecting the thread.
+      event.preventDefault();
+      if (event.type === "auxclick") {
+        close();
+      }
+    }
+  };
+  return middleClick;
+}
+
 export function SummaryRow({
   thread,
   selected,
@@ -74,15 +87,7 @@ export function SummaryRow({
   const job = threadJob(thread);
   // The row's `×` and a middle click: archive a live thread, delete an archived one (UI-026).
   const close = () => void (archived ? actions.remove(thread.id) : actions.archive(thread.id));
-  const middleClick = (event: MouseEvent) => {
-    if (event.button === 1) {
-      // Prevent autoscroll on press; close only on release, without selecting the thread.
-      event.preventDefault();
-      if (event.type === "auxclick") {
-        close();
-      }
-    }
-  };
+  const middleClick = closeOnMiddleClick(close);
   return (
     <ThreadRow
       {...(reorder !== undefined && {

@@ -44,13 +44,18 @@ async function threadState(host: OmfpHost, threadId: string): Promise<ThreadStat
     const sync = snapshot.topics.find((followed) => followed.topic === topic)?.sync;
     if (state !== undefined) {
       resolve(state);
+    } else if (host.peer && snapshot.connection.kind !== "connected") {
+      reject(new Error(text.notLoaded));
     } else if (sync?.kind === "failed") {
       reject(new Error(`${text.notLoaded}: ${sync.error.message}`));
     }
   });
+  // A peer may close its frame store before the subscribed snapshot arrives.
+  const timer = host.peer ? setTimeout(() => reject(new Error(text.notLoaded)), 30000) : undefined;
   try {
     return await promise;
   } finally {
+    clearTimeout(timer);
     unsubscribe();
     release();
   }
@@ -77,19 +82,21 @@ function download(file: string, markdown: string): void {
   setTimeout(() => URL.revokeObjectURL(url), OBJECT_URL_MS);
 }
 
-export function conversationActions(host: OmfpHost): ConversationActions {
+export function conversationActions(host: OmfpHost, feedback = host, ready?: Promise<void>): ConversationActions {
+  // Start the clipboard operation immediately, but do not read a background thread until its peer validates it.
+  const read = (id: string) => (ready ? ready.then(() => conversation(host, id)) : conversation(host, id));
   // `navigator.clipboard` is missing outside secure contexts: its throw is reported like a refusal.
   const attempt = (act: () => Promise<string>) =>
     act().then(
-      (done) => reportSuccess(host, done),
-      (error: unknown) => reportError(host, error),
+      (done) => reportSuccess(feedback, done),
+      (error: unknown) => reportError(feedback, error),
     );
   return {
     copy: (threadId) =>
       attempt(async () => {
         // Before any await: Safari allows the write only during the user's gesture, while the text may wait for the
         // thread's snapshot. A `ClipboardItem` takes the text as a promise; without one, it is written once ready.
-        const markdown = conversation(host, threadId).then((found) => found.markdown);
+        const markdown = read(threadId).then((found) => found.markdown);
         await (typeof ClipboardItem === "function" && typeof navigator.clipboard.write === "function"
           ? Promise.all([
               navigator.clipboard.write([
@@ -109,7 +116,7 @@ export function conversationActions(host: OmfpHost): ConversationActions {
       }),
     export: (threadId) =>
       attempt(async () => {
-        const { title, markdown } = await conversation(host, threadId);
+        const { title, markdown } = await read(threadId);
         const file = exportFileName(title);
         download(file, markdown);
         return text.exported(file);

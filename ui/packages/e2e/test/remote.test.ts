@@ -9,7 +9,7 @@ import { JOURNEY_MS, start, stopJourneys } from "./support.ts";
 
 afterEach(stopJourneys);
 
-// spec: UI-1727, UI-1728, PRT-634
+// spec: UI-1727, UI-1728, UI-1729, PRT-634
 test(
   "chat across daemons without a second login and keep drafts across workspace changes",
   async () => {
@@ -54,6 +54,12 @@ test(
         `${flavor}ctx.keys.bind("g h","view.switch","peer-view");ctx.workspaces.remote("docs",${JSON.stringify({ origin, machine: "build", tokenFile })});}`,
       );
       await j.call("workspaces.reload_init", {});
+      // Exercise the real on-demand session before opening an imported conversation (UI-1729).
+      await j.element(".omfp-thread-row", "Publish");
+      await j.session.execute("document.querySelector('[data-testid=remote-archive]').click()");
+      await j.click("[data-testid=remote-archived-toggle]");
+      await j.click("[data-testid=remote-restore]");
+      await j.gone("[data-testid=remote-archived-toggle]");
       await j.click(".omfp-thread-row", "Publish");
       const panel = "[data-testid=remote-workspace]";
       const input = `${panel} [data-testid=composer-input]`;

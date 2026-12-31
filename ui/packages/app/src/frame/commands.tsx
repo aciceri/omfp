@@ -13,6 +13,7 @@
 
 import type { ApprovalMode } from "@omfp/protocol";
 import type { ReactNode } from "react";
+import { useVisibleThreadId } from "../sdk/actions.ts";
 import {
   COLOR_SCHEME,
   chooseView,
@@ -27,7 +28,6 @@ import {
   REVEAL_WIDGET,
   reportError,
   reportSuccess,
-  SELECTED_THREAD,
   supports,
   useCommand,
   useConversationActions,
@@ -86,7 +86,7 @@ export function GlobalCommands({ viewIds, currentView, widgets, addWidget }: Glo
   const actions = useThreadActions();
   const conversation = useConversationActions();
   const setSettings = useSetSettings();
-  const [selected] = useWindowState(SELECTED_THREAD);
+  const selected = useVisibleThreadId();
   const [workspaceApp] = useWindowState(WORKSPACE_APP);
   const standalone = workspaceApp !== undefined;
   const summary = () => (selected === undefined ? undefined : host.frames.getSnapshot().index.threads.get(selected));

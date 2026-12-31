@@ -36,6 +36,7 @@ import { writeStarterInit } from "./kernel/starter.ts";
 import { DEFAULT_MODEL } from "./pi/models.ts";
 import { defaultConfigDir, defaultDataDir, defaultHome } from "./places.ts";
 import { READY, RELAUNCH, RESTART, takeInstalled, takeLaunched } from "./releases/child.ts";
+import { ownDaemon } from "./releases/installation.ts";
 
 const USAGE = `usage: omfp daemon [options]
 
@@ -188,9 +189,7 @@ const daemon = await startDaemon({
           restart: () => stop("an update", RESTART),
           relaunch: () => stop("a new installation", RELAUNCH),
           following: {
-            // The installation's own daemon is the one its service's unit names, or the one on the default data
-            // directory; a daemon started beside it is neither (D-43).
-            own: installed !== undefined || dataDir === defaultDataDir(),
+            own: ownDaemon(dataDir, defaultDataDir(), installed),
             ...(installed === undefined ? {} : { installed }),
             service: process.env.OMFP_SYSTEMD_SERVICE === "1",
             hostname: machine(),

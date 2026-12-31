@@ -10,7 +10,7 @@
 
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 export const MANIFEST = "installation.json";
 /** More than a manifest needs. A larger file is not read. */
@@ -170,4 +170,13 @@ export function installedFor(manifest: Manifest, hostname: string, home = homedi
 /** A trunk's address as it may be shown: without the name and password an `https://` or `ssh://` address may hold. */
 export function shown(url: string): string {
   return url.replace(/^([a-z]+:\/\/)[^/@]*@/, "$1");
+}
+
+/**
+ * Whether a daemon is the installation's own (DMN-2137): the one on the default data directory, or the one whose
+ * service's unit named it the installed command. A daemon that a person or an agent starts beside it, to try
+ * something, is neither, and follows nothing.
+ */
+export function ownDaemon(dataDir: string, defaultDataDir: string, installed: string | undefined): boolean {
+  return installed !== undefined || resolve(dataDir) === resolve(defaultDataDir);
 }

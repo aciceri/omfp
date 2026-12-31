@@ -9,6 +9,7 @@ import {
   installedFor,
   MANIFEST,
   type Manifest,
+  ownDaemon,
   parseManifest,
   readManifest,
   shortHost,
@@ -142,4 +143,17 @@ test("an address is shown without the name and password it may hold", () => {
   expect(shown("https://example.com/omfp.git")).toBe("https://example.com/omfp.git");
   expect(shown("git@github.com:example/omfp.git")).toBe("git@github.com:example/omfp.git");
   expect(shown("/srv/git/omfp.git")).toBe("/srv/git/omfp.git");
+});
+
+// spec: DMN-2137
+test("the installation's own daemon is on the default data directory, or was named the installed command", () => {
+  const places = "/home/me/.local/share/omfp";
+  expect(ownDaemon(places, places, undefined)).toBe(true);
+  expect(ownDaemon(`${places}/`, places, undefined)).toBe(true);
+  expect(ownDaemon("/home/me/.local/share/omfp/../omfp", places, undefined)).toBe(true);
+  // A daemon started beside it, on a folder of its own.
+  expect(ownDaemon("/tmp/stage", places, undefined)).toBe(false);
+  expect(ownDaemon(`${places}-stage`, places, undefined)).toBe(false);
+  // The service's unit named it the installed command: it is the service's, wherever it keeps its data.
+  expect(ownDaemon("/srv/omfp", places, "/profile/bin/omfp")).toBe(true);
 });

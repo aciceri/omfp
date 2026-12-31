@@ -90,6 +90,21 @@ esac
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 describe("github reads", () => {
+  // spec: DMN-1825
+  test("gh gets the workspace's current environment", async () => {
+    const binary = join(root, "gh-env");
+    writeFileSync(binary, "#!/bin/sh\nprintf '%s\\n' \"$OMFP_TEST_GH_ENV\"\n", { mode: 0o755 });
+    const previous = process.env.OMFP_TEST_GH_ENV;
+    process.env.OMFP_TEST_GH_ENV = "current-value";
+    try {
+      const output = await new GithubReader({ gh: binary }).read("pr://acme/app/12/diff", { signal });
+      expect(output.text).toBe("current-value\n");
+    } finally {
+      if (previous === undefined) delete process.env.OMFP_TEST_GH_ENV;
+      else process.env.OMFP_TEST_GH_ENV = previous;
+    }
+  });
+
   // spec: DMN-1445
   test("pr://<n> reads the repository containing the thread's working directory, as Markdown", async () => {
     const app = repo("app", { origin: "git@github.com:acme/app.git" });

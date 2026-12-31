@@ -485,6 +485,20 @@ describe("SQLite", () => {
 });
 
 describe("JSON", () => {
+  // spec: DMN-1825
+  test("jq filters see the workspace's current environment", async () => {
+    const path = file("env.json", "{}");
+    const previous = process.env.OMFP_TEST_JQ_ENV;
+    process.env.OMFP_TEST_JQ_ENV = "current-value";
+    try {
+      const answer = await jsonReader().read(path, call({ selector: "$ENV.OMFP_TEST_JQ_ENV" }));
+      expect(textOf(answer)).toBe('"current-value"');
+    } finally {
+      if (previous === undefined) delete process.env.OMFP_TEST_JQ_ENV;
+      else process.env.OMFP_TEST_JQ_ENV = previous;
+    }
+  });
+
   // spec: DMN-1248
   test("a JSON file reads pretty-printed, a filter answers jq's output, JSON Lines one value per line", async () => {
     const reader = jsonReader();

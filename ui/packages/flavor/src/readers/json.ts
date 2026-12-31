@@ -4,7 +4,8 @@
  * pretty-printed (`.`), JSON Lines one compact value per line; `<file>:<filter>` the filter's output. The filter goes
  * to jq in a file of its own (`--from-file`), never as an argument, so no filter is taken for an option (whatever
  * jq's version).
- * jq is killed when the read is cancelled, takes longer than `timeoutMs`, or writes more than `maxOutputBytes`.
+ * jq gets the host's current environment explicitly (DMN-1825). It is killed when the read is cancelled, takes
+ * longer than `timeoutMs`, or writes more than `maxOutputBytes`.
  */
 
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -93,7 +94,12 @@ async function run(settings: Required<JsonOptions>, args: string[], signal: Abor
   if (signal.aborted) throw reasonOf(signal);
   let child: Bun.Subprocess<"ignore", "pipe", "pipe">;
   try {
-    child = Bun.spawn([settings.jq, ...args], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    child = Bun.spawn([settings.jq, ...args], {
+      env: { ...process.env },
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
   } catch (error) {
     throw new Error(
       `cannot run ${settings.jq} (${error instanceof Error ? error.message : String(error)}): install jq, set the ` +

@@ -839,14 +839,13 @@ function useKeymap(
 ): void {
   const { commands } = useHost();
   useEffect(() => {
-    if (disabled) return;
     const handler = createKeyHandler({
       bindings,
       commands: sidebar
         ? {
             run(id, args, scopes) {
               if (id === "threads.toggle" || id === "threads.collapse") return sidebar.run(id, args);
-              return commands.run(id, args, scopes);
+              return !disabled && commands.run(id, args, scopes);
             },
           }
         : commands,

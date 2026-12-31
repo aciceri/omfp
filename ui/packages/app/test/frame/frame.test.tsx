@@ -40,6 +40,7 @@ import {
   type WidgetComponent,
 } from "../../src/sdk/index.ts";
 import { VIEW_CHOICES } from "../../src/sdk/keys.ts";
+import { WindowStore } from "../../src/sdk/window-store.ts";
 import { markTabEdges } from "../../src/view/render.tsx";
 import type { WidgetRegistry } from "../../src/view/resolve.ts";
 import { SIDE_COLLAPSED } from "../../src/view/side.ts";
@@ -320,7 +321,13 @@ test("a local row keeps its own menu and keys while a peer with matching ids is 
 
 // spec: UI-1728
 test("a live native session stays interactive while the import index reloads", async () => {
-  const peer = testHost();
+  const navigated: string[] = [];
+  const peer = testHost(undefined, {
+    peerWindow: new WindowStore(),
+    navigate: (url) => {
+      navigated.push(url);
+    },
+  });
   peer.client.connected();
   peer.client.index({ workspaces: [workspace("w1")], threads });
   peer.client.views("w1", {});
@@ -348,10 +355,19 @@ test("a live native session stays interactive while the import index reloads", a
   client.answers.set("user.call", () => ({ ...imported, online: false, threads: [] }));
   await act(async () => poll());
   expect(panel.hasAttribute("inert")).toBe(false);
+  act(() => {
+    peer.host.notices.notify({ title: "Peer", body: "View", url: "/app/w/v" });
+    peer.host.commands.run("notice.open");
+  });
+  expect(navigated).toEqual([]);
   peer.client.model.setConnection({ kind: "reconnecting", attempt: 1, retryInMs: 1000, error: "lost" });
   peer.client.notify();
   peer.flush();
   expect(panel.hasAttribute("inert")).toBe(true);
+  for (const key of [" ", "b"]) fireEvent.keyDown(document.body, { key });
+  expect(screen.queryAllByTestId("left-expand").length).toBeGreaterThan(0);
+  for (const key of [" ", "t"]) fireEvent.keyDown(document.body, { key });
+  expect(screen.queryByTestId("left-expand")).toBeNull();
 });
 
 // spec: UI-1727

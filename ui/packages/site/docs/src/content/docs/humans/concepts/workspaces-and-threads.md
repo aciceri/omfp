@@ -36,7 +36,7 @@ ctx.workspaces.remote("docs", {
   Switch back by selecting a local thread. Unsent drafts stay in memory while the window is open.
   Peer thread links stay in this window. Opening a view as a separate app is available only locally.
 - **Two-way setup**: on the other machine add a remote declaration naming a local workspace from this one.
-  Imports never include other imports. If the connection drops, the last list is dimmed and disabled until
+  Sidebar lists include native workspaces only, so reciprocal imports do not repeat. If the connection drops, the last list is dimmed and disabled until
   reconnection. There is no offline queue.
 
 Use compatible daemons and an HTTPS root origin reachable from the local daemon. HTTP is for loopback only
@@ -46,7 +46,12 @@ machine. Protect it like a password and reload the init after rotating it.
 **Use only mutually trusted machines.** The token grants full access to the peer. The workspace name
 selects what to show, not what clients are allowed to access. Peer widgets and window modules run in
 the local page with the same privileges as local code. The local daemon handles authentication; the
-window does not need a separate peer token.
+window does not need a separate peer token. A client with a daemon's token can use that daemon's
+configured connections to other machines, even when those imports are absent from the sidebar list.
+
+Widget, file and image URLs use the same secret capability as on the peer, not the local session token.
+Anyone who can reach the local daemon can send asset requests through it. Keep these URLs private
+and restrict network access to the daemon.
 
 ## Child threads
 

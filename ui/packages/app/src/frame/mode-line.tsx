@@ -161,7 +161,7 @@ const KIT_TONES: Readonly<Record<NoticeTone, KitTone>> = {
  * it goes to its `url` (UI-1019). Opening the notice drops it; visiting the thread clears the thread's other notices.
  */
 function useOpenNotice(): () => void {
-  const { notices, window } = useHost();
+  const { notices, window, peer } = useHost();
   const actions = useThreadActions();
   const open = () => {
     const newest: Notice | undefined = window.get(NOTICES).at(-1);
@@ -176,7 +176,7 @@ function useOpenNotice(): () => void {
       } else {
         notices.go(threadLaunchPath(newest.threadId));
       }
-    } else if (newest.url !== undefined) {
+    } else if (!peer && newest.url !== undefined) {
       notices.go(newest.url);
     }
   };

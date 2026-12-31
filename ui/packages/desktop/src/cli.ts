@@ -109,12 +109,19 @@ async function evolveCommand(args: string[]): Promise<number> {
   const [title, afterTitle] = take(args, "title");
   const [daemon, afterDaemon] = take(afterTitle, "daemon");
   const [token, afterToken] = take(afterDaemon, "token");
-  const [dataDir, rest] = take(afterToken, "data-dir");
-  const modes = rest.filter((arg) => arg.startsWith("--"));
+  const [dataDir, afterData] = take(afterToken, "data-dir");
+  const [configDir, rest] = take(afterData, "config-dir");
+  const flags = rest.filter((arg) => arg.startsWith("--"));
+  const unlanded = flags.includes("--unlanded");
+  const modes = flags.filter((arg) => arg !== "--unlanded");
   const [checkout, ...extra] = rest.filter((arg) => !arg.startsWith("--"));
-  const mode = { "--check": "check", "--undo": "undo", "--list": "list", "": "apply" }[modes[0] ?? ""];
-  if (mode === undefined || modes.length > 1 || extra.length > 0) throw new Error(USAGE);
-  return runEvolve({ checkout, title, mode: mode as EvolveCommand["mode"], daemon, token, dataDir });
+  const mode = { "--check": "check", "--undo": "undo", "--list": "list", "--base": "base", "": "apply" }[
+    modes[0] ?? ""
+  ] as EvolveCommand["mode"] | undefined;
+  // Only a release that is made can be a trial.
+  const made = mode === "apply" || mode === "check";
+  if (mode === undefined || modes.length > 1 || extra.length > 0 || (unlanded && !made)) throw new Error(USAGE);
+  return runEvolve({ checkout, title, mode, unlanded, daemon, token, dataDir, configDir });
 }
 
 export async function main(argv: string[]): Promise<number> {

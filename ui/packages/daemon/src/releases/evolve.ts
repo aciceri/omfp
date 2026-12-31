@@ -21,7 +21,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { type Release, releaseDir, releaseId, releasesDir } from "./store.ts";
+import { type Release, releaseDir, releaseId, releasesDir, type Source } from "./store.ts";
 import { logicDigest, otherDependencies, PACKAGES, programFiles, treeDigest } from "./tree.ts";
 
 /** How long the new daemon gets to serve on its empty places. */
@@ -42,6 +42,8 @@ export interface EvolveOptions {
   readonly baseUi: string;
   readonly dataDir: string;
   readonly title: string;
+  /** Where the sources came from, when the caller established it: the release's `source` (DMN-2135). */
+  readonly origin?: Source;
   /** Hears each step as it begins. */
   readonly say: (step: string) => void;
 }
@@ -184,7 +186,7 @@ async function tryDaemon(ui: string, web: string): Promise<Map<string, number>> 
 }
 
 /** Makes the release; throws {@link NotReleased} when the sources do not make one. */
-export async function evolve({ source, baseUi, dataDir, title, say }: EvolveOptions): Promise<Release> {
+export async function evolve({ source, baseUi, dataDir, title, origin, say }: EvolveOptions): Promise<Release> {
   const from = join(source, "ui");
   const other = await otherDependencies(from, baseUi);
   if (other.length > 0) {
@@ -216,6 +218,7 @@ export async function evolve({ source, baseUi, dataDir, title, say }: EvolveOpti
       createdAt: createdAt.toISOString(),
       base,
       logic,
+      ...(origin === undefined ? {} : { source: origin }),
     };
     await writeFile(join(staged, "release.json"), `${JSON.stringify(release, null, 2)}\n`);
     await rename(staged, releaseDir(dataDir, release.id));

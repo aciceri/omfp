@@ -8,6 +8,15 @@
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+/**
+ * Where a release's program came from, as `omfp evolve` established it when it made the release (D-43, DMN-2135).
+ * A release that is `landed` stood on a commit of the installation's trunk with nothing edited beside it, so it always
+ * names that commit. Any other one is a trial, and a folder that is no git checkout has no commit to name.
+ */
+export type Source =
+  | { readonly commit: string; readonly landed: true }
+  | { readonly commit: string | null; readonly landed: false };
+
 /** One release, as `release.json` in its folder says. */
 export interface Release {
   readonly id: string;
@@ -18,6 +27,8 @@ export interface Release {
   readonly base: string;
   /** What a daemon running it has loaded (`logicDigest`). */
   readonly logic: string;
+  /** Absent for a release made without a trunk to measure against, and for one made before releases named it. */
+  readonly source?: Source;
 }
 
 /** Which release runs. `null` is the installation itself. */
@@ -57,6 +68,20 @@ function object(value: unknown): Readonly<Record<string, unknown>> | undefined {
 const optionalId = (value: unknown): value is string | null =>
   value === null || (typeof value === "string" && ID.test(value));
 
+/** A git commit's name: SHA-1 or SHA-256, in full. */
+export const COMMIT = /^([0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/** The source `value` names. One that does not fit is no source: the release itself stays usable (DMN-2135). */
+function parseSource(value: unknown): Source | undefined {
+  const source = object(value);
+  if (source === undefined) return undefined;
+  const { commit, landed } = source;
+  if (typeof commit === "string" && COMMIT.test(commit) && typeof landed === "boolean") {
+    return landed ? { commit, landed } : { commit, landed };
+  }
+  return commit === null && landed === false ? { commit, landed } : undefined;
+}
+
 function parseRelease(text: string): Release | undefined {
   const value = object(JSON.parse(text));
   if (value === undefined) return undefined;
@@ -64,7 +89,8 @@ function parseRelease(text: string): Release | undefined {
   if (typeof id !== "string" || !ID.test(id) || typeof title !== "string" || typeof createdAt !== "string")
     return undefined;
   if (typeof base !== "string" || typeof logic !== "string") return undefined;
-  return { id, title, createdAt, base, logic };
+  const source = parseSource(value.source);
+  return { id, title, createdAt, base, logic, ...(source === undefined ? {} : { source }) };
 }
 
 function parseState(text: string): State | undefined {

@@ -60,12 +60,14 @@ const edit = (file: string, change: (text: string) => string) => {
   writeFileSync(path, change(readFileSync(path, "utf8")));
 };
 
-// spec: DMN-1850, DMN-1852
+// spec: DMN-1850, DMN-1852, DMN-2135
 test(
   "edited windows become a release with a page of its own and the same daemon code",
   async () => {
     edit("app/src/strings/shell.ts", (text) => text.replace("omfp was updated.", "Something new."));
-    const release = await make();
+    const origin = { commit: "0123456789abcdef0123456789abcdef01234567", landed: true } as const;
+    const release = await evolve({ source, baseUi: BASE, dataDir, title: "A change", origin, say: () => {} });
+    expect(release.source).toEqual(origin);
     expect(listReleases(dataDir)).toEqual([release]);
     expect(release.logic).toBe(await logicDigest(BASE));
     const web = releaseWeb(dataDir, release.id);

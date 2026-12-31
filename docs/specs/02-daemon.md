@@ -493,6 +493,19 @@ daemon takes it, and the launcher every installed `omfp-daemon` starts with keep
 | DMN-1856 | The daemon MUST keep the releases in use and the five newest others, and delete the rest. |
 | DMN-1857 | `releases.apply`, `releases.undo` and `releases.restart` MUST be refused to agents and workspace code. An agent uses the `omfp evolve` command, under its thread's approval mode. |
 
+## Following a trunk
+
+An installation may name the trunk it belongs to (D-43, draft): `installation.json` in the config folder, such as
+`{ "version": 1, "trunk": { "url": "https://example.com/omfp.git", "ref": "main" } }`. Without the file nothing in
+this section applies.
+
+| ID | Requirement |
+| --- | --- |
+| DMN-2133 | `installation.json` MUST be read as `version` 1, `trunk` (`url`, `ref`), optional `trialHours` (0 to 168, default 4) and optional `installed` (host name to command); other keys are ignored. A `trunk.url` that is no `https` or `ssh` address and no local path MUST be refused. A file that does not fit MUST be reported in words naming the part, and MUST NOT stop the daemon. |
+| DMN-2134 | Where a trunk is named, `omfp evolve` MUST refuse before any work a checkout whose `ui` or `docs/brand` holds files that no commit holds as they are, whose commit the trunk's branch does not contain, that is no git checkout, or whose trunk does not answer. It MUST say what it found, why that matters and how to go on, and MUST NOT repeat a password of the trunk's address. `--unlanded` MUST make the release all the same. |
+| DMN-2135 | A release made where a trunk is named MUST record in `release.json`, as `source`, the commit it was made from (`null` for a folder that is no checkout) and whether the trunk contained it (`landed`). A release without `source`, or with one that does not fit, MUST stay usable. |
+| DMN-2136 | `omfp evolve --base` MUST print the digest of the installation the command belongs to, 64 hexadecimal characters on one line, and MUST NOT need a daemon. |
+
 ## Modi
 
 A modus (D-42) is a way of working: views and keys a window puts over whatever workspace it shows.

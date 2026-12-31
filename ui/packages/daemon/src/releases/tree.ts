@@ -28,11 +28,14 @@ const LOGIC_FILES = ["packages/app/index-html.ts"];
 /** Never part of the program: what is installed, built or only tested. */
 const SKIPPED = new Set(["node_modules", "dist", "test"]);
 
+/** Whether a file or folder called `name` is left out of the program, wherever it stands. */
+export const skipped = (name: string): boolean => SKIPPED.has(name) || name.startsWith(".");
+
 /** The files under `root/folder`, relative to `root`, sorted. */
 export async function programFiles(root: string, folder: string): Promise<string[]> {
   const files: string[] = [];
   for (const entry of await readdir(join(root, folder), { withFileTypes: true })) {
-    if (SKIPPED.has(entry.name) || entry.name.startsWith(".")) continue;
+    if (skipped(entry.name)) continue;
     const path = `${folder}/${entry.name}`;
     if (entry.isDirectory()) files.push(...(await programFiles(root, path)));
     else if (entry.isFile()) files.push(path);

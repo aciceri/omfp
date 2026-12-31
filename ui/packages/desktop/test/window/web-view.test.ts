@@ -342,13 +342,7 @@ async function exitNativeFullscreen(): Promise<void> {
 }
 
 async function enterVideoFullscreen(page: Cdp): Promise<void> {
-  const at = await page.evaluate<{ x: number; y: number }>(
-    `(() => { const b = document.getElementById("fullscreen").getBoundingClientRect();
-      return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })()`,
-  );
-  for (const type of ["mousePressed", "mouseReleased"]) {
-    await page.send("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 });
-  }
+  await userClick(page, "#fullscreen");
   expect(await page.evaluate("window.fullscreenClick")).toEqual({ trusted: true, active: true });
   expect(
     await until(
@@ -804,14 +798,12 @@ test("new windows go to the widget, and a popup keeps its opener in a view the w
   const frame = await attach((target) => target.type === "iframe" && target.url.endsWith("/frame"), "the frame");
   try {
     // The frame large enough for its button, in view, its button in view inside it, both laid out anew.
-    const [left, top] = await page.evaluate<[number, number]>(`(async () => {
+    await page.evaluate(`(async () => {
       const box = document.getElementById("frame");
       box.style.width = "400px";
       box.style.height = "300px";
       box.scrollIntoView({ block: "center" });
       await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
-      const rect = box.getBoundingClientRect();
-      return [rect.left + box.clientLeft, rect.top + box.clientTop];
     })()`);
     const [x, y] = await frame.evaluate<[number, number]>(`(async () => {
       const button = document.getElementById("popup");
@@ -819,6 +811,12 @@ test("new windows go to the widget, and a popup keeps its opener in a view the w
       await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
       const box = button.getBoundingClientRect();
       return [box.left + box.width / 2, box.top + box.height / 2];
+    })()`);
+    // Scrolling the child can also scroll its parent. Read the frame's position last.
+    const [left, top] = await page.evaluate<[number, number]>(`(() => {
+      const box = document.getElementById("frame");
+      const rect = box.getBoundingClientRect();
+      return [rect.left + box.clientLeft, rect.top + box.clientTop];
     })()`);
     const framed = (await log()).length;
     for (const type of ["mousePressed", "mouseReleased"])

@@ -279,25 +279,9 @@ async function where(): Promise<Where> {
   })()`);
 }
 
-// AppKit can focus the second window when the first leaves its fullscreen space. Leave the mirror
-// visible but keep that unrelated focus change out of the fullscreen journeys until the requested move.
+// AppKit may focus the second window just after it opens or the first leaves fullscreen. Keep
+// both windows visible, but only let the second take focus when the test requests the transfer.
 let restoreFocusable: boolean | undefined;
-async function holdFirstWindow(): Promise<void> {
-  if (process.platform === "darwin") {
-    restoreFocusable = await inspectMain<boolean>(`(() => {
-      const second = ${native()}.all[1];
-      const previous = second.isFocusable();
-      second.setFocusable(false);
-      return previous;
-    })()`);
-  }
-  await focus(0);
-  await until("the first window showing the page", async () => {
-    const now = await where();
-    return now.window === 0 && now.visible;
-  });
-}
-
 async function releaseSecondWindow(): Promise<void> {
   if (restoreFocusable === undefined) return;
   await inspectMain(`${native()}.all[1].setFocusable(${restoreFocusable})`);
@@ -307,9 +291,25 @@ async function releaseSecondWindow(): Promise<void> {
 afterEach(releaseSecondWindow);
 
 /** Gives window `index` the focus, as a click on it would. */
-async function focus(index: number): Promise<void> {
+async function focus(index: 0 | 1): Promise<void> {
+  if (process.platform === "darwin") {
+    if (index === 1) await releaseSecondWindow();
+    else if (restoreFocusable === undefined) {
+      restoreFocusable = await inspectMain<boolean>(`(() => {
+        const second = ${native()}.all[1];
+        const previous = second.isFocusable();
+        second.setFocusable(false);
+        return previous;
+      })()`);
+    }
+    await inspectMain(`${native()}.all[${index}].focus()`);
+    await until(`native focus on window ${index + 1}`, () =>
+      inspectMain<boolean>(`${native()}.all[${index}].isFocused()`),
+    );
+    return;
+  }
   await inspectMain(`(() => {
-    const all = require("electron").BrowserWindow.getAllWindows().sort((a, b) => a.id - b.id);
+    const all = ${native()}.all;
     all[${index}].focus();
     // Without a window manager (Xvfb) X11 does not always move the focus: tell the windows as a click would.
     for (const win of all) if (win !== all[${index}]) win.emit("blur");
@@ -568,7 +568,6 @@ test("a page granted the camera closes at once when no WebView has it", async ()
 
 // spec: UI-1725
 test("a fullscreen entry arriving under a cover exits and the next uncovered entry works", async () => {
-  await holdFirstWindow();
   const page = await keptPage();
   try {
     await press(0, "cover");
@@ -605,7 +604,6 @@ test("a fullscreen entry arriving under a cover exits and the next uncovered ent
 
 // spec: UI-1725
 test("a kept page's fullscreen fills its window, and leaves it when the page moves to another window", async () => {
-  await holdFirstWindow();
   const page = await keptPage();
   try {
     await until("the page loaded", () => page.evaluate<boolean>("!!window.fullscreenChanges"));
@@ -664,7 +662,6 @@ test("a kept page's fullscreen fills its window, and leaves it when the page mov
     await until("the window fullscreen once more", async () => (await where()).fullscreen[0] === true);
     // The page's own world cannot keep it in fullscreen: omfp ends it from the isolated preload.
     await page.evaluate("document.exitFullscreen = () => new Promise(() => {})");
-    await releaseSecondWindow();
     await focus(1);
     await until("the view in the second window", async () => (await where()).window === 1);
     await until("the page out of fullscreen", () => page.evaluate<boolean>("!document.fullscreenElement"));
@@ -682,7 +679,6 @@ test("a kept page's fullscreen fills its window, and leaves it when the page mov
 
 // spec: UI-1725
 test("a kept page leaving fullscreen by itself gives its window back, and enters it again", async () => {
-  await holdFirstWindow();
   const page = await keptPage();
   try {
     for (const round of [1, 2]) {
@@ -708,7 +704,6 @@ test("a kept page leaving fullscreen by itself gives its window back, and enters
   } finally {
     page.close();
   }
-  await releaseSecondWindow();
   await focus(1);
   await until("the view in the second window", async () => (await where()).window === 1);
 }, 60_000);

@@ -103,10 +103,18 @@ test(
     await j.click(`[data-testid=thread-row][data-thread-id="${threadA.id}"]`);
     await j.element(`[data-testid=transcript][data-thread-id="${threadA.id}"][data-pinned=true]`);
     await j.element("[data-testid=message]", "you said short 5");
-    await j.until(
-      "transcript scrolled to bottom",
-      `(() => { const el = document.querySelector('[data-testid=transcript]'); return el && el.scrollHeight > el.clientHeight + 500 && el.scrollHeight - el.scrollTop - el.clientHeight <= 2; })()`,
-    );
+    const measuredBottom = `(() => {
+      const el = document.querySelector('[data-testid=transcript]');
+      if (!el || el.scrollHeight <= el.clientHeight + 500 || el.scrollHeight - el.scrollTop - el.clientHeight > 2)
+        return false;
+      // A late measurement above the viewport changes scrollTop even when the visible message stays still.
+      const rows = [...el.querySelectorAll('[data-testid=transcript-item]')];
+      return rows.length > 0 && rows.every((row, i) => {
+        const next = rows[i + 1];
+        return !next || Math.abs(row.getBoundingClientRect().bottom - next.getBoundingClientRect().top) <= 1;
+      });
+    })()`;
+    await j.until("transcript scrolled to bottom with the rendered rows measured", measuredBottom);
 
     // 1. Slow 1 px upward scroll steps without a wheel event unpin cleanly and resist new replies.
     const slowTop = (await j.session.execute(`
@@ -136,10 +144,7 @@ test(
     await j.element(`[data-testid=transcript][data-thread-id="${threadB.id}"]`);
     await j.click(`[data-testid=thread-row][data-thread-id="${threadA.id}"]`);
     await j.element(`[data-testid=transcript][data-thread-id="${threadA.id}"][data-pinned=true]`);
-    await j.until(
-      "returned thread settled at bottom",
-      `(() => { const el = document.querySelector('[data-testid=transcript]'); return el && el.scrollHeight - el.scrollTop - el.clientHeight <= 2; })()`,
-    );
+    await j.until("returned thread settled at bottom with its rendered rows measured", measuredBottom);
 
     const [port, path] = readFileSync(join(j.dir, "profile", "DevToolsActivePort"), "utf8").split("\n");
     if (!port || !path) throw new Error("Chromium did not publish its DevTools endpoint");

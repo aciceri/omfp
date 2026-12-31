@@ -39,28 +39,41 @@ export class PeerSessions {
     const threadId = thread.id;
     let temporary: ReturnType<OpenPeer> | undefined;
     try {
-      const visible = this.visible?.method === method ? this.visible.host : undefined;
-      let peer = visible;
-      if (!peer) {
+      let peer: OmfpHost;
+      if (this.visible?.method === method) {
+        peer = this.visible.host;
+      } else {
         temporary = open(method, this.state(method));
         peer = temporary.host;
-        await firstIndex(peer);
       }
-      // The client may have disconnected or restored a thread since the last animation frame.
-      const snapshot = peer.client.model;
-      const found = snapshot.index.threads.get(threadId);
-      if (
-        !current() ||
-        snapshot.connection.kind !== "connected" ||
-        snapshot.topic("index")?.sync.kind !== "live" ||
-        !found ||
-        found.workspaceId !== workspaceId ||
-        (found.archivedAt ?? null) !== (thread.archivedAt ?? null)
-      )
-        return;
+      const validate = () => {
+        // The client may have disconnected or restored a thread since the last animation frame.
+        const snapshot = peer.client.model;
+        const found = snapshot.index.threads.get(threadId);
+        if (
+          !current() ||
+          snapshot.connection.kind !== "connected" ||
+          snapshot.topic("index")?.sync.kind !== "live" ||
+          !found ||
+          found.workspaceId !== workspaceId ||
+          (found.archivedAt ?? null) !== (thread.archivedAt ?? null)
+        )
+          throw new Error("Imported thread is no longer available");
+        return found;
+      };
       if (action === "copy" || action === "export") {
-        await conversationActions(peer, local)[action](threadId);
-      } else if (action === "unarchive") {
+        const ready = temporary
+          ? firstIndex(peer).then(() => {
+              validate();
+            })
+          : undefined;
+        if (!ready) validate();
+        await conversationActions(peer, local, ready)[action](threadId);
+        return;
+      }
+      if (temporary) await firstIndex(peer);
+      const found = validate();
+      if (action === "unarchive") {
         await peer.client.call("threads.unarchive", { threadId });
       } else {
         if ((action === "delete") !== (found.archivedAt != null)) return;

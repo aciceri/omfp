@@ -11,6 +11,7 @@ import ViewsWidget from "../../../flavor/src/widgets/views/index.tsx";
 import { Frame as CoreFrame, type FrameProps } from "../../src/frame/frame.tsx";
 import { LOGIN_RUN } from "../../src/frame/login.tsx";
 import type { NotificationPort } from "../../src/frame/notifications.ts";
+import { PeerSessions } from "../../src/frame/peer-actions.ts";
 import { useRemoteWorkspaces } from "../../src/frame/remote.tsx";
 import { COARSE_POINTER, SHORT_TOUCH_SCREEN } from "../../src/frame/responsive.ts";
 import { Toasts } from "../../src/frame/status.tsx";
@@ -322,6 +323,46 @@ test("a lost peer does not queue a sidebar action while the projection still loo
     new MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true }),
   );
   expect(peer.client.callsTo("threads.archive")).toHaveLength(0);
+});
+
+// spec: UI-1729, UI-790
+test("copy starts the clipboard write before a background peer connects", async () => {
+  const local = testHost();
+  const peer = testHost(undefined, { peerWindow: new WindowStore() });
+  const written: ClipboardItem[][] = [];
+  const close = jest.fn();
+  const previous = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { write: (items: ClipboardItem[]) => Promise.resolve(void written.push(items)) },
+  });
+  try {
+    const row = { ...imported, method: "remote.index.example" };
+    const threadRow = row.threads[0];
+    if (!threadRow) throw new Error("Missing row");
+    const copying = new PeerSessions().run(
+      local.host,
+      () => ({ host: peer.host, close }),
+      row,
+      threadRow,
+      "copy",
+      () => true,
+    );
+    expect(written).toHaveLength(1);
+    expect(peer.client.subscribed).not.toContain("thread/t1");
+    peer.client.connected();
+    peer.client.index({ workspaces: [workspace("w1")], threads: [thread("t1", "Publish", "w1")] });
+    peer.flush();
+    await waitFor(() => expect(peer.client.subscribed).toContain("thread/t1"));
+    peer.client.thread("t1", []);
+    peer.flush();
+    await copying;
+    expect(await (await written[0]?.[0]?.getType("text/plain"))?.text()).toContain("Publish");
+    expect(close).toHaveBeenCalledTimes(1);
+  } finally {
+    if (previous) Object.defineProperty(navigator, "clipboard", previous);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
 });
 
 // spec: UI-1729

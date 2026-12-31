@@ -116,7 +116,7 @@ export interface WhichKeyOptions {
 
 export interface KeymapOptions {
   readonly bindings: readonly Binding[];
-  readonly commands: CommandRegistry;
+  readonly commands: Pick<CommandRegistry, "run">;
   /** Clock for sequence timeouts (`performance.now` in the browser, a counter in tests). */
   readonly now: () => number;
   /** The focused element; default `document.activeElement`. */

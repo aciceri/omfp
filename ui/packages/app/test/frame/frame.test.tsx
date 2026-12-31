@@ -294,6 +294,15 @@ test("a local row keeps its own menu and keys while a peer with matching ids is 
   });
   flush();
   fireEvent.click(await screen.findByText("Publish"));
+  const panel = screen.getByTestId("peer-view");
+  const sidebarKey = (key: string) => {
+    fireEvent.keyDown(panel, { key: " ", code: "Space" });
+    fireEvent.keyDown(panel, { key, code: `Key${key.toUpperCase()}` });
+  };
+  sidebarKey("b");
+  expect(screen.queryAllByTestId("left-expand").length).toBeGreaterThan(0);
+  sidebarKey("t");
+  expect(screen.queryByTestId("left-expand")).toBeNull();
   const row = screen.getAllByTestId("thread-row")[0];
   if (!row) throw new Error("Missing local thread");
   fireEvent.contextMenu(row, { clientX: 5, clientY: 5 });

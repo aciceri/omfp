@@ -30,6 +30,7 @@ import { useBindings } from "../keymap/workspace.tsx";
 import { useShownView } from "../sdk/active-view.ts";
 import { CardWidgetScope } from "../sdk/card.tsx";
 import {
+  type CommandRegistry,
   chooseView,
   EDITOR_MODE,
   FRAME_LAYOUT,
@@ -127,6 +128,7 @@ export interface FrameProps {
   /** A native peer uses the outer document's theme, user keymap and sidebar. */
   readonly peer?: {
     offline: boolean;
+    sidebar: CommandRegistry;
     keymap: Settings["keymap"];
     user: ReturnType<typeof useInit>["bindings"]["user"];
   };
@@ -251,7 +253,15 @@ export function Frame({
     !!peer,
   );
   const [whichKey] = useState(() => new WhichKeyState());
-  useKeymap(bindings, now, keyTimers, whichKey, peer ? "peer" : remote ? "local" : "only", peer?.offline === true);
+  useKeymap(
+    bindings,
+    now,
+    keyTimers,
+    whichKey,
+    peer ? "peer" : remote ? "local" : "only",
+    peer?.offline === true,
+    peer?.sidebar,
+  );
   const [selectedThread] = useWindowState(SELECTED_THREAD);
   const welcome = useWelcome(selectedThread, !standalone);
   const focused = useWindowFocus(hasFocus);
@@ -426,7 +436,7 @@ export function Frame({
                         hasFocus={hasFocus}
                         focusWindow={focusWindow}
                         {...(peerPort && { notifications: peerPort })}
-                        peer={{ offline, keymap: settings.keymap, user: init.bindings.user }}
+                        peer={{ offline, sidebar: host.commands, keymap: settings.keymap, user: init.bindings.user }}
                       />
                     )}
                   </RemotePanel>
@@ -825,13 +835,21 @@ function useKeymap(
   whichKey: WhichKeyState,
   scope: "peer" | "local" | "only",
   disabled: boolean,
+  sidebar?: CommandRegistry,
 ): void {
   const { commands } = useHost();
   useEffect(() => {
     if (disabled) return;
     const handler = createKeyHandler({
       bindings,
-      commands,
+      commands: sidebar
+        ? {
+            run(id, args, scopes) {
+              if (id === "threads.toggle" || id === "threads.collapse") return sidebar.run(id, args);
+              return commands.run(id, args, scopes);
+            },
+          }
+        : commands,
       now,
       whichKey: { timers, show: (pending) => whichKey.set(pending) },
     });
@@ -855,7 +873,7 @@ function useKeymap(
       window.removeEventListener("blur", cancel);
       cancel();
     };
-  }, [bindings, commands, now, timers, whichKey, scope, disabled]);
+  }, [bindings, commands, now, timers, whichKey, scope, disabled, sidebar]);
 }
 
 interface SafetyNetProps {

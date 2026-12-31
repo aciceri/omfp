@@ -51,6 +51,7 @@ interface State {
   overrides: DeclaredSettings;
   /** Bindings set at runtime, by mode and keys, after the declared ones. */
   keymap: Map<string, KeymapEntry>;
+  sidebarOrder: string[];
   /** Publishes the effective settings unless they did not change. */
   publish(): void;
 }
@@ -58,8 +59,11 @@ interface State {
 const states = new WeakMap<KernelContext, State>();
 
 export function install(k: KernelContext): void {
+  k.store.migrate("sidebar_order", ["CREATE TABLE sidebar_order (id TEXT PRIMARY KEY, position INTEGER NOT NULL)"]);
+  const saved = k.store.db.query<{ id: string }, []>("SELECT id FROM sidebar_order ORDER BY position").all();
   let published = "";
   const state: State = {
+    sidebarOrder: saved.map((row) => row.id),
     overrides: {},
     keymap: new Map(),
     publish: () => {
@@ -71,6 +75,17 @@ export function install(k: KernelContext): void {
     },
   };
   states.set(k, state);
+  // The registry can arrive before the user's declared folders join the native index.
+  k.workspaces.onAdded(({ id }) => {
+    if (state.sidebarOrder.includes(id)) state.publish();
+  });
+  k.workspaces.onRemoved(({ id }) => {
+    if (state.sidebarOrder.includes(id))
+      saveSidebarOrder(
+        k,
+        state.sidebarOrder.filter((key) => key !== id),
+      );
+  });
   k.user.onChange(() => state.publish());
 
   k.methods.define("settings.get", async (): Promise<Settings> => {
@@ -170,6 +185,20 @@ export async function autoResumeSettings(k: KernelContext): Promise<AutoResume> 
   };
 }
 
+/** Keep native ids as anchors so a removed section does not shift imports past their neighbours. */
+export function saveSidebarOrder(k: KernelContext, ids: string[]) {
+  const state = states.get(k);
+  if (!state) return;
+  const db = k.store.db;
+  db.transaction(() => {
+    db.run("DELETE FROM sidebar_order");
+    const insert = db.query("INSERT INTO sidebar_order (id,position) VALUES (?,?)");
+    for (const [position, id] of ids.entries()) insert.run(id, position);
+  })();
+  state.sidebarOrder = ids;
+  state.publish();
+}
+
 /** The user host's declarations with the runtime changes over them. */
 function effective(k: KernelContext, state: State): Settings {
   const registry = k.user.registry;
@@ -179,6 +208,9 @@ function effective(k: KernelContext, state: State): Settings {
   const remoteIndexes = registry.methods
     .map(({ name }) => name)
     .filter((name) => /^remote\.index\.[a-f0-9]{64}$/.test(name));
+  const imports = new Set(remoteIndexes);
+  const remaining = state.sidebarOrder.filter((id) => imports.has(id) || k.workspaces.get(id) !== undefined);
+  const positions = remaining.flatMap((id, position) => (imports.has(id) ? [[id, position] as const] : []));
   // The user's slots reach every window: a widget reference as declared, a module path as the user's widget
   // `shell.<slot>`, served under the `user` scope (DMN-1441).
   const shell = registry.slots.map(({ name, ref }) => [name, slotReference(name, ref)]);
@@ -193,6 +225,11 @@ function effective(k: KernelContext, state: State): Settings {
     ...(agents === undefined ? {} : { agents }),
     ...(threads === undefined ? {} : { threads }),
     ...(remoteIndexes.length === 0 ? {} : { remoteIndexes }),
+    ...(positions.length === 0
+      ? {}
+      : {
+          remotePositions: Object.fromEntries(positions),
+        }),
     ...(shell.length === 0 ? {} : { shell: Object.fromEntries(shell) }),
     ...(view === undefined ? {} : { views: { default: { id: view.id, title: view.title, layout: view.layout } } }),
   };

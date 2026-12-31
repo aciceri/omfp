@@ -15,6 +15,7 @@ import {
 } from "react";
 import { reportError, SELECTED_THREAD, useAnnounce, useHost } from "../../sdk/index.ts";
 import { strings } from "../../strings/index.ts";
+import type { OrderSection as Section } from "../../vm/order.ts";
 import {
   announcement,
   isNoop,
@@ -27,7 +28,6 @@ import {
   threadTargetAt,
   workspaceTargetAt,
 } from "../../vm/order.ts";
-import type { Section } from "../../vm/threads.ts";
 
 /** How far a mouse or pen moves before a press becomes a drag, in CSS pixels. */
 const MOUSE_SLOP = 4;
@@ -147,7 +147,13 @@ function measure(root: HTMLElement, source: ReorderSource): SectionBox[] {
                 const rect = row.getBoundingClientRect();
                 return { id: row.dataset.reorderThread ?? "", middle: (rect.top + rect.bottom) / 2 };
               });
-      return { workspaceId: section.dataset.workspaceId ?? "", top: box.top, bottom: box.bottom, rows };
+      return {
+        imported: section.hasAttribute("data-imported"),
+        workspaceId: section.dataset.workspaceId ?? "",
+        top: box.top,
+        bottom: box.bottom,
+        rows,
+      };
     });
 }
 
@@ -325,6 +331,7 @@ function focusedSource(element: Element | null): ReorderSource | undefined {
   if (element === null || workspaceId === undefined) {
     return undefined;
   }
+  if (section?.hasAttribute("data-imported") && !element.closest("[data-reorder-handle]")) return undefined;
   const row = element.closest<HTMLElement>("[data-reorder-thread]");
   if (row !== null) {
     return { kind: "thread", id: row.dataset.reorderThread ?? "", workspaceId };

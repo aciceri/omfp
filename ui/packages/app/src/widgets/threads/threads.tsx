@@ -31,7 +31,7 @@ import {
   ToggleRow,
   WorkspaceSection,
 } from "@omfp/kit";
-import { INDEX_TOPIC, type ThreadSummary, type Workspace } from "@omfp/protocol";
+import { INDEX_TOPIC, sidebarIds, type ThreadSummary, type Workspace } from "@omfp/protocol";
 import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ImportRow } from "../../frame/remote.tsx";
 import { modeAt } from "../../keymap/handler.ts";
@@ -45,6 +45,7 @@ import {
   useCommand,
   useCurrentWorkspaceId,
   useHost,
+  useSettings,
   useSnapshot,
   useThreadActions,
   useThreads,
@@ -135,20 +136,43 @@ export function ThreadsWidget({
   const [addingWorkspace, setAddingWorkspace] = useState(false);
   const filtering = isFiltering(filter);
   const visibleImports = spawnedRoot ? [] : matchingImports(imports, query);
+  const { remotePositions, remoteIndexes } = useSettings();
+  const local = new Map(sections.map((s) => [s.workspace.id, s]));
+  const remote = new Map(visibleImports.map((row) => [row.method, row]));
+  const ids = sidebarIds(
+    filtering ? [...workspaces].sort((a, b) => a.position - b.position).map((w) => w.id) : [...local.keys()],
+    remoteIndexes ?? imports.map((row) => row.method),
+    remotePositions,
+  );
+  const ordered = ids.flatMap<{ section: Section } | { row: ImportRow }>((id) => {
+    const section = local.get(id);
+    if (section) return [{ section }];
+    const row = remote.get(id);
+    return row ? [{ row }] : [];
+  });
+  const order = ordered.map((item) =>
+    "section" in item
+      ? item.section
+      : {
+          workspace: { id: item.row.method, name: `${item.row.name} ↗ ${item.row.machine}` },
+          threadIds: [],
+          imported: true,
+        },
+  );
   const nameOf = useCallback(
     (source: ReorderSource) => {
       if (source.kind === "workspace") {
-        return workspaces.find((workspace) => workspace.id === source.id)?.name ?? "";
+        return order.find(({ workspace }) => workspace.id === source.id)?.workspace.name ?? "";
       }
       const thread = byId.get(source.id);
       return thread === undefined ? "" : displayTitle(thread);
     },
-    [workspaces, byId],
+    [order, byId],
   );
   // Before the focus after a removal: a thread moved to another workspace keeps the focus (UI-624).
-  const reorder = useReorder(sections, nameOf);
+  const reorder = useReorder(order, nameOf);
   const { drag, start } = useReorderDrag(root, !filtering, reorder);
-  useMoveCommands(sections, filtering, reorder);
+  useMoveCommands(order, filtering, reorder);
   useStepCommands(sections, collapsed, filter, root);
   useSectionCommands(root);
   useFocusAfterRemoval(sections, root);
@@ -188,23 +212,32 @@ export function ThreadsWidget({
         <SpawnedByBar thread={byId.get(spawnedRoot)} clear={() => setSpawnedBy(undefined)} />
       )}
       <div className="omfp-threads__list">
-        {sections.map((section, index) => (
-          <WorkspaceGroup
-            key={section.workspace.id}
-            section={section}
-            filter={filter}
-            byId={byId}
-            seen={seen}
-            selected={selected}
-            counts={counts}
-            drag={drag}
-            start={start}
-            last={index === sections.length - 1}
-          />
-        ))}
-        {visibleImports.map((row) => (
-          <RemoteSection key={row.method} row={row} filtering={filtering} />
-        ))}
+        {ordered.map((item, index) =>
+          "row" in item ? (
+            <RemoteSection
+              key={item.row.method}
+              row={item.row}
+              filtering={filtering}
+              drag={drag}
+              start={start}
+              last={index === ordered.length - 1}
+            />
+          ) : (
+            <WorkspaceGroup
+              key={item.section.workspace.id}
+              section={item.section}
+              filter={filter}
+              byId={byId}
+              seen={seen}
+              selected={selected}
+              counts={counts}
+              drag={drag}
+              start={start}
+              last={index === ordered.length - 1}
+            />
+          ),
+        )}
+
         {(workspaces.length > 0 || imports.length > 0) && sections.length === 0 && visibleImports.length === 0 && (
           <HintRow data-testid="no-threads">{text.noMatch}</HintRow>
         )}
@@ -369,7 +402,7 @@ function useSectionCommands(root: RefObject<HTMLElement | null>): void {
         void actions.remove(threadId);
       } else if (element?.closest('[data-testid="draft-thread"]')) {
         actions.discardDraft();
-      } else if (workspaceId !== undefined) {
+      } else if (workspaceId !== undefined && !element?.closest("[data-imported]")) {
         host.window.set(DELETE_WORKSPACE, workspaceId);
       }
     },

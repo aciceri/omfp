@@ -3,7 +3,7 @@
  * The native view and its widgets run against the selected peer's own client and window state.
  */
 import { Button } from "@omfp/kit";
-import type { RemoteWorkspaceIndex } from "@omfp/protocol";
+import { type RemoteWorkspaceIndex, remoteThreads } from "@omfp/protocol";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   callUser,
@@ -32,7 +32,12 @@ export type ImportRow = RemoteWorkspaceIndex & {
 
 export type OpenPeer = (method: string, state: WindowStore) => { host: OmfpHost; close(): void };
 
-function snapshot(method: string, row: RemoteWorkspaceIndex, previous?: ImportRow): ImportRow | undefined {
+function snapshot(
+  method: string,
+  row: RemoteWorkspaceIndex,
+  previous?: ImportRow,
+  live = false,
+): ImportRow | undefined {
   // A method identifies one origin and workspace. Never navigate an open panel elsewhere.
   if (previous && (previous.origin !== row.origin || previous.name !== row.name)) {
     const { name, machine, origin } = previous;
@@ -44,7 +49,12 @@ function snapshot(method: string, row: RemoteWorkspaceIndex, previous?: ImportRo
     return undefined;
   // A reloaded declaration starts with an empty index. Retain the last sidebar list while it reconnects,
   // but not after the peer confirms that the workspace is gone or access was refused.
-  if (previous && !row.online && !row.workspaceId && !row.reason)
+  if (
+    previous &&
+    !row.online &&
+    (!row.workspaceId || (live && previous.workspaceId === row.workspaceId)) &&
+    !row.reason
+  )
     return { ...previous, machine: row.machine, online: false };
   return { ...row, method };
 }
@@ -58,7 +68,7 @@ export function useRemoteWorkspaces(enabled: boolean, openPeer?: OpenPeer) {
   // A new hello confirms only the local connection. Each peer must answer on it before
   // its cached row can become interactive, even if React batched the disconnect and hello.
   const connection = useConnection();
-  type Cache = Record<string, { connection: typeof connection; row: ImportRow }>;
+  type Cache = Record<string, { connection: typeof connection; row: ImportRow; live?: boolean }>;
   const [rows, setRows] = useState<Cache>({});
   const latest = useRef(rows);
   const [target, setTarget] = useWindowState(REMOTE_TARGET);
@@ -72,6 +82,35 @@ export function useRemoteWorkspaces(enabled: boolean, openPeer?: OpenPeer) {
     if (kept.length !== Object.keys(latest.current).length) publish(Object.fromEntries(kept));
     if (connection.kind !== "connected" || !names.length) return;
     let active = true;
+    // A live update supersedes an older in-flight poll. Background sessions only own their
+    // action's changes: another simultaneous session may already have changed a different thread.
+    sessions.publish = (method, peer, changed) => {
+      const cached = latest.current[method];
+      const row = cached?.row;
+      const model = peer.client.model;
+      if (
+        cached?.connection !== connection ||
+        !row?.online ||
+        !row.workspaceId ||
+        model.connection.kind !== "connected" ||
+        model.topic("index")?.sync.kind !== "live" ||
+        !model.index.workspaces.has(row.workspaceId)
+      )
+        return;
+      let threads: RemoteWorkspaceIndex["threads"];
+      if (changed === undefined) {
+        threads = remoteThreads(model.index.threads.values(), row.workspaceId);
+      } else {
+        const workspaceId = row.workspaceId;
+        threads = row.threads.flatMap((t) => {
+          if (!changed.has(t.id)) return [t];
+          const found = model.index.threads.get(t.id);
+          return found ? remoteThreads([found], workspaceId) : [];
+        });
+      }
+      if (JSON.stringify(row.threads) === JSON.stringify(threads)) return;
+      publish({ ...latest.current, [method]: { connection, row: { ...row, threads }, live: true } });
+    };
     const pending = new Set<string>();
     const read = async (method: string) => {
       if (pending.has(method) || !method.startsWith("remote.index.")) return;
@@ -81,14 +120,30 @@ export function useRemoteWorkspaces(enabled: boolean, openPeer?: OpenPeer) {
       let next: ImportRow | undefined;
       try {
         const row = await callUser<RemoteWorkspaceIndex>(host, method);
-        next = snapshot(method, row, previous);
+        const last = latest.current[method];
+        next = snapshot(method, row, last?.row, last?.live);
       } catch {
-        if (previous?.online) next = { ...previous, online: false };
+        const last = latest.current[method]?.row;
+        if (last?.online) next = { ...last, online: false };
       } finally {
         pending.delete(method);
       }
-      if (active && next && (cached?.connection !== connection || JSON.stringify(next) !== JSON.stringify(previous)))
-        publish({ ...latest.current, [method]: { connection, row: next } });
+      if (
+        active &&
+        next &&
+        (latest.current[method] === cached || !next.online) &&
+        (cached?.connection !== connection ||
+          (next.online && cached?.live) ||
+          JSON.stringify(next) !== JSON.stringify(previous))
+      )
+        publish({
+          ...latest.current,
+          [method]: {
+            connection,
+            row: next,
+            live: !next.online && !next.reason && latest.current[method]?.live === true,
+          },
+        });
     };
     const refresh = () => {
       for (const method of names) void read(method);
@@ -97,9 +152,10 @@ export function useRemoteWorkspaces(enabled: boolean, openPeer?: OpenPeer) {
     const stop = host.filePoll(refresh);
     return () => {
       active = false;
+      sessions.publish = undefined;
       stop();
     };
-  }, [host, connection, key]);
+  }, [host, connection, key, sessions]);
   const imports = enabled
     ? (methods ?? []).flatMap((method) => {
         const cached = rows[method];
@@ -179,7 +235,15 @@ export function RemotePanel({
     const session = openPeer(method, sessions.state(method));
     sessions.visible = { method, host: session.host };
     setPeer(session.host);
+    let previous = session.host.frames.getSnapshot().index.threads;
+    const unsubscribe = session.host.frames.subscribe(() => {
+      const { index } = session.host.frames.getSnapshot();
+      if (index.threads === previous) return;
+      previous = index.threads;
+      sessions.publish?.(method, session.host);
+    });
     return () => {
+      unsubscribe();
       sessions.visible = undefined;
       session.host.init.dispose();
       session.close();

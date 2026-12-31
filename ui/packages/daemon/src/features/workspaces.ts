@@ -11,11 +11,35 @@
 import { existsSync, lstatSync, mkdirSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import type { Empty, Workspace, WorkspaceList } from "@omfp/protocol";
+import { type Empty, sidebarIds, type Workspace, type WorkspaceList } from "@omfp/protocol";
 import type { KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
 import { uniqueName, type WorkspaceRuntime } from "../kernel/workspaces.ts";
 import { RpcFailure } from "../rpc.ts";
+import { saveSidebarOrder } from "./settings.ts";
+
+function reorder(k: KernelContext, id: string, before: string | undefined) {
+  const { remoteIndexes: imports = [], remotePositions } = k.index.state.settings;
+  if (!imports.length) return k.workspaces.reorder(id, before);
+  const ids = sidebarIds(
+    k.workspaces.list().map((w) => w.id),
+    imports,
+    remotePositions,
+  );
+  for (const key of [id, before]) {
+    if (key !== undefined && !ids.includes(key)) throw new RpcFailure("not_found", `no workspace ${key}`);
+  }
+  if (id === before) throw new RpcFailure("bad_request", "a workspace cannot go before itself");
+  ids.splice(ids.indexOf(id), 1);
+  ids.splice(before === undefined ? ids.length : ids.indexOf(before), 0, id);
+  const remote = new Set(imports);
+  if (!remote.has(id))
+    k.workspaces.reorder(
+      id,
+      ids.slice(ids.indexOf(id) + 1).find((key) => !remote.has(key)),
+    );
+  saveSidebarOrder(k, ids);
+}
 
 export function install(k: KernelContext): void {
   k.methods.define("workspaces.list", async (_, { principal }): Promise<WorkspaceList> => {
@@ -37,7 +61,7 @@ export function install(k: KernelContext): void {
   });
   k.methods.define("workspaces.reorder", (raw): Empty => {
     const params = new Params("workspaces.reorder", raw);
-    k.workspaces.reorder(params.string("workspaceId"), params.optionalString("beforeId"));
+    reorder(k, params.string("workspaceId"), params.optionalString("beforeId"));
     return {};
   });
   k.methods.define("workspaces.rescan", (raw): Workspace => {

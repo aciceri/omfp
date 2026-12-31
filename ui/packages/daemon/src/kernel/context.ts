@@ -307,6 +307,8 @@ export interface WorkspaceRegistry {
   call(id: string, method: string, params: unknown, deadlineMs?: number): Promise<unknown>;
   /** Calls `listener` with every notice of every workspace host; returns the function that stops it. */
   onNotice(listener: (workspace: WorkspaceRuntime, name: string, payload: unknown) => void): () => void;
+  /** Called when a native workspace joins the registry, including late user declarations. */
+  onAdded(listener: (workspace: WorkspaceRuntime) => void): () => void;
   /** Calls `listener` when `remove` forgets a workspace, after its host stopped; returns the function that stops it. */
   onRemoved(listener: (workspace: WorkspaceRuntime) => void): () => void;
   /**

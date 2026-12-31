@@ -184,6 +184,8 @@ export class Announcer {
 }
 
 export interface OmfpHost {
+  /** Peer IDs are meaningful only on this client, not in local browser routes. */
+  readonly peer: boolean;
   readonly client: SdkClient;
   readonly browserStartup: boolean;
   readonly launchCache: LaunchCache | undefined;
@@ -214,7 +216,7 @@ export interface OmfpHost {
 
 export interface HostOptions {
   /** Reuse an imported workspace's in-memory drafts when its connection is reopened (UI-1727). */
-  readonly windowState?: WindowStore;
+  readonly peerWindow?: WindowStore;
   /** Default: `requestAnimationFrame`. */
   readonly schedule?: FrameScheduler;
   /** Where persisted window state lives; default: none (tests), the frame passes `localStorage`. */
@@ -255,7 +257,7 @@ export function createHost(client: SdkClient, options: HostOptions = {}): OmfpHo
       ? `${key}:${appKey}`
       : key;
   const window =
-    options.windowState ??
+    options.peerWindow ??
     new WindowStore(
       storage !== undefined && route !== undefined
         ? { getItem: (key) => storage.getItem(scope(key)), setItem: (key, value) => storage.setItem(scope(key), value) }
@@ -264,6 +266,7 @@ export function createHost(client: SdkClient, options: HostOptions = {}): OmfpHo
   const cacheStorage = options.browserStartup?.storage ?? storage;
   const importer = options.importer ?? browserImporter;
   const host: OmfpHost = {
+    peer: options.peerWindow !== undefined,
     client,
     browserStartup: options.browserStartup !== undefined,
     launchCache:

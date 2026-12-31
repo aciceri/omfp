@@ -281,6 +281,16 @@ export class InitFiles {
   #transformErrors: Record<InitFile, string | undefined> = { user: undefined, workspace: undefined };
   #context: InitContext = NO_CONTEXT;
   #queue: Promise<void> = Promise.resolve();
+  #disposed = false;
+
+  /** Release both scopes before a peer's transport closes, without waiting for pending imports. */
+  dispose(): void {
+    this.#disposed = true;
+    for (const run of [this.#runs.workspace, this.#runs.user]) {
+      run.live = false;
+      this.#dispose(run);
+    }
+  }
   #snapshot: InitSnapshot = EMPTY;
   readonly #listeners = new Set<() => void>();
 
@@ -377,6 +387,7 @@ export class InitFiles {
   }
 
   async #load(file: InitFile, url: string | undefined, workspaceId: string | undefined, again: boolean): Promise<void> {
+    if (this.#disposed) return;
     const current = this.#runs[file];
     if (current.url === url && current.workspaceId === workspaceId && !again) {
       return;
@@ -398,6 +409,7 @@ export class InitFiles {
       this.#changed();
       return;
     }
+    if (!run.live) return;
     const entries =
       typeof scope === "object" && scope !== null && "windowModules" in scope ? scope.windowModules : undefined;
     if (!Array.isArray(entries) || !entries.every(isWindowEntry)) {
@@ -422,6 +434,7 @@ export class InitFiles {
         this.#fail(module, text.load(errorMessage(error)));
         continue;
       }
+      if (!run.live) return;
       this.#execute(module, imported);
     }
   }

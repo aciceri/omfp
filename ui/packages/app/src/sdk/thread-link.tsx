@@ -35,13 +35,35 @@ export function threadWindowUrl(page: string, threadId: string): string {
 export function ThreadLink({ threadId, bare, children }: MarkdownThreadLinkProps): ReactNode {
   const thread = useThreadSummary(threadId);
   const actions = useThreadActions();
-  const { notices } = useHost();
+  const { notices, peer } = useHost();
   const [workspaceApp] = useWindowState(WORKSPACE_APP);
   if (thread === undefined) {
     return <span data-testid="thread-link-text">{children}</span>;
   }
   const status = threadStatus(thread);
   const title = displayTitle(thread);
+  const label = bare ? (
+    <>
+      <StateMark state={threadMark(status)} label={statusLabel(status)} />
+      {title}
+    </>
+  ) : (
+    children
+  );
+  const props = {
+    className: "omfp-thread-link",
+    title,
+    "data-testid": "thread-link",
+    "data-thread-id": threadId,
+    "data-status": status,
+  };
+  // A browser URL would resolve this peer ID against the local daemon (UI-1728).
+  if (peer)
+    return (
+      <button type="button" {...props} onClick={() => actions.select(threadId)}>
+        {label}
+      </button>
+    );
   const href = workspaceApp === undefined ? threadFragment(threadId) : threadLaunchPath(threadId);
   const follow = (event: MouseEvent) => {
     // The window acts, never the page's own navigation. A middle click, or Ctrl, Cmd or Shift held: a new window.
@@ -58,12 +80,8 @@ export function ThreadLink({ threadId, bare, children }: MarkdownThreadLinkProps
   };
   return (
     <a
-      className="omfp-thread-link"
+      {...props}
       href={href}
-      title={title}
-      data-testid="thread-link"
-      data-thread-id={threadId}
-      data-status={status}
       onClick={follow}
       onAuxClick={(event) => {
         if (event.button === 1) {
@@ -77,14 +95,7 @@ export function ThreadLink({ threadId, bare, children }: MarkdownThreadLinkProps
         }
       }}
     >
-      {bare ? (
-        <>
-          <StateMark state={threadMark(status)} label={statusLabel(status)} />
-          {title}
-        </>
-      ) : (
-        children
-      )}
+      {label}
     </a>
   );
 }

@@ -519,7 +519,7 @@ export function Frame({
               widgets={widgetReferences(registry, state)}
               addWidget={addWidget}
             />
-            <ViewAppCommand view={view} />
+            {!peer && <ViewAppCommand view={view} />}
             <PaneCommands />
             {!remote && <ContextMenuLayer />}
             <Notifier port={notifications} hasFocus={hasFocus} focusWindow={focusWindow} />

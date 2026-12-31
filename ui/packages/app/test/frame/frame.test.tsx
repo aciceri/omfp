@@ -236,13 +236,25 @@ function select(test: { host: OmfpHost; flush: () => void }, threadId: string | 
 
 // spec: UI-1727
 test("a remote workspace has a native host even for a colliding thread id", async () => {
-  const peer = testHost();
+  const events: string[] = [];
+  const peer = testHost(undefined, { importer: async (url) => ({ default: () => () => events.push(url) }) });
   peer.client.connected();
   peer.client.index({ workspaces: [workspace("w1")], threads });
   peer.client.views("w1", {});
   peer.flush();
   let closed = 0;
-  const { client, flush, host } = inWorkspace({}, { openPeer: () => ({ host: peer.host, close: () => closed++ }) });
+  const { client, flush, host } = inWorkspace(
+    {},
+    {
+      openPeer: () => ({
+        host: peer.host,
+        close: () => {
+          closed++;
+          events.push("close");
+        },
+      }),
+    },
+  );
   client.answers.set("user.call", () => imported);
   client.index({
     workspaces: [workspace("w1")],
@@ -256,6 +268,7 @@ test("a remote workspace has a native host even for a colliding thread id", asyn
   fireEvent.click(remote);
   const panel = screen.getByTestId("remote-workspace");
   expect(panel.tagName).not.toBe("IFRAME");
+  expect(peer.host.commands.resolve("view.app")).toBeUndefined();
   expect(peer.host.window.get(SELECTED_THREAD)).toBe("t1");
   expect(host.window.get(SELECTED_THREAD)).toBe("t1");
   const section = remote.closest(".omfp-wsection");
@@ -264,7 +277,14 @@ test("a remote workspace has a native host even for a colliding thread id", asyn
   expect(peer.host.window.get(DRAFT_THREAD)?.workspaceId).toBe("w1");
   expect(peer.host.window.get(SELECTED_THREAD)).toBeUndefined();
   expect(closed).toBe(0);
+  await act(async () => {
+    await peer.host.init.load("user", "/user");
+    await peer.host.init.load("workspace", "/workspace", "w1");
+  });
   fireEvent.click(screen.getByTestId("thread-row"));
+  expect(events).toEqual(["/workspace", "/user", "close"]);
+  for (const id of ["view.app", "view.appFull", "view.appStandalone"])
+    expect(peer.host.commands.resolve(id)).toBeUndefined();
   expect(screen.queryByTestId("remote-workspace")).toBeNull();
 });
 

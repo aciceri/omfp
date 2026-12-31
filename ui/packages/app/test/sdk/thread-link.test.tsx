@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { SELECTED_THREAD } from "../../src/sdk/index.ts";
 import { WORKSPACE_APP } from "../../src/sdk/keys.ts";
 import { threadWindowUrl } from "../../src/sdk/thread-link.tsx";
+import { WindowStore } from "../../src/sdk/window-store.ts";
 import { MessageRow } from "../../src/widgets/chat/message.tsx";
 import { thread } from "../support/fixtures.ts";
 import { renderWithHost, type TestHost, testHost } from "../support/host.tsx";
@@ -54,6 +55,19 @@ function withOpen(body: (opened: unknown[][]) => void): void {
 }
 
 describe("thread links", () => {
+  // spec: UI-1728
+  test("a peer link never opens a local thread URL", () => {
+    const { host } = reply("See <omfp://thread/t2>.", false, testHost(undefined, { peerWindow: new WindowStore() }));
+    const link = screen.getByTestId("thread-link");
+    expect(link.hasAttribute("href")).toBe(false);
+    withOpen((opened) => {
+      fireEvent.click(link, { ctrlKey: true });
+      fireEvent(link, new MouseEvent("auxclick", { bubbles: true, button: 1 }));
+      expect(opened).toEqual([]);
+    });
+    fireEvent.click(link);
+    expect(host.window.get(SELECTED_THREAD)).toBe("t2");
+  });
   // spec: UI-045
   test.each([false, true])("a click on a link to a thread selects it in this window (streaming: %p)", (streaming) => {
     const test = reply("Fixed in [the parser thread](omfp://thread/t2).", streaming);

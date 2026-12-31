@@ -356,6 +356,16 @@
   }
 
   /* A link to a thread (UI-046): the state mark before the title sits on the text's line, the title underlined only. */
+  button.omfp-thread-link {
+    background: none;
+    border: 0;
+    padding: 0;
+    font: inherit;
+    color: var(--omfp-primary);
+    text-decoration: underline;
+    cursor: pointer;
+  }
+
   .omfp-thread-link .omfp-state-mark {
     margin-inline-end: var(--omfp-s1);
     vertical-align: -0.1em;

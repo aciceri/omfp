@@ -89,7 +89,7 @@ function Connection({ token, onToken }: { token: string; onToken: (token: string
       const connector = peerConnector(webSocketConnector(socketUrl(`/api/peers/${method}`)), method);
       const client = connect({ connector, token, client: CLIENT_NAME });
       const host = createHost(client, {
-        windowState,
+        peerWindow: windowState,
         browserStartup: {},
         importer: worker?.importWidget ?? browserImporter,
       });

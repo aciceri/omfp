@@ -141,7 +141,10 @@ export function RemotePanel({
     states.set(method, state);
     const session = openPeer(method, state);
     setPeer(session.host);
-    return () => session.close();
+    return () => {
+      session.host.init.dispose();
+      session.close();
+    };
   }, [method, openPeer, states]);
   useLayoutEffect(() => {
     if (!peer || !target) return;

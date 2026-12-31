@@ -34,6 +34,7 @@ ctx.workspaces.remote("docs", {
   beside local workspaces. Select a thread or **+ thread** to work on the peer without a second login.
   The window keeps its theme and user keymap. Widgets, commands, files and terminals use the peer.
   Switch back by selecting a local thread. Unsent drafts stay in memory while the window is open.
+  Peer thread links stay in this window. Opening a view as a separate app is available only locally.
 - **Two-way setup**: on the other machine add a remote declaration naming a local workspace from this one.
   Imports never include other imports. If the connection drops, the last list is dimmed and disabled until
   reconnection. There is no offline queue.

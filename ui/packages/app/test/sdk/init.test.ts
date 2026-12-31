@@ -28,6 +28,24 @@ function EmptyPreview(): null {
 }
 
 describe("init files", () => {
+  // spec: UI-1728
+  test("closing a peer cancels late and queued module setup", async () => {
+    const loading = Promise.withResolvers<unknown>();
+    const events: string[] = [];
+    const { host } = testHost(undefined, {
+      importer: async (url) => {
+        events.push(url);
+        return loading.promise;
+      },
+    });
+    void host.init.load("user", "/user");
+    void host.init.load("workspace", "/workspace", "w1");
+    await Promise.resolve();
+    host.init.dispose();
+    loading.resolve(module(() => events.push("ran")));
+    await host.init.settled();
+    expect(events).toEqual(["/user"]);
+  });
   // spec: UI-260, UI-261
   test("each file runs once per version; a new version cleans the previous run up first, then runs", async () => {
     const log: string[] = [];

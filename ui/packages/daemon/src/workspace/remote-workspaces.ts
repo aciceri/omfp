@@ -54,9 +54,10 @@ export function registerRemote(
       online,
       workspaceId: workspace.id,
       threads: [...threads.values()]
-        .filter((t) => t.workspaceId === workspace.id && t.archivedAt == null && (!t.ephemeral || t.needsAttention))
+        .filter((t) => t.workspaceId === workspace.id && (!t.ephemeral || t.needsAttention))
         .sort((a, b) => a.position - b.position)
-        .map(({ id, title, settled, needsAttention, updatedAt }) => ({
+        .map(({ id, title, settled, needsAttention, updatedAt, archivedAt }) => ({
+          ...(archivedAt == null ? {} : { archivedAt }),
           id,
           title,
           settled,

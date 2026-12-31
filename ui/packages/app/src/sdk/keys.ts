@@ -1,7 +1,7 @@
 /** Window state slots shared by several widgets and the frame. Widget-private slots live next to their widget. */
 
 import type { ImageContent } from "@omfp/core";
-import type { RunInfo } from "@omfp/protocol";
+import type { CloseJobs, RunInfo } from "@omfp/protocol";
 import { decodeHiddenTabs, type HiddenTabs, NO_HIDDEN_TABS } from "../vm/hidden-tabs.ts";
 import { decodeTabChoices, NO_TAB_CHOICES, type TabChoices } from "../vm/tab-choices.ts";
 import { decodeViewChoices, NO_VIEW_CHOICES, type ViewChoices } from "../vm/view-choices.ts";
@@ -204,6 +204,8 @@ export interface ConflictChild {
 /** A thread close the daemon refused while commands its agent started, or its child threads, still run (UI-744,
  * DMN-1075, AGT-424): the frame asks what to do with them, then repeats the call. */
 export interface CloseRequest {
+  /** An imported row can outlive its short-lived peer session. Never retry its id on the local host. */
+  readonly remote?: { title: string; retry(jobs: CloseJobs): void };
   readonly method: "threads.archive" | "threads.delete";
   readonly threadId: string;
   readonly runs: readonly RunInfo[];

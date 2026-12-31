@@ -13,7 +13,7 @@ export type RemoteWorkspaceIndex = {
   /** A definitive refusal or absence, not a transient loss of the peer connection. */
   reason?: "unauthorized" | "version_mismatch" | "workspace_not_found";
   workspaceId?: string;
-  threads: Pick<ThreadSummary, "id" | "title" | "needsAttention" | "settled" | "updatedAt">[];
+  threads: Pick<ThreadSummary, "id" | "title" | "needsAttention" | "settled" | "updatedAt" | "archivedAt">[];
 };
 
 /** Protocol version announced in `system.hello` (PRT-004). */

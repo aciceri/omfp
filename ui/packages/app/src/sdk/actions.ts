@@ -417,6 +417,7 @@ export async function closeThread(
   method: CloseRequest["method"],
   threadId: string,
   jobs?: CloseJobs,
+  sidebar?: { host: OmfpHost; remote: NonNullable<CloseRequest["remote"]> },
 ): Promise<void> {
   const { index } = host.frames.getSnapshot();
   const workspaceId = index.threads.get(threadId)?.workspaceId;
@@ -434,9 +435,14 @@ export async function closeThread(
   } catch (error) {
     const work = jobs === undefined ? conflictWork(error) : undefined;
     if (work === undefined) {
-      reportError(host, error);
+      reportError(sidebar?.host ?? host, error);
     } else {
-      host.window.set(CLOSE_THREAD, { method, threadId, ...work });
+      (sidebar?.host ?? host).window.set(CLOSE_THREAD, {
+        method,
+        threadId,
+        ...work,
+        ...(sidebar && { remote: sidebar.remote }),
+      });
     }
   }
 }

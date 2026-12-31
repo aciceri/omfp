@@ -33,6 +33,9 @@ ctx.workspaces.remote("docs", {
 - **Remote (experimental)**: import one workspace by its exact name. The sidebar shows **docs ↗ build**
   beside local workspaces. Select a thread or **+ thread** to work on the peer without a second login.
   The window keeps its theme and user keymap. Widgets, commands, files and terminals use the peer.
+  As with local threads, **×** or a middle click archives the thread on its own machine. Expand
+  **Archived** to restore it, or use **×** or a middle click there to delete it permanently.
+  The thread's context menu also offers copying and exporting the conversation.
   Switch back by selecting a local thread. Unsent drafts stay in memory while the window is open.
   Peer thread links stay in this window. Opening a view as a separate app is available only locally.
 - **Two-way setup**: on the other machine add a remote declaration naming a local workspace from this one.

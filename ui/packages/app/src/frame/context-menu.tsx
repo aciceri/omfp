@@ -36,6 +36,7 @@ import {
   useUrlActions,
 } from "../sdk/index.ts";
 import { strings } from "../strings/index.ts";
+import type { ImportRow } from "./remote.tsx";
 import { ownsEveryMenu, selectedAt, type TextAction, type TextMenu, textMenuAt } from "./text-menu.ts";
 
 const text = strings.shell.contextMenu;
@@ -147,7 +148,13 @@ function elementPoint(element: Element): { x: number; y: number } {
 }
 
 /** The window's context menu: listens to the page, holds the open menu and registers `menu.open`. */
-export function ContextMenuLayer({ peer = false }: { peer?: boolean }): ReactNode {
+export function ContextMenuLayer({
+  peer = false,
+  imports = [],
+}: {
+  peer?: boolean;
+  imports?: readonly ImportRow[];
+}): ReactNode {
   const host = useHost();
   const urls = useUrlActions();
   const [open, setOpen] = useState<OpenMenu | undefined>(undefined);
@@ -169,6 +176,34 @@ export function ContextMenuLayer({ peer = false }: { peer?: boolean }): ReactNod
       return true;
     },
     [host, place],
+  );
+  const showImport = useCallback(
+    (element: Element | null, point?: { x: number; y: number }) => {
+      const button = element?.closest<HTMLElement>("[data-remote-thread]");
+      if (!button) return false;
+      const row = imports.find((r) => r.method === button.dataset.remoteMethod);
+      const thread = row?.threads.find((t) => t.id === button.dataset.remoteThread);
+      if (!row?.run || !thread) return false;
+      const { x, y } = point ?? elementPoint(button);
+      const archived = thread.archivedAt != null;
+      place(
+        {
+          kind: "thread",
+          items: [
+            archived ? { key: "unarchive", title: text.unarchive } : { key: "archive", title: text.archive },
+            { key: "copy", title: text.copyConversation },
+            { key: "export", title: text.export },
+          ],
+          run: (key) => {
+            if (key === "archive" || key === "unarchive" || key === "copy" || key === "export") row.run?.(thread, key);
+          },
+        },
+        x,
+        y,
+      );
+      return true;
+    },
+    [imports, place],
   );
   const close = useCallback(() => setOpen(undefined), []);
   /**
@@ -206,6 +241,10 @@ export function ContextMenuLayer({ peer = false }: { peer?: boolean }): ReactNod
         event.clientX === 0 && event.clientY === 0 ? elementPoint(shown) : { x: event.clientX, y: event.clientY };
       // A text field, or selected text there: the text's menu, not the target's.
       const onText = editable(element) || selectedAt(element);
+      if (!onText && showImport(element, at(element))) {
+        event.preventDefault();
+        return;
+      }
       const target = onText ? undefined : contextTargetAt(element);
       if (target !== undefined) {
         const point = at(target.element);
@@ -244,13 +283,14 @@ export function ContextMenuLayer({ peer = false }: { peer?: boolean }): ReactNod
       document.removeEventListener("pointerdown", onPointerDown, { capture: true });
       document.removeEventListener(WEB_VIEW_MENU_EVENT, onPageMenu);
     };
-  }, [host, urls, place, show, peer]);
+  }, [host, urls, place, show, peer, showImport]);
 
   useCommand({
     id: "menu.open",
     title: strings.shell.commands.menu,
     aliases: ["menu"],
     run: () => {
+      if (showImport(document.activeElement)) return;
       const target = contextTargetAt(document.activeElement);
       const point = target === undefined ? undefined : elementPoint(target.element);
       // With nothing such focused, or a target without items now, it says what to focus.

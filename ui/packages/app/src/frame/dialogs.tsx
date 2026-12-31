@@ -36,12 +36,13 @@ import { displayTitle } from "../vm/threads.ts";
 export function CloseThreadDialog(): ReactNode {
   const host = useHost();
   const [request, setRequest] = useWindowState(CLOSE_THREAD);
-  const summary = useThreadSummary(request?.threadId);
+  const summary = useThreadSummary(request?.remote ? undefined : request?.threadId);
   const text = strings.shell.closeRuns;
   const choose = (jobs: CloseJobs) => {
     if (request !== undefined) {
       setRequest(undefined);
-      void closeThread(host, request.method, request.threadId, jobs);
+      if (request.remote) request.remote.retry(jobs);
+      else void closeThread(host, request.method, request.threadId, jobs);
     }
   };
   return (
@@ -56,7 +57,7 @@ export function CloseThreadDialog(): ReactNode {
         request === undefined
           ? ""
           : text.title(
-              summary === undefined ? request.threadId : displayTitle(summary),
+              request.remote?.title ?? (summary === undefined ? request.threadId : displayTitle(summary)),
               request.runs.length,
               request.children.length,
             )

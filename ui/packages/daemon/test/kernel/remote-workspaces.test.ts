@@ -156,6 +156,35 @@ test("peer HTTP is a capability route, not a general proxy or credential forward
   }
 }, 15000);
 
+// spec: PRT-635
+test("the imported list marks archived threads and follows restores", async () => {
+  const local = await start();
+  const peer = await start();
+  try {
+    const read = await follow(local, peer, "alpha");
+    const id = (await read(true)).threads[0]?.id;
+    if (!id) throw new Error("Missing imported thread");
+    resultOf(await peer.socket.request("threads.archive", { threadId: id }));
+    await within(
+      "archive in import",
+      (async () => {
+        while ((await read(true)).threads[0]?.archivedAt == null) {}
+      })(),
+    );
+    resultOf(await peer.socket.request("threads.unarchive", { threadId: id }));
+    await within(
+      "restore in import",
+      (async () => {
+        while ((await read(true)).threads[0]?.archivedAt != null) {}
+      })(),
+    );
+    expect((await read(true)).threads.map((t) => t.id)).toEqual([id]);
+  } finally {
+    await local.stop();
+    await peer.stop();
+  }
+}, 15000);
+
 // spec: PRT-633, UI-1726, UI-1205
 test("reciprocal imports expose one native workspace each, not paths, credentials or other imports", async () => {
   const a = await start();

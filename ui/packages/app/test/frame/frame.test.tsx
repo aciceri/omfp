@@ -1,7 +1,7 @@
 /** L4: the frame (banner, views, keymap, `:` line, theme, live region, notifications, dialogs) over a fake client. */
 
 import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from "bun:test";
-import type { CallMethod } from "@omfp/client";
+import { CallError, type CallMethod } from "@omfp/client";
 import { ERROR_TOAST_MS } from "@omfp/kit";
 import type { BuiltinTheme, Settings, ThreadSummary, ViewsState } from "@omfp/protocol";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
@@ -234,6 +234,143 @@ function select(test: { host: OmfpHost; flush: () => void }, threadId: string | 
   act(() => test.host.window.set(SELECTED_THREAD, threadId));
   test.flush();
 }
+
+function remoteActions(archived = false) {
+  const peer = testHost(undefined, { peerWindow: new WindowStore() });
+  peer.client.connected();
+  peer.client.index({
+    workspaces: [workspace("w1")],
+    threads: [thread("t1", "Publish", "w1", archived ? { archivedAt: 10 } : {}), thread("t2", "Next", "w1")],
+  });
+  peer.client.views("w1", {});
+  peer.flush();
+  const close = jest.fn();
+  const local = inWorkspace({}, { openPeer: () => ({ host: peer.host, close }) });
+  local.client.answers.set("user.call", () => ({
+    ...imported,
+    threads: imported.threads.map((t) => ({ ...t, ...(archived ? { archivedAt: 10 } : {}) })),
+  }));
+  local.client.index({
+    workspaces: [workspace("w1")],
+    threads,
+    settings: { ...FLAVOR_SETTINGS, remoteIndexes: ["remote.index.example"] },
+  });
+  local.flush();
+  return { local, peer, close };
+}
+
+// spec: UI-1729, UI-026
+test("middle click archives on an inactive import without changing the local selection, including a conflict retry", async () => {
+  const { peer, local, close } = remoteActions();
+  const title = await screen.findByText("Publish");
+  fireEvent.mouseDown(title, { button: 1 });
+  expect(peer.client.callsTo("threads.archive")).toHaveLength(0);
+  fireEvent(title, new MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true }));
+  await waitFor(() => expect(peer.client.callsTo("threads.archive")).toHaveLength(1));
+  await act(async () =>
+    peer.client.callsTo("threads.archive")[0]?.reject(
+      new CallError({
+        kind: "daemon",
+        error: { code: "conflict", message: "busy", details: { children: [{ threadId: "child", title: "Scout" }] } },
+      }),
+    ),
+  );
+  const dialog = await screen.findByTestId("close-runs-dialog");
+  expect(dialog.textContent).toContain("Publish");
+  await userEvent.setup().click(within(dialog).getByTestId("close-runs-keep"));
+  await waitFor(() =>
+    expect(peer.client.callsTo("threads.archive")[1]?.params).toEqual({ threadId: "t1", jobs: "keep" }),
+  );
+  await act(async () => peer.client.callsTo("threads.archive")[1]?.resolve({}));
+  expect(close).toHaveBeenCalledTimes(2);
+  expect(local.client.callsTo("threads.archive")).toHaveLength(0);
+  expect(local.host.window.get(SELECTED_THREAD)).toBe("t1");
+  expect(screen.queryByTestId("peer-view")).toBeNull();
+});
+
+// spec: UI-1729, UI-026
+test("the imported close button archives the visible thread and keeps its peer open on the next thread", async () => {
+  const { peer, local, close } = remoteActions();
+  fireEvent.click(await screen.findByText("Publish"));
+  await userEvent.setup().click(screen.getByTestId("remote-archive"));
+  expect(peer.client.callsTo("threads.archive")[0]?.params).toEqual({ threadId: "t1" });
+  await act(async () => peer.client.callsTo("threads.archive")[0]?.resolve({}));
+  expect(peer.host.window.get(SELECTED_THREAD)).toBe("t2");
+  expect(local.host.commands.run("thread.archive")).toBe(false);
+  expect(local.host.window.get(SELECTED_THREAD)).toBe("t1");
+  expect(close).not.toHaveBeenCalled();
+});
+
+// spec: UI-1729
+test("a stale archived row cannot delete a thread restored on the peer", async () => {
+  const { peer, close } = remoteActions(true);
+  const user = userEvent.setup();
+  await user.click(await screen.findByTestId("remote-archived-toggle"));
+  peer.client.indexEvents({ kind: "thread_upserted", thread: thread("t1", "Publish", "w1") });
+  await user.click(screen.getByTestId("remote-delete"));
+  await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+  expect(peer.client.callsTo("threads.delete")).toHaveLength(0);
+});
+
+// spec: UI-1729
+test("a lost peer does not queue a sidebar action while the projection still looks online", async () => {
+  const { peer } = remoteActions();
+  fireEvent.click(await screen.findByText("Publish"));
+  peer.client.model.setConnection({ kind: "reconnecting", attempt: 1, retryInMs: 1000, error: "lost" });
+  fireEvent(
+    screen.getByTestId("left-column").querySelector("[data-remote-thread]") as HTMLElement,
+    new MouseEvent("auxclick", { button: 1, bubbles: true, cancelable: true }),
+  );
+  expect(peer.client.callsTo("threads.archive")).toHaveLength(0);
+});
+
+// spec: UI-1729
+test("search reveals archived imports and the copy menu reads the peer conversation", async () => {
+  const { peer, close } = remoteActions(true);
+  const user = userEvent.setup();
+  await screen.findByTestId("remote-archived-toggle");
+  expect(screen.queryByText("Publish")).toBeNull();
+  await user.type(screen.getByTestId("thread-filter"), "publ");
+  const title = screen.getByText("Publish");
+  fireEvent.contextMenu(title, { clientX: 5, clientY: 5 });
+  await user.click(within(screen.getByTestId("context-menu")).getByText("Copy conversation"));
+  await waitFor(() => expect(peer.client.subscribed).toContain("thread/t1"));
+  peer.client.thread("t1", []);
+  peer.flush();
+  await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+  expect(await navigator.clipboard.readText()).toContain("Publish");
+});
+
+// spec: UI-1729
+test("a background action releases a peer that disconnects before supplying an index", async () => {
+  const { peer, close } = remoteActions();
+  await screen.findByText("Publish");
+  peer.client.model.setConnection({ kind: "reconnecting", attempt: 1, retryInMs: 1000, error: "lost" });
+  peer.client.notify();
+  peer.flush();
+  await userEvent.setup().click(screen.getByTestId("remote-archive"));
+  await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
+  expect(peer.client.callsTo("threads.archive")).toHaveLength(0);
+});
+
+// spec: UI-1729, UI-026
+test("an import groups archived threads with restore, context menu and permanent delete", async () => {
+  const { peer, local } = remoteActions(true);
+  const user = userEvent.setup();
+  await user.click(await screen.findByTestId("remote-archived-toggle"));
+  const title = screen.getByText("Publish");
+  fireEvent.contextMenu(title, { clientX: 5, clientY: 5 });
+  const menu = within(screen.getByTestId("context-menu"));
+  expect(menu.getAllByRole("menuitem")).toHaveLength(3);
+  await user.click(menu.getByText("Unarchive"));
+  await waitFor(() => expect(peer.client.callsTo("threads.unarchive")[0]?.params).toEqual({ threadId: "t1" }));
+  await act(async () => peer.client.callsTo("threads.unarchive")[0]?.reject(new Error("refused")));
+  await user.click(screen.getByTestId("remote-delete"));
+  await waitFor(() => expect(peer.client.callsTo("threads.delete")[0]?.params).toEqual({ threadId: "t1" }));
+  await act(async () => peer.client.callsTo("threads.delete")[0]?.resolve({}));
+  expect(local.client.callsTo("threads.delete")).toHaveLength(0);
+  expect(local.client.callsTo("threads.unarchive")).toHaveLength(0);
+});
 
 // spec: UI-1728, UI-096
 test("a peer system notification reopens its peer, not the local thread of the same id", async () => {

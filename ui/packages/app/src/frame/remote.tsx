@@ -19,12 +19,16 @@ import {
 } from "../sdk/index.ts";
 import { REMOTE_TARGET } from "../sdk/keys.ts";
 import { indexLive } from "../sdk/launch-cache.ts";
-import { WindowStore } from "../sdk/window-store.ts";
+import type { WindowStore } from "../sdk/window-store.ts";
 import { type NotificationPort, noticeTag } from "./notifications.ts";
+import { type PeerAction, PeerSessions, type PeerThread } from "./peer-actions.ts";
 import { LEFT_OPEN } from "./responsive.ts";
 import { ShowThreadsButton } from "./responsive.tsx";
 
-export type ImportRow = RemoteWorkspaceIndex & { method: string };
+export type ImportRow = RemoteWorkspaceIndex & {
+  method: string;
+  run?: (thread: PeerThread, action: PeerAction) => void;
+};
 
 export type OpenPeer = (method: string, state: WindowStore) => { host: OmfpHost; close(): void };
 
@@ -45,7 +49,8 @@ function snapshot(method: string, row: RemoteWorkspaceIndex, previous?: ImportRo
   return { ...row, method };
 }
 
-export function useRemoteWorkspaces(enabled: boolean) {
+export function useRemoteWorkspaces(enabled: boolean, openPeer?: OpenPeer) {
+  const [sessions] = useState(() => new PeerSessions());
   const host = useHost();
   const methods = useSettings().remoteIndexes;
   // Settings snapshots recreate arrays. Restart only when the actual set of imports changes.
@@ -99,16 +104,32 @@ export function useRemoteWorkspaces(enabled: boolean) {
     ? (methods ?? []).flatMap((method) => {
         const cached = rows[method];
         if (!cached) return [];
-        return [cached.connection === connection ? cached.row : { ...cached.row, online: false }];
+        const row = cached.row;
+        if (cached.connection !== connection || connection.kind !== "connected") return [{ ...row, online: false }];
+        if (!openPeer || !row.online) return [row];
+        const current = () => {
+          const entry = latest.current[method];
+          return (
+            entry?.connection === connection &&
+            entry.row.online &&
+            entry.row.workspaceId === row.workspaceId &&
+            host.client.model.connection === connection
+          );
+        };
+        return [
+          {
+            ...row,
+            run: (thread: PeerThread, action: PeerAction) =>
+              void sessions.run(host, openPeer, row, thread, action, current),
+          },
+        ];
       })
     : [];
   const current = imports.find((row) => row.method === target?.method && row.workspaceId === target.workspaceId);
   useEffect(() => {
     if (target && !current) setTarget(undefined);
   }, [target, current, setTarget]);
-  const states = useRef(new Map<string, WindowStore>());
-  // A temporary loss of the user registry must not erase drafts during this window's lifetime.
-  return { imports, current, states: states.current };
+  return { imports, current, sessions };
 }
 
 /** Only the local port handles worker pushes. A peer click reopens its import even after switching away.
@@ -138,14 +159,14 @@ export function RemotePanel({
   collapsed,
   phone,
   openPeer,
-  states,
+  sessions,
   children,
 }: {
   row: ImportRow;
   collapsed: boolean;
   phone: boolean;
   openPeer: OpenPeer | undefined;
-  states: Map<string, WindowStore>;
+  sessions: PeerSessions;
   children: (offline: boolean) => ReactNode;
 }) {
   const [target, setTarget] = useWindowState(REMOTE_TARGET);
@@ -155,15 +176,15 @@ export function RemotePanel({
   const method = row.method;
   useLayoutEffect(() => {
     if (!openPeer) return;
-    const state = states.get(method) ?? new WindowStore();
-    states.set(method, state);
-    const session = openPeer(method, state);
+    const session = openPeer(method, sessions.state(method));
+    sessions.visible = { method, host: session.host };
     setPeer(session.host);
     return () => {
+      sessions.visible = undefined;
       session.host.init.dispose();
       session.close();
     };
-  }, [method, openPeer, states]);
+  }, [method, openPeer, sessions]);
   useLayoutEffect(() => {
     if (!peer || !target) return;
     const { workspaceId, threadId } = target;

@@ -1,5 +1,5 @@
-/** Imported workspaces are ordinary sidebar sections, without local move/delete actions (UI-1727). */
-import { ActionRow, RowList, ThreadRow, WorkspaceSection } from "@omfp/kit";
+/** Imported rows have their own action target; never expose a peer id as a local thread (UI-1729). */
+import { ActionRow, Button, RowList, ThreadRow, ToggleRow, WorkspaceSection } from "@omfp/kit";
 import type { ImportRow } from "../../frame/remote.tsx";
 import { LEFT_OPEN } from "../../frame/responsive.ts";
 import { useWindowState } from "../../sdk/index.ts";
@@ -7,7 +7,8 @@ import { REMOTE_TARGET } from "../../sdk/keys.ts";
 import { strings } from "../../strings/index.ts";
 import { toggled } from "../../vm/threads.ts";
 import { relativeAge } from "./age.ts";
-import { COLLAPSED_WORKSPACES } from "./keys.ts";
+import { ARCHIVED_OPEN, COLLAPSED_WORKSPACES } from "./keys.ts";
+import { closeOnMiddleClick } from "./summary-row.tsx";
 
 const reasons = {
   unauthorized: "token rejected",
@@ -30,6 +31,12 @@ export function RemoteSection({ row, filtering }: { row: ImportRow; filtering: b
   const [, setOpen] = useWindowState(LEFT_OPEN);
   const [collapsed, setCollapsed] = useWindowState(COLLAPSED_WORKSPACES);
   const { name, machine, method, workspaceId, threads } = row;
+  const [archives, setArchives] = useWindowState(ARCHIVED_OPEN);
+  const active = threads.filter((t) => t.archivedAt == null);
+  const archived = threads
+    .filter((t) => t.archivedAt != null)
+    .sort((a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0));
+  const shown = filtering || archives.includes(method);
   const current = target?.method === method;
   const expanded = filtering || !collapsed.includes(method);
   const text = strings.shell.threads;
@@ -42,6 +49,47 @@ export function RemoteSection({ row, filtering }: { row: ImportRow; filtering: b
       ...(threadId === undefined ? {} : { threadId }),
     });
     setOpen(false);
+  };
+  const render = (thread: (typeof threads)[number]) => {
+    const archived = thread.archivedAt != null;
+    const title = thread.title || strings.shell.untitled;
+    const close = () => row.run?.(thread, archived ? "delete" : "archive");
+    const middle = closeOnMiddleClick(close);
+    return (
+      <ThreadRow
+        key={thread.id}
+        title={title}
+        placeholder={!thread.title}
+        archived={archived}
+        selected={current && target.threadId === thread.id}
+        state={!row.online ? "idle" : thread.needsAttention ? "awaiting" : thread.settled ? "idle" : "running"}
+        meta={relativeAge(thread.updatedAt, Date.now())}
+        onSelect={() => open(thread.id)}
+        selectProps={{
+          disabled: !row.online,
+          "data-remote-method": method,
+          "data-remote-thread": thread.id,
+          onMouseDown: middle,
+          onAuxClick: middle,
+        }}
+        {...(row.run && {
+          onDelete: close,
+          deleteLabel: archived ? text.deleteThread(title) : text.archiveThread(title),
+          deleteProps: { "data-testid": archived ? "remote-delete" : "remote-archive" },
+          actions: archived && (
+            <Button
+              size="sm"
+              variant="quiet"
+              aria-label={text.unarchiveThread(title)}
+              data-testid="remote-restore"
+              onPress={() => row.run?.(thread, "unarchive")}
+            >
+              {text.unarchive}
+            </Button>
+          ),
+        })}
+      />
+    );
   };
   return (
     <WorkspaceSection
@@ -56,30 +104,29 @@ export function RemoteSection({ row, filtering }: { row: ImportRow; filtering: b
         </>
       }
       path={row.origin}
-      count={threads.length}
+      count={active.length}
       expanded={expanded}
       current={current}
       currentLabel={text.current}
       toggleLabel={expanded ? text.collapse(label) : text.expand(label)}
       onExpandedChange={() => setCollapsed((ids) => toggled(ids, method))}
     >
-      <RowList>
-        {threads.map((thread) => (
-          <ThreadRow
-            key={thread.id}
-            title={thread.title || strings.shell.untitled}
-            placeholder={!thread.title}
-            selected={current && target.threadId === thread.id}
-            state={!row.online ? "idle" : thread.needsAttention ? "awaiting" : thread.settled ? "idle" : "running"}
-            meta={relativeAge(thread.updatedAt, Date.now())}
-            onSelect={() => open(thread.id)}
-            selectProps={{ disabled: !row.online }}
-          />
-        ))}
-      </RowList>
+      <RowList>{active.map(render)}</RowList>
       <ActionRow isDisabled={!row.online} onPress={() => open()}>
         {text.addThread}
       </ActionRow>
+      {archived.length > 0 && (
+        <>
+          <ToggleRow
+            expanded={shown}
+            data-testid="remote-archived-toggle"
+            onPress={() => setArchives((ids) => toggled(ids, method))}
+          >
+            {text.archived(archived.length)}
+          </ToggleRow>
+          {shown && <RowList>{archived.map(render)}</RowList>}
+        </>
+      )}
     </WorkspaceSection>
   );
 }

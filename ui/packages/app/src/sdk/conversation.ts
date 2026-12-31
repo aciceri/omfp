@@ -44,13 +44,18 @@ async function threadState(host: OmfpHost, threadId: string): Promise<ThreadStat
     const sync = snapshot.topics.find((followed) => followed.topic === topic)?.sync;
     if (state !== undefined) {
       resolve(state);
+    } else if (host.peer && snapshot.connection.kind !== "connected") {
+      reject(new Error(text.notLoaded));
     } else if (sync?.kind === "failed") {
       reject(new Error(`${text.notLoaded}: ${sync.error.message}`));
     }
   });
+  // A peer may close its frame store before the subscribed snapshot arrives.
+  const timer = host.peer ? setTimeout(() => reject(new Error(text.notLoaded)), 30000) : undefined;
   try {
     return await promise;
   } finally {
+    clearTimeout(timer);
     unsubscribe();
     release();
   }
@@ -77,12 +82,12 @@ function download(file: string, markdown: string): void {
   setTimeout(() => URL.revokeObjectURL(url), OBJECT_URL_MS);
 }
 
-export function conversationActions(host: OmfpHost): ConversationActions {
+export function conversationActions(host: OmfpHost, feedback = host): ConversationActions {
   // `navigator.clipboard` is missing outside secure contexts: its throw is reported like a refusal.
   const attempt = (act: () => Promise<string>) =>
     act().then(
-      (done) => reportSuccess(host, done),
-      (error: unknown) => reportError(host, error),
+      (done) => reportSuccess(feedback, done),
+      (error: unknown) => reportError(feedback, error),
     );
   return {
     copy: (threadId) =>

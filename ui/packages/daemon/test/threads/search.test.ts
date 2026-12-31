@@ -144,6 +144,34 @@ test("replayed text is indexed once per thread and the first snippet survives a 
   }
 });
 
+// spec: DMN-1188, DMN-2112
+test("the worker can send each fresh hit before checking the next short-infix candidate", async () => {
+  const { kernel } = await started();
+  const index = new SearchIndex(join(kernel.paths.dataDir, "incremental.sqlite"));
+  const visited: string[] = [];
+  class Candidates extends Map<string, number> {
+    override get(id: string): number | undefined {
+      visited.push(id);
+      return super.get(id);
+    }
+  }
+  const fresh = new Candidates();
+  try {
+    for (const threadId of ["first", "second"]) {
+      const thread = { threadId, sessionDir: kernel.paths.dataDir, title: "", workspaceName: "", updatedAt: 1 };
+      index.upsertThread(thread, "version", 1, ["First comet", "Telescope"]);
+      fresh.set(threadId, 1);
+    }
+    const hits = index.queryFresh(fresh, "et op", ["et", "op"])[Symbol.iterator]();
+    expect(hits.next().value).toEqual({ threadId: "first", snippet: "First comet", modified: 1 });
+    expect(visited).toEqual(["first"]);
+    expect(hits.next().value).toEqual({ threadId: "second", snippet: "First comet", modified: 1 });
+    expect(hits.next().done).toBe(true);
+  } finally {
+    index.close();
+  }
+});
+
 // spec: DMN-076, DMN-2112
 test("reopening a v2 index preserves hits across repeated, compact and repeated rows again", async () => {
   const { kernel } = await started();
@@ -167,12 +195,12 @@ test("reopening a v2 index preserves hits across repeated, compact and repeated 
     const reopened = new SearchIndex(path);
     try {
       for (const query of ["comet", "et telescope", "et op", "et new"]) {
-        expect(reopened.queryFresh(fresh, query, parseSearchTerms(query))).toEqual([
+        expect([...reopened.queryFresh(fresh, query, parseSearchTerms(query))]).toEqual([
           { threadId: thread.threadId, snippet: "First comet", modified: 1 },
         ]);
       }
-      expect(reopened.queryFresh(fresh, "ne ew", ["ne", "ew"])).toEqual([]);
-      expect(reopened.queryFresh(new Map([["other", 1]]), "et op", ["et", "op"])).toEqual([]);
+      expect([...reopened.queryFresh(fresh, "ne ew", ["ne", "ew"])]).toEqual([]);
+      expect([...reopened.queryFresh(new Map([["other", 1]]), "et op", ["et", "op"])]).toEqual([]);
     } finally {
       reopened.close();
     }

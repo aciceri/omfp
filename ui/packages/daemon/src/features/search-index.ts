@@ -458,30 +458,28 @@ export class SearchIndex {
 
   /**
    * Queries already-indexed (`fresh`) threads for `needle` and `terms` using SQLite FTS5 (`messages_trigram`,
-   * `messages_fts`, `threads_fts`), verifying every candidate with linear snippet matching.
+   * `messages_fts`, `threads_fts`), verifying every candidate with linear snippet matching. Yield confirmed hits
+   * immediately so the worker can post them even if the search deadline cuts the scan short (DMN-1188).
    */
-  queryFresh(freshModified: ReadonlyMap<string, number>, needle: string, terms: readonly string[]): SearchHit[] {
-    if (freshModified.size === 0) return [];
-    const hits = new Map<string, SearchHit>();
+  *queryFresh(
+    freshModified: ReadonlyMap<string, number>,
+    needle: string,
+    terms: readonly string[],
+  ): Generator<Readonly<SearchHit>, void> {
+    if (freshModified.size === 0) return;
+    const hits = new Set<string>();
+    const record = (threadId: string, snippet: string, modified: number) => {
+      hits.add(threadId);
+      return Object.freeze({ threadId, snippet, modified });
+    };
     const exactNeedle = terms.length === 1 ? (terms[0] ?? needle) : needle;
     const exactChars = [...exactNeedle].length;
 
     // Path 1: Exact substring match via trigram FTS5 (for >= 3 chars) or indexed scan (for 2 chars).
-    const recordExact = (rows: readonly { thread_id: string; text: string }[]) => {
-      for (const row of rows) {
-        if (hits.has(row.thread_id)) continue;
-        const modified = freshModified.get(row.thread_id);
-        if (modified === undefined) continue;
-        const found = snippet(row.text, exactNeedle);
-        if (found !== undefined) {
-          hits.set(row.thread_id, { threadId: row.thread_id, snippet: found, modified });
-        }
-      }
-    };
-
+    let exactRows: readonly { thread_id: string; text: string }[];
     if (exactChars >= 3) {
       const expr = trigramMatchExpr(exactNeedle);
-      const rows = this.#safeQuery<{ thread_id: string; text: string }>(
+      exactRows = this.#safeQuery<{ thread_id: string; text: string }>(
         `SELECT m.thread_id, m.text
          FROM messages_trigram f
          JOIN indexed_messages m ON m.id = f.rowid
@@ -489,10 +487,9 @@ export class SearchIndex {
          ORDER BY m.seq ASC`,
         { expr },
       );
-      recordExact(rows);
     } else {
       // 2-character queries cannot use trigram; SQLite's instr(lower(text), needle) scans indexed rows in C.
-      const rows = this.#db
+      exactRows = this.#db
         .query<{ thread_id: string; text: string }, { needle: string }>(
           `SELECT thread_id, text
            FROM indexed_messages
@@ -500,7 +497,13 @@ export class SearchIndex {
            ORDER BY seq ASC`,
         )
         .all({ needle: exactNeedle });
-      recordExact(rows);
+    }
+    for (const row of exactRows) {
+      if (hits.has(row.thread_id)) continue;
+      const modified = freshModified.get(row.thread_id);
+      if (modified === undefined) continue;
+      const found = snippet(row.text, exactNeedle);
+      if (found !== undefined) yield record(row.thread_id, found, modified);
     }
 
     // Path 2: Unicode61 / diacritic-tolerant fallback for single-term queries (e.g. "resume" -> "Résumé", or "İ").
@@ -520,12 +523,10 @@ export class SearchIndex {
           const modified = freshModified.get(row.thread_id);
           if (modified === undefined) continue;
           const found = snippet(row.text, exactNeedle) ?? snippetFolded(row.text, exactNeedle);
-          if (found !== undefined) {
-            hits.set(row.thread_id, { threadId: row.thread_id, snippet: found, modified });
-          }
+          if (found !== undefined) yield record(row.thread_id, found, modified);
         }
       }
-      return [...hits.values()];
+      return;
     }
 
     // Path 3: Multi-term full-text match across messages, title, and workspace name (at least one term in messages).
@@ -541,7 +542,7 @@ export class SearchIndex {
       msgSets.push(msgMatches);
       const combined = new Set(msgMatches);
       for (const id of metaMatches) combined.add(id);
-      if (combined.size === 0) return [...hits.values()];
+      if (combined.size === 0) return;
       anySets.push(combined);
     }
 
@@ -565,12 +566,8 @@ export class SearchIndex {
       if (meta === null) continue;
       const texts = loadMessages.all({ threadId }).map((row) => row.text);
       const found = matchThreadTexts(texts, meta.title, meta.workspace_name, needle, terms);
-      if (found !== undefined) {
-        hits.set(threadId, { threadId, snippet: found, modified });
-      }
+      if (found !== undefined) yield record(threadId, found, modified);
     }
-
-    return [...hits.values()];
   }
 
   close(): void {

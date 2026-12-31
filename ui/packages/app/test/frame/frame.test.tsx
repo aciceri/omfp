@@ -235,8 +235,14 @@ function select(test: { host: OmfpHost; flush: () => void }, threadId: string | 
 }
 
 // spec: UI-1727
-test("a remote workspace is a sibling, opening even a colliding thread id inside the frame", async () => {
-  const { client, flush, host } = inWorkspace();
+test("a remote workspace has a native host even for a colliding thread id", async () => {
+  const peer = testHost();
+  peer.client.connected();
+  peer.client.index({ workspaces: [workspace("w1")], threads });
+  peer.client.views("w1", {});
+  peer.flush();
+  let closed = 0;
+  const { client, flush, host } = inWorkspace({}, { openPeer: () => ({ host: peer.host, close: () => closed++ }) });
   client.answers.set("user.call", () => imported);
   client.index({
     workspaces: [workspace("w1")],
@@ -249,14 +255,15 @@ test("a remote workspace is a sibling, opening even a colliding thread id inside
   expect(remote.closest(".omfp-wsection")?.textContent).toContain("build");
   fireEvent.click(remote);
   const panel = screen.getByTestId("remote-workspace");
-  expect(panel.getAttribute("src")).toBe("https://build.test/?embedded=1#thread=t1");
+  expect(panel.tagName).not.toBe("IFRAME");
+  expect(peer.host.window.get(SELECTED_THREAD)).toBe("t1");
   expect(host.window.get(SELECTED_THREAD)).toBe("t1");
   const section = remote.closest(".omfp-wsection");
   if (!section) throw new Error("Missing remote workspace section");
   await userEvent.setup().click(within(section as HTMLElement).getByText("+ thread"));
-  expect(screen.getByTestId("remote-workspace").getAttribute("src")).toBe(
-    "https://build.test/?embedded=1#workspace=w1",
-  );
+  expect(peer.host.window.get(DRAFT_THREAD)?.workspaceId).toBe("w1");
+  expect(peer.host.window.get(SELECTED_THREAD)).toBeUndefined();
+  expect(closed).toBe(0);
   fireEvent.click(screen.getByTestId("thread-row"));
   expect(screen.queryByTestId("remote-workspace")).toBeNull();
 });

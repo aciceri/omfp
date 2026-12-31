@@ -183,11 +183,6 @@ export class Session {
     await this.send("POST", `/element/${element.id}/value`, { text });
   }
 
-  /** Enters a child frame, or returns to the top-level document (UI-1727). */
-  async frame(element?: ElementRef): Promise<void> {
-    await this.send("POST", "/frame", { id: element === undefined ? null : this.reference(element) });
-  }
-
   /** Runs `script` (a function body) with `args`; its return value. */
   execute(script: string, args: unknown[] = []): Promise<unknown> {
     return this.send("POST", "/execute/sync", { script, args });

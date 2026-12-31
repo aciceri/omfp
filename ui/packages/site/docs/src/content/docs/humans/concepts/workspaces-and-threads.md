@@ -30,24 +30,22 @@ ctx.workspaces.remote("docs", {
 - **Local**: use an existing directory's absolute path. Like `--workspace`, this keeps the directory in place
   and restores its threads. Declaring the same directory twice does not duplicate it. Removing a declaration
   does not remove a running workspace; on restart only the usual discovery rules and current declarations apply.
-- **Remote (experimental)**: import one workspace by its exact name on the peer. The sidebar shows
-  **docs ↗ build**, not a group of machines. Select a thread or **+ thread** to work on that machine in
-  the same window. The peer serves the panel with its own theme and widgets, so both daemons need this
-  version. The panel signs in separately on first use; no token is put in the URL. Select a local thread
-  to return. Switching away closes the remote panel; send or save drafts first.
+- **Remote (experimental)**: import one workspace by its exact name. The sidebar shows **docs ↗ build**
+  beside local workspaces. Select a thread or **+ thread** to work on the peer without a second login.
+  The window keeps its theme and user keymap. Widgets, commands, files and terminals use the peer.
+  Switch back by selecting a local thread. Unsent drafts stay in memory while the window is open.
 - **Two-way setup**: on the other machine add a remote declaration naming a local workspace from this one.
   Imports never include other imports. If the connection drops, the last list is dimmed and disabled until
   reconnection. There is no offline queue.
 
-Use a distinct HTTPS root origin reachable by the daemon and the window. HTTP is for loopback only
-(for example a local port forwarded through SSH). Use an absolute path for the token file. Reverse proxies must allow embedding from the local origin. The token file on this machine contains
-the peer's **full access token**. Protect it like a password and reload the init after rotating it. Configure
-only trusted peers: every local window can see imported titles, and selecting a workspace is not an access
-restriction on the remote login.
+Use compatible daemons and an HTTPS root origin reachable from the local daemon. HTTP is for loopback only
+(for example a local port forwarded through SSH). The absolute token file path is on the local daemon's
+machine. Protect it like a password and reload the init after rotating it.
 
-The embedded panel can ask to use the microphone, not the camera. On desktop, microphone access
-requires the local page's microphone policy and the site's permission. Markdown exports from the
-active peer use the local desktop's downloads folder.
+**Use only mutually trusted machines.** The token grants full access to the peer. The workspace name
+selects what to show, not what clients are allowed to access. Peer widgets and window modules run in
+the local page with the same privileges as local code. The local daemon handles authentication; the
+window does not need a separate peer token.
 
 ## Child threads
 

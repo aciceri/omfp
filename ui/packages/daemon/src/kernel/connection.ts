@@ -31,6 +31,7 @@ import { RpcFailure } from "../rpc.ts";
 import type { CdpSocketData } from "./cdp-relay.ts";
 import type { CallContext, MethodRegistry, TopicRegistry } from "./context.ts";
 import { Params, toErrorBody } from "./errors.ts";
+import { type Peer, PeerBridge } from "./peers.ts";
 import type { ThreadWatch } from "./threads.ts";
 import type { WindowLink, Windows } from "./windows.ts";
 
@@ -73,6 +74,7 @@ export interface SocketData {
   connection: Connection | undefined;
   /** A socket of the desktop's DevTools relay (`/api/cdp`) instead of the protocol. */
   cdp?: CdpSocketData;
+  peer?: Peer;
 }
 
 /** A decoded request. */
@@ -93,6 +95,7 @@ export class Connection implements WindowLink {
   readonly number: number;
   /** The `system.hello` client name, once authenticated. */
   #client: string | undefined;
+  #bridge: PeerBridge | undefined;
   #imageUrls = false;
   #helloTimer: ReturnType<typeof setTimeout> | undefined;
   #closed = false;
@@ -111,6 +114,7 @@ export class Connection implements WindowLink {
   constructor(
     private readonly socket: ServerWebSocket<SocketData>,
     private readonly context: ConnectionContext,
+    private readonly peer?: Peer,
   ) {
     this.number = context.nextNumber();
     this.#helloTimer = setTimeout(() => this.#close(CLOSE_UNAUTHORIZED, "system.hello timed out"), HELLO_TIMEOUT_MS);
@@ -119,6 +123,20 @@ export class Connection implements WindowLink {
   /** Handles one frame of the client. */
   receive(message: string | Buffer): void {
     if (this.#closed) return;
+    if (this.#bridge) {
+      // A repeated hello must never reach the upstream with a local token.
+      if (typeof message === "string") {
+        const request = decodeRequest(message);
+        if (!("error" in request) && request.method === "system.hello") {
+          this.#respond(request.id, {
+            error: { code: "bad_request", message: "system.hello was already sent on this connection" },
+          });
+          return;
+        }
+      }
+      this.#bridge.receive(message);
+      return;
+    }
     if (this.#client === undefined) {
       this.#hello(message);
       return;
@@ -167,6 +185,7 @@ export class Connection implements WindowLink {
   /** The socket closed: stops every subscription, gives back the permit if it still holds it, leaves the windows. */
   closed(): void {
     this.#closed = true;
+    this.#bridge?.dispose();
     clearTimeout(this.#helloTimer);
     this.#releasePermit();
     for (const subscribed of this.#subscriptions.values()) Connection.#end(subscribed);
@@ -235,6 +254,23 @@ export class Connection implements WindowLink {
       };
       this.#respond(id, { error });
       this.#close(CLOSE_VERSION_MISMATCH, "unsupported protocol version");
+      return;
+    }
+    // A native peer connection authenticates exactly as above but belongs to the peer's windows,
+    // never to this kernel's dispatch or subscriptions (PRT-634).
+    if (this.peer) {
+      if (this.peer.lifetime.signal.aborted) {
+        this.#close(CLOSE_GOING_AWAY, "peer removed");
+        return;
+      }
+      this.#bridge = new PeerBridge(
+        this.peer,
+        this.socket,
+        this.context.bufferLimitBytes,
+        (code, reason) => this.#close(code, reason),
+        id,
+        { client, protocol, imageUrls: this.#imageUrls },
+      );
       return;
     }
     this.#client = client;
@@ -399,7 +435,15 @@ export class Connection implements WindowLink {
   }
 
   async #dispatch(id: string, method: string, params: unknown): Promise<void> {
-    this.context.windows.touch(this.number);
+    // Background index polls must not steal most-recently-active window selection.
+    const poll =
+      method === "user.call" &&
+      typeof params === "object" &&
+      params !== null &&
+      "method" in params &&
+      typeof params.method === "string" &&
+      /^remote\.index\.[a-f0-9]{64}$/.test(params.method);
+    if (!poll) this.context.windows.touch(this.number);
     const call: CallContext = {
       client: this.client,
       connection: this.number,

@@ -11,6 +11,7 @@ import {
   KernelMethodsForHosts,
   type MethodCall,
   type MethodCaller,
+  type PeerTarget,
   type Registry,
   type UserInit,
   WorkspaceMethods,
@@ -22,6 +23,7 @@ import { Host } from "../supervisor.ts";
 import type { TelemetryHub } from "../telemetry/hosts.ts";
 import type { HostHandlers, UserHost } from "./context.ts";
 import { hostFailure } from "./errors.ts";
+import { Peers } from "./peers.ts";
 import { EMPTY_REGISTRY, type HostTiming } from "./workspaces.ts";
 
 /** How the user host runs. */
@@ -42,6 +44,7 @@ export interface UserHosting {
 /** The user host of a kernel; without a user init file, nothing runs and the registry stays empty. */
 export class UserHostRuntime implements UserHost {
   readonly #host: Host | undefined;
+  readonly peers = new Peers();
   #registry: Registry = EMPTY_REGISTRY;
   #methods = new Set<string>();
   readonly #listeners = new Set<(registry: Registry) => void>();
@@ -64,6 +67,7 @@ export class UserHostRuntime implements UserHost {
       { name: "user", entry, init, ...timing, telemetry },
       {
         attach: (endpoint) => {
+          endpoint.onNotice(WorkspaceNotices.peers, (payload) => this.peers.update(payload as PeerTarget[]));
           endpoint.onNotice(WorkspaceNotices.registry, (payload) => this.#set(payload as Registry));
           // Looked up at each call: a feature may answer a method after the host started (a feature's install can
           // start it).
@@ -78,6 +82,7 @@ export class UserHostRuntime implements UserHost {
           }
         },
         exited: (exit, willRestart) => {
+          this.peers.update([]);
           this.#set(EMPTY_REGISTRY);
           for (const listener of [...this.#exited]) listener();
           log(`user host ${exit.reason}: ${exit.message}${willRestart ? ", restarting" : ""}`);
@@ -99,6 +104,7 @@ export class UserHostRuntime implements UserHost {
   /** Stops the host for good. */
   stop(): void {
     this.#stopped = true;
+    this.peers.update([]);
     this.#host?.stop();
   }
 

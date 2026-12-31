@@ -513,6 +513,8 @@ export interface ToolUpdate {
 
 /** Workspace host → kernel: notices. */
 export const WorkspaceNotices = {
+  /** Private user-host notice only; never part of a registry or settings. */
+  peers: "user.peers",
   /** `Registry`: everything the workspace defines now, sent after every change. */
   registry: "workspace.registry",
   /** `JobOutput`: a line a running job logged. */
@@ -522,6 +524,13 @@ export const WorkspaceNotices = {
   /** `ToolUpdate`: a partial result of an agent tool's run (`call.update`). */
   toolUpdate: "workspace.tool_update",
 } as const;
+
+/** User host to kernel only (PRT-634). */
+export interface PeerTarget {
+  method: string;
+  origin: string;
+  token: string;
+}
 
 /** Payload of `workspace.job_output`. */
 export interface JobOutput {

@@ -68,6 +68,20 @@ describe("init files", () => {
     expect(host.commands.resolve("my.hello")).toBeUndefined();
   });
 
+  // spec: UI-260, UI-105
+  test("a peer's init imports its root-relative window modules through the same bridge", async () => {
+    const prefix = "/api/peers/remote.index.ab12";
+    const scope = "/widgets/key/init/user/v1/init.ts";
+    const entry = "/widgets/key/user/window/v1/module%20name.ts";
+    const { host, imported } = setup({
+      [prefix + scope]: { windowModules: [{ file: "module name.ts", url: entry }] },
+      [prefix + entry]: module((omfp) => omfp.command({ id: "peer.command", title: "Peer", run() {} })),
+    });
+    await host.init.load("user", prefix + scope);
+    expect(imported).toEqual([prefix + scope, prefix + entry]);
+    expect(host.commands.resolve("peer.command")?.title).toBe("Peer");
+  });
+
   // spec: UI-260, UI-262
   test("the user's file loads before the workspace's; bindings are kept per file and removed with the run", async () => {
     const order: string[] = [];

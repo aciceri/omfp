@@ -6,6 +6,7 @@ session events as the reducer of `@omfp/core` consumes them (D-26). Methods a wo
 
 | ID | Requirement |
 | --- | --- |
+| PRT-634 | **Peer sessions**: `/api/peers/<method>` MUST accept only configured imports, authenticate the local client before connecting to the peer, and substitute the configured peer token in `system.hello` without exposing either token to the other side. Asset URLs MUST resolve on the same peer. Removing the import or changing its credentials MUST revoke the session. |
 | PRT-633 | **Workspace imports**: `Settings.remoteIndexes` MUST list the user methods (`user.call`) for `ctx.workspaces.remote` imports, absent with none. Each MUST return only its configured machine, origin, workspace name, availability (including token rejection, version mismatch or missing workspace when known), known native workspace id and unarchived thread labels, ids, status and update times, never other imports, credentials or paths. |
 | PRT-150 | The `system.hello` result MUST carry `fileBase` (`/files/<key>`, DMN-250): a client loads file `path` of workspace `id` from `<fileBase>/<id>/<path>`. |
 | PRT-620 | `FileContent` MUST carry `outside: true` for an absolute file outside the workspace folder (DMN-310), with an absolute `path` and provider fields as in DMN-1475. A missing `outside` reads as false; a client MUST NOT offer to write an outside file (UI-700). |

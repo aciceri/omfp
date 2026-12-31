@@ -33,7 +33,10 @@ import { emitAgentCall, emitLifecycle, emitStopping, provideServices } from "../
 import { registerVcsHost } from "../workspace/vcs-host.ts";
 
 serveHost<UserInit>(async (endpoint, init): Promise<WorkspaceReady> => {
-  const declarations = new Declarations((registry) => endpoint.notify(WorkspaceNotices.registry, registry));
+  const declarations = new Declarations(
+    (registry) => endpoint.notify(WorkspaceNotices.registry, registry),
+    (peers) => endpoint.notify(WorkspaceNotices.peers, peers),
+  );
   const origins = new Origins(dirname(init.userInit));
   const root = new Context();
   const threads = provideServices(

@@ -562,7 +562,8 @@ export class WorkspacesService extends DeclaringService {
   }
 
   remote(name: string, config: { machine: string; origin: string; tokenFile: string }): void {
-    if (this.active()) registerRemote(this.ctx, name, config);
+    const peer = registerRemote(this.active() ? this.ctx : undefined, name, config);
+    if (peer) this.record(this.registrar.declarations.peers, peer.method, peer, "workspaces.remote");
   }
 }
 

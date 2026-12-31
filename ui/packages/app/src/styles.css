@@ -223,13 +223,16 @@
     text-overflow: ellipsis;
   }
 
-  .omfp-frame__main > iframe {
+  .omfp-peer {
     flex: 1;
     min-block-size: 0;
-    border: 0;
   }
 
-  .omfp-frame__main > iframe[inert] {
+  .omfp-peer > .omfp-app {
+    block-size: 100%;
+  }
+
+  .omfp-peer[inert] {
     pointer-events: none;
     opacity: 0.6;
   }

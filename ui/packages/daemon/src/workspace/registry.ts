@@ -14,6 +14,7 @@ import type {
   DeclaredModelProvider,
   InitError,
   MethodCaller,
+  PeerTarget,
   Registry,
   ToolCall,
   ToolDecision,
@@ -161,6 +162,7 @@ export class Declarations {
   readonly settings: Stacks<DeclaredSettings>;
   readonly modelProviders: Stacks<DeclaredModelProvider>;
   readonly localWorkspaces: Stacks<string>;
+  readonly peers: Stacks<PeerTarget>;
   readonly vcs: Stacks<VcsProvider>;
   private errors: InitError[] = [];
   private scheduled = false;
@@ -168,7 +170,10 @@ export class Declarations {
   private reloadingImports = false;
   private sent: string | undefined;
 
-  constructor(private readonly send: (registry: Registry) => void) {
+  constructor(
+    private readonly send: (registry: Registry) => void,
+    private readonly sendPeers?: (peers: PeerTarget[]) => void,
+  ) {
     const changed = () => this.changed();
     this.methods = new Stacks(changed);
     this.views = new Stacks(changed);
@@ -188,6 +193,7 @@ export class Declarations {
     this.settings = new Stacks(changed);
     this.modelProviders = new Stacks(changed);
     this.localWorkspaces = new Stacks(changed);
+    this.peers = new Stacks(changed);
     this.vcs = new Stacks(changed);
   }
 
@@ -272,6 +278,8 @@ export class Declarations {
   /** Sends the registry unless the kernel already has this one. */
   private publish(): void {
     if (this.reloadingImports) return;
+    // A token can change even when no public declaration changed.
+    this.sendPeers?.(this.peers.sorted().map(([, { value }]) => value));
     const registry = this.registry();
     const key = JSON.stringify(registry);
     if (key === this.sent) return;

@@ -18,12 +18,14 @@ import "./boring.css";
 import { type Client, connect, webSocketConnector } from "@omfp/client";
 import { hasNativeWebViews } from "@omfp/kit";
 import { INDEX_TOPIC } from "@omfp/protocol";
-import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { TokenScreen } from "./frame/dialogs.tsx";
 import { Frame } from "./frame/frame.tsx";
 import { browserNotifications } from "./frame/notifications.ts";
+import { peerConnector } from "./frame/peer-assets.ts";
 import { browserPush } from "./frame/push.ts";
+import type { OpenPeer } from "./frame/remote.tsx";
 import { registerServiceWorker } from "./frame/service-worker.ts";
 import { Gallery } from "./gallery/gallery.tsx";
 import { isGalleryPath } from "./gallery/params.ts";
@@ -34,7 +36,7 @@ import { clearLaunchCache } from "./sdk/launch-cache.ts";
 import { browserImporter } from "./sdk/modules.ts";
 import { followPlace, restorePlace } from "./sdk/place.ts";
 import { OFFLINE_WIDGET_PREFIX } from "./view/offline-widget.ts";
-import { appRoute, type Launch, takeLaunch } from "./vm/launch.ts";
+import { appRoute, takeLaunch } from "./vm/launch.ts";
 import { TOKEN_KEY, takeToken } from "./vm/token.ts";
 
 /** The client name recorded as provenance. */
@@ -50,9 +52,9 @@ function pageStorage(): Storage | undefined {
 }
 
 /** The daemon's WebSocket on the origin that served the page. */
-function socketUrl(): string {
+function socketUrl(path = "/api/ws"): string {
   const scheme = window.location.protocol === "https:" ? "wss" : "ws";
-  return `${scheme}://${window.location.host}/api/ws`;
+  return `${scheme}://${window.location.host}${path}`;
 }
 
 function Root(): ReactNode {
@@ -63,8 +65,6 @@ function Root(): ReactNode {
     if (token !== previous) clearLaunchCache(storage);
     return token;
   });
-  // Consume the URL once per page, not once per credential attempt (UI-1727).
-  const [launch] = useState(() => takeLaunch({ location: window.location, history: window.history }));
   // Bumped on every submitted token, so the same token can be tried again.
   const [attempt, setAttempt] = useState(0);
   const submit = (value: string) => {
@@ -77,29 +77,27 @@ function Root(): ReactNode {
   if (token === undefined) {
     return <TokenScreen rejected={false} onSubmit={submit} />;
   }
-  return <Connection key={attempt} token={token} onToken={submit} launch={launch} />;
+  return <Connection key={attempt} token={token} onToken={submit} />;
 }
 
 /** One connection with `token` while mounted; the token screen again when the daemon refuses it. */
-function Connection({
-  token,
-  onToken,
-  launch,
-}: {
-  token: string;
-  onToken: (token: string) => void;
-  launch: Launch | undefined;
-}): ReactNode {
-  const [{ host, client }] = useState(() => openHost(token, launch));
-  useEffect(() => {
-    host.frames.start();
-    const release = host.topics.retain(INDEX_TOPIC);
-    return () => {
-      release();
-      host.frames.stop();
-      client.close();
-    };
-  }, [host, client]);
+function Connection({ token, onToken }: { token: string; onToken: (token: string) => void }): ReactNode {
+  const [{ host, client }] = useState(() => openHost(token));
+  // Only the visible import needs a second full client. Its token never leaves the daemon.
+  const openPeer = useCallback<OpenPeer>(
+    (method, windowState) => {
+      const connector = peerConnector(webSocketConnector(socketUrl(`/api/peers/${method}`)), method);
+      const client = connect({ connector, token, client: CLIENT_NAME });
+      const host = createHost(client, {
+        windowState,
+        browserStartup: {},
+        importer: worker?.importWidget ?? browserImporter,
+      });
+      return { host, close: startSession(host, client) };
+    },
+    [token],
+  );
+  useEffect(() => startSession(host, client), [host, client]);
   const rejected = useSyncExternalStore(
     host.frames.subscribe,
     () => host.frames.getSnapshot().connection.kind === "unauthenticated",
@@ -113,16 +111,31 @@ function Connection({
   }
   return (
     <OmfpProvider host={host}>
-      <Frame {...(notifications === undefined ? {} : { notifications })} {...(push === undefined ? {} : { push })} />
+      <Frame
+        openPeer={openPeer}
+        {...(notifications === undefined ? {} : { notifications })}
+        {...(push === undefined ? {} : { push })}
+      />
     </OmfpProvider>
   );
 }
 
-function openHost(token: string, launch: Launch | undefined): { host: OmfpHost; client: Client } {
+function startSession(host: OmfpHost, client: Client) {
+  host.frames.start();
+  const release = host.topics.retain(INDEX_TOPIC);
+  return () => {
+    release();
+    host.frames.stop();
+    client.close();
+  };
+}
+
+function openHost(token: string): { host: OmfpHost; client: Client } {
   const client = connect({ connector: webSocketConnector(socketUrl()), token, client: CLIENT_NAME });
   const storage = pageStorage();
   // `#thread=`, `#workspace=`, `#view=`, `#prompt=`: what the window opens on (`omfp desktop`, UI-214, UI-218); a
   // view's app (`/app/<workspace>/<view>`, `?full=1` for a full one) opens on its view at every load (UI-1008, UI-1021).
+  const launch = takeLaunch({ location: window.location, history: window.history });
   const app = appRoute(window.location.pathname, window.location.search);
   const cacheStorage =
     storage === undefined

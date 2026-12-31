@@ -1,29 +1,32 @@
 /**
- * ctx.workspaces.remote (PRT-633). One read-only projection of a peer's native index. Never relay
- * settings (including the peer's own imports), widget code, credentials or arbitrary protocol calls.
+ * ctx.workspaces.remote (PRT-633, PRT-634). A projection of the native index, separate from the
+ * private bridge target. Workspace hosts (including dry runs) validate without reading secrets or connecting.
  */
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isIPv4 } from "node:net";
 import { isAbsolute } from "node:path";
 import { connect, webSocketConnector } from "@omfp/client";
 import type { RemoteWorkspaceIndex } from "@omfp/protocol";
 import type { Context } from "cordis";
-import { remoteIndexMethod } from "../../../protocol/src/remote-index.ts";
+import type { PeerTarget } from "../contracts.ts";
 
 export function registerRemote(
-  ctx: Context,
+  ctx: Context | undefined,
   name: string,
   config: { machine: string; origin: string; tokenFile: string },
-): void {
+): PeerTarget | undefined {
   const { machine, tokenFile } = config;
   if (!name.trim() || !machine.trim()) throw new TypeError("workspaces.remote: expected a workspace and machine name");
-  const url = new URL(config.origin);
+  const url = URL.parse(config.origin);
+  if (!url) throw new TypeError("workspaces.remote: invalid origin");
   const { origin, hostname } = url;
   const loopback =
     hostname === "localhost" || hostname === "[::1]" || (isIPv4(hostname) && hostname.startsWith("127."));
   if (url.href !== `${origin}/` || !(url.protocol === "https:" || (url.protocol === "http:" && loopback)))
     throw new TypeError("workspaces.remote: expected an HTTPS origin (HTTP only on loopback)");
   if (!isAbsolute(tokenFile)) throw new TypeError("workspaces.remote: expected an absolute tokenFile path");
+  if (!ctx) return;
   const token = readFileSync(tokenFile, "utf8").trim();
   if (!token) throw new TypeError("workspaces.remote: empty token file");
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
@@ -31,7 +34,10 @@ export function registerRemote(
   const client = connect({ connector: webSocketConnector(url.href), token, client: "omfp/import" });
   ctx.effect(() => () => client.close(), "remote workspace");
   client.subscribe("index");
-  ctx.methods.define(remoteIndexMethod(origin, name), (): RemoteWorkspaceIndex => {
+  const method = `remote.index.${createHash("sha256")
+    .update(JSON.stringify([origin, name]))
+    .digest("hex")}`;
+  ctx.methods.define(method, (): RemoteWorkspaceIndex => {
     const model = client.model;
     const { workspaces, threads } = model.index;
     const workspace = [...workspaces.values()].find((w) => w.name === name);
@@ -59,4 +65,5 @@ export function registerRemote(
         })),
     };
   });
+  return { method, origin, token };
 }

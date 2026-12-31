@@ -36,11 +36,9 @@ export function RemoteSection({ row, filtering }: { row: ImportRow; filtering: b
   const label = `${name} ↗ ${machine}`;
   const open = (threadId?: string) => {
     if (!row.online || workspaceId === undefined) return;
-    // The peer may have changed conversations inside the frame (notably after sending a draft).
     setTarget({
       method,
       workspaceId,
-      launch: (target?.launch ?? 0) + 1,
       ...(threadId === undefined ? {} : { threadId }),
     });
     setOpen(false);

@@ -89,7 +89,7 @@ import { OpenedUrls } from "./opened-urls.tsx";
 import { PaneCommands } from "./pane-commands.tsx";
 import type { PushBrowser } from "./push.ts";
 import { PushCommand } from "./push-command.tsx";
-import { embeddedWorkspace, RemotePanel, useRemoteWorkspaces } from "./remote.tsx";
+import { type OpenPeer, RemotePanel, useRemoteWorkspaces } from "./remote.tsx";
 import { LEFT_OPEN, MOBILE_AREA } from "./responsive.ts";
 import {
   DaemonVersion,
@@ -123,6 +123,13 @@ const THREADS_REFERENCE = "omfp:threads";
 const NO_PROPS = {};
 
 export interface FrameProps {
+  readonly openPeer?: OpenPeer;
+  /** A native peer uses the outer document's theme, user keymap and sidebar. */
+  readonly peer?: {
+    offline: boolean;
+    keymap: Settings["keymap"];
+    user: ReturnType<typeof useInit>["bindings"]["user"];
+  };
   /** Built-in widgets by reference; {@link BUILTIN_WIDGETS} by default. */
   readonly registry?: WidgetRegistry;
   /** The defaults the daemon's keymap entries (`Settings.keymap`) apply to; {@link CORE_BINDINGS} by default. */
@@ -146,6 +153,8 @@ const documentHasFocus = () => document.hasFocus();
 const focusThisWindow = () => window.focus();
 
 export function Frame({
+  openPeer,
+  peer,
   registry = BUILTIN_WIDGETS,
   bindings: defaults = CORE_BINDINGS,
   now = performanceNow,
@@ -168,8 +177,8 @@ export function Frame({
   // `Settings.shell`), so they show before any workspace exists; an empty slot leaves its part out.
   const settings = useSettings();
   const slotOf = (slot: string) => shellSlot(manifest, slot) ?? settings.shell?.[slot] ?? undefined;
-  const leftSlot = embeddedWorkspace() ? undefined : slotOf("left");
-  const { imports, current: remote } = useRemoteWorkspaces(!standalone && leftSlot === THREADS_REFERENCE);
+  const leftSlot = peer ? undefined : slotOf("left");
+  const { imports, current: remote, states } = useRemoteWorkspaces(!standalone && leftSlot === THREADS_REFERENCE);
   const mainSlot = standalone ? undefined : slotOf("main");
   const modeLineSlot = slotOf("modeLine");
   const phoneBarSlot = slotOf("phoneBar");
@@ -230,16 +239,21 @@ export function Frame({
   useFileErrorReports(fileErrors);
   // The defaults < the daemon's keymap entries (`Settings.keymap`) < the current workspace's `ctx.keys.bind` < the
   // init files', live (UI-097, UI-210, UI-262).
-  const bindings = useBindings(defaults, settings.keymap, state, init.bindings);
+  const bindings = useBindings(
+    defaults,
+    peer?.keymap ?? settings.keymap,
+    state,
+    peer ? { ...init.bindings, user: peer.user } : init.bindings,
+  );
   const [whichKey] = useState(() => new WhichKeyState());
-  useKeymap(bindings, now, keyTimers, whichKey, remote !== undefined);
+  useKeymap(bindings, now, keyTimers, whichKey, remote !== undefined || peer?.offline === true);
   const [selectedThread] = useWindowState(SELECTED_THREAD);
   const welcome = useWelcome(selectedThread, !standalone);
   const focused = useWindowFocus(hasFocus);
   useWindowStateReport({
     workspaceId,
-    threadId: selectedThread,
-    focused: focused && !remote,
+    threadId: remote ? undefined : selectedThread,
+    focused,
     views,
     shown: view,
     bindings,
@@ -253,8 +267,6 @@ export function Frame({
     remote?.name ?? (selectedSummary === undefined ? undefined : displayTitle(selectedSummary)),
     workspaceId === undefined ? undefined : view?.title,
   );
-  useAppearance();
-  useUserTheme();
   const appRef = useRef<HTMLDivElement>(null);
   const asideRef = useRef<HTMLElement>(null);
   // The frame's own width picks the layout (UI-200); a short touch screen is a phone (UI-414).
@@ -313,10 +325,11 @@ export function Frame({
           <div
             ref={appRef}
             className="omfp-app"
-            data-testid="app"
+            data-testid={peer ? "peer-view" : "app"}
             data-layout={breakpoint}
             data-launching={(launching && !launched) || undefined}
           >
+            {!peer && <DocumentTheme />}
             <ConnectionBanner />
             {standalone && (
               <nav className="omfp-banner" aria-label={strings.shell.standalone.navigation}>
@@ -391,7 +404,22 @@ export function Frame({
               {breakpoint === "wide" && !collapsed && left && <LeftSplitter aside={asideRef} />}
               {remote && (
                 <div className="omfp-frame__main">
-                  <RemotePanel row={remote} collapsed={collapsed} phone={breakpoint === "mobile"} />
+                  <RemotePanel
+                    key={remote.method}
+                    row={remote}
+                    collapsed={collapsed}
+                    phone={breakpoint === "mobile"}
+                    openPeer={openPeer}
+                    states={states}
+                  >
+                    {(offline) => (
+                      <Frame
+                        registry={registry}
+                        bindings={defaults}
+                        peer={{ offline, keymap: settings.keymap, user: init.bindings.user }}
+                      />
+                    )}
+                  </RemotePanel>
                   <RemoteNotice />
                 </div>
               )}
@@ -481,7 +509,7 @@ export function Frame({
             <DeleteWorkspaceDialog />
             <ResetViewsDialog />
             <CloseThreadDialog />
-            <GuestMediaDialog />
+            {!peer && <GuestMediaDialog />}
             <Help bindings={bindings} now={now} />
             <Messages />
             <Describe bindings={bindings} />
@@ -493,7 +521,7 @@ export function Frame({
             />
             <ViewAppCommand view={view} />
             <PaneCommands />
-            <ContextMenuLayer />
+            {!remote && <ContextMenuLayer />}
             <Notifier port={notifications} hasFocus={hasFocus} focusWindow={focusWindow} />
             <PushCommand push={push} />
             {!standalone && <AgentFiles />}
@@ -506,6 +534,12 @@ export function Frame({
       </CardWidgetScope>
     </WidgetRegistryScope>
   );
+}
+
+function DocumentTheme() {
+  useAppearance();
+  useUserTheme();
+  return null;
 }
 
 /** A shell slot a workspace fills (UI-905): its widget in a widget slot, with its error boundary and report. */

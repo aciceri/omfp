@@ -1,21 +1,31 @@
 /**
- * Imported workspaces (UI-1726, UI-1727). The outer window knows only sidebar labels and ids.
- * The peer owns its whole document, including authentication, widgets, files and theme.
+ * Imported workspaces (UI-1726..1728). Keep sidebar projections on the local host.
+ * The native view and its widgets run against the selected peer's own client and window state.
  */
 import { Button } from "@omfp/kit";
 import type { RemoteWorkspaceIndex } from "@omfp/protocol";
-import { useEffect, useRef, useState } from "react";
-import { callUser, useConnection, useHost, useSettings, useWindowState } from "../sdk/index.ts";
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  callUser,
+  type OmfpHost,
+  OmfpProvider,
+  SELECTED_THREAD,
+  threadActions,
+  useConnection,
+  useHost,
+  useSettings,
+  useSnapshot,
+  useWindowState,
+} from "../sdk/index.ts";
 import { REMOTE_TARGET } from "../sdk/keys.ts";
+import { indexLive } from "../sdk/launch-cache.ts";
+import { WindowStore } from "../sdk/window-store.ts";
 import { LEFT_OPEN } from "./responsive.ts";
 import { ShowThreadsButton } from "./responsive.tsx";
 
 export type ImportRow = RemoteWorkspaceIndex & { method: string };
 
-/** Never mount another sidebar inside a peer, including in a reciprocal setup. */
-export function embeddedWorkspace(): boolean {
-  return window.parent !== window && new URLSearchParams(location.search).get("embedded") === "1";
-}
+export type OpenPeer = (method: string, state: WindowStore) => { host: OmfpHost; close(): void };
 
 function snapshot(method: string, row: RemoteWorkspaceIndex, previous?: ImportRow): ImportRow | undefined {
   // A method identifies one origin and workspace. Never navigate an open panel elsewhere.
@@ -99,18 +109,52 @@ export function useRemoteWorkspaces(enabled: boolean) {
   useEffect(() => {
     if (target && !current) setTarget(undefined);
   }, [target, current, setTarget]);
-  return { imports, current };
+  const states = useRef(new Map<string, WindowStore>());
+  useEffect(() => {
+    for (const method of states.current.keys()) if (!methods?.includes(method)) states.current.delete(method);
+  }, [methods]);
+  return { imports, current, states: states.current };
 }
 
-export function RemotePanel({ row, collapsed, phone }: { row: ImportRow; collapsed: boolean; phone: boolean }) {
+export function RemotePanel({
+  row,
+  collapsed,
+  phone,
+  openPeer,
+  states,
+  children,
+}: {
+  row: ImportRow;
+  collapsed: boolean;
+  phone: boolean;
+  openPeer: OpenPeer | undefined;
+  states: Map<string, WindowStore>;
+  children: (offline: boolean) => ReactNode;
+}) {
   const [target, setTarget] = useWindowState(REMOTE_TARGET);
   const [, setOpen] = useWindowState(LEFT_OPEN);
-  if (!target) return null;
-  const destination =
-    target.threadId === undefined
-      ? `workspace=${encodeURIComponent(target.workspaceId)}`
-      : `thread=${encodeURIComponent(target.threadId)}`;
-  const src = `${row.origin}/?embedded=1#${destination}`;
+  const [peer, setPeer] = useState<OmfpHost>();
+  const method = row.method;
+  useLayoutEffect(() => {
+    if (!openPeer) return;
+    const state = states.get(method) ?? new WindowStore();
+    states.set(method, state);
+    const session = openPeer(method, state);
+    setPeer(session.host);
+    return () => session.close();
+  }, [method, openPeer, states]);
+  useLayoutEffect(() => {
+    if (!peer || !target) return;
+    const { workspaceId, threadId } = target;
+    const actions = threadActions(peer);
+    if (threadId === undefined) actions.openDraft(workspaceId);
+    else actions.select(threadId);
+    // Keep the sidebar in sync when the peer creates a thread from a draft or navigates itself.
+    return peer.window.subscribe(SELECTED_THREAD, () => {
+      const id = peer.window.get(SELECTED_THREAD);
+      setTarget({ method, workspaceId, ...(id === undefined ? {} : { threadId: id }) });
+    });
+  }, [peer, target, setTarget, method]);
   return (
     <>
       <div className="omfp-remote-bar">
@@ -122,17 +166,23 @@ export function RemotePanel({ row, collapsed, phone }: { row: ImportRow; collaps
         </span>
         <Button onPress={() => setTarget(undefined)}>Back to local</Button>
       </div>
-      <iframe
-        key={target.launch}
-        data-testid="remote-workspace"
-        title={`${row.name} on ${row.machine}`}
-        src={src}
-        allow="microphone 'src'; clipboard-write 'src'"
-        data-omfp-remote={row.name}
-        inert={!row.online}
-        referrerPolicy="no-referrer"
-        sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads"
-      />
+      {peer ? (
+        <OmfpProvider host={peer}>
+          <PeerView online={row.online}>{children}</PeerView>
+        </OmfpProvider>
+      ) : (
+        <div data-testid="remote-workspace" inert={!row.online} />
+      )}
     </>
+  );
+}
+
+function PeerView({ online, children }: { online: boolean; children: (offline: boolean) => ReactNode }) {
+  const live = useSnapshot((s) => s.connection.kind === "connected" && indexLive(s));
+  const offline = !online || !live;
+  return (
+    <div className="omfp-peer" data-testid="remote-workspace" inert={offline}>
+      {children(offline)}
+    </div>
   );
 }

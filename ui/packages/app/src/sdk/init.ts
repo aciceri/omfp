@@ -410,11 +410,14 @@ export class InitFiles {
       if (loaded.kind === "error") this.#errors[file] = loadError(loaded.error);
       this.#changed();
     }
+    // A peer serves the same root-relative module list it serves to its own windows. Keep the bridge prefix of
+    // the init URL; the browser then resolves the module's relative imports under that prefix too.
+    const bridge = /^(\/api\/peers\/[^/]+)\/widgets\//.exec(url)?.[1];
     for (const { file: name, url: entry } of entries) {
       const module = this.#module(run, name);
       let imported: unknown;
       try {
-        imported = await this.#importer(entry);
+        imported = await this.#importer(bridge && entry.startsWith("/widgets/") ? bridge + entry : entry);
       } catch (error) {
         this.#fail(module, text.load(errorMessage(error)));
         continue;

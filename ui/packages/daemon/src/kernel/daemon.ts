@@ -30,6 +30,7 @@ import { hostAllowed, originAllowed, serveHttp } from "./http.ts";
 import { secret } from "./ids.ts";
 import { Kernel } from "./kernel.ts";
 import { claimDataDir, type DataDirClaim } from "./ownership.ts";
+import { peerAsset } from "./peers.ts";
 import { scriptVariables } from "./script-env.ts";
 import type { HostTiming } from "./workspaces.ts";
 
@@ -254,7 +255,13 @@ function serve(
         if (cdp.cdp === "shell") unauthenticated++;
         return undefined;
       }
-      if (pathname !== "/api/ws") {
+      const route = /^\/api\/peers\/(remote\.index\.[0-9a-f]{64})(\/.*)?$/.exec(pathname);
+      const peer = route?.[1] ? kernel.user.peers.get(route[1]) : undefined;
+      if (pathname.startsWith("/api/peers/")) {
+        if (!peer) return new Response(null, { status: 404 });
+        if (route?.[2]) return peerAsset(peer, request, route[2], url.search);
+      }
+      if (!peer && pathname !== "/api/ws") {
         const routed = kernel.http.serve(request);
         if (routed === undefined) return serveHttp(request, webDir);
         return routed.catch((error: unknown) => {
@@ -269,7 +276,7 @@ function serve(
       if (unauthenticated >= maxUnauthenticated) {
         return new Response("too many connections waiting for system.hello", { status: 503 });
       }
-      if (!server.upgrade(request, { data: { connection: undefined } })) {
+      if (!server.upgrade(request, { data: { connection: undefined, ...(peer && { peer }) } })) {
         return new Response("expected a WebSocket upgrade", { status: 400 });
       }
       unauthenticated++;
@@ -288,7 +295,7 @@ function serve(
           relay.open(socket);
           return;
         }
-        const connection = new Connection(socket, context);
+        const connection = new Connection(socket, context, socket.data.peer);
         socket.data.connection = connection;
         open.add(connection);
       },
@@ -325,6 +332,7 @@ function serve(
       stopping ??= (async () => {
         for (const connection of open) connection.close(CLOSE_GOING_AWAY, "daemon shutting down");
         open.clear();
+        kernel.user.peers.update([]);
         try {
           await server.stop(true);
         } finally {

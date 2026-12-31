@@ -48,30 +48,6 @@ if (config) {
     ],
   });
   zoomKeys();
-  // Only the isolated preload of the authenticated top page reports the active import (UI-1728).
-  // Observe the panel itself, not DOM traffic from every streaming message.
-  let panel;
-  const report = () => {
-    const active = panel?.isConnected && !panel.inert;
-    ipcRenderer.send("omfp:remote-panel", active ? panel.src : null, active ? panel.dataset.omfpRemote : null);
-    if (!active && !panel?.isConnected) observer.disconnect();
-  };
-  const observer = new MutationObserver(report);
-  document.addEventListener(
-    "load",
-    (event) => {
-      const frame = event.target;
-      if (!(frame instanceof HTMLIFrameElement) || !frame.matches(".omfp-frame__main > iframe[data-omfp-remote]"))
-        return;
-      observer.disconnect();
-      panel = frame;
-      observer.observe(frame, { attributes: true, attributeFilter: ["inert", "src"] });
-      observer.observe(frame.parentElement, { childList: true });
-      observer.observe(frame.parentElement.parentElement, { childList: true });
-      report();
-    },
-    true,
-  );
 }
 
 /** Ctrl+= / Ctrl++ / Ctrl+- / Ctrl+0 and Ctrl+wheel, unless the page took them first. */

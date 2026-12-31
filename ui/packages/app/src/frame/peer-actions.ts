@@ -34,7 +34,7 @@ export class PeerSessions {
     current: () => boolean,
     jobs?: CloseJobs,
   ): Promise<void> {
-    if (!current()) return;
+    if (!current()) return reportError(local, "Imported workspace is no longer available");
     const { method, workspaceId } = row;
     const threadId = thread.id;
     let temporary: ReturnType<OpenPeer> | undefined;

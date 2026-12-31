@@ -303,6 +303,32 @@ test("the imported close button archives the visible thread and keeps its peer o
 });
 
 // spec: UI-1729
+test("archived imports are newest first, independent of sidebar position", async () => {
+  const { client, flush } = inWorkspace();
+  client.answers.set("user.call", () => ({
+    ...imported,
+    threads: [10, 30, 20].map((archivedAt) => ({
+      ...imported.threads[0],
+      id: String(archivedAt),
+      title: "Archived " + archivedAt,
+      archivedAt,
+    })),
+  }));
+  client.index({
+    workspaces: [workspace("w1")],
+    threads,
+    settings: { ...FLAVOR_SETTINGS, remoteIndexes: ["remote.index.example"] },
+  });
+  flush();
+  await userEvent.setup().click(await screen.findByTestId("remote-archived-toggle"));
+  expect(screen.getAllByText(/^Archived \d+$/).map((el) => el.textContent)).toEqual([
+    "Archived 30",
+    "Archived 20",
+    "Archived 10",
+  ]);
+});
+
+// spec: UI-1729
 test("a stale archived row cannot delete a thread restored on the peer", async () => {
   const { peer, close } = remoteActions(true);
   const user = userEvent.setup();

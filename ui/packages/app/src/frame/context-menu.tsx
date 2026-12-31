@@ -177,11 +177,14 @@ export function ContextMenuLayer({
     },
     [host, place],
   );
+  // Keep the document listeners (and the last pointer type) across sidebar refreshes.
+  const currentImports = useRef(imports);
+  currentImports.current = imports;
   const showImport = useCallback(
     (element: Element | null, point?: { x: number; y: number }) => {
       const button = element?.closest<HTMLElement>("[data-remote-thread]");
       if (!button) return false;
-      const row = imports.find((r) => r.method === button.dataset.remoteMethod);
+      const row = currentImports.current.find((r) => r.method === button.dataset.remoteMethod);
       const thread = row?.threads.find((t) => t.id === button.dataset.remoteThread);
       if (!row?.run || !thread) return false;
       const { x, y } = point ?? elementPoint(button);
@@ -203,7 +206,7 @@ export function ContextMenuLayer({
       );
       return true;
     },
-    [imports, place],
+    [place],
   );
   const close = useCallback(() => setOpen(undefined), []);
   /**

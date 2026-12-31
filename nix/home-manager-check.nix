@@ -1,4 +1,4 @@
-# ENV-066, ENV-080, ENV-081, ENV-084: the home-manager module evaluated with stand-ins for the home-manager options it reads and
+# ENV-066, ENV-080, ENV-081, ENV-084, ENV-088: the home-manager module evaluated with stand-ins for the home-manager options it reads and
 # sets (`home`, `systemd.user`, `assertions`), so `just package` catches a broken module without home-manager as a flake
 # input. Every system checks the Linux and the macOS unit, and runs the macOS activation step on a stand-in for the app.
 # The result is the units the module asks for, as JSON.
@@ -98,17 +98,29 @@ assert headless.Service.Restart == "on-failure";
 assert headless.Service.KillMode == "mixed";
 assert headless.Service.OOMPolicy == "continue";
 assert headless.Install.WantedBy == [ "default.target" ];
-assert headless.Service.Environment == [ "OMFP_SYSTEMD_SERVICE=1" ];
+# ENV-088: a switch leaves the daemon running, and the unit names the command the daemon moves to.
+assert headless.Unit.X-SwitchMethod == "keep-old";
+assert
+  headless.Service.Environment == [
+    "OMFP_SYSTEMD_SERVICE=1"
+    "OMFP_INSTALLED=/home/me/.nix-profile/bin/omfp"
+  ];
 assert
   xdg.Service.Environment == [
     "OMFP_SYSTEMD_SERVICE=1"
+    "OMFP_INSTALLED=/home/me/.nix-profile/bin/omfp"
     "XDG_DATA_HOME=/xdg/data"
     "XDG_CONFIG_HOME=/xdg/config"
   ];
 assert listening.Service.ExecStart == "${omfp} daemon --listen 127.0.0.1:7421";
 assert tray.Service.ExecStart == "${omfp} daemon --tray --listen 127.0.0.1:7421";
 assert tray.Service.OOMPolicy == "continue";
-assert tray.Service.Environment == [ "OMFP_SYSTEMD_SERVICE=1" ];
+assert
+  tray.Service.Environment == [
+    "OMFP_SYSTEMD_SERVICE=1"
+    "OMFP_INSTALLED=/home/me/.nix-profile/bin/omfp"
+  ];
+assert tray.Unit.X-SwitchMethod == "keep-old";
 assert tray.Unit.PartOf == [ "graphical-session.target" ];
 assert tray.Install.WantedBy == [ "graphical-session.target" ];
 assert failures (evaluate { tray = true; } { }) == [ ];
@@ -116,8 +128,10 @@ assert failures macos == [ ];
 assert
   macos.systemd.user.services.omfp.Service.Environment == [
     "OMFP_SYSTEMD_SERVICE=1"
+    "OMFP_INSTALLED=/home/me/.nix-profile/bin/omfp"
     "PATH=/home/me/.nix-profile/bin:/nix/var/nix/profiles/default/bin:/home/me/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
   ];
+assert macos.systemd.user.services.omfp.Unit.X-SwitchMethod == "keep-old";
 assert lib.length (failures macosWithoutSystemL) == 1;
 assert lib.hasInfix "SystemL" (lib.head (failures macosWithoutSystemL));
 assert lib.length (failures macosTray) == 1;

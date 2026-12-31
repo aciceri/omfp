@@ -124,7 +124,7 @@
             default = config.packages.omfp;
           };
 
-          # ENV-066: the home-manager module evaluates to the expected unit (built by `just package`).
+          # ENV-066, ENV-088: the home-manager module evaluates to the expected unit (built by `just package`).
           checks.home-manager-module = pkgs.callPackage ./nix/home-manager-check.nix {
             module = import ./nix/home-manager.nix { inherit (inputs) self; };
             package = config.packages.omfp-headless;

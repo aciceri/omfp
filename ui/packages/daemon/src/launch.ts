@@ -3,11 +3,12 @@
  * Runs the daemon (D-41): the installation's own, or the release `<data>/releases/state.json` names. It starts the
  * daemon again when that asks for it, and goes back to the version before when a new one does not come up or crashes
  * while on trial. It stays the installation's file whatever release runs, so a broken release cannot break the way back.
+ * A daemon that ends because another installation is installed (DMN-2141) ends the launcher with the same status.
  */
 
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { launchEnvironment, READY, RESTART } from "./releases/child.ts";
+import { launchEnvironment, READY, RELAUNCH, RESTART } from "./releases/child.ts";
 import { readRelease, readState, releaseUi, releaseWeb, takenBack, writeState } from "./releases/store.ts";
 import { treeDigest } from "./releases/tree.ts";
 
@@ -101,6 +102,11 @@ for (;;) {
   const { code, ready } = await run(dataDir, base, release, release !== null && readState(dataDir).trial);
   if (stopping) process.exit(code);
   if (code === RESTART) continue;
+  if (code === RELAUNCH) {
+    // DMN-2141: no failure of a release, so nothing is taken back. The service manager starts what is installed.
+    note("another installation of omfp is installed. Leaving, so that the service starts it.");
+    process.exit(RELAUNCH);
+  }
   // Read again: a daemon that ran long enough ended the trial itself.
   const state = readState(dataDir);
   if (release !== null && state.current === release && state.trial && code !== 0) {

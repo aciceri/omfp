@@ -26,6 +26,7 @@
  */
 
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { hostname as machine } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { ModelChoice } from "./contracts.ts";
@@ -34,7 +35,7 @@ import { secret } from "./kernel/ids.ts";
 import { writeStarterInit } from "./kernel/starter.ts";
 import { DEFAULT_MODEL } from "./pi/models.ts";
 import { defaultConfigDir, defaultDataDir, defaultHome } from "./places.ts";
-import { READY, RESTART, takeLaunched } from "./releases/child.ts";
+import { READY, RELAUNCH, RESTART, takeInstalled, takeLaunched } from "./releases/child.ts";
 
 const USAGE = `usage: omfp daemon [options]
 
@@ -160,6 +161,8 @@ if (values["user-init"] === undefined && writeStarterInit(userInit)) {
 }
 
 const launched = takeLaunched(process.env);
+// The command the service's unit named, kept from every command this daemon starts (DMN-2143).
+const installed = takeInstalled(process.env);
 const daemon = await startDaemon({
   dataDir,
   home: resolve(values.home),
@@ -183,8 +186,15 @@ const daemon = await startDaemon({
         releases: {
           launched,
           restart: () => stop("an update", RESTART),
-          // The installation's own daemon keeps the default data directory; one started beside it does not (D-43).
-          following: { own: dataDir === defaultDataDir() },
+          relaunch: () => stop("a new installation", RELAUNCH),
+          following: {
+            // The installation's own daemon is the one its service's unit names, or the one on the default data
+            // directory; a daemon started beside it is neither (D-43).
+            own: installed !== undefined || dataDir === defaultDataDir(),
+            ...(installed === undefined ? {} : { installed }),
+            service: process.env.OMFP_SYSTEMD_SERVICE === "1",
+            hostname: machine(),
+          },
         },
       }),
 });
@@ -202,14 +212,14 @@ function stop(why: string, code: number): void {
   stopping = true;
   setTimeout(() => {
     process.stderr.write(`omfp: not stopped within ${STOP_GRACE_MS} ms, exiting now\n`);
-    // A launcher that waits for an update still gets to start it.
-    process.exit(code === RESTART ? RESTART : 1);
+    // A launcher that waits for an update, or for the service to start another installation, still gets its word.
+    process.exit(code === RESTART || code === RELAUNCH ? code : 1);
   }, STOP_GRACE_MS).unref();
   daemon.stop().then(
     () => process.exit(code),
     (error: unknown) => {
       process.stderr.write(`${String(error)}\n`);
-      process.exit(code === RESTART ? RESTART : 1);
+      process.exit(code === RESTART || code === RELAUNCH ? code : 1);
     },
   );
 }

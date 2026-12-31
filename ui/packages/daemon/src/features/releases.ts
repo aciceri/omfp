@@ -9,6 +9,11 @@
  * {@link FIRST_LOOK_MS} after it starts and every {@link LOOK_MS}, and applies what `releases/follow.ts` finds or makes
  * for the trunk's head through the same turn-taking as a window's `releases.apply`. A look never fails into the
  * kernel: what it could not do is said in the log, once while it stays the same.
+ *
+ * At each look a daemon run as a service also asks the installed command which installation it is
+ * (`releases/installed.ts`). When that is another than the one running, the daemon waits as for a release and then
+ * ends with `RELAUNCH`, so that its service manager starts the installed one (DMN-2141). It never leaves while the
+ * release that runs is on trial, and never twice for the same installed command (DMN-2142).
  */
 
 import { mkdtemp, rm } from "node:fs/promises";
@@ -19,7 +24,8 @@ import type { KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
 import { evolve } from "../releases/evolve.ts";
 import { ATTEMPTS, look, readFollowed, writeFollowed } from "../releases/follow.ts";
-import { type ManifestRead, readManifest, shown, type Trunk } from "../releases/installation.ts";
+import { installedFor, type ManifestRead, readManifest, shown, type Trunk } from "../releases/installation.ts";
+import { type Installed, inspect, type Probe, systemProbe, writeLeft } from "../releases/installed.ts";
 import {
   listReleases,
   moveTo,
@@ -59,6 +65,17 @@ export interface FollowingOptions {
   readonly trunk?: (trunk: Trunk) => TrunkRepository;
   /** Makes a release; default `evolve`. Tests pass a stand-in for its minute of work. */
   readonly evolve?: typeof evolve;
+  /**
+   * The command the service manager starts, as the service's unit named it (`OMFP_INSTALLED`). It wins over what
+   * `installation.json` says for this host: it was declared with the unit that started this daemon.
+   */
+  readonly installed?: string;
+  /** Whether a service manager runs this daemon and starts it again when it fails (`OMFP_SYSTEMD_SERVICE=1`). */
+  readonly service?: boolean;
+  /** This machine's name, for `installed` of `installation.json`; default: no host matches. */
+  readonly hostname?: string;
+  /** Asks the installed command; default the real one. Tests pass a stand-in. */
+  readonly probe?: Probe;
 }
 
 const info = ({ id, title, createdAt }: Release): ReleaseInfo => ({ id, title, createdAt });
@@ -79,7 +96,7 @@ export function install(k: KernelContext): void {
     return;
   }
 
-  const { launched, restart } = options;
+  const { launched, restart, relaunch } = options;
   const clock = k.options.clock ?? systemClock;
   const dataDir = k.paths.dataDir;
   const webOf = (id: string | null) => (id === null ? (launched.baseWeb ?? undefined) : releaseWeb(dataDir, id));
@@ -106,16 +123,25 @@ export function install(k: KernelContext): void {
 
   /** Whether the state names code this process does not run. */
   let waiting = false;
+  /** What the last look at the installed command found; `undefined` where none is named or nothing was asked yet. */
+  let installed: Installed | undefined;
+  /** The installed version this daemon may leave for: another one than runs, and a way to be started as it. */
+  const awaited = () => (installed?.kind === "pending" && relaunch !== undefined ? installed : undefined);
+  /** Whether the release that runs is still on trial: ending now would count as its failure (DMN-1854). */
+  const onTrial = () => state.trial && !waiting && state.current === launched.release;
+  /** Whether this daemon has asked to be ended for the installed version. */
+  let leaving = false;
   let cancelCheck: (() => void) | undefined;
   let cancelTrial: (() => void) | undefined;
   let changing: Promise<unknown> = Promise.resolve();
 
   const title = (id: string | null) => (id === null ? null : (readRelease(dataDir, id)?.title ?? id));
-  const publish = () =>
-    k.index.push({
-      kind: "release_changed",
-      release: { web: k.web.mark, pending: waiting ? { title: title(state.current) } : null },
-    });
+  /** What waits for a restart: a release by its title, else the installed version (PRT-755), else nothing. */
+  const pending = () => {
+    if (waiting) return { title: title(state.current) };
+    return awaited() === undefined ? null : { title: null };
+  };
+  const publish = () => k.index.push({ kind: "release_changed", release: { web: k.web.mark, pending: pending() } });
   const describe = (): ReleasesState => ({
     releases: listReleases(dataDir)
       .filter((release) => release.base === launched.base)
@@ -126,10 +152,40 @@ export function install(k: KernelContext): void {
     problem: state.problem,
   });
 
+  /**
+   * Leaves for the installed version `to`, once what it leaves for is written down: a daemon that cannot keep that
+   * note stays, since it could not tell afterwards that leaving did not help (DMN-2142).
+   */
+  const leave = (to: { readonly target: string; readonly digest: string }): boolean => {
+    // Asked once: a daemon that is ending is not asked again while it ends.
+    if (leaving) return true;
+    try {
+      writeLeft(dataDir, { target: to.target, digest: to.digest, at: new Date(clock.now()).toISOString() });
+    } catch (error) {
+      sayOnce(
+        "installed",
+        `releases: not leaving for the installed version, since that cannot be written down: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return false;
+    }
+    leaving = true;
+    k.log(`releases: leaving for the installed version ${to.digest.slice(0, 8)} at ${to.target}`);
+    relaunch?.();
+    return true;
+  };
   const go = () => {
     cancelCheck?.();
-    k.log(`releases: restarting on ${state.current ?? "the installed version"}`);
-    restart();
+    cancelCheck = undefined;
+    const to = awaited();
+    // The installed version comes before a release that waits: that release was made over what is left behind.
+    if (to !== undefined && !onTrial() && leave(to)) return;
+    if (waiting) {
+      k.log(`releases: restarting on ${state.current ?? "the installed version"}`);
+      restart();
+    } else if (to !== undefined) {
+      // On trial, or the note could not be kept: look again.
+      watch();
+    }
   };
   const watch = () => {
     cancelCheck?.();
@@ -159,6 +215,8 @@ export function install(k: KernelContext): void {
     const web = webOf(state.current);
     if (waiting) watch();
     else if (web !== undefined) k.web.use(web);
+    // An installed version that waits keeps waiting, whatever release came or went.
+    if (!waiting && awaited() !== undefined) watch();
     publish();
     return describe();
   };
@@ -180,11 +238,47 @@ export function install(k: KernelContext): void {
   const following = options.following;
   /** What `installation.json` says to this daemon: nothing, unless the daemon is the installation's own. */
   const manifest = (): ManifestRead => (following?.own ? readManifest(k.paths.configDir) : { kind: "absent" });
-  let said: string | undefined;
-  /** Says `line` in the log unless it was the last thing said: a trouble that stays is told once. */
-  const sayOnce = (line: string) => {
-    if (line !== said) k.log(line);
-    said = line;
+  /** The last thing said of each matter, so that a trouble that stays is told once. */
+  const said = new Map<"manifest" | "trunk" | "installed", string>();
+  function sayOnce(matter: "manifest" | "trunk" | "installed", line: string): void {
+    if (said.get(matter) !== line) k.log(line);
+    said.set(matter, line);
+  }
+
+  /**
+   * Asks the installed command which installation it is (DMN-2141). The command is the one the service's unit named,
+   * else the one `read` names for this host. Only a daemon its service starts again can leave for it.
+   */
+  const lookAtInstalled = async (read: ManifestRead): Promise<void> => {
+    // A daemon that is ending for the installed version has nothing more to ask of it.
+    if (leaving) return;
+    const named = read.kind === "manifest" ? installedFor(read.manifest, following?.hostname ?? "") : undefined;
+    const command = following?.installed ?? named;
+    const before = awaited() !== undefined;
+    if (command === undefined) installed = undefined;
+    else if (following?.service !== true) {
+      installed = {
+        kind: "unknown",
+        problem: `This daemon is not run as a service, so nothing would start the installed command ${command} in its place. Nothing is adopted.`,
+      };
+    } else installed = await inspect(command, launched.base, dataDir, following.probe ?? systemProbe);
+    if (installed?.kind === "pending" && relaunch === undefined) {
+      installed = {
+        kind: "unknown",
+        problem: `Another installation is installed (${installed.digest.slice(0, 8)} at ${installed.target}), but this daemon has no way to be started as it. Nothing is adopted.`,
+      };
+    }
+    if (installed?.kind === "unknown" || installed?.kind === "stuck")
+      sayOnce("installed", `releases: ${installed.problem}`);
+    const now = awaited();
+    if (now !== undefined && !before) {
+      sayOnce(
+        "installed",
+        `releases: another installation is installed (${now.digest.slice(0, 8)} at ${now.target}); it starts when nothing is running`,
+      );
+    }
+    if ((now !== undefined) !== before) publish();
+    if (now !== undefined && cancelCheck === undefined) watch();
   };
 
   /** One look at `trunk` (DMN-2137), with what it found said in the log. */
@@ -237,34 +331,36 @@ export function install(k: KernelContext): void {
     });
     switch (looked.kind) {
       case "unreachable":
-        return sayOnce(`releases: the trunk ${where} could not be read, nothing changed: ${looked.detail}`);
+        return sayOnce("trunk", `releases: the trunk ${where} could not be read, nothing changed: ${looked.detail}`);
       case "rested":
         return;
       case "returned":
         return sayOnce(
+          "trunk",
           `releases: a trial ran its ${trialHours} h: back on ${looked.target ?? "the installed version"}, as the trunk ${where} at ${looked.head.slice(0, 8)} gave it`,
         );
       case "handled": {
         const { head, outcome } = looked.followed;
         const at = `releases: the trunk ${where} is at ${head.slice(0, 8)}:`;
-        if (outcome.kind === "applied") return sayOnce(`${at} release ${outcome.release} holds it`);
-        if (outcome.kind === "installation") return sayOnce(`${at} the installed version is it`);
-        if (outcome.kind === "blocked") return sayOnce(`${at} it makes no release here. ${outcome.reason}`);
-        return sayOnce(`${at} try ${outcome.attempts} of ${ATTEMPTS} failed. ${outcome.reason}`);
+        if (outcome.kind === "applied") return sayOnce("trunk", `${at} release ${outcome.release} holds it`);
+        if (outcome.kind === "installation") return sayOnce("trunk", `${at} the installed version is it`);
+        if (outcome.kind === "blocked") return sayOnce("trunk", `${at} it makes no release here. ${outcome.reason}`);
+        return sayOnce("trunk", `${at} try ${outcome.attempts} of ${ATTEMPTS} failed. ${outcome.reason}`);
       }
     }
   };
 
   /** The look that runs; a second asker waits for it instead of starting another. */
   let looking: Promise<void> | undefined;
-  /** One look at the trunk the manifest names, if it names one. Never rejects. */
+  /** One look: at the installed command, then at the trunk the manifest names, if it names one. Never rejects. */
   const lookOnce = async (): Promise<void> => {
     try {
       const read = manifest();
-      if (read.kind === "problem") sayOnce(`releases: ${read.problem}`);
+      if (read.kind === "problem") sayOnce("manifest", `releases: ${read.problem}`);
+      await lookAtInstalled(read);
       if (read.kind === "manifest") await lookAt(read.manifest.trunk, read.manifest.trialHours);
     } catch (error) {
-      sayOnce(`releases: the look at the trunk failed: ${error instanceof Error ? error.message : String(error)}`);
+      sayOnce("trunk", `releases: the look failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
   const follow = (): Promise<void> => {
@@ -299,7 +395,13 @@ export function install(k: KernelContext): void {
     });
   });
   k.methods.define("releases.restart", () => {
-    if (!waiting) throw new RpcFailure("conflict", "No update waits for a restart.");
+    if (!waiting && awaited() === undefined) throw new RpcFailure("conflict", "No update waits for a restart.");
+    if (!waiting && onTrial()) {
+      throw new RpcFailure(
+        "conflict",
+        "The release that runs is still on trial. The installed version starts once it is trusted and nothing runs.",
+      );
+    }
     // After the answer left.
     cancelCheck?.();
     cancelCheck = clock.at(clock.now(), go);

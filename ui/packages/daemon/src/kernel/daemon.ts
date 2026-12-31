@@ -124,9 +124,15 @@ export interface DaemonOptions {
   idleTimeoutMs?: number;
   /**
    * What its launcher (`launch.ts`) told it and how to be started again; default: it cannot update itself (D-41).
+   * `relaunch` ends it so that its service starts the installed version (DMN-2141); default: it never leaves for one.
    * `following` is what keeping itself on a trunk takes (D-43); default: it follows none.
    */
-  releases?: { readonly launched: Launched; readonly restart: () => void; readonly following?: FollowingOptions };
+  releases?: {
+    readonly launched: Launched;
+    readonly restart: () => void;
+    readonly relaunch?: () => void;
+    readonly following?: FollowingOptions;
+  };
 }
 
 /** A running daemon. */

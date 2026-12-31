@@ -6,12 +6,12 @@
  * runs in it, as it always did, plus those two.
  */
 
-import { VARIABLE } from "../releases/child.ts";
+import { OWN_VARIABLES } from "../releases/child.ts";
 
 /** The process's environment as it started, before the daemon set variables of its own. */
 export const LAUNCH_ENV: Readonly<Record<string, string>> = Object.fromEntries(
   Object.entries(process.env).filter(
-    (entry): entry is [string, string] => entry[1] !== undefined && entry[0] !== VARIABLE,
+    (entry): entry is [string, string] => entry[1] !== undefined && !OWN_VARIABLES.includes(entry[0]),
   ),
 );
 

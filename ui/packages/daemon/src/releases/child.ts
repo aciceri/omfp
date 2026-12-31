@@ -6,11 +6,23 @@
 
 /** The daemon's exit status when it wants to be started again, on what the state then names. */
 export const RESTART = 75;
+/**
+ * The daemon's exit status when another installation is installed than the one that runs (DMN-2141): the launcher
+ * ends with it too, so that the service manager, which restarts a failed service, starts the installed command.
+ */
+export const RELAUNCH = 76;
 /** The message of a daemon that serves. */
 export const READY = "omfp-ready";
 
 /** Only for the daemon itself: another daemon started from one of its jobs has its own launcher or none. */
 export const VARIABLE = "OMFP_LAUNCHED";
+/**
+ * The command a service manager starts the daemon with, as the service's unit names it (DMN-2141). Only for the
+ * service's own daemon: one started from a job or by an agent is nobody's service, whatever it inherits.
+ */
+export const INSTALLED = "OMFP_INSTALLED";
+/** What the commands of jobs, terminals and agents must not inherit (DMN-2143). */
+export const OWN_VARIABLES: readonly string[] = [VARIABLE, INSTALLED];
 
 /** How a launched daemon runs. */
 export interface Launched {
@@ -42,4 +54,11 @@ export function takeLaunched(env: Record<string, string | undefined>): Launched 
     base: value.base,
     release: value.release ?? null,
   };
+}
+
+/** Takes the installed command the service's unit named out of `env`; `undefined` when it named none. */
+export function takeInstalled(env: Record<string, string | undefined>): string | undefined {
+  const command = env[INSTALLED];
+  delete env[INSTALLED];
+  return command === undefined || command === "" ? undefined : command;
 }

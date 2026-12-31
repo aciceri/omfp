@@ -1,6 +1,8 @@
 # ENV-066: the home-manager module (`homeManagerModules.default`): `omfp daemon` as the systemd user service
-# `omfp.service`, with the settings of the unit the packages ship (ENV-067, contrib/systemd/omfp.service). Every new
-# package changes the unit's ExecStart, so home-manager's switch restarts the daemon onto it.
+# `omfp.service`, with the settings of the unit the packages ship (ENV-067, contrib/systemd/omfp.service).
+# ENV-088: a switch installs a new package and leaves the running daemon alone (`X-SwitchMethod=keep-old`), since a
+# restart cuts every running chat. The unit names the profile's `omfp` as `OMFP_INSTALLED`, and the daemon moves to it
+# by itself once nothing runs: it ends with status 76 and `Restart=on-failure` starts the unit as the switch left it.
 # ENV-081: on macOS the same unit runs under SystemL, a systemd-compatible user service manager whose home-manager
 # module makes `systemd.user.services` work there; without it home-manager drops the unit silently, so this refuses.
 # ENV-084: there it also copies `omfp.app` to `~/Applications`: Spotlight does not follow home-manager's links into the
@@ -98,6 +100,8 @@ in
       Unit = {
         Description = "omfp daemon";
         Documentation = "https://github.com/aciceri/omfp";
+        # home-manager's sd-switch (and SystemL's) leaves a changed unit's service running.
+        X-SwitchMethod = "keep-old";
       }
       // lib.optionalAttrs cfg.tray {
         PartOf = [ "graphical-session.target" ];
@@ -117,6 +121,8 @@ in
         # Keep the tray's daemon in this service rather than moving it to a transient scope.
         Environment = [
           "OMFP_SYSTEMD_SERVICE=1"
+          # The command this unit starts after the next switch, whatever package it then is.
+          "OMFP_INSTALLED=${config.home.profileDirectory}/bin/omfp"
         ]
         ++ lib.optional isDarwin "PATH=${darwinPath}"
         ++ lib.optionals (xdg.enable or false) [

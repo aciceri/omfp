@@ -73,6 +73,20 @@ test("a trusted release's failure ends the launcher with its status", async () =
   expect(readState(at.dataDir).current).toBe(ID(1));
 });
 
+// spec: DMN-2141
+test("a daemon that ends for another installation ends the launcher with that status, and nothing is taken back", async () => {
+  const at = install(daemon("installed", EXIT(0)));
+  // Even a release still on trial: leaving for the installed version is no failure of it.
+  await stage(at, ID(1), "one", daemon("one", EXIT(76)));
+  writeState(at.dataDir, on(ID(1), { previous: null, trial: true }));
+  expect(await launch(at)).toEqual({ code: 76, runs: ["one"] });
+  expect(readState(at.dataDir)).toEqual(on(ID(1), { trial: true }));
+
+  writeState(at.dataDir, NO_RELEASE);
+  const leaving = install(daemon("installed", EXIT(76)));
+  expect(await launch(leaving)).toEqual({ code: 76, runs: ["installed"] });
+});
+
 // spec: DMN-1855
 test("another installation runs itself, and so does one whose release is gone", async () => {
   const at = install(daemon("installed", EXIT(0)));

@@ -2672,6 +2672,7 @@ export interface Methods {
   "releases.apply": { params: { id: string }; result: ReleasesState };
   "releases.undo": { params: Empty; result: ReleasesState };
   "releases.restart": { params: Empty; result: Empty };
+  "releases.follow": { params: Empty; result: ReleasesState };
   "system.hello": { params: HelloParams; result: HelloResult };
   "subscribe": { params: SubscribeParams; result: SubscribeResult };
   "unsubscribe": { params: TopicParams; result: Empty };

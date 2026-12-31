@@ -20,6 +20,8 @@ export const METHOD_DESCRIPTIONS: Readonly<Record<MethodName, string>> = {
     "Runs a staged version: its windows at once, its daemon at the next idle moment (PRT-671). Windows only.",
   "releases.undo": "Goes back to the version before the last update (PRT-671). Windows only.",
   "releases.restart": "Restarts the daemon now for the update that waits, cutting what runs (PRT-671). Windows only.",
+  "releases.follow":
+    "Looks at the trunk the installation names now, instead of at the next five minutes, and answers as `releases.list` once the trunk's head was dealt with (PRT-754).",
   "fs.complete": "Child directories of a path on the daemon host (DMN-1474).",
   "workspaces.create":
     "Creates a workspace: a new folder under the workspaces root, optionally holding a link to a directory.",

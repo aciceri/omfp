@@ -177,7 +177,16 @@ const daemon = await startDaemon({
   ...(values["workspace-host"] === undefined ? {} : { workspaceHost: resolve(values["workspace-host"]) }),
   ...(idleMinutes === undefined ? {} : { idleTimeoutMs: idleMinutes * 60_000 }),
   log: (line) => process.stderr.write(`${line}\n`),
-  ...(launched === undefined ? {} : { releases: { launched, restart: () => stop("an update", RESTART) } }),
+  ...(launched === undefined
+    ? {}
+    : {
+        releases: {
+          launched,
+          restart: () => stop("an update", RESTART),
+          // The installation's own daemon keeps the default data directory; one started beside it does not (D-43).
+          following: { own: dataDir === defaultDataDir() },
+        },
+      }),
 });
 process.stdout.write(`${daemon.url} ${daemon.token}\n`);
 const page = daemon.url.replace(/^ws:/, "http:").replace(/\/api\/ws$/, "/");

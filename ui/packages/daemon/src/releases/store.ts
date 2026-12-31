@@ -159,8 +159,11 @@ export function writeState(dataDir: string, state: State): void {
   renameSync(`${file}.new`, file);
 }
 
-/** Moves to `target`. An undo comes back to where this leaves, or past it when that one never `ran`. */
-export function moveTo(state: State, target: string, ran: boolean): State {
+/**
+ * Moves to `target`, `null` for the installation. An undo comes back to where this leaves, or past it when that one
+ * never `ran`.
+ */
+export function moveTo(state: State, target: string | null, ran: boolean): State {
   return { current: target, previous: ran ? state.current : state.previous, trial: false, problem: null };
 }
 

@@ -21,6 +21,7 @@ import type { ModelChoice } from "../contracts.ts";
 import { MAX_UPLOAD_BYTES, UPLOAD_IDLE_S } from "../features/files/upload.ts";
 import { FEATURES } from "../features/index.ts";
 import type { Clock } from "../features/jobs/clock.ts";
+import type { FollowingOptions } from "../features/releases.ts";
 import type { Launched } from "../releases/child.ts";
 import type { TelemetryVersions } from "../telemetry/sdk.ts";
 import { daemonVersions, hasPi } from "../versions.ts";
@@ -121,8 +122,11 @@ export interface DaemonOptions {
    * `features/lifecycle.ts`); default 15 minutes, `0` never stops one.
    */
   idleTimeoutMs?: number;
-  /** What its launcher (`launch.ts`) told it and how to be started again; default: it cannot update itself (D-41). */
-  releases?: { readonly launched: Launched; readonly restart: () => void };
+  /**
+   * What its launcher (`launch.ts`) told it and how to be started again; default: it cannot update itself (D-41).
+   * `following` is what keeping itself on a trunk takes (D-43); default: it follows none.
+   */
+  releases?: { readonly launched: Launched; readonly restart: () => void; readonly following?: FollowingOptions };
 }
 
 /** A running daemon. */

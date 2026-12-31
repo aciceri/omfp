@@ -1,11 +1,15 @@
 /**
- * Git for a trunk (D-43): what `omfp evolve` asks of a checkout before it makes a release (DMN-2134). git runs as a
- * program with separate arguments, never through a shell. It may only use transports that prove who answers or that
- * stay on this machine, it asks nobody for a password, and it is ended when it takes too long.
+ * Git for a trunk (D-43): what `omfp evolve` asks of a checkout before it makes a release (DMN-2134), and the
+ * daemon's own repository of its trunk's head (DMN-2137). git runs as a program with separate arguments, never through
+ * a shell. It may only use transports that prove who answers or that stay on this machine, it asks nobody for a
+ * password, and nobody waits for it longer than its time.
  */
 
+import { existsSync } from "node:fs";
+import { mkdir, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { shown, type Trunk } from "./installation.ts";
-import { COMMIT } from "./store.ts";
+import { COMMIT, releasesDir } from "./store.ts";
 import { skipped } from "./tree.ts";
 
 /** How long the trunk gets to answer. */
@@ -25,31 +29,41 @@ interface Ran {
   readonly err: string;
 }
 
-/** Runs git with `args`; a git that is missing or too slow answers as a failed run, in words. */
-export async function git(args: readonly string[], timeoutMs: number): Promise<Ran> {
+/**
+ * Runs git with `args`; a git that is missing or too slow answers as a failed run, in words. After `timeoutMs` git is
+ * ended and nobody waits for what it or a helper of its might still write.
+ */
+export async function git(
+  args: readonly string[],
+  timeoutMs: number,
+  env: Readonly<Record<string, string>> = {},
+): Promise<Ran> {
   let run: ReturnType<typeof Bun.spawn<"ignore", "pipe", "pipe">>;
   try {
     run = Bun.spawn(["git", ...args], {
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_ALLOW_PROTOCOL: PROTOCOLS, LC_ALL: "C" },
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_ALLOW_PROTOCOL: PROTOCOLS, LC_ALL: "C", ...env },
     });
   } catch {
     return { code: 127, out: "", err: "git could not be started: it is not installed or not on PATH" };
   }
-  let late = false;
-  const timer = setTimeout(() => {
-    late = true;
-    run.kill("SIGKILL");
-  }, timeoutMs);
+  let timer: Timer | undefined;
+  const late = new Promise<"late">((resolve) => {
+    timer = setTimeout(resolve, timeoutMs, "late");
+  });
+  const done = Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited]);
   try {
-    const [out, err, code] = await Promise.all([
-      new Response(run.stdout).text(),
-      new Response(run.stderr).text(),
-      run.exited,
-    ]);
-    return late ? { code: 124, out, err: `git did not finish within ${timeoutMs / 1000} s` } : { code, out, err };
+    const ended = await Promise.race([done, late]);
+    if (ended === "late") {
+      run.kill("SIGKILL");
+      // What it wrote so far is nobody's to wait for.
+      done.catch(() => undefined);
+      return { code: 124, out: "", err: `git did not finish within ${timeoutMs / 1000} s` };
+    }
+    const [out, err, code] = ended;
+    return { code, out, err };
   } finally {
     clearTimeout(timer);
   }
@@ -153,4 +167,84 @@ export async function measure(checkout: string, trunk: Trunk, timeoutMs = NETWOR
   if (contained.code === 0) return { kind: "landed", commit };
   if (contained.code === 1) return { kind: "unlanded", commit, head };
   return { kind: "unreachable", detail: words(contained.err, trunk) };
+}
+
+/** What the daemon's own repository of its trunk says of the trunk's head. */
+export type Head =
+  | { readonly kind: "head"; readonly commit: string }
+  /** The trunk could not be read just now: it may answer later. `detail` is git's account. */
+  | { readonly kind: "unreachable"; readonly detail: string };
+
+/** A trunk as its follower needs it (DMN-2137): where its head is, and the program of a commit. */
+export interface TrunkRepository {
+  /** Fetches the trunk's head and answers its commit. */
+  head(): Promise<Head>;
+  /** Writes `ui` and `docs/brand` of `commit` into `folder`; throws with git's account when it cannot. */
+  checkout(commit: string, folder: string): Promise<void>;
+  /** The first line of the commit's message. */
+  subject(commit: string): Promise<string>;
+}
+
+/** An unattended ssh must fail where a person would be asked, unless the user's own command says otherwise. */
+const UNATTENDED = { GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND ?? "ssh -o BatchMode=yes" };
+const SUBJECT = 120;
+
+/**
+ * The trunk through a bare repository of the daemon's own, `<data>/releases/trunk.git`, which holds the head's commit
+ * and nothing of its history. A checkout never touches a working tree of the user's.
+ */
+export function gitTrunk(dataDir: string, trunk: Trunk, timeoutMs = NETWORK_MS): TrunkRepository {
+  const dir = join(releasesDir(dataDir), "trunk.git");
+  const repository = ["--git-dir", dir];
+  const kept = "refs/heads/trunk";
+  const unreachable = (ran: Ran): Head => ({
+    kind: "unreachable",
+    detail: words(ran.err, trunk) || `git ended with status ${ran.code}.`,
+  });
+  return {
+    async head() {
+      if (!existsSync(join(dir, "HEAD"))) {
+        await mkdir(releasesDir(dataDir), { recursive: true, mode: 0o700 });
+        const made = await git(["init", "--quiet", "--bare", dir], LOCAL_MS);
+        if (made.code !== 0) return unreachable(made);
+      }
+      const fetched = await git(
+        [
+          ...repository,
+          ...["fetch", "--quiet", "--no-tags", "--depth", "1", "--end-of-options"],
+          ...[trunk.url, `+refs/heads/${trunk.ref}:${kept}`],
+        ],
+        timeoutMs,
+        UNATTENDED,
+      );
+      if (fetched.code !== 0) return unreachable(fetched);
+      const said = await git([...repository, "rev-parse", "--verify", "--quiet", `${kept}^{commit}`], LOCAL_MS);
+      const commit = said.out.trim();
+      return said.code === 0 && COMMIT.test(commit) ? { kind: "head", commit } : unreachable(said);
+    },
+    async checkout(commit, folder) {
+      // An index of its own: the repository has no working tree, and two checkouts never share one.
+      const index = `${folder}.index`;
+      try {
+        await mkdir(folder, { recursive: true });
+        const out = await git(
+          ["--git-dir", dir, "--work-tree", folder, "checkout", "--quiet", commit, "--", "ui", "docs/brand"],
+          NETWORK_MS,
+          { GIT_INDEX_FILE: index },
+        );
+        if (out.code !== 0) {
+          throw new Error(
+            `The program of ${commit.slice(0, 8)} could not be taken out of the trunk's repository: ${words(out.err, trunk) || `git ended with status ${out.code}`}`,
+          );
+        }
+      } finally {
+        await rm(index, { force: true });
+      }
+    },
+    async subject(commit) {
+      const { code, out } = await git([...repository, "log", "-1", "--format=%s", commit], LOCAL_MS);
+      const subject = (out.split("\n")[0] ?? "").trim().slice(0, SUBJECT);
+      return code === 0 && subject !== "" ? subject : "The trunk's head";
+    },
+  };
 }

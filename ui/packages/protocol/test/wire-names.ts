@@ -20,6 +20,7 @@ export const WIRE_NAMES: Readonly<
       "releases.apply",
       "releases.undo",
       "releases.restart",
+      "releases.follow",
       "fs.complete",
       "workspaces.create",
       "workspaces.update",

@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { isIPv4 } from "node:net";
 import { isAbsolute } from "node:path";
 import { connect, webSocketConnector } from "@omfp/client";
-import type { RemoteWorkspaceIndex } from "@omfp/protocol";
+import { type RemoteWorkspaceIndex, remoteThreads } from "@omfp/protocol";
 import type { Context } from "cordis";
 import type { PeerTarget } from "../contracts.ts";
 
@@ -53,17 +53,7 @@ export function registerRemote(
       origin,
       online,
       workspaceId: workspace.id,
-      threads: [...threads.values()]
-        .filter((t) => t.workspaceId === workspace.id && (!t.ephemeral || t.needsAttention))
-        .sort((a, b) => a.position - b.position)
-        .map(({ id, title, settled, needsAttention, updatedAt, archivedAt }) => ({
-          ...(archivedAt == null ? {} : { archivedAt }),
-          id,
-          title,
-          settled,
-          needsAttention,
-          updatedAt,
-        })),
+      threads: remoteThreads(threads.values(), workspace.id),
     };
   });
   return { method, origin, token };

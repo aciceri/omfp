@@ -7,6 +7,36 @@
  * - `topic.ts`: topic names.
  */
 
+import type { RemoteWorkspaceIndex, ThreadSummary } from "./generated.ts";
+
 export * from "./envelope.ts";
 export * from "./generated.ts";
 export * from "./topic.ts";
+
+/** Place imports in the daemon's local ordering without creating synthetic workspaces (PRT-636). */
+export function sidebarIds(
+  local: readonly string[],
+  imports: readonly string[],
+  positions: Readonly<Record<string, number>> = {},
+): string[] {
+  const ids = [...local];
+  const slot = (method: string) => positions[method] ?? Number.MAX_SAFE_INTEGER;
+  for (const method of [...imports].sort((a, b) => slot(a) - slot(b)))
+    ids.splice(Math.min(ids.length, slot(method)), 0, method);
+  return ids;
+}
+
+/** Identical limited projection for daemon polls and live peer updates (PRT-633, PRT-635). */
+export function remoteThreads(threads: Iterable<ThreadSummary>, workspaceId: string): RemoteWorkspaceIndex["threads"] {
+  return [...threads]
+    .filter((t) => t.workspaceId === workspaceId && (!t.ephemeral || t.needsAttention))
+    .sort((a, b) => a.position - b.position)
+    .map(({ id, title, settled, needsAttention, updatedAt, archivedAt }) => ({
+      ...(archivedAt == null ? {} : { archivedAt }),
+      id,
+      title,
+      settled,
+      needsAttention,
+      updatedAt,
+    }));
+}

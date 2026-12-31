@@ -14,6 +14,7 @@ export type PeerThread = RemoteWorkspaceIndex["threads"][number];
 
 export class PeerSessions {
   readonly #states = new Map<string, WindowStore>();
+  publish?: ((method: string, peer: OmfpHost, threadId?: string) => void) | undefined;
   visible?: { method: string; host: OmfpHost } | undefined;
 
   state(method: string) {
@@ -85,6 +86,8 @@ export class PeerSessions {
           },
         });
       }
+      // Background sessions close before the next animation frame. Read their confirmed index now.
+      if (temporary && current()) this.publish?.(method, peer, threadId);
     } catch (error) {
       reportError(local, error);
     } finally {

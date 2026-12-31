@@ -9,7 +9,9 @@ The version's section is also the source of the GitHub release notes.
 
 ### Added
 
+- Drag local and imported workspace headings into one shared sidebar order, even while a peer is offline.
 - Archive, restore, delete, copy and export threads from imported workspaces in the sidebar.
+  The list updates as soon as the peer confirms a change, without waiting for the next poll.
 - Declare existing local folders and import individual remote workspaces in the user init file. Remote threads
   use the same window, theme and shortcuts without another login. Drafts survive switching between machines (experimental).
 - Desktop web pages ask before using the microphone or camera, with an option to remember the choice for that site.

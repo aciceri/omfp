@@ -8,6 +8,7 @@ import { strings } from "../../strings/index.ts";
 import { toggled } from "../../vm/threads.ts";
 import { relativeAge } from "./age.ts";
 import { ARCHIVED_OPEN, COLLAPSED_WORKSPACES } from "./keys.ts";
+import type { DragStart, DragState } from "./reorder.ts";
 import { closeOnMiddleClick } from "./summary-row.tsx";
 
 const reasons = {
@@ -26,7 +27,19 @@ export function matchingImports(imports: readonly ImportRow[], query: string): r
   });
 }
 
-export function RemoteSection({ row, filtering }: { row: ImportRow; filtering: boolean }) {
+export function RemoteSection({
+  row,
+  filtering,
+  drag,
+  start,
+  last,
+}: {
+  row: ImportRow;
+  filtering: boolean;
+  drag: DragState | undefined;
+  start: DragStart;
+  last: boolean;
+}) {
   const [target, setTarget] = useWindowState(REMOTE_TARGET);
   const [, setOpen] = useWindowState(LEFT_OPEN);
   const [collapsed, setCollapsed] = useWindowState(COLLAPSED_WORKSPACES);
@@ -93,6 +106,22 @@ export function RemoteSection({ row, filtering }: { row: ImportRow; filtering: b
   };
   return (
     <WorkspaceSection
+      data-testid="workspace-section"
+      data-workspace-id={method}
+      data-imported="true"
+      headProps={{ onPointerDown: start({ kind: "workspace", id: method }) }}
+      toggleProps={{ "data-testid": "workspace-collapse", "data-reorder-handle": true }}
+      nameProps={{ "data-testid": "workspace-section-name" }}
+      data-dragging={drag?.source.kind === "workspace" && drag.source.id === method ? "true" : undefined}
+      data-drop={
+        drag?.target?.kind !== "workspace"
+          ? undefined
+          : drag.target.beforeId === method
+            ? "before"
+            : last && drag.target.beforeId === undefined
+              ? "after"
+              : undefined
+      }
       data-remote-offline={!row.online || undefined}
       name={
         <>

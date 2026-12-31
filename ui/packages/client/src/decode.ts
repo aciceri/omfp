@@ -213,6 +213,12 @@ function isSettings(value: unknown): value is Settings {
     isWorkspaceKeymap(value.keymap) &&
     (value.error === null || typeof value.error === "string") &&
     (value.remoteIndexes === undefined || isStringArray(value.remoteIndexes)) &&
+    (value.remotePositions === undefined ||
+      (isObject(value.remotePositions) &&
+        !Array.isArray(value.remotePositions) &&
+        Object.values(value.remotePositions).every(
+          (p) => typeof p === "number" && Number.isSafeInteger(p) && p >= 0,
+        ))) &&
     (value.shell === undefined ||
       value.shell === null ||
       (isObject(value.shell) && Object.values(value.shell).every((reference) => typeof reference === "string"))) &&

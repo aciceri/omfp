@@ -61,6 +61,42 @@ async function failure(call: Promise<unknown>): Promise<unknown> {
   );
 }
 
+// spec: DMN-1715, PRT-636
+test("offline imports and local workspaces share a persistent order without becoming local folders", async () => {
+  const paths = testDaemonPaths();
+  const userInit = join(paths.dir, "init.ts");
+  const tokenFile = join(paths.dir, "peer-token");
+  writeFileSync(tokenFile, "test");
+  writeFileSync(
+    userInit,
+    `export default ctx=>{for(const name of ["docs","tasks"])ctx.workspaces.remote(name,{machine:"peer",origin:"http://127.0.0.1:1",tokenFile:${JSON.stringify(tokenFile)}});}`,
+  );
+  const options = { userInit, workspaceHost: new URL("../../src/hosts/workspace.ts", import.meta.url) };
+  const first = await started(options, paths);
+  const user = client(first);
+  const [one, two] = (await user.call("settings.get", {})).remoteIndexes ?? [];
+  const [alpha, beta] = (await user.call("workspaces.list", {})).workspaces;
+  if (!one || !two || !alpha || !beta) throw new Error("Missing sections");
+  await user.call("workspaces.reorder", { workspaceId: two, beforeId: beta.id });
+  expect((await user.call("settings.get", {})).remotePositions).toEqual({ [two]: 1, [one]: 3 });
+  await user.call("workspaces.reorder", { workspaceId: beta.id, beforeId: two });
+  await user.call("workspaces.reorder", { workspaceId: alpha.id, beforeId: one });
+  expect(await names(user)).toEqual(["beta", "alpha"]);
+  expect((await user.call("settings.get", {})).remotePositions).toEqual({ [two]: 1, [one]: 3 });
+  expect(
+    await failure(user.call("workspaces.reorder", { workspaceId: one, beforeId: "remote.index.unknown" })),
+  ).toMatchObject({ error: { code: "not_found" } });
+  expect(await failure(user.call("workspaces.reorder", { workspaceId: one, beforeId: one }))).toMatchObject({
+    error: { code: "bad_request" },
+  });
+  user.close();
+  await first.stop();
+  running.splice(running.indexOf(first), 1);
+  const again = client(await started(options, paths));
+  expect((await again.call("settings.get", {})).remotePositions).toEqual({ [two]: 1, [one]: 3 });
+  expect(await names(again)).toEqual(["beta", "alpha"]);
+}, 15000);
+
 async function names(user: Client): Promise<string[]> {
   return (await user.call("workspaces.list", {})).workspaces.map(({ name }) => name);
 }

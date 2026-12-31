@@ -246,7 +246,17 @@ function remoteActions(archived = false) {
   peer.client.views("w1", {});
   peer.flush();
   const close = jest.fn();
-  const local = inWorkspace({}, { openPeer: () => ({ host: peer.host, close }) });
+  let poll!: () => void;
+  const local = inWorkspace(
+    {},
+    { openPeer: () => ({ host: peer.host, close }) },
+    {
+      filePoll: (check) => {
+        poll = check;
+        return () => {};
+      },
+    },
+  );
   local.client.answers.set("user.call", () => ({
     ...imported,
     threads: imported.threads.map((t) => ({ ...t, ...(archived ? { archivedAt: 10 } : {}) })),
@@ -257,8 +267,83 @@ function remoteActions(archived = false) {
     settings: { ...FLAVOR_SETTINGS, remoteIndexes: ["remote.index.example"] },
   });
   local.flush();
-  return { local, peer, close };
+  return { local, peer, close, poll };
 }
+
+// spec: UI-1730
+test("confirmed background archive, restore and delete update before polling and a late poll cannot undo them", async () => {
+  const { peer, local, poll } = remoteActions();
+  const user = userEvent.setup();
+  await screen.findByText("Publish");
+  local.client.answers.delete("user.call");
+  act(() => poll());
+  const pending = local.client.callsTo("user.call").at(-1);
+  const finish = async (method: "threads.archive" | "threads.unarchive" | "threads.delete", archivedAt?: number) => {
+    await act(async () => {
+      peer.client.indexEvents(
+        method === "threads.delete"
+          ? { kind: "thread_removed", threadId: "t1" }
+          : { kind: "thread_upserted", thread: thread("t1", "Publish", "w1", { archivedAt: archivedAt ?? null }) },
+      );
+      peer.client.callsTo(method).at(-1)?.resolve({});
+    });
+  };
+  await user.click(screen.getByTestId("remote-archive"));
+  expect(screen.getByText("Publish")).toBeDefined();
+  await finish("threads.archive", 20);
+  expect(screen.queryByText("Publish")).toBeNull();
+  await act(async () => pending?.resolve(imported));
+  expect(screen.queryByText("Publish")).toBeNull();
+  await user.click(screen.getByTestId("remote-archived-toggle"));
+  await user.click(screen.getByTestId("remote-restore"));
+  await finish("threads.unarchive");
+  expect(screen.queryByTestId("remote-archived-toggle")).toBeNull();
+  await user.click(screen.getByTestId("remote-archive"));
+  await finish("threads.archive", 30);
+  await user.click(screen.getByTestId("remote-delete"));
+  await finish("threads.delete");
+  expect(screen.queryByText("Publish")).toBeNull();
+  expect(screen.queryByTestId("remote-archived-toggle")).toBeNull();
+  expect(local.host.window.get(SELECTED_THREAD)).toBe("t1");
+});
+
+// spec: UI-1730, UI-1726
+test("an offline poll disables the latest peer list without rolling it back", async () => {
+  const { peer, local, poll } = remoteActions();
+  fireEvent.click(await screen.findByText("Publish"));
+  local.client.answers.delete("user.call");
+  act(() => poll());
+  peer.client.indexEvents({ kind: "thread_upserted", thread: thread("new", "Live addition", "w1") });
+  peer.flush();
+  await act(async () =>
+    local.client
+      .callsTo("user.call")
+      .at(-1)
+      ?.resolve({ ...imported, online: false }),
+  );
+  local.client.answers.set("user.call", () => ({ ...imported, online: false }));
+  await act(async () => poll());
+  const title = screen.getByText("Live addition");
+  expect(title.closest("button")?.disabled).toBe(true);
+  expect(screen.queryByTestId("remote-archive")).toBeNull();
+});
+
+// spec: UI-1730
+test("the open peer publishes new threads and archives immediately, without leaking another workspace", async () => {
+  const { peer } = remoteActions();
+  fireEvent.click(await screen.findByText("Publish"));
+  peer.client.indexEvents(
+    { kind: "thread_upserted", thread: thread("new", "New imported thread", "w1") },
+    { kind: "thread_upserted", thread: thread("other", "Not imported", "w2") },
+    { kind: "thread_upserted", thread: thread("t1", "Publish", "w1", { archivedAt: 5 }) },
+  );
+  peer.flush();
+  const sidebar = within(screen.getByTestId("left-column"));
+  expect(sidebar.getByText("New imported thread")).toBeDefined();
+  expect(sidebar.queryByText("Not imported")).toBeNull();
+  expect(sidebar.queryByText("Publish")).toBeNull();
+  expect(sidebar.getByTestId("remote-archived-toggle")).toBeDefined();
+});
 
 // spec: UI-1729, UI-026
 test("middle click archives on an inactive import without changing the local selection, including a conflict retry", async () => {
@@ -310,7 +395,7 @@ test("archived imports are newest first, independent of sidebar position", async
     threads: [10, 30, 20].map((archivedAt) => ({
       ...imported.threads[0],
       id: String(archivedAt),
-      title: "Archived " + archivedAt,
+      title: `Archived ${archivedAt}`,
       archivedAt,
     })),
   }));
@@ -636,6 +721,32 @@ const imported = {
   online: true,
   threads: [{ id: "t1", title: "Publish", settled: true, needsAttention: false, updatedAt: 10 }],
 };
+
+// spec: UI-1731, UI-624
+test("an offline imported header moves among local workspaces with keys without targeting its colliding id", async () => {
+  const { client, flush, host } = inWorkspace();
+  const method = "remote.index.example";
+  client.answers.set("user.call", () => ({ ...imported, online: false }));
+  client.answers.set("workspaces.reorder", () => ({}));
+  const settings = { ...FLAVOR_SETTINGS, remoteIndexes: [method], remotePositions: { [method]: 1 } };
+  client.index({ workspaces: [workspace("w1"), workspace("w2")], threads, settings });
+  flush();
+  await screen.findByText("Publish");
+  const order = () => screen.getAllByTestId("workspace-section").map((el) => el.dataset.workspaceId);
+  expect(order()).toEqual(["w1", method, "w2"]);
+  const header = screen.getAllByTestId("workspace-collapse")[1];
+  if (!header) throw new Error("Missing header");
+  await act(async () => {
+    header.focus();
+    host.commands.run("threads.moveUp", [], ["threads"]);
+  });
+  expect(client.callsTo("workspaces.reorder")[0]?.params).toEqual({ workspaceId: method, beforeId: "w1" });
+  client.indexEvents({ kind: "settings_changed", settings: { ...settings, remotePositions: { [method]: 0 } } });
+  flush();
+  expect(order()).toEqual([method, "w1", "w2"]);
+  expect(document.activeElement).toBe(header);
+  expect(client.callsTo("threads.reorder")).toHaveLength(0);
+});
 
 // spec: UI-022, UI-1727
 test("the no-match hint counts only imports matching the sidebar search", async () => {

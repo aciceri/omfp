@@ -110,6 +110,26 @@ function drag(element: HTMLElement, from: number, to: number, release = true): v
 }
 
 describe("omfp:threads reordering", () => {
+  // spec: UI-1731, UI-622
+  test("imported sections drag between local ones but never take a local thread", () => {
+    const method = "remote.index.example";
+    const { client, flush } = renderWithHost(
+      <ThreadsWidget
+        imports={[
+          { method, name: "docs", machine: "build", origin: "https://example.org", online: false, threads: [] },
+        ]}
+      />,
+    );
+    client.connected();
+    client.index(INDEX);
+    flush();
+    client.answers.set("workspaces.reorder", () => ({}));
+    layout();
+    drag(within(section(method)).getByTestId("workspace-section-name"), 170, 96);
+    expect(client.callsTo("workspaces.reorder")[0]?.params).toEqual({ workspaceId: method, beforeId: "w2" });
+    drag(row("t1"), 30, 175);
+    expect(client.callsTo("threads.reorder")).toHaveLength(0);
+  });
   // spec: UI-620
   test("sections and rows follow the daemon's positions, in every window as they change", () => {
     const { client, flush } = setup();

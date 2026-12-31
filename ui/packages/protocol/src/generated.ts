@@ -1655,6 +1655,7 @@ export type ReorderThreadParams = {
 };
 
 /** `workspaces.reorder` params (PRT-170): where a workspace goes in the left column. */
+/** In the local sidebar either id may also name a configured remote index method (PRT-636). */
 export type ReorderWorkspaceParams = {
   /** The workspace it goes just before; absent: last. */
   beforeId?: string | null;
@@ -1813,6 +1814,8 @@ export type SetWidgetStateParams = {
 export type Settings = {
   /** User methods supplying individual remote workspace indexes (PRT-633). */
   remoteIndexes?: string[];
+  /** Positions of imports in the mixed sidebar, keyed by their local index methods (PRT-636). */
+  remotePositions?: Record<string,number>;
   /** What the user's init file declares for every workspace's agents (DMN-1204); absent when it declares none. */
   agents?: AgentsSettings | null;
   /** Daemon-wide values a window may change live (PRT-231); absent when nothing sets them. */

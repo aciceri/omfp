@@ -51,6 +51,7 @@ interface State {
   overrides: DeclaredSettings;
   /** Bindings set at runtime, by mode and keys, after the declared ones. */
   keymap: Map<string, KeymapEntry>;
+  remotePositions: Map<string, number>;
   /** Publishes the effective settings unless they did not change. */
   publish(): void;
 }
@@ -58,8 +59,15 @@ interface State {
 const states = new WeakMap<KernelContext, State>();
 
 export function install(k: KernelContext): void {
+  k.store.migrate("remote_positions", [
+    "CREATE TABLE remote_positions (method TEXT PRIMARY KEY, position INTEGER NOT NULL)",
+  ]);
+  const saved = k.store.db
+    .query<{ method: string; position: number }, []>("SELECT method, position FROM remote_positions")
+    .all();
   let published = "";
   const state: State = {
+    remotePositions: new Map(saved.map(({ method, position }) => [method, position])),
     overrides: {},
     keymap: new Map(),
     publish: () => {
@@ -170,6 +178,20 @@ export async function autoResumeSettings(k: KernelContext): Promise<AutoResume> 
   };
 }
 
+/** Persist only import slots; the kernel owns the dense positions of native workspaces. */
+export function saveRemotePositions(k: KernelContext, positions: Map<string, number>) {
+  const state = states.get(k);
+  if (!state) return;
+  const db = k.store.db;
+  db.transaction(() => {
+    db.run("DELETE FROM remote_positions");
+    const insert = db.query("INSERT INTO remote_positions (method,position) VALUES (?,?)");
+    for (const [method, position] of positions) insert.run(method, position);
+  })();
+  state.remotePositions = positions;
+  state.publish();
+}
+
 /** The user host's declarations with the runtime changes over them. */
 function effective(k: KernelContext, state: State): Settings {
   const registry = k.user.registry;
@@ -179,6 +201,7 @@ function effective(k: KernelContext, state: State): Settings {
   const remoteIndexes = registry.methods
     .map(({ name }) => name)
     .filter((name) => /^remote\.index\.[a-f0-9]{64}$/.test(name));
+  const positions = remoteIndexes.filter((method) => state.remotePositions.has(method));
   // The user's slots reach every window: a widget reference as declared, a module path as the user's widget
   // `shell.<slot>`, served under the `user` scope (DMN-1441).
   const shell = registry.slots.map(({ name, ref }) => [name, slotReference(name, ref)]);
@@ -193,6 +216,13 @@ function effective(k: KernelContext, state: State): Settings {
     ...(agents === undefined ? {} : { agents }),
     ...(threads === undefined ? {} : { threads }),
     ...(remoteIndexes.length === 0 ? {} : { remoteIndexes }),
+    ...(positions.length === 0
+      ? {}
+      : {
+          remotePositions: Object.fromEntries(
+            positions.map((method) => [method, state.remotePositions.get(method) ?? 0]),
+          ),
+        }),
     ...(shell.length === 0 ? {} : { shell: Object.fromEntries(shell) }),
     ...(view === undefined ? {} : { views: { default: { id: view.id, title: view.title, layout: view.layout } } }),
   };

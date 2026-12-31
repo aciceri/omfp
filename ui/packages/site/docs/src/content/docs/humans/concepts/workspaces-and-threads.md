@@ -38,9 +38,14 @@ ctx.workspaces.remote("docs", {
   The thread's context menu also offers copying and exporting the conversation.
   Switch back by selecting a local thread. Unsent drafts stay in memory while the window is open.
   Peer thread links stay in this window. Opening a view as a separate app is available only locally.
+- **Sidebar order**: drag a heading (long press on touch) or focus its toggle and press **Alt+↑/↓**.
+  Local and imported workspaces can be interleaved even offline. The importing daemon saves the order
+  for all its windows. Moving a heading never transfers a thread or reorders the other machine.
 - **Two-way setup**: on the other machine add a remote declaration naming a local workspace from this one.
-  Sidebar lists include native workspaces only, so reciprocal imports do not repeat. If the connection drops, the last list is dimmed and disabled until
-  reconnection. There is no offline queue.
+  The sidebar updates when the peer confirms a change. It lists native workspaces only, so reciprocal
+  imports do not repeat. If the peer disconnects, the last known list stays visible but disabled until
+  reconnection. After a cold start with the peer offline, only the workspace name is available.
+  There is no offline queue.
 
 Use compatible daemons and an HTTPS root origin reachable from the local daemon. HTTP is for loopback only
 (for example a local port forwarded through SSH). The absolute token file path is on the local daemon's

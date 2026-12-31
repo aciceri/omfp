@@ -6,7 +6,11 @@
 
 import type { ReorderThreadParams, ReorderWorkspaceParams } from "@omfp/protocol";
 import { strings } from "../strings/index.ts";
-import type { Section } from "./threads.ts";
+export interface OrderSection {
+  readonly workspace: { readonly id: string; readonly name: string };
+  readonly threadIds: readonly string[];
+  readonly imported?: boolean;
+}
 
 const text = strings.shell.reorder;
 
@@ -30,6 +34,7 @@ export function placed(order: readonly string[], id: string, beforeId: string | 
 /** A section as the pointer sees it: its box and the middles of its thread rows, top to bottom, in client pixels. */
 export interface SectionBox {
   readonly workspaceId: string;
+  readonly imported?: boolean;
   readonly top: number;
   readonly bottom: number;
   readonly rows: ReadonlyArray<{ readonly id: string; readonly middle: number }>;
@@ -42,7 +47,7 @@ export interface SectionBox {
  */
 export function threadTargetAt(boxes: readonly SectionBox[], y: number): ReorderTarget | undefined {
   const box = boxes.find((candidate) => y < candidate.bottom) ?? boxes.at(-1);
-  if (box === undefined) {
+  if (box === undefined || box.imported) {
     return undefined;
   }
   const before = box.rows.find((row) => row.middle > y)?.id;
@@ -57,7 +62,7 @@ export function workspaceTargetAt(boxes: readonly SectionBox[], y: number): Reor
 }
 
 /** The list `target` puts `source` in, as it is now and as it would be: the section's threads or the sections. */
-function lists(sections: readonly Section[], source: ReorderSource, target: ReorderTarget): [string[], string[]] {
+function lists(sections: readonly OrderSection[], source: ReorderSource, target: ReorderTarget): [string[], string[]] {
   if (source.kind === "workspace" || target.kind === "workspace") {
     const ids = sections.map((section) => section.workspace.id);
     return [ids, placed(ids, source.id, target.beforeId)];
@@ -67,7 +72,7 @@ function lists(sections: readonly Section[], source: ReorderSource, target: Reor
 }
 
 /** Whether `target` leaves everything where it is: dropped back in its place. */
-export function isNoop(sections: readonly Section[], source: ReorderSource, target: ReorderTarget): boolean {
+export function isNoop(sections: readonly OrderSection[], source: ReorderSource, target: ReorderTarget): boolean {
   if (source.kind === "thread" && target.kind === "thread" && target.workspaceId !== source.workspaceId) {
     return false;
   }
@@ -84,10 +89,11 @@ export type KeyMove = "up" | "down" | "prevWorkspace" | "nextWorkspace";
  * workspace moved to another workspace.
  */
 export function keyTarget(
-  sections: readonly Section[],
+  all: readonly OrderSection[],
   source: ReorderSource,
   move: KeyMove,
 ): ReorderTarget | undefined {
+  const sections = source.kind === "workspace" ? all : all.filter((s) => !s.imported);
   const ids = sections.map((section) => section.workspace.id);
   if (source.kind === "workspace") {
     const at = ids.indexOf(source.id);
@@ -151,7 +157,7 @@ export function reorderCall(
  * 1 and the count of its list, and the workspace a thread is in.
  */
 export function announcement(
-  sections: readonly Section[],
+  sections: readonly OrderSection[],
   source: ReorderSource,
   target: ReorderTarget,
   name: string,

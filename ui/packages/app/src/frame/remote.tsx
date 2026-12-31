@@ -20,6 +20,7 @@ import {
 import { REMOTE_TARGET } from "../sdk/keys.ts";
 import { indexLive } from "../sdk/launch-cache.ts";
 import { WindowStore } from "../sdk/window-store.ts";
+import { type NotificationPort, noticeTag } from "./notifications.ts";
 import { LEFT_OPEN } from "./responsive.ts";
 import { ShowThreadsButton } from "./responsive.tsx";
 
@@ -108,6 +109,28 @@ export function useRemoteWorkspaces(enabled: boolean) {
   const states = useRef(new Map<string, WindowStore>());
   // A temporary loss of the user registry must not erase drafts during this window's lifetime.
   return { imports, current, states: states.current };
+}
+
+/** Only the local port handles worker pushes. A peer click reopens its import even after switching away.
+ * Never give the worker a bare peer thread ID or a URL it would resolve against the local daemon. */
+export function peerNotifications(
+  port: NotificationPort,
+  row: ImportRow,
+  local: OmfpHost,
+  focus: () => void,
+): NotificationPort {
+  const { method, workspaceId, machine } = row;
+  return {
+    permission: () => port.permission(),
+    requestPermission: () => port.requestPermission(),
+    show(notice) {
+      const { threadId, url: _url, ...rest } = notice;
+      port.show({ ...rest, title: `${notice.title} ↗ ${machine}`, tag: `${method}:${noticeTag(notice)}` }, () => {
+        focus();
+        if (workspaceId && threadId) local.window.set(REMOTE_TARGET, { method, workspaceId, threadId });
+      });
+    },
+  };
 }
 
 export function RemotePanel({

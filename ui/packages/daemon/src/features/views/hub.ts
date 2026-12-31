@@ -448,7 +448,9 @@ export class ViewsHub {
   }
 
   #compute(workspace: WorkspaceRuntime): Omit<ViewsState, "stored"> {
-    const keymap: WorkspaceBinding[] = workspace.registry.keys.map(({ origin: _origin, ...binding }) => binding);
+    const keymap: WorkspaceBinding[] = workspace.registry.keys.map(({ origin, ...binding }) =>
+      origin === this.k.paths.userInit ? { ...binding, fromUser: true } : binding,
+    );
     const live = this.#overlays.get(workspace.id)?.manifest;
     return {
       manifest: this.manifest(workspace.id),

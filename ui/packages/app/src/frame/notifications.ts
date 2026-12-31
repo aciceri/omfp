@@ -86,6 +86,8 @@ export function browserNotifications(
   }
   // The clicks of the notices shown through the worker, by id; a newer notice with the same tag replaces the older
   // one's notification, and with it its click.
+  // Each host numbers its own notices. Worker click IDs must be unique across the whole page.
+  let sequence = 0;
   const pending = new Map<string, { readonly tag: string; readonly onClick: () => void }>();
   const others = new Set<(target: NotificationTarget) => void>();
   worker?.onClick(({ type: _, ...target }) => {
@@ -114,7 +116,7 @@ export function browserNotifications(
         if (worker === undefined) {
           throw error;
         }
-        const id = `${page}:${notice.id}`;
+        const id = `${page}:${++sequence}`;
         for (const [shown, entry] of pending) {
           if (entry.tag === tag) {
             pending.delete(shown);

@@ -234,6 +234,50 @@ function select(test: { host: OmfpHost; flush: () => void }, threadId: string | 
   test.flush();
 }
 
+// spec: UI-1728, UI-096
+test("a peer system notification reopens its peer, not the local thread of the same id", async () => {
+  const shown: Array<{ notice: Notice; click: () => void }> = [];
+  const notifications: NotificationPort = {
+    permission: () => "granted",
+    requestPermission: async () => "granted",
+    show: (notice, click) => shown.push({ notice, click }),
+  };
+  const peer = testHost();
+  peer.client.connected();
+  peer.client.index({ workspaces: [workspace("w1")], threads });
+  peer.client.views("w1", {});
+  peer.flush();
+  let focused = 0;
+  const { client, flush, host } = inWorkspace(
+    {},
+    {
+      notifications,
+      hasFocus: () => false,
+      focusWindow: () => focused++,
+      openPeer: () => ({ host: peer.host, close: () => {} }),
+    },
+  );
+  client.answers.set("user.call", () => imported);
+  client.index({
+    workspaces: [workspace("w1")],
+    threads,
+    settings: { ...FLAVOR_SETTINGS, remoteIndexes: ["remote.index.example"] },
+  });
+  flush();
+  fireEvent.click(await screen.findByText("Publish"));
+  peer.client.indexEvents({ kind: "thread_upserted", thread: thread("t2", "review", "w1", { needsAttention: true }) });
+  peer.flush();
+  expect(shown).toHaveLength(1);
+  expect(shown[0]?.notice.tag).toContain("remote.index.example");
+  expect(shown[0]?.notice.threadId).toBeUndefined();
+  fireEvent.click(screen.getByText("Back to local"));
+  act(() => shown[0]?.click());
+  expect(focused).toBe(1);
+  expect(screen.getByTestId("remote-workspace")).toBeDefined();
+  expect(host.window.get(SELECTED_THREAD)).toBe("t1");
+  expect(peer.host.window.get(SELECTED_THREAD)).toBe("t2");
+});
+
 // spec: UI-1727, UI-1728
 test("a local row keeps its own menu and keys while a peer with matching ids is open", async () => {
   const peer = testHost();

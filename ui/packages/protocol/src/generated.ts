@@ -2704,6 +2704,8 @@ export type Workspace = {
 
 /** One key binding a workspace's init files or evals declare (`ctx.keys.bind`, `ctx.keys.bindIn`). */
 export type WorkspaceBinding = {
+  /** Declared by the user init, not by this workspace (UI-1728). */
+  fromUser?: boolean;
   /** Arguments passed to the command. */
   args?: string[];
   /** Command id, built-in or registered by a widget (`useCommand`); `""` removes the binding of `keys`. */

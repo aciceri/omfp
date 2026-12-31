@@ -11,7 +11,7 @@
 
 import type { ThreadSummary } from "@omfp/protocol";
 import { type ReactNode, useCallback, useEffect, useRef } from "react";
-import { useVisibleThreadId, visibleThreadId } from "../sdk/actions.ts";
+import { currentWorkspaceId, useVisibleThreadId, visibleThreadId } from "../sdk/actions.ts";
 import {
   DEFAULT_NOTIFICATIONS,
   useAnnounce,
@@ -61,6 +61,12 @@ export function Notifier({ port, hasFocus, focusWindow }: NotifierProps): ReactN
   useEffect(
     () =>
       notices.route((notice) => {
+        if (
+          host.peer &&
+          notice.threadId !== undefined &&
+          host.frames.getSnapshot().index.threads.get(notice.threadId)?.workspaceId !== currentWorkspaceId(host)
+        )
+          return;
         if (mode === "never") {
           return;
         }

@@ -89,7 +89,7 @@ import { OpenedUrls } from "./opened-urls.tsx";
 import { PaneCommands } from "./pane-commands.tsx";
 import type { PushBrowser } from "./push.ts";
 import { PushCommand } from "./push-command.tsx";
-import { type OpenPeer, RemotePanel, useRemoteWorkspaces } from "./remote.tsx";
+import { type OpenPeer, peerNotifications, RemotePanel, useRemoteWorkspaces } from "./remote.tsx";
 import { LEFT_OPEN, MOBILE_AREA } from "./responsive.ts";
 import {
   DaemonVersion,
@@ -179,6 +179,10 @@ export function Frame({
   const slotOf = (slot: string) => shellSlot(manifest, slot) ?? settings.shell?.[slot] ?? undefined;
   const leftSlot = peer ? undefined : slotOf("left");
   const { imports, current: remote, states } = useRemoteWorkspaces(!standalone && leftSlot === THREADS_REFERENCE);
+  const peerPort = useMemo(
+    () => (remote && notifications ? peerNotifications(notifications, remote, host, focusWindow) : undefined),
+    [remote, notifications, host, focusWindow],
+  );
   const mainSlot = standalone ? undefined : slotOf("main");
   const modeLineSlot = slotOf("modeLine");
   const phoneBarSlot = slotOf("phoneBar");
@@ -244,6 +248,7 @@ export function Frame({
     peer?.keymap ?? settings.keymap,
     state,
     peer ? { ...init.bindings, user: peer.user } : init.bindings,
+    !!peer,
   );
   const [whichKey] = useState(() => new WhichKeyState());
   useKeymap(bindings, now, keyTimers, whichKey, peer ? "peer" : remote ? "local" : "only", peer?.offline === true);
@@ -418,6 +423,9 @@ export function Frame({
                       <Frame
                         registry={registry}
                         bindings={defaults}
+                        hasFocus={hasFocus}
+                        focusWindow={focusWindow}
+                        {...(peerPort && { notifications: peerPort })}
                         peer={{ offline, keymap: settings.keymap, user: init.bindings.user }}
                       />
                     )}

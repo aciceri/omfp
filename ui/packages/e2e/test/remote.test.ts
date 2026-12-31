@@ -31,7 +31,7 @@ test(
     const init = join(j.dir, "config", "init.ts");
     const peerInit = join(j.dir, "peer-init.ts");
     const flavor = 'import flavor from "@omfp/flavor"; export default ctx=>{ctx.plugin(flavor);';
-    writeFileSync(peerInit, `${flavor}}`);
+    writeFileSync(peerInit, `${flavor}ctx.keys.bind("g h","view.switch","default");}`);
     const peer = await startDaemon({
       dataDir: join(j.dir, "peer"),
       workspaces: [workspace],
@@ -74,7 +74,7 @@ test(
       const draft = async (selector: string) =>
         j.session.execute("const el=document.querySelector(arguments[0]); return el.value ?? el.innerText", [selector]);
       expect(await draft(input)).toBe("keep me");
-      // A shortcut configured only locally opens a view and widget defined only on the peer.
+      // A local shortcut conflicting with the peer user keymap opens a view and widget defined only on the peer.
       await j.element(`${panel} [data-testid=mode-view]`, "Peer view");
       await j.session.execute("document.activeElement?.blur();");
       await j.keys("gh");

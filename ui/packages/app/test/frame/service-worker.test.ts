@@ -157,7 +157,8 @@ describe("the service worker in the page", () => {
     // A push (or another window's notification) with the same tag goes by what it carries.
     press({ tag: "deploy", threadId: "t2" });
     press({ id: "q:1", tag: "deploy", threadId: "t3" });
-    port?.show(notice(2, { tag: "deploy", threadId: "t4" }), () => clicked.push("second"));
+    // A peer and a local host can both start numbering at one (UI-1728).
+    port?.show(notice(1, { tag: "deploy", threadId: "t4" }), () => clicked.push("second"));
     // The replaced notification's press runs nothing of this window's: it went with its notification.
     press({ id: "p:1", tag: "deploy", threadId: "t1" });
     press({ id: "p:2", tag: "deploy", threadId: "t4" });

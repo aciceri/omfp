@@ -199,6 +199,7 @@ function isWorkspaceKeymap(value: unknown): value is WorkspaceBinding[] {
     value.every(
       (entry) =>
         isKeymapEntry(entry) &&
+        (entry.fromUser === undefined || typeof entry.fromUser === "boolean") &&
         (entry.args === undefined ||
           (Array.isArray(entry.args) && entry.args.every((arg: unknown) => typeof arg === "string"))),
     )

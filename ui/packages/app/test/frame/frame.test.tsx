@@ -270,6 +270,38 @@ function remoteActions(archived = false) {
   return { local, peer, close, poll };
 }
 
+// spec: UI-1730, AGT-424
+test("background archive and delete reconcile finished children before polling", async () => {
+  const { peer, local, poll } = remoteActions();
+  const user = userEvent.setup();
+  await screen.findByText("Publish");
+  const child = thread("child", "Child", "w1", { parentThreadId: "t1" });
+  peer.client.indexEvents({ kind: "thread_upserted", thread: child });
+  local.client.answers.set("user.call", () => ({ ...imported, threads: [...imported.threads, child] }));
+  await act(async () => poll());
+  const archive = screen.getAllByTestId("remote-archive")[0];
+  if (!archive) throw new Error("Missing archive");
+  await user.click(archive);
+  await act(async () => {
+    peer.client.indexEvents(
+      { kind: "thread_upserted", thread: thread("t1", "Publish", "w1", { archivedAt: 10 }) },
+      { kind: "thread_upserted", thread: { ...child, archivedAt: 10 } },
+    );
+    peer.client.callsTo("threads.archive").at(-1)?.resolve({});
+  });
+  expect(screen.queryByText("Child")).toBeNull();
+  await user.click(screen.getByTestId("remote-archived-toggle"));
+  expect(screen.getByText("Child")).toBeDefined();
+  const remove = screen.getAllByTestId("remote-delete")[0];
+  if (!remove) throw new Error("Missing delete");
+  await user.click(remove);
+  await act(async () => {
+    peer.client.indexEvents({ kind: "thread_removed", threadId: "child" }, { kind: "thread_removed", threadId: "t1" });
+    peer.client.callsTo("threads.delete").at(-1)?.resolve({});
+  });
+  expect(screen.queryByTestId("remote-archived-toggle")).toBeNull();
+});
+
 // spec: UI-1730
 test("confirmed background archive, restore and delete update before polling and a late poll cannot undo them", async () => {
   const { peer, local, poll } = remoteActions();
@@ -305,6 +337,19 @@ test("confirmed background archive, restore and delete update before polling and
   expect(screen.queryByText("Publish")).toBeNull();
   expect(screen.queryByTestId("remote-archived-toggle")).toBeNull();
   expect(local.host.window.get(SELECTED_THREAD)).toBe("t1");
+});
+
+// spec: UI-1730, UI-1726
+test("without live changes the offline list uses the daemon's last snapshot", async () => {
+  const { local, poll } = remoteActions();
+  await screen.findByText("Publish");
+  local.client.answers.set("user.call", () => ({
+    ...imported,
+    online: false,
+    threads: imported.threads.map((t) => ({ ...t, title: "Last seen" })),
+  }));
+  await act(async () => poll());
+  expect(screen.getByText("Last seen").closest("button")?.disabled).toBe(true);
 });
 
 // spec: UI-1730, UI-1726

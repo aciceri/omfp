@@ -14,7 +14,7 @@ export type PeerThread = RemoteWorkspaceIndex["threads"][number];
 
 export class PeerSessions {
   readonly #states = new Map<string, WindowStore>();
-  publish?: ((method: string, peer: OmfpHost, threadId?: string) => void) | undefined;
+  publish?: ((method: string, peer: OmfpHost, changed?: ReadonlySet<string>) => void) | undefined;
   visible?: { method: string; host: OmfpHost } | undefined;
 
   state(method: string) {
@@ -74,6 +74,7 @@ export class PeerSessions {
       }
       if (temporary) await firstIndex(peer);
       const found = validate();
+      const before = peer.client.model.index.threads;
       if (action === "unarchive") {
         await peer.client.call("threads.unarchive", { threadId });
       } else {
@@ -87,7 +88,18 @@ export class PeerSessions {
         });
       }
       // Background sessions close before the next animation frame. Read their confirmed index now.
-      if (temporary && current()) this.publish?.(method, peer, threadId);
+      if (temporary && current()) {
+        // A parent action can also archive or delete finished descendants (AGT-424).
+        // Merge only confirmed transitions, never the temporary session's entire snapshot.
+        const after = peer.client.model.index.threads;
+        const changed = new Set<string>();
+        for (const [id, previous] of before) {
+          if (previous.workspaceId !== workspaceId) continue;
+          const next = after.get(id);
+          if (!next || (previous.archivedAt ?? null) !== (next.archivedAt ?? null)) changed.add(id);
+        }
+        if (changed.size) this.publish?.(method, peer, changed);
+      }
     } catch (error) {
       reportError(local, error);
     } finally {

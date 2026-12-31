@@ -136,12 +136,12 @@ export function ThreadsWidget({
   const [addingWorkspace, setAddingWorkspace] = useState(false);
   const filtering = isFiltering(filter);
   const visibleImports = spawnedRoot ? [] : matchingImports(imports, query);
-  const { remotePositions } = useSettings();
+  const { remotePositions, remoteIndexes } = useSettings();
   const local = new Map(sections.map((s) => [s.workspace.id, s]));
   const remote = new Map(visibleImports.map((row) => [row.method, row]));
   const ids = sidebarIds(
     filtering ? [...workspaces].sort((a, b) => a.position - b.position).map((w) => w.id) : [...local.keys()],
-    imports.map((row) => row.method),
+    remoteIndexes ?? imports.map((row) => row.method),
     remotePositions,
   );
   const ordered = ids.flatMap<{ section: Section } | { row: ImportRow }>((id) => {

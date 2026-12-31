@@ -121,13 +121,23 @@ describe("omfp:threads reordering", () => {
       />,
     );
     client.connected();
-    client.index(INDEX);
+    client.index({
+      ...INDEX,
+      settings: {
+        ui: {},
+        keymap: [],
+        error: null,
+        remoteIndexes: ["remote.index.loading", method],
+        remotePositions: { "remote.index.loading": 0, [method]: 2 },
+      },
+    });
     flush();
+    expect(sectionIds()).toEqual(["w1", method, "w2"]);
     client.answers.set("workspaces.reorder", () => ({}));
     layout();
-    drag(within(section(method)).getByTestId("workspace-section-name"), 170, 96);
-    expect(client.callsTo("workspaces.reorder")[0]?.params).toEqual({ workspaceId: method, beforeId: "w2" });
-    drag(row("t1"), 30, 175);
+    drag(within(section(method)).getByTestId("workspace-section-name"), 100, 10);
+    expect(client.callsTo("workspaces.reorder")[0]?.params).toEqual({ workspaceId: method, beforeId: "w1" });
+    drag(row("t1"), 30, 105);
     expect(client.callsTo("threads.reorder")).toHaveLength(0);
   });
   // spec: UI-620

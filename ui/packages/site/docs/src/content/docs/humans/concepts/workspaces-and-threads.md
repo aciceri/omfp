@@ -38,14 +38,37 @@ ctx.workspaces.remote("docs", {
   The thread's context menu also offers copying and exporting the conversation.
   Switch back by selecting a local thread. Unsent drafts stay in memory while the window is open.
   Peer thread links stay in this window. Opening a view as a separate app is available only locally.
-- **Sidebar order**: drag a heading (long press on touch) or focus its toggle and press **Alt+↑/↓**.
-  Local and imported workspaces can be interleaved even offline. The importing daemon saves the order
-  for all its windows. Moving a heading never transfers a thread or reorders the other machine.
 - **Two-way setup**: on the other machine add a remote declaration naming a local workspace from this one.
-  The sidebar updates when the peer confirms a change. It lists native workspaces only, so reciprocal
-  imports do not repeat. If the peer disconnects, the last known list stays visible but disabled until
-  reconnection. After a cold start with the peer offline, only the workspace name is available.
-  There is no offline queue.
+  Each daemon exports only its own workspaces, so reciprocal imports do not repeat.
+
+To import several workspaces from one machine, replace the single remote call above with a loop:
+
+```ts
+for (const name of ["docs", "tasks"]) {
+  ctx.workspaces.remote(name, {
+    machine: "build",
+    origin: "https://build.example.org",
+    tokenFile: "/run/secrets/build-token",
+  });
+}
+```
+
+### Mix local and remote workspaces in the sidebar
+
+Clear the sidebar filter, then drag a workspace heading (long press on touch) or focus its
+expand/collapse button and press **Alt+↑** or **Alt+↓**. For example, put **notes** between
+**docs ↗ build** and **tasks ↗ build**. The importing daemon saves the order for all its windows,
+including on other devices. This does not change the order on the peer. You cannot move a thread
+between machines.
+
+Creating, archiving, restoring or deleting a thread updates the sidebar as soon as the peer confirms
+the change. Changes made in other windows can take until the next refresh to appear.
+
+If a peer disconnects, you can still reorder its headings. The last known threads stay visible but
+disabled until reconnection. After a cold start with the peer offline, only the workspace name is
+available. There is no offline queue.
+
+### Connection and trust
 
 Use compatible daemons and an HTTPS root origin reachable from the local daemon. HTTP is for loopback only
 (for example a local port forwarded through SSH). The absolute token file path is on the local daemon's

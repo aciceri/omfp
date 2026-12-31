@@ -51,7 +51,7 @@ interface State {
   overrides: DeclaredSettings;
   /** Bindings set at runtime, by mode and keys, after the declared ones. */
   keymap: Map<string, KeymapEntry>;
-  remotePositions: Map<string, number>;
+  sidebarOrder: string[];
   /** Publishes the effective settings unless they did not change. */
   publish(): void;
 }
@@ -59,15 +59,11 @@ interface State {
 const states = new WeakMap<KernelContext, State>();
 
 export function install(k: KernelContext): void {
-  k.store.migrate("remote_positions", [
-    "CREATE TABLE remote_positions (method TEXT PRIMARY KEY, position INTEGER NOT NULL)",
-  ]);
-  const saved = k.store.db
-    .query<{ method: string; position: number }, []>("SELECT method, position FROM remote_positions")
-    .all();
+  k.store.migrate("sidebar_order", ["CREATE TABLE sidebar_order (id TEXT PRIMARY KEY, position INTEGER NOT NULL)"]);
+  const saved = k.store.db.query<{ id: string }, []>("SELECT id FROM sidebar_order ORDER BY position").all();
   let published = "";
   const state: State = {
-    remotePositions: new Map(saved.map(({ method, position }) => [method, position])),
+    sidebarOrder: saved.map((row) => row.id),
     overrides: {},
     keymap: new Map(),
     publish: () => {
@@ -79,6 +75,9 @@ export function install(k: KernelContext): void {
     },
   };
   states.set(k, state);
+  k.workspaces.onRemoved(() => {
+    if (state.sidebarOrder.length) state.publish();
+  });
   k.user.onChange(() => state.publish());
 
   k.methods.define("settings.get", async (): Promise<Settings> => {
@@ -178,17 +177,17 @@ export async function autoResumeSettings(k: KernelContext): Promise<AutoResume> 
   };
 }
 
-/** Persist only import slots; the kernel owns the dense positions of native workspaces. */
-export function saveRemotePositions(k: KernelContext, positions: Map<string, number>) {
+/** Keep native ids as anchors so a removed section does not shift imports past their neighbours. */
+export function saveSidebarOrder(k: KernelContext, ids: string[]) {
   const state = states.get(k);
   if (!state) return;
   const db = k.store.db;
   db.transaction(() => {
-    db.run("DELETE FROM remote_positions");
-    const insert = db.query("INSERT INTO remote_positions (method,position) VALUES (?,?)");
-    for (const [method, position] of positions) insert.run(method, position);
+    db.run("DELETE FROM sidebar_order");
+    const insert = db.query("INSERT INTO sidebar_order (id,position) VALUES (?,?)");
+    for (const [position, id] of ids.entries()) insert.run(id, position);
   })();
-  state.remotePositions = positions;
+  state.sidebarOrder = ids;
   state.publish();
 }
 
@@ -201,7 +200,9 @@ function effective(k: KernelContext, state: State): Settings {
   const remoteIndexes = registry.methods
     .map(({ name }) => name)
     .filter((name) => /^remote\.index\.[a-f0-9]{64}$/.test(name));
-  const positions = remoteIndexes.filter((method) => state.remotePositions.has(method));
+  const imports = new Set(remoteIndexes);
+  const remaining = state.sidebarOrder.filter((id) => imports.has(id) || k.workspaces.get(id) !== undefined);
+  const positions = remaining.flatMap((id, position) => (imports.has(id) ? [[id, position] as const] : []));
   // The user's slots reach every window: a widget reference as declared, a module path as the user's widget
   // `shell.<slot>`, served under the `user` scope (DMN-1441).
   const shell = registry.slots.map(({ name, ref }) => [name, slotReference(name, ref)]);
@@ -219,9 +220,7 @@ function effective(k: KernelContext, state: State): Settings {
     ...(positions.length === 0
       ? {}
       : {
-          remotePositions: Object.fromEntries(
-            positions.map((method) => [method, state.remotePositions.get(method) ?? 0]),
-          ),
+          remotePositions: Object.fromEntries(positions),
         }),
     ...(shell.length === 0 ? {} : { shell: Object.fromEntries(shell) }),
     ...(view === undefined ? {} : { views: { default: { id: view.id, title: view.title, layout: view.layout } } }),

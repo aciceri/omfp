@@ -95,6 +95,8 @@ test("offline imports and local workspaces share a persistent order without beco
   const again = client(await started(options, paths));
   expect((await again.call("settings.get", {})).remotePositions).toEqual({ [two]: 1, [one]: 3 });
   expect(await names(again)).toEqual(["beta", "alpha"]);
+  await again.call("workspaces.remove", { workspaceId: beta.id });
+  expect((await again.call("settings.get", {})).remotePositions).toEqual({ [two]: 0, [one]: 2 });
 }, 15000);
 
 async function names(user: Client): Promise<string[]> {

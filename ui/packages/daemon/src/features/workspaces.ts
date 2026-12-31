@@ -16,7 +16,7 @@ import type { KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
 import { uniqueName, type WorkspaceRuntime } from "../kernel/workspaces.ts";
 import { RpcFailure } from "../rpc.ts";
-import { saveRemotePositions } from "./settings.ts";
+import { saveSidebarOrder } from "./settings.ts";
 
 function reorder(k: KernelContext, id: string, before: string | undefined) {
   const { remoteIndexes: imports = [], remotePositions } = k.index.state.settings;
@@ -38,7 +38,7 @@ function reorder(k: KernelContext, id: string, before: string | undefined) {
       id,
       ids.slice(ids.indexOf(id) + 1).find((key) => !remote.has(key)),
     );
-  saveRemotePositions(k, new Map(imports.map((method) => [method, ids.indexOf(method)])));
+  saveSidebarOrder(k, ids);
 }
 
 export function install(k: KernelContext): void {

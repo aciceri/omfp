@@ -92,6 +92,23 @@ test("windows report what they show; windows.list orders them by focus and views
   await expect(call(t, "windows.state", { windowId: second.connection })).rejects.toThrow("no omfp window");
 });
 
+// spec: PRT-681
+test("windows.list and windows.state name each window's modus, none as null", async () => {
+  const t = await viewsTest(WORKSPACE);
+  running.push(t);
+  const shown = await window(t, "omfp/web");
+  const base = report(t, true);
+  for (const [modus, named] of [
+    ["finops", "finops"],
+    [null, null],
+    [7, null],
+  ]) {
+    resultOf(await shown.socket.request("widgets.report", { ...base, window: { ...base.window, modus } }));
+    expect(((await call(t, "windows.list", {})) as WindowList).windows[0]?.modus).toBe(named as string | null);
+    expect(await call(t, "windows.state", { windowId: shown.connection })).toMatchObject({ modus: named });
+  }
+});
+
 // spec: PRT-632
 test("windows.list and windows.state preserve valid context and omit missing or malformed context", async () => {
   const t = await viewsTest(WORKSPACE);

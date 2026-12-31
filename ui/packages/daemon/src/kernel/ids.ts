@@ -5,6 +5,8 @@
  */
 
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+/** Thread and swarm reservations are a single Crockford base32 path component. */
+export const validThreadId = (id: string) => /^[0-9A-HJKMNP-TV-Z]{26}$/.test(id);
 const TIME_CHARS = 10;
 const RANDOM_CHARS = 16;
 

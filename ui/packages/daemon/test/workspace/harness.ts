@@ -18,6 +18,7 @@ import {
   type Registry,
   type ToolCall,
   type ToolCancel,
+  type ToolCatalog,
   type ToolDecision,
   type ToolRun,
   type ToolUpdate,
@@ -124,13 +125,14 @@ export class Workspace {
   }
 
   /** Starts the host and returns what its first `init` answered. */
-  async start(options: { userInit?: boolean; deadlineMs?: number } = {}): Promise<WorkspaceReady> {
+  async start(options: { userInit?: boolean; deadlineMs?: number; webDir?: string } = {}): Promise<WorkspaceReady> {
     const init: WorkspaceInit = {
       workspaceId: "ws-1",
       path: this.path,
       cacheDir: join(this.root, "cache"),
       pluginsDir: join(this.root, "plugins"),
       evalTimeoutMs: 200,
+      ...(options.webDir && { webDir: options.webDir }),
       ...(options.userInit ? { userInit: this.userInit } : {}),
     };
     const host = new Host(
@@ -191,6 +193,24 @@ export class Workspace {
 
   jobStop(runId: string): Promise<unknown> {
     return this.running().call(WorkspaceMethods.jobStop, { runId } satisfies JobStop);
+  }
+
+  async stage(name: string, code: string, activation: string) {
+    const reply = await this.running().call(WorkspaceMethods.prepare, { name, code, activation });
+    if (typeof reply !== "object" || !reply || !("id" in reply) || typeof reply.id !== "string")
+      throw new Error("Missing staged proposal");
+    return reply.id;
+  }
+
+  async activate(id: string) {
+    const reply = await this.running().call(WorkspaceMethods.activate, id);
+    if (typeof reply !== "object" || !reply || !("activation" in reply) || typeof reply.activation !== "string")
+      throw new Error("Missing activation");
+    return { activation: reply.activation };
+  }
+
+  async toolCatalog(): Promise<ToolCatalog> {
+    return (await this.running().call(WorkspaceMethods.toolCatalog, null)) as ToolCatalog;
   }
 
   toolRun(run: ToolRun): Promise<unknown> {

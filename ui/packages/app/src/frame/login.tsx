@@ -1,18 +1,18 @@
 /**
- * Logging in to a provider from the window (UI-380..UI-386): omp keeps its credentials on the daemon's host, and a
- * fresh install has none, so omp refuses to start a thread until the user logs in. A {@link LOGIN} request (`:login`,
- * the Log in buttons) starts `auth.login` for a provider, or opens the provider picker first. While the login runs the
- * frame's toasts show its progress with Cancel; the daemon's `login_url`, `login_progress` and `login_input` requests
+ * Logging in to a Pi provider from the window (UI-380..UI-386, UI-1764). Native profiles use separate CLI sign-ins.
+ * A {@link LOGIN} request (`:login`, the Log in buttons) starts `auth.login` for a provider or opens the picker first.
+ * The frame's toasts show progress and Cancel. The daemon's `login_url`, `login_progress` and `login_input` requests
  * open the provider's page (and its toast), update the progress and ask for a pasted code. A login this window did not
  * start (an agent's `auth.login`, another window's) shows from the `index` topic's `login` (UI-640): the same progress
  * toast and the page's toast. The index also supplies a sign-in notice for the progress toast and paste dialog
- * (UI-1607). `:logout` removes omp's stored credentials of a provider.
+ * (UI-1607). An API key is typed into the same dialog, masked (UI-1726). `:logout` removes omp's stored credentials of
+ * a provider.
  */
 
 import { CallError } from "@omfp/client";
 import { Button, Dialog, Icon, ListBox, ListBoxItem, TextField, Toast } from "@omfp/kit";
 import type { AuthProvider, LoginActivity, LoginNotice, WindowAnswer } from "@omfp/protocol";
-import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useId, useState } from "react";
 import { keyLabel } from "../keymap/keymap.ts";
 import {
   AUTH_REVISION,
@@ -28,6 +28,7 @@ import {
   useAnnounce,
   useHost,
   useSnapshot,
+  useSupports,
   useUrlActions,
   useWindowState,
   windowKey,
@@ -60,6 +61,8 @@ export interface LoginRun {
   readonly name: string;
   /** omp's latest `login_progress` message. */
   readonly progress: string | undefined;
+  /** It asked for an API key: nothing happens in a browser (UI-1726). */
+  readonly asksKey?: boolean;
   /** The user cancelled it (Cancel, or the paste dialog's Cancel): its rejection is no error. */
   readonly cancelled: boolean;
 }
@@ -172,6 +175,8 @@ interface InputRequest {
   readonly name: string;
   readonly message: string;
   readonly placeholder: string | undefined;
+  /** An API key: masked while typed (UI-1726). */
+  readonly secret: boolean;
 }
 
 /**
@@ -273,12 +278,18 @@ export function Login(): ReactNode {
             announce(asked.message);
             return;
           case "login_input":
+            if (asked.secret === true) {
+              host.window.set(LOGIN_RUN, (current) =>
+                current === undefined ? current : { ...current, asksKey: true },
+              );
+            }
             setInput({
               requestId: id,
               providerId: asked.providerId,
               name: asked.name,
               message: asked.message,
               placeholder: asked.placeholder ?? undefined,
+              secret: asked.secret === true,
             });
             return;
           case "login_input_closed":
@@ -365,6 +376,8 @@ function ProviderPicker({
   onClose: () => void;
   onPick: (providerId: string) => void;
 }): ReactNode {
+  const native = useSupports("harnesses.create");
+  const hint = useId();
   return (
     <Dialog
       isOpen={isOpen}
@@ -375,10 +388,16 @@ function ProviderPicker({
       }}
       isDismissable
       title={text.pickerTitle}
+      {...(native && { "aria-describedby": hint })}
       className="omfp-login__picker"
       data-testid="login-picker"
     >
       <div className="omfp-dialog__message">
+        {native && (
+          <p id={hint} className="omfp-login__scope">
+            {text.nativeSignIn}
+          </p>
+        )}
         {providers.kind === "failed" ? (
           <p className="omfp-dialog__error" role="alert" data-testid="login-providers-error">
             {text.providersFailed(providers.message)}
@@ -393,6 +412,7 @@ function ProviderPicker({
         ) : (
           <ListBox
             aria-label={text.pickerLabel}
+            autoFocus="first"
             items={providers.providers}
             disabledKeys={providers.providers.filter((provider) => !provider.available).map((provider) => provider.id)}
             onAction={(key) => onPick(String(key))}
@@ -411,6 +431,7 @@ function ProviderPicker({
                 </span>
                 <span className="omfp-login__meta" data-testid="login-provider-meta">
                   <code className="omfp-login__id">{provider.id}</code>
+                  {provider.keyName !== undefined && <span className="omfp-login__note">{provider.keyName}</span>}
                   {provider.authenticated && (
                     <span className="omfp-login__mark" data-testid="login-authenticated">
                       <Icon name="circle-check" />
@@ -481,6 +502,7 @@ function LoginInputForm({
   const opening = page !== undefined && !opened;
   return (
     <form onSubmit={submit}>
+      <span className="omfp-login__context">{text.providerLabel}</span>
       <SignInNotice notice={notice} />
       {page !== undefined && (
         <div className="omfp-login__page" data-testid="login-page">
@@ -506,6 +528,7 @@ function LoginInputForm({
         label={input.message}
         value={value}
         onChange={setValue}
+        type={input.secret ? "password" : "text"}
         autoComplete="off"
         // The dialog asks for this one field
         autoFocus
@@ -570,7 +593,8 @@ export function LoginProgressToast(): ReactNode {
         </Button>
       }
     >
-      {text.progress(shown.name)}
+      <span className="omfp-login__context">{text.providerLabel}</span>
+      {run?.asksKey === true ? text.progressKey(shown.name) : text.progress(shown.name)}
       {shown.progress !== undefined && (
         <span className="omfp-login__progress" data-testid="login-progress-message">
           {shown.progress}

@@ -14,8 +14,8 @@ afterEach(cleanup);
 const PARENT = "01PARENT";
 
 describe("child threads", () => {
-  // spec: UI-1065
-  test("a read-only child shows who started it and Stop in place of the composer", async () => {
+  // spec: UI-1752
+  test("a child without window prompts still warns about file edits and offers its parent and Stop", async () => {
     const test = testHost();
     test.client.answers.set("thread.abort", () => ({ steering: [], followUp: [] }));
     test.client.connected();
@@ -31,7 +31,10 @@ describe("child threads", () => {
     test.flush();
     const user = userEvent.setup();
     expect(screen.queryByTestId("composer")).toBeNull();
-    expect(screen.getByTestId("composer-read-only").textContent).toContain("read-only: started by");
+    const note = screen.getByTestId("composer-read-only").textContent;
+    expect(note).toContain("You can’t send prompts here.");
+    expect(note).toContain("The agent may still edit files.");
+    expect(note).toContain("Started by The parent");
     await user.click(screen.getByTestId("read-only-stop"));
     expect(test.client.callsTo("thread.abort").map((call) => call.params)).toEqual([{ threadId: THREAD }]);
     await user.click(screen.getByTestId("read-only-parent"));

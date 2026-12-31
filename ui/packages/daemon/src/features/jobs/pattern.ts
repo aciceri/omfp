@@ -16,9 +16,10 @@ export type LineMatch = boolean | "slow";
 
 /** What the kernel sends the worker first: the pattern, and where the worker says what it is matching. */
 export interface PatternSetup {
-  source: string;
+  readonly source: string;
+  readonly deadlineMs: number;
   /** Bytes 0–7: when the line being matched started (epoch ms, float64); bytes 8–11: 1 while matching (int32). */
-  shared: SharedArrayBuffer;
+  readonly shared: SharedArrayBuffer;
 }
 
 export class LinePattern {
@@ -41,14 +42,15 @@ export class LinePattern {
     this.#worker = new Worker(WORKER);
     // Never what keeps the daemon running (Bun's `Worker.unref`, which the DOM typings lack).
     (this.#worker as Worker & { unref(): void }).unref();
-    this.#worker.onmessage = ({ data }: MessageEvent<boolean>) => {
+    this.#worker.onmessage = ({ data }: MessageEvent<LineMatch>) => {
+      if (data === "slow") return this.#giveUp();
       this.#waiting.shift()?.(data);
       if (this.#waiting.length === 0) {
         clearTimeout(this.#timer);
         this.#timer = undefined;
       }
     };
-    this.#worker.postMessage({ source, shared } satisfies PatternSetup);
+    this.#worker.postMessage({ source, shared, deadlineMs } satisfies PatternSetup);
   }
 
   /** Whether `text` matches; `"slow"` once the pattern was given up. */

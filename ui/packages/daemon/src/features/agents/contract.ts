@@ -7,8 +7,9 @@
  * are `@omfp/protocol`'s.
  */
 
-import type { Resolution } from "@omfp/core";
-import type { CardAnswer, InteractionResponse } from "@omfp/protocol";
+import type { CardAnswer } from "@omfp/protocol";
+
+export type { InteractionAnswer } from "../../agent/conversation.ts";
 
 /** Kernel methods for agents (`kernel.call` of a thread host; any other principal gets `unauthorized`, PRT-451). */
 export const AgentMethods = {
@@ -34,14 +35,6 @@ export const AgentMethods = {
    * (`ctx.agents.reader`, read in its host: `agents/declared-uris.ts`); `not_found` when it declares none of that name.
    */
   readFile: "agents.read_file",
-} as const;
-
-/** Methods a thread host answers for the kernel's `interaction.respond` and `card.answer`. */
-export const ThreadHostMethods = {
-  /** `InteractionAnswer` → `null`: answers a pending dialog; `already_resolved` when it is no longer pending. */
-  respond: "thread.interaction_respond",
-  /** `{ toolCallId, answer: CardAnswer }` → `null`: ends a waiting `omfp_card`; `already_resolved` when none waits. */
-  cardAnswer: "thread.card_answer",
 } as const;
 
 /** A thread's transcript (`thread://<id>`) or the caller's child threads (`thread://`), read-only, for `read`. */
@@ -100,13 +93,6 @@ export interface AgentContext {
   agentsFiles: string[];
   /** The prompt `ctx.agents.context` adds, if any. */
   prompt?: string;
-}
-
-/** Params of `thread.interaction_respond`. */
-export interface InteractionAnswer {
-  interactionId: string;
-  response: InteractionResponse;
-  resolution: Resolution;
 }
 
 /** Params of `thread.card_answer`. */

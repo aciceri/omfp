@@ -27,6 +27,88 @@ function call(signal: AbortSignal): ToolRunCall {
   return { threadId: "t-1", toolCallId: "c-1", signal, update() {} };
 }
 
+// spec: AGT-419
+test("stopping during tab creation or attachment releases just the new target once", async () => {
+  for (const stage of ["create", "attach"] as const) {
+    const reached = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const closed: unknown[] = [];
+    const cdp = {
+      on: () => () => {},
+      async send(method: string, params: object) {
+        if (method === (stage === "create" ? "Target.createTarget" : "Target.attachToTarget")) {
+          reached.resolve();
+          await resume.promise;
+        }
+        if (method === "Target.createTarget") return { targetId: "new" };
+        if (method === "Target.attachToTarget") return { sessionId: "attached" };
+        if (method === "Target.closeTarget") {
+          closed.push(params);
+          return {};
+        }
+        throw new Error(`unexpected command after stop: ${method}`);
+      },
+    };
+    const browser = new Browser(cdp as unknown as Cdp);
+    const opening = browser.open("about:blank", "test");
+    await reached.promise;
+    const ending = browser.closeAll();
+    resume.resolve();
+    await expect(opening).rejects.toThrow("stopped");
+    await ending;
+    await browser.closeAll();
+    expect(browser.tabs()).toEqual([]);
+    expect(closed).toEqual([{ targetId: "new" }]);
+  }
+});
+
+// spec: AGT-419
+test("an invalid creation reply cannot authorize attachment or cleanup of another tab", async () => {
+  for (const reply of [null, {}, { targetId: "" }, { targetId: 7 }]) {
+    const sent: string[] = [];
+    const cdp = {
+      on: () => () => {},
+      async send(method: string) {
+        sent.push(method);
+        return reply;
+      },
+    };
+    const browser = new Browser(cdp as unknown as Cdp);
+    await expect(browser.open("about:blank", "test")).rejects.toThrow("target ID");
+    await browser.closeAll();
+    expect(sent).toEqual(["Target.createTarget"]);
+  }
+});
+
+// spec: AGT-419
+test("attachment failure releases the new target before the next action", async () => {
+  const closed: unknown[] = [];
+  const fault = new Error("no session");
+  const cleanup = new Error("cannot close");
+  const cdp = {
+    on: () => () => {},
+    async send(method: string, params: object) {
+      if (method === "Target.createTarget") return { targetId: "new" };
+      if (method === "Target.attachToTarget") throw fault;
+      if (method === "Target.closeTarget") {
+        closed.push(params);
+        if (closed.length > 1) throw cleanup;
+      }
+      return {};
+    },
+  };
+  const browser = new Browser(cdp as unknown as Cdp);
+  await expect(browser.open("about:blank", "test")).rejects.toBe(fault);
+  expect(closed).toEqual([{ targetId: "new" }]);
+  const failure = await browser.open("about:blank", "test").catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(AggregateError);
+  if (!(failure instanceof AggregateError)) throw failure;
+  expect(failure.errors[0]).toBe(fault);
+  expect(failure.errors[1]).toBe(cleanup);
+  await browser.closeAll();
+  expect(closed).toHaveLength(2);
+});
+
 test("a call cancelled while the browser starts runs none of its action", async () => {
   const { sent, browser } = heldCdp();
   const start = Promise.withResolvers<Browser>();

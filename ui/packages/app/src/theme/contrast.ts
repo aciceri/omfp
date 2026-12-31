@@ -53,7 +53,7 @@ export interface GuardedRole {
 const FILL = 1.1;
 
 /**
- * Every role the kit and the shell use as a text (or mark) color (UI-134, UI-137, UI-138), on the surfaces: normal
+ * Every role the kit and the shell use as a text (or mark) color (UI-1800, UI-137, UI-138), on the surfaces: normal
  * text at AA; `outline` draws the idle mark, hover borders and syntax punctuation, so it needs the non-text 3:1 (Synth's
  * own light outline is 4.26:1). `on-surface` is the target, so it is not guarded. Then the labels of filled controls
  * on their fills, measured after the fills were guarded: `on-primary` on the primary button and the `INSERT` pill

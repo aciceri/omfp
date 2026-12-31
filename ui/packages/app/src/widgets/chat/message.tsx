@@ -15,7 +15,15 @@ import {
   ToolCard,
   type ToolStatus,
 } from "omfp/kit";
-import type { MessageBlock as Block, MessageView, NoticeRow, MessageRole as Role, SystemRow, Turn } from "omfp/sdk";
+import type {
+  MessageBlock as Block,
+  MessageView,
+  NoticeRow,
+  MessageRole as Role,
+  TranscriptStep as Step,
+  SystemRow,
+  Turn,
+} from "omfp/sdk";
 import {
   type ToolCard as Card,
   expandedByDefault,
@@ -34,8 +42,9 @@ import {
   useUrlActions,
 } from "omfp/sdk";
 import { memo, type ReactNode, useCallback } from "react";
+import { ActivityStrip, outcomeOf, thinkingLabel } from "./activity.tsx";
 import { useImageViewer } from "./image-viewer.tsx";
-import { useExpanded, useObserved, useObservedElapsed } from "./state.ts";
+import { useExpanded, useObserved, useObservedElapsed, useOpenCards } from "./state.ts";
 import { fileTarget, ToolBody, ToolImages, ToolSubject } from "./tool-cards.tsx";
 
 const text = strings.chat;
@@ -51,6 +60,7 @@ export function MessageRow({
   streaming,
   continues,
   turn = "past",
+  sending = false,
   actions,
 }: {
   threadId: string;
@@ -59,6 +69,8 @@ export function MessageRow({
   streaming: boolean;
   continues: boolean;
   turn?: Turn;
+  /** Sent from this window and not accepted yet (UI-1979). */
+  sending?: boolean;
   actions?: ReactNode;
 }) {
   const name = (
@@ -67,6 +79,11 @@ export function MessageRow({
       {view.steering && (
         <span className="omfp-message__tag" data-testid="steering-mark">
           {text.steeringMark}
+        </span>
+      )}
+      {sending && (
+        <span className="omfp-message__tag" data-testid="sending-mark">
+          {text.composer.sending(1)}
         </span>
       )}
     </>
@@ -87,7 +104,9 @@ export function MessageRow({
     />
   ));
   const error = view.error === undefined ? undefined : <span data-testid="message-error">{view.error}</span>;
-  const caret = streaming && view.blocks.at(-1)?.type !== "text" ? <StreamCaret /> : null;
+  // Text trails its own caret (UI-147), and a strip's live square stands for one (UI-2130).
+  const last = view.blocks.at(-1)?.type;
+  const caret = streaming && last !== "text" && last !== "steps" ? <StreamCaret /> : null;
   const common = {
     className: "omfp-message",
     "data-testid": "message",
@@ -137,9 +156,21 @@ export function blockCardKey(cardKey: string, block: Block, index: number): stri
       return toolCardKey(cardKey, block.card.toolCallId, `${cardKey}/${index}`);
     case "readGroup":
       return `${cardKey}/reads/${block.cards[0]?.toolCallId ?? index}`;
+    case "omfpGroup":
+      return `${cardKey}/omfp/${block.cards[0]?.toolCallId ?? index}`;
     default:
       return `${cardKey}/${index}`;
   }
+}
+
+/**
+ * The key of what the square at `index` of a strip opens (UI-2131), the strip's block being `blockKey`: by its call or
+ * its thinking, so it stays open when the strip joins the one before it. Apart from the key of the same card with the
+ * I/O shown, whose disclosure starts from other defaults (UI-052).
+ */
+export function stepKey(threadId: string, blockKey: string, step: Step, index: number): string {
+  const own = step.type === "tool" ? step.card.toolCallId : (step.key ?? "");
+  return own === "" ? `${blockKey}/step/${index}` : `${threadId}/step/${own}`;
 }
 
 /**
@@ -208,6 +239,12 @@ const BlockView = memo(function BlockView({
       return <ToolCardView threadId={threadId} cardKey={cardKey} card={block.card} turn={turn} />;
     case "readGroup":
       return <ReadGroupView threadId={threadId} rowKey={rowKey} cardKey={cardKey} group={block} />;
+    case "omfpGroup":
+      return <OmfpCalls threadId={threadId} rowKey={rowKey} cardKey={cardKey} group={block} />;
+    case "activity":
+      return <Receipts key={block.cards[0]?.toolCallId} cards={block.cards} />;
+    case "steps":
+      return <Steps threadId={threadId} cardKey={cardKey} steps={block.steps} live={streaming && last} />;
     case "record":
       return <RecordBlock cardKey={cardKey} summary={block.summary} json={block.json} />;
   }
@@ -272,15 +309,66 @@ function StreamingMarkdown({
   );
 }
 
-/** Summary sections have a bold-only line. Use the latest complete title live, the first once settled (UI-694). */
-function thinkingTitle(thinking: string, live: boolean): string | undefined {
-  const sections = /^ {0,3}\*\*([^*\s](?:[^*\r\n]*[^*\s])?)\*\*[ \t]*\r?$/gm;
-  let title: string | undefined;
-  for (let section = sections.exec(thinking); section !== null; section = sections.exec(thinking)) {
-    title = section[1];
-    if (!live) break;
-  }
-  return title;
+/** Native calls recorded with their outcome alone (UI-1989). */
+function Receipts({ cards }: { cards: readonly Card[] }) {
+  const failed = cards.filter((card) => card.status === "failed").length;
+  return (
+    <ActivityStrip
+      steps={cards.map((card) => ({ type: "tool", card }))}
+      label={text.tool.activityTools(cards.length, failed)}
+    />
+  );
+}
+
+/** An agent's work as one strip of squares (UI-2130), and under it the steps the user opened from it (UI-2131), each
+ * closing from its own head or its square. */
+function Steps({
+  threadId,
+  cardKey,
+  steps,
+  live,
+}: {
+  threadId: string;
+  cardKey: string;
+  steps: readonly Step[];
+  live: boolean;
+}) {
+  const [isOpen, toggle] = useOpenCards();
+  const outcomes = steps.map((step) => (step.type === "tool" ? outcomeOf(step.card.status) : "completed"));
+  const running = outcomes.filter((outcome) => outcome === "running").length;
+  const thinking = live && steps.at(-1)?.type === "thinking" ? 1 : 0;
+  // An opened card counts its elapsed time from when its square first showed (UI-695).
+  useObserved(
+    steps.flatMap((step, index) =>
+      step.type === "tool" && outcomes[index] === "running" ? [`tool/${step.card.toolCallId}`] : [],
+    ),
+  );
+  return (
+    <div className="omfp-steps" data-testid="steps">
+      <ActivityStrip
+        steps={steps}
+        label={text.tool.steps(
+          steps.length,
+          outcomes.filter((outcome) => outcome === "failed").length,
+          running + thinking,
+        )}
+        live={live}
+        onOpen={(index) => {
+          const step = steps[index];
+          if (step !== undefined) toggle(stepKey(threadId, cardKey, step, index));
+        }}
+      />
+      {steps.map((step, index) => {
+        const key = stepKey(threadId, cardKey, step, index);
+        if (!isOpen(key)) return null;
+        return step.type === "tool" ? (
+          <ToolCardView key={key} threadId={threadId} cardKey={key} card={step.card} />
+        ) : (
+          <ThinkingBlock key={key} cardKey={key} text={step.text} live={live && index === steps.length - 1} />
+        );
+      })}
+    </div>
+  );
 }
 
 /** Thinking stays collapsed unless the user chose otherwise; only the expanded body renders Markdown (UI-041). */
@@ -290,7 +378,7 @@ function ThinkingBlock({ cardKey, text: thinking, live }: { cardKey: string; tex
     <Thinking
       data-testid="thinking"
       data-live={live ? "true" : undefined}
-      label={thinkingTitle(thinking, live) ?? (live ? text.thinkingLive : text.thought)}
+      label={thinkingLabel(thinking, live)}
       expanded={expanded}
       onExpandedChange={setExpanded}
     >
@@ -402,6 +490,47 @@ export function ToolCardView({
       </ToolCard>
       {card.images.length > 0 && <ToolImages card={card} />}
     </div>
+  );
+}
+
+/** Count completed calls, never infer edits or tool arguments from a native receipt (UI-1796). */
+function OmfpCalls({
+  threadId,
+  rowKey,
+  cardKey,
+  group,
+}: {
+  readonly threadId: string;
+  readonly rowKey: string;
+  readonly cardKey: string;
+  readonly group: Extract<Block, { type: "omfpGroup" }>;
+}) {
+  const [expanded, setExpanded] = useExpanded(cardKey, false);
+  const label = text.tool.calls(group.cards.length, text.tool.channels[group.source]);
+  return (
+    <ToolCard
+      name="OMFP"
+      arg={label}
+      meta={<Icon name={expanded ? "chevron-down" : "chevron-right"} />}
+      aria-label={`OMFP · ${label}`}
+      status="done"
+      expanded={expanded}
+      onExpandedChange={setExpanded}
+      headTestId="omfp-calls-toggle"
+    >
+      <ul className="omfp-calls__list">
+        {expanded &&
+          group.cards.map((card, index) => (
+            <li key={card.toolCallId}>
+              <ToolCardView
+                threadId={threadId}
+                cardKey={toolCardKey(rowKey, card.toolCallId, `${cardKey}/${index}`)}
+                card={card}
+              />
+            </li>
+          ))}
+      </ul>
+    </ToolCard>
   );
 }
 

@@ -6,10 +6,10 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runningChildren } from "../../src/features/subagents.ts";
+import { SubagentKernelMethods, type WaitAnswer } from "../../src/agent/subagents.ts";
+import { childRole, runningChildren } from "../../src/features/subagents.ts";
 import { RESUME_NOTICE, resumedAtStart } from "../../src/features/threads/interrupted.ts";
 import type { CallContext } from "../../src/kernel/context.ts";
-import { SubagentKernelMethods, type WaitAnswer } from "../../src/pi/features/subagents/contract.ts";
 import { resultOf, within } from "../kernel/support.ts";
 import { answered, created, type Lifecycle, lifecycle } from "../lifecycle/support.ts";
 import { cleanup } from "../threads/support.ts";
@@ -50,7 +50,7 @@ async function restartedWithChild(enabled: boolean): Promise<{ life: Lifecycle; 
        VALUES (?, ?, 'call_1', 'alpha', ?, 'look around', ?)`,
     )
     .run(child.id, parent.id, JSON.stringify({ name: "task", prompt: "", tools: null }), Date.now());
-  await child.prompt({ text: "hello" });
+  await child.conversation.say({ text: "hello", when: "alone" });
   await answered(first.k, child, 2);
   // Both mid-turn when the daemon stops: their turns are marked interrupted.
   for (const thread of [parent, child]) thread.push({ kind: "pi", event: { type: "agent_start" } });
@@ -103,4 +103,86 @@ test("an unfinished child resumed at start goes on and ends with its answer", as
   expect(waited.results).toEqual([
     expect.objectContaining({ threadId: childId, status: "completed", output: `echo: ${RESUME_NOTICE}` }),
   ]);
+});
+
+// spec: AGT-544
+test("the kernel parses a whole child batch before creation and owns the accepted role", async () => {
+  const life = await lifecycle({});
+  const { k } = life;
+  const parent = await created(life, "hello");
+  await answered(k, parent, 2);
+  const call: CallContext = {
+    client: `thread/${parent.id}`,
+    connection: null,
+    principal: { kind: "agent", threadId: parent.id },
+  };
+  const tools: string[] = [];
+  const agent = { name: "task", prompt: "", tools };
+  const item = { key: "alpha", task: "look around", readOnly: true, agent };
+  const start = (tasks: readonly unknown[]) =>
+    k.methods.call(SubagentKernelMethods.start, { toolCallId: "turn", tasks }, call);
+  const original = k.threads.list().map((t) => t.id);
+  for (const bad of [
+    { agent: { ...agent, tools: [false] } },
+    { effort: "ultra" },
+    { task: " " },
+    { readOnly: "false" },
+    { budget: 0 },
+    { model: { provider: "p" } },
+    { extra: true },
+    { key: "ALPHA" },
+  ]) {
+    await expect(start([item, { ...item, key: "beta", ...bad }])).rejects.toMatchObject({ code: "bad_request" });
+    expect(k.threads.list().map((t) => t.id)).toEqual(original);
+  }
+  await expect(k.methods.call(SubagentKernelMethods.wait, { ids: null }, call)).rejects.toMatchObject({
+    code: "bad_request",
+  });
+  const pending = start([item]);
+  tools.push("shell");
+  agent.prompt = "replacement";
+  await pending;
+  const child = k.threads.list().find((t) => t.row.parentThreadId === parent.id);
+  if (!child) throw new Error("Missing child");
+  const role = childRole(k, child);
+  expect(role?.agent).toEqual({ name: "task", prompt: "", tools: [] });
+  expect(Object.isFrozen(role?.agent)).toBe(true);
+  expect(Object.isFrozen(role?.agent.tools)).toBe(true);
+});
+
+// spec: AGT-544
+test("native and managed callers cannot bypass the scheduler to create a Pi child", async () => {
+  const { k, workspaceId } = await lifecycle({});
+  const client = "test";
+  const native = k.threads.create({
+    workspaceId,
+    client,
+    harness: {
+      version: 1,
+      revision: "e".repeat(64),
+      identity: {
+        kind: "claude",
+        node: "local",
+        id: "a",
+        account: "office",
+        access: "full",
+        tools: "omfp",
+        checksLogin: true,
+      },
+    },
+  });
+  const managed = k.threads.create({ workspaceId, client, reservation: { runId: "swarm", threadId: "A".repeat(26) } });
+  const before = k.threads.list().map((t) => t.id);
+  for (const parent of [native, managed]) {
+    const call: CallContext = {
+      client: `thread/${parent.id}`,
+      connection: null,
+      principal: { kind: "agent", threadId: parent.id },
+    };
+    const tasks = [{ key: "alpha", task: "answer", readOnly: true, agent: { name: "task", tools: [], prompt: "" } }];
+    await expect(
+      k.methods.call(SubagentKernelMethods.start, { toolCallId: "turn", tasks }, call),
+    ).rejects.toMatchObject({ code: "unauthorized" });
+    expect(k.threads.list().map((t) => t.id)).toEqual(before);
+  }
 });

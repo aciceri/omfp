@@ -1,9 +1,19 @@
 /**
- * `@omfp/core`: the thread model and the pure reducer over pi's session events and the daemon's (`event.ts`). No I/O,
+ * `@omfp/core`: the thread model and the pure reducer over agent events and the daemon's (`event.ts`). No I/O,
  * no runtime dependencies.
  */
 
+export {
+  type AgentEvent,
+  activity,
+  agentEvent,
+  type ThreadUpdate,
+  updateOf,
+  wireEvent,
+  workerEvent,
+} from "./activity.ts";
 export { validateAskAnswers } from "./ask.ts";
+export * as decode from "./decode.ts";
 export type {
   NotifyRequest,
   OpenFileRequest,
@@ -13,8 +23,9 @@ export type {
   SessionInfo,
   ThreadEvent,
 } from "./event.ts";
+export { resolution } from "./event.ts";
 export { isObject, type JsonObject, type JsonValue } from "./json.ts";
-export { reduce, replay } from "./reducer.ts";
+export { applyActivity, reduce, replay } from "./reducer.ts";
 export {
   type BackgroundJob,
   emptyThreadState,
@@ -31,3 +42,4 @@ export {
   type Widget,
 } from "./state.ts";
 export type * from "./wire.ts";
+export { agentMessage, availableSlashCommand, compactionResult } from "./wire.ts";

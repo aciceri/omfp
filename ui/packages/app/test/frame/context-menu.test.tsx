@@ -1,8 +1,8 @@
 /**
  * L4: omfp's context menu (UI-314..UI-319) on messages, files and threads over a fake client: the right click, a
  * touch's long press left to the phone, the built-in items, the keyboard and the items a widget adds; in a window
- * answering every right click (UI-1005), the text menu of text fields and selected text (UI-1006); over a native web
- * view's page (UI-1007).
+ * answering every right click (UI-1005), the text menu of fields and selections (UI-1006, UI-2161), links (UI-2162)
+ * and a web view's page (UI-1007).
  */
 
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
@@ -34,19 +34,19 @@ afterEach(() => {
   restoreLayout();
 });
 
-const HISTORY: ThreadEvent[] = [
+const history = (answer: string): ThreadEvent[] => [
   {
     kind: "history",
     session: { session_id: "s", resumed: true },
     messages: [
       { role: "user", content: "first question", timestamp: 1 },
-      { role: "assistant", content: [{ type: "text", text: "first answer" }], timestamp: 2 },
+      { role: "assistant", content: [{ type: "text", text: answer }], timestamp: 2 },
       { role: "user", content: "second question", timestamp: 3 },
     ],
   } as ThreadEvent,
 ];
 
-/** omp's tree for {@link HISTORY}: one branch. */
+/** omp's tree for {@link history}: one branch. */
 const TREE = {
   leafId: "u2",
   tree: [
@@ -71,15 +71,15 @@ const GLOBAL = (
   <GlobalCommands viewIds={[]} currentView={undefined} widgets={[]} addWidget={() => Promise.resolve(false)} />
 );
 
-/** The transcript of {@link HISTORY} with the context menu, and `extra` beside it. */
-function transcript(extra: ReactNode = null) {
+/** The transcript of {@link history} with the context menu, and `extra` beside it. */
+function transcript(extra: ReactNode = null, answer = "first answer") {
   const rendered = renderThread(
     <>
       <ContextMenuLayer />
       <TranscriptWidget />
       {extra}
     </>,
-    HISTORY,
+    history(answer),
   );
   rendered.client.answers.set("thread.tree", () => TREE);
   rendered.client.answers.set("threads.fork", () => ({ ...summary("01F"), title: "01T (fork)" }));
@@ -169,6 +169,36 @@ function select(element: Element) {
   window.getSelection()?.removeAllRanges();
   window.getSelection()?.addRange(range);
 }
+
+// spec: UI-2119, UI-2118
+test("the phone's Threads header and :servers request the same native picker without naming a server", async () => {
+  const phone = window as { webkit?: unknown };
+  const previous = phone.webkit;
+  const requests: unknown[] = [];
+  try {
+    phone.webkit = { messageHandlers: { omfpServers: { postMessage: (body: unknown) => requests.push(body) } } };
+    const test = column();
+    await test.user.click(within(screen.getByTestId("sidebar")).getByRole("button", { name: "Switch server" }));
+    act(() => {
+      test.host.commands.run("cmdline.open");
+    });
+    await test.user.type(screen.getByTestId("command-line-input"), "servers{Enter}");
+    await waitFor(() => expect(requests).toEqual(["show", "show"]));
+    phone.webkit = { messageHandlers: {} };
+    expect(test.host.commands.resolve("window.servers", [])).toBeUndefined();
+  } finally {
+    if (previous === undefined) delete phone.webkit;
+    else phone.webkit = previous;
+  }
+});
+
+// spec: UI-2119
+test("older apps and ordinary browsers have no phone picker", () => {
+  const test = column();
+  expect(screen.queryByRole("button", { name: "Switch server" })).toBeNull();
+  expect([...test.host.commands.list()].some(({ id }) => id === "window.servers")).toBe(false);
+  expect(test.host.commands.resolve("window.servers", [])).toBeUndefined();
+});
 
 describe("the context menu", () => {
   // spec: UI-314, UI-315, UI-316
@@ -280,13 +310,13 @@ describe("the context menu", () => {
     ]);
   });
 
-  // spec: UI-315, UI-316
+  // spec: UI-315, UI-316, UI-2114
   test("a thread's menu acts on the thread clicked, not the selected one", async () => {
     const test = column();
     expect(fireEvent.contextMenu(row("t1"), { clientX: 5, clientY: 5 })).toBe(false);
     expect(screen.getByTestId("context-menu").dataset.target).toBe("thread");
     // Unarchive is offered on archived threads only.
-    expect(titles()).toEqual(["Archive", "Copy conversation", "Export"]);
+    expect(titles()).toEqual(["Archive", "Open in a new window", "Copy conversation", "Export"]);
     await test.user.click(item("Archive"));
     await waitFor(() =>
       expect(test.client.callsTo("threads.archive").map((call) => call.params)).toEqual([{ threadId: "t1" }]),
@@ -297,6 +327,25 @@ describe("the context menu", () => {
     test.flush();
     expect(test.host.commands.resolve("thread.unarchive", [], ["t3"])?.id).toBe("thread.unarchive");
     expect(test.host.commands.resolve("thread.archive", [], ["t3"])).toBeUndefined();
+    // A window of its own (UI-2114), unless the iOS app has no further ones.
+    const opened: string[] = [];
+    const { open } = window;
+    const page = window as { omfpIos?: unknown };
+    window.open = (url) => {
+      opened.push(String(url));
+      return null;
+    };
+    try {
+      expect((await runRequested(test.host, "thread.openWindow", ["t3"])).kind).toBe("ran");
+      expect(opened.map((url) => new URL(url).pathname + new URL(url).hash)).toEqual(["/#thread=t3"]);
+      page.omfpIos = { keyboard: false, windows: true };
+      expect(test.host.commands.resolve("thread.openWindow", [], ["t3"])?.id).toBe("thread.openWindow");
+      page.omfpIos = { keyboard: false, windows: false };
+      expect(test.host.commands.resolve("thread.openWindow", [], ["t3"])).toBeUndefined();
+    } finally {
+      window.open = open;
+      delete page.omfpIos;
+    }
     // A thread the window does not know is no thread, never the selected one.
     expect(test.host.commands.resolve("thread.delete", [], ["gone"])).toBeUndefined();
     // The `:` line and agents pass the id along: the selected thread is live, the one named archived.
@@ -335,7 +384,7 @@ describe("the context menu", () => {
       test.host.commands.run("menu.open");
     });
     expect(test.host.window.get(ERRORS).map(({ text }) => text)).toEqual([
-      "The focus is on nothing with a menu: focus a message (j and k), a file or a thread",
+      "Focus a message (j and k), a web link, a file or a thread to open its menu",
     ]);
     expect(screen.queryByTestId("context-menu")).toBeNull();
 
@@ -384,6 +433,87 @@ describe("the context menu", () => {
   });
 });
 
+describe("links in a message", () => {
+  const href = "https://example.org:8443/path?q=two%20words&lang=en#part";
+  const linked = () => transcript(null, `[**Read more**](${href})`);
+  afterEach(() => {
+    Reflect.deleteProperty(window, "omfpOpenExternal");
+    Reflect.deleteProperty(window, "omfpOwnMenus");
+    window.getSelection()?.removeAllRanges();
+  });
+
+  // spec: UI-2162, UI-314
+  test("a nested label opens its original destination only on request, through the desktop bridge", async () => {
+    const opened: string[] = [];
+    Object.assign(window, { omfpOwnMenus: true, omfpOpenExternal: (url: string) => opened.push(url) });
+    const test = linked();
+    const inner = screen.getByText("Read more");
+    expect(fireEvent.contextMenu(inner, { shiftKey: true })).toBe(true);
+    expect(screen.queryByTestId("context-menu")).toBeNull();
+    expect(fireEvent.contextMenu(inner)).toBe(false);
+    expect(titles()).toEqual(["Open link in browser", "Copy link"]);
+    expect(opened).toEqual([]);
+    screen.getByRole("link", { hidden: true }).setAttribute("href", "https://changed.example/");
+    await test.user.click(item("Open link in browser"));
+    expect(opened).toEqual([href]);
+  });
+
+  // spec: UI-2162, UI-2161
+  test("Copy on a highlighted link copies the label while Copy link copies its address", async () => {
+    Object.assign(window, { omfpOwnMenus: true });
+    const test = linked();
+    const inner = screen.getByText("Read more");
+    select(inner);
+    fireEvent.contextMenu(inner);
+    expect(titles()).toEqual(["Copy", "Open link in browser", "Copy link"]);
+    await test.user.click(item("Copy"));
+    expect(await navigator.clipboard.readText()).toBe("Read more");
+    select(inner);
+    fireEvent.contextMenu(inner);
+    await test.user.click(item("Copy link"));
+    await waitFor(async () => expect(await navigator.clipboard.readText()).toBe(href));
+  });
+
+  // spec: UI-2162, UI-317
+  test("the focused link opens an isolated tab when there is no desktop bridge", async () => {
+    const test = linked();
+    const open = spyOn(window, "open").mockReturnValue(null);
+    try {
+      act(() => screen.getByRole("link").focus());
+      act(() => {
+        test.host.commands.run("menu.open");
+      });
+      await test.user.click(item("Open link in browser"));
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(open).toHaveBeenCalledWith(href, "_blank", "noopener");
+    } finally {
+      open.mockRestore();
+    }
+  });
+
+  // spec: UI-2162, UI-314
+  test("internal, malformed and non-web destinations cannot acquire browser actions from their label", async () => {
+    const test = linked();
+    const link = screen.getByRole("link");
+    const inner = screen.getByText("Read more");
+    inner.textContent = href;
+    for (const target of [
+      "#thread=t1",
+      "/doc",
+      location.origin,
+      "omfp://thread/t1",
+      "file:///a",
+      "javascript:void(0)",
+      "http://[",
+    ]) {
+      link.setAttribute("href", target);
+      fireEvent.contextMenu(inner);
+      expect(screen.getByTestId("context-menu").dataset.target).toBe("message");
+      await test.user.keyboard("{Escape}");
+    }
+  });
+});
+
 describe("in a window answering every right click", () => {
   /** The engine's editing commands run: each command, then the focused element's test id and the selected text. */
   let ran: string[][] = [];
@@ -411,6 +541,8 @@ describe("in a window answering every right click", () => {
   afterEach(() => {
     Reflect.deleteProperty(window, "omfpOwnMenus");
     Reflect.deleteProperty(document, "execCommand");
+    Reflect.deleteProperty(navigator, "clipboard");
+    Reflect.deleteProperty(navigator, "userActivation");
     window.getSelection()?.removeAllRanges();
   });
 
@@ -485,14 +617,15 @@ describe("in a window answering every right click", () => {
     expect(ran.at(-1)?.slice(0, 2)).toEqual(["copy", "mail"]);
   });
 
-  // spec: UI-1006
-  test("selected text gets the text menu's Copy, even on a message, copying what the right click had selected", async () => {
+  // spec: UI-1006, UI-2161
+  test("without the Clipboard API the engine copies the restored selection on a message", async () => {
     const test = page(
       <div data-omfp-message="0" data-testid="message">
         first answer
       </div>,
     );
     const message = screen.getByTestId("message");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
     select(message);
     expect(fireEvent.contextMenu(message, { clientX: 5, clientY: 5 })).toBe(false);
     expect(screen.getByTestId("context-menu").dataset.target).toBe("text");
@@ -503,10 +636,100 @@ describe("in a window answering every right click", () => {
     expect(test.host.window.get(ERRORS)).toEqual([]);
   });
 
-  // spec: UI-1006
-  test("an editing command the window refuses says so", async () => {
+  // spec: UI-2161, UI-1006
+  test("Copy keeps a partial reply across a right press, a focus change and a replaced text node", async () => {
+    const test = transcript();
+    const answer = screen.getByText("first answer");
+    const node = answer.firstChild;
+    if (!(node instanceof Text)) throw new Error("Expected the reply paragraph to contain text");
+    const range = document.createRange();
+    range.setStart(node, 5);
+    range.setEnd(node, 10);
+    window.getSelection()?.addRange(range);
+    const click = { button: 2, clientX: 40, clientY: 50 };
+    fireEvent.pointerDown(answer, { ...click, pointerType: "mouse" });
+    window.getSelection()?.removeAllRanges();
+    expect(fireEvent.contextMenu(answer, click)).toBe(false);
+    expect(titles()).toEqual(["Copy"]);
+    node.replaceWith("the reply was redrawn");
+    select(messages()[0] as HTMLElement);
+    await test.user.click(item("Copy"));
+    expect(await navigator.clipboard.readText()).toBe(" answ");
+    expect(ran).toEqual([]);
+    expect(test.host.window.get(ERRORS)).toEqual([]);
+
+    // Another press without a selection still offers the normal message commands.
+    window.getSelection()?.removeAllRanges();
+    fireEvent.contextMenu(messages()[0] as HTMLElement, click);
+    expect(screen.getByTestId("context-menu").dataset.target).toBe("message");
+  });
+
+  // spec: UI-2161
+  test("a cancelled press cannot leave another right click a stale selection", () => {
+    transcript();
+    const answer = screen.getByText("first answer");
+    select(answer);
+    fireEvent.pointerDown(answer, { pointerType: "mouse", button: 2 });
+    fireEvent.pointerCancel(answer);
+    window.getSelection()?.removeAllRanges();
+    fireEvent.contextMenu(answer);
+    expect(screen.getByTestId("context-menu").dataset.target).toBe("message");
+  });
+
+  // spec: UI-2161
+  test("without a user gesture the desktop menu cannot write the selection", async () => {
+    const test = transcript();
+    const answer = screen.getByText("first answer");
+    select(answer);
+    const write = spyOn(navigator.clipboard, "writeText");
+    Object.defineProperty(navigator, "userActivation", { configurable: true, value: { isActive: false } });
+    try {
+      fireEvent.contextMenu(answer);
+      await test.user.click(item("Copy"));
+      expect(write).not.toHaveBeenCalled();
+      expect(ran).toEqual([]);
+      expect(test.host.window.get(ERRORS).map(({ text }) => text)).toEqual(["Copy did nothing: the window refused it"]);
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  // spec: UI-2161
+  test("a refused selection copy never tries a different clipboard action or discloses the text", async () => {
+    const test = transcript();
+    const answer = screen.getByText("first answer");
+    select(answer);
+    const write = spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied: first answer"));
+    try {
+      fireEvent.contextMenu(answer);
+      await test.user.click(item("Copy"));
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(write).toHaveBeenCalledWith("first answer");
+      expect(ran).toEqual([]);
+      expect(test.host.window.get(ERRORS).map(({ text }) => text)).toEqual(["Copy did nothing: the window refused it"]);
+    } finally {
+      write.mockRestore();
+    }
+  });
+
+  // spec: UI-2161
+  test("without the Clipboard API a changed selection cannot reach the native copy command", async () => {
+    const test = page(<p data-testid="text">first answer</p>);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+    const answer = screen.getByTestId("text");
+    select(answer);
+    fireEvent.contextMenu(answer);
+    answer.replaceChildren("another answer");
+    await test.user.click(item("Copy"));
+    expect(ran).toEqual([]);
+    expect(test.host.window.get(ERRORS).map(({ text }) => text)).toEqual(["Copy did nothing: the window refused it"]);
+  });
+
+  // spec: UI-1006, UI-2161
+  test("without the Clipboard API a refused editing command says so", async () => {
     answer = false;
     const test = page(<p data-testid="text">first answer</p>);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
     select(screen.getByTestId("text"));
     fireEvent.contextMenu(screen.getByTestId("text"), { clientX: 5, clientY: 5 });
     await test.user.click(item("Copy"));

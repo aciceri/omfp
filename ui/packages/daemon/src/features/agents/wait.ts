@@ -8,7 +8,7 @@
  * card, DMN-911), failed or stopped, and after its timeout.
  */
 
-import type { AgentMessage, ThreadState } from "@omfp/core";
+import { type AgentMessage, activity, type ThreadState } from "@omfp/core";
 import type { KernelContext } from "../../kernel/context.ts";
 import { Params } from "../../kernel/errors.ts";
 import type { ThreadRuntime } from "../../kernel/threads.ts";
@@ -60,7 +60,7 @@ export class SettledTimes {
       this.#at.set(thread.id, Date.now());
     });
     k.threads.onEvent((thread, event) => {
-      if (event.kind === "pi" && event.event.type === "agent_settled") {
+      if (activity(event)?.type === "agent_settled") {
         this.#at.set(thread.id, Date.now());
         this.#interrupted.delete(thread.id);
         this.#end(thread.id, "done");

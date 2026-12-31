@@ -1,30 +1,36 @@
 /** L4: `omfp:composer` (queue chips and composer) over recorded fixtures. */
 
 import { afterEach, describe, expect, test } from "bun:test";
+import { CallError, type CallMethod } from "@omfp/client";
 import type { JsonObject, ThreadEvent } from "@omfp/core";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createKeyHandler } from "../../../src/keymap/handler.ts";
 import {
+  type Draft,
   draftKey,
   ERRORS,
+  expandPastes,
   FOCUS_COMPOSER,
   FRAME_LAYOUT,
   type OmfpHost,
   SELECTED_THREAD,
 } from "../../../src/sdk/index.ts";
+import { IOS_CHANGED } from "../../../src/sdk/ios-app.ts";
 import { FILE_QUERY_DELAY_MS } from "../../../src/widgets/chat/completion.tsx";
 import { ChatWidget, ComposerWidget } from "../../../src/widgets/chat/index.ts";
 import { DEFAULT_BINDINGS } from "../../support/fixtures.ts";
 import type { FakeClient } from "../../support/host.tsx";
 import { PointerMedia } from "../../support/pointer.ts";
 import { installResizeObserver, resize } from "../../support/resize.ts";
-import { candidates, eventsUntil, fixtureEvents, isEvent } from "./fixtures.ts";
+import { Uploads, zipFile } from "../../support/uploads.ts";
+import { candidates, eventsUntil, fixtureEvents, isEvent, summary } from "./fixtures.ts";
 import { ManualClock, renderThread, THREAD } from "./harness.tsx";
 
 let removeKeymap: (() => void) | undefined;
 
 afterEach(() => {
+  Uploads.restore();
   removeKeymap?.();
   removeKeymap = undefined;
   cleanup();
@@ -86,6 +92,262 @@ function activeEditEvents(): ThreadEvent[] {
 }
 
 describe("composer", () => {
+  // spec: UI-1967, UI-060, UI-061
+  test("both buttons light up for a real draft and go quiet after the keyboard takes it", async () => {
+    const { client } = renderThread(<ComposerWidget />, busyEvents());
+    const buttons = () => ["send", "send-alternative"].map((id) => screen.getByTestId<HTMLButtonElement>(id).disabled);
+    expect(buttons()).toEqual([true, true]);
+    await userEvent.type(input(), "   {Enter}");
+    expect(buttons()).toEqual([true, true]);
+    expect(client.callsTo("thread.prompt")).toHaveLength(0);
+    await userEvent.keyboard("hello");
+    expect(buttons()).toEqual([false, false]);
+    await userEvent.keyboard("{Enter}");
+    expect(buttons()).toEqual([true, true]);
+    expect(client.callsTo("thread.prompt")).toHaveLength(1);
+  });
+
+  // spec: UI-1968, UI-060
+  test("Enter and a second submit in the same render send once, with feedback up to and after the receipt", async () => {
+    const clock = new ManualClock(0);
+    const { client } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"), clock);
+    await userEvent.type(input(), "hello");
+    act(() => {
+      fireEvent.keyDown(input(), { key: "Enter" });
+      fireEvent.submit(screen.getByTestId("composer"));
+    });
+    expect(client.callsTo("thread.prompt")).toHaveLength(1);
+    expect(input().value).toBe("");
+    expect(document.activeElement === input()).toBe(true);
+    const status = screen.getByTestId("send-status");
+    expect(status.getAttribute("role")).toBe("status");
+    expect(status.textContent).toBe("Sending…");
+    act(() => clock.advance(15_000));
+    expect(status.textContent).toBe("Sending…");
+    await act(async () => client.callsTo("thread.prompt")[0]?.resolve({ agentInvoked: true, promptId: "a" }));
+    expect(status.textContent).toBe("Sent");
+    act(() => clock.advance(2_000));
+    expect(status.textContent).toBe("");
+  });
+
+  // spec: UI-1968, UI-064, UI-061
+  test("two sends stay visible in their chat when the second reply comes first", async () => {
+    const { client, flush, host } = renderThread(<ComposerWidget />, busyEvents());
+    const status = () => screen.getByTestId("send-status").textContent;
+    await userEvent.type(input(), "first{Enter}second");
+    await userEvent.click(screen.getByTestId("send-alternative"));
+    expect(status()).toBe("Sending 2 messages…");
+    act(() => host.window.set(SELECTED_THREAD, "02T"));
+    client.thread("02T", fixtureEvents("text_reply"));
+    flush();
+    expect(status()).toBe("");
+    await act(async () => client.callsTo("thread.prompt")[1]?.resolve({ agentInvoked: true, promptId: "b" }));
+    expect(status()).toBe("");
+    act(() => host.window.set(SELECTED_THREAD, THREAD));
+    client.thread(THREAD, busyEvents());
+    flush();
+    expect(status()).toBe("Sending…");
+    await userEvent.type(input(), "third");
+    await act(async () => client.callsTo("thread.prompt")[0]?.reject(new Error("refused")));
+    expect(status()).toBe("");
+    expect(input().value).toBe("first\n\nthird");
+    expect(screen.getByTestId<HTMLButtonElement>("send").disabled).toBe(false);
+  });
+
+  // spec: UI-1968, UI-064, UI-1080, UI-1727, UI-1974, UI-1975
+  test("each pair of replies clears just its own wait and only two acceptances confirm both messages", async () => {
+    const results = ["accepted", "refused", "lost"] as const;
+    for (const first of results) {
+      for (const second of results) {
+        for (const order of [
+          [0, 1],
+          [1, 0],
+        ] as const) {
+          const clock = new ManualClock(0);
+          const { client, host } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"), clock);
+          const status = () => screen.getByTestId("send-status").textContent;
+          const messages = ["one", "two"] as const;
+          for (const message of messages) {
+            fireEvent.change(input(), { target: { value: message } });
+            fireEvent.submit(screen.getByTestId("composer"));
+          }
+          const calls = client.callsTo("thread.prompt");
+          expect(calls.map(({ params }) => params)).toEqual(messages.map((text) => ({ threadId: THREAD, text })));
+          expect(status()).toBe("Sending 2 messages…");
+          const restored = new Set<number>();
+          const errors: string[] = [];
+          for (const index of order) {
+            const result = index === 0 ? first : second;
+            await act(async () => {
+              if (result === "accepted") calls[index]?.resolve({ agentInvoked: true, promptId: messages[index] });
+              else {
+                restored.add(index);
+                errors.push(result === "refused" ? "Message not sent" : "Message may have been sent");
+                calls[index]?.reject(
+                  result === "refused" ? new Error("refused") : new CallError({ kind: "connection_lost" }),
+                );
+              }
+            });
+            const label = index === order[0] ? "Sending…" : errors.length ? "" : "2 messages sent";
+            const reminder = errors.includes("Message may have been sent")
+              ? "This may have been sent. Check this thread."
+              : "";
+            expect(status()).toBe(label + reminder);
+            expect(input().value).toBe(messages.filter((_, n) => restored.has(n)).join("\n\n"));
+            expect(host.window.get(ERRORS).map(({ text }) => text.split(":")[0])).toEqual(errors);
+          }
+          act(() => clock.advance(2_000));
+          expect(status()).toBe(
+            errors.includes("Message may have been sent") ? "This may have been sent. Check this thread." : "",
+          );
+          expect(client.callsTo("thread.prompt")).toHaveLength(2);
+          cleanup();
+        }
+      }
+    }
+  });
+
+  // spec: UI-1975, UI-1727, UI-064
+  test("the reminder stays with the uncertain draft through another refusal and switching chats", async () => {
+    const clock = new ManualClock(0);
+    const { client, host, flush } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"), clock);
+    const status = () => screen.getByTestId("send-status").textContent;
+    await userEvent.type(input(), "first{Enter}second{Enter}");
+    const calls = client.callsTo("thread.prompt");
+    await act(async () => calls[0]?.reject(new CallError({ kind: "connection_lost" })));
+    expect(status()).toContain("Sending…");
+    expect(status()).toContain("This may have been sent. Check this thread.");
+    act(() => host.window.set(SELECTED_THREAD, "02T"));
+    client.thread("02T", fixtureEvents("text_reply"));
+    flush();
+    await act(async () => calls[1]?.reject(new Error("refused")));
+    act(() => {
+      host.window.reset(ERRORS);
+      clock.advance(60_000);
+    });
+    expect(status()).toBe("");
+    act(() => host.window.set(SELECTED_THREAD, THREAD));
+    client.thread(THREAD, fixtureEvents("text_reply"));
+    flush();
+    expect(input().value).toBe("first\n\nsecond");
+    expect(status()).toBe("This may have been sent. Check this thread.");
+    await userEvent.type(input(), " edited");
+    expect(status()).toBe("");
+    expect(client.callsTo("thread.prompt")).toHaveLength(2);
+  });
+
+  // spec: UI-1974, UI-064, UI-357, UI-060
+  test("three failures restore images and paste chips in send order before newer work in all six reply orders", async () => {
+    const message = (name: string): Draft => ({
+      text: `${name} [Paste #1, 1001 chars]`,
+      pastes: [{ id: 1, text: name.repeat(1001) }],
+      images: [{ type: "image", data: btoa(name), mimeType: "image/png" }],
+    });
+    const drafts = ["a", "b", "c"].map(message);
+    const later = { ...message("d"), text: "d [Paste #1, 1001 chars]\n  " };
+    for (const order of [
+      [0, 1, 2],
+      [0, 2, 1],
+      [1, 0, 2],
+      [1, 2, 0],
+      [2, 0, 1],
+      [2, 1, 0],
+    ]) {
+      const { client, host } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+      const key = draftKey(THREAD);
+      for (const draft of drafts) {
+        act(() => host.window.set(key, draft));
+        fireEvent.submit(screen.getByTestId("composer"));
+      }
+      const calls = client.callsTo("thread.prompt");
+      expect(calls).toHaveLength(3);
+      act(() => host.window.set(key, later));
+      const refused = new Set<number>();
+      for (const index of order) {
+        await act(async () => calls[index]?.reject(new Error("refused")));
+        refused.add(index);
+        const expected = [...drafts.filter((_, n) => refused.has(n)), later];
+        const restored = host.window.get(key);
+        expect(expandPastes(restored.text, restored.pastes)).toBe(
+          expected.map((draft) => expandPastes(draft.text, draft.pastes)).join("\n\n"),
+        );
+        expect(restored.images).toEqual(expected.flatMap((draft) => draft.images));
+        expect(restored.pastes).toEqual((expected[0] ?? later).pastes);
+      }
+      cleanup();
+    }
+  });
+
+  // spec: UI-1974, UI-064, UI-1968
+  test("two equal messages and a shell failure keep their places while another chat is open", async () => {
+    const { client, host, flush } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+    const messages = ["same", "!pwd", "same"];
+    for (const value of messages) {
+      fireEvent.change(input(), { target: { value } });
+      fireEvent.submit(screen.getByTestId("composer"));
+    }
+    const calls = client.callsTo("thread.prompt");
+    expect(calls).toHaveLength(3);
+    await act(async () => calls[2]?.reject(new Error("refused")));
+    expect(input().value).toBe("same");
+    act(() => host.window.set(SELECTED_THREAD, "02T"));
+    client.thread("02T", fixtureEvents("text_reply"));
+    flush();
+    fireEvent.change(input(), { target: { value: "different thread" } });
+    await act(async () => calls[0]?.reject(new Error("refused")));
+    await act(async () => calls[1]?.reject(new Error("refused")));
+    expect(input().value).toBe("different thread");
+    act(() => host.window.set(SELECTED_THREAD, THREAD));
+    client.thread(THREAD, fixtureEvents("text_reply"));
+    flush();
+    expect(input().value).toBe(messages.join("\n\n"));
+    expect(screen.getByTestId("send-status").textContent).toBe("");
+  });
+
+  // spec: UI-1974, UI-357, UI-359
+  test("a failed literal paste marker cannot capture the next draft's paste", async () => {
+    const { client, host } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+    const key = draftKey(THREAD);
+    const token = "[Paste #1, 1001 chars]";
+    const pasted = "x".repeat(1001);
+    fireEvent.change(input(), { target: { value: `explain ${token}` } });
+    fireEvent.submit(screen.getByTestId("composer"));
+    act(() => host.window.set(key, { text: `keep ${token}`, pastes: [{ id: 1, text: pasted }], images: [] }));
+    await act(async () => client.callsTo("thread.prompt")[0]?.reject(new Error("refused")));
+    const restored = host.window.get(key);
+    expect(expandPastes(restored.text, restored.pastes)).toBe(`explain ${token}\n\nkeep ${pasted}`);
+    fireEvent.submit(screen.getByTestId("composer"));
+    expect(client.callsTo("thread.prompt")[1]?.params).toEqual({
+      threadId: THREAD,
+      text: `explain ${token}\n\nkeep ${pasted}`,
+    });
+  });
+
+  // spec: UI-1974, UI-064, UI-1727, UI-1975
+  test.each(["editing", "clearing", "resending"])("a late failure respects %s a restored message", async (action) => {
+    const { client } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+    const submit = () => fireEvent.submit(screen.getByTestId("composer"));
+    for (const value of ["one", "two"]) {
+      fireEvent.change(input(), { target: { value } });
+      submit();
+    }
+    const calls = client.callsTo("thread.prompt");
+    await act(async () => calls[0]?.reject(new Error("refused")));
+    expect(input().value).toBe("one");
+    if (action === "resending") {
+      submit();
+      await act(async () => client.callsTo("thread.prompt")[2]?.resolve({ agentInvoked: true, promptId: "retried" }));
+    } else {
+      fireEvent.change(input(), { target: { value: action === "editing" ? "my edit " : "" } });
+    }
+    await act(async () => calls[1]?.reject(new CallError({ kind: "connection_lost" })));
+    expect(input().value).toBe(action === "editing" ? "two\n\nmy edit " : "two");
+    expect(client.callsTo("thread.prompt")).toHaveLength(action === "resending" ? 3 : 2);
+    expect(screen.getByTestId("send-status").textContent).toBe("This may have been sent. Check this thread.");
+    await userEvent.clear(input());
+    expect(screen.getByTestId("send-status").textContent).toBe("");
+  });
+
   // spec: UI-060
   test("multi-line input: Alt+Enter is a newline, Enter sends and clears the draft", async () => {
     const { client } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
@@ -148,13 +410,28 @@ describe("composer", () => {
     ).toEqual(["/zebra Stripes"]);
   });
 
+  // spec: UI-1730
+  test("a native slash command stays on its thread even if Pi would run it in the window", async () => {
+    const test = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+    test.client.index({ threads: [{ ...summary(THREAD), agentMethods: [] }] });
+    test.flush();
+    await userEvent.click(input());
+    await userEvent.keyboard("/compact keep the plan{Enter}");
+    expect(test.client.callsTo("thread.prompt").map((call) => call.params)).toEqual([
+      { threadId: THREAD, text: "/compact keep the plan" },
+    ]);
+    expect(test.client.callsTo("thread.commands")).toHaveLength(0);
+  });
+
   // spec: UI-998, UI-060
   test("a thread without announced commands asks thread.commands once `/` is typed, not when shown", async () => {
     const { client } = renderThread(<ComposerWidget />, []);
     await userEvent.click(input());
     await userEvent.keyboard("hi");
-    // Only the word completion asks while plain words are typed (UI-175).
-    expect(client.calls.filter((call) => call.method !== "workspace.call").map((call) => call.method)).toEqual([]);
+    // Only the word completion (UI-175) and the model switcher (UI-2052) ask while plain words are typed.
+    expect(new Set(client.calls.map((call) => call.method))).toEqual(
+      new Set<CallMethod>(["workspace.call", "thread.models", "thread.thinking_levels", "thread.state"]),
+    );
 
     await userEvent.clear(input());
     await userEvent.keyboard("/");
@@ -196,8 +473,8 @@ describe("composer", () => {
         .getAllByTestId("slash-suggestion")
         .map((item) => [item.textContent, item.getAttribute("aria-disabled")]),
     ).toEqual([
-      ["/login [<provider>] Log in to a provider (:login)", null],
-      ["/logout [<provider>] Log out of a provider (:logout)", null],
+      ["/login [<provider>] Log in to a Pi provider (:login)", null],
+      ["/logout [<provider>] Log out of a Pi provider (:logout)", null],
     ]);
     await userEvent.keyboard("{Tab}");
     expect(input().value).toBe("/login ");
@@ -226,9 +503,9 @@ describe("composer", () => {
     await userEvent.keyboard("/fork{Tab}{Enter}");
     expect(client.callsTo("threads.fork").map((call) => call.params)).toEqual([{ threadId: THREAD }]);
     expect(client.callsTo("thread.prompt")).toEqual([]);
-    // `/model` opens the header's model list: without a header nothing runs it, and the error says so.
-    await userEvent.keyboard("/model{Tab}{Enter}");
-    expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual(["/model: nothing in this window runs it now"]);
+    // `/hotkeys` opens the frame's help: without a frame nothing runs it, and the error says so.
+    await userEvent.keyboard("/hotkeys{Tab}{Enter}");
+    expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual(["/hotkeys: nothing in this window runs it now"]);
     await userEvent.keyboard("/compact soft{Enter}");
     expect(ran.at(-1)).toEqual(["compact", "soft"]);
     expect(client.callsTo("thread.prompt")).toEqual([]);
@@ -292,6 +569,56 @@ describe("composer", () => {
     ]);
     expect(input().value).toBe("hello");
   });
+
+  // spec: UI-1727, UI-1080, PRT-658
+  test("a previous turn of unknown outcome leaves the blocked follow-up in the editor as unsent", async () => {
+    const { client, host } = renderThread(<ComposerWidget />, withCommands());
+    await userEvent.click(input());
+    await userEvent.keyboard("Please carry on{Enter}");
+    const blocked = new CallError({
+      kind: "daemon",
+      error: {
+        code: "thread_failed",
+        message: "The previous turn has an uncertain outcome. Check the original session.",
+        details: { previousEffect: "unknown" },
+      },
+    });
+    await act(async () => client.callsTo("thread.prompt")[0]?.reject(blocked));
+    expect(input().value).toBe("Please carry on");
+    expect(client.callsTo("thread.prompt")).toHaveLength(1);
+    expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual([
+      "Message not sent: The previous turn has an uncertain outcome. Check the original session. (thread_failed)",
+    ]);
+  });
+
+  // spec: UI-064, UI-1727, UI-1968, UI-1975
+  test.each(["hello", "/dirs"])(
+    "a lost reply for %s warns that it may have been sent and keeps both drafts",
+    async (message) => {
+      const { client, host } = renderThread(<ComposerWidget />, withCommands());
+      const unknown = {
+        code: "thread_failed",
+        message: "thread.prompt did not answer",
+        details: { effect: "unknown" },
+      } as const;
+      const failures = [new CallError({ kind: "connection_lost" }), new CallError({ kind: "daemon", error: unknown })];
+      for (const [index, failure] of failures.entries()) {
+        await userEvent.clear(input());
+        await userEvent.click(input());
+        await userEvent.keyboard(message === "/dirs" ? "/dirs{Tab}{Enter}" : "hello{Enter}");
+        expect(screen.getByTestId("send-status").textContent).toBe("Sending…");
+        await userEvent.keyboard("new text");
+        await act(async () => client.callsTo("thread.prompt")[index]?.reject(failure));
+        expect(input().value).toBe(`${message}\n\nnew text`);
+        expect(screen.getByTestId("send-status").textContent).toBe("This may have been sent. Check this thread.");
+        expect(client.callsTo("thread.prompt")).toHaveLength(index + 1);
+      }
+      expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual([
+        "Message may have been sent: the connection was lost before the response arrived. Look at the thread before you send it again.",
+        "Message may have been sent: thread.prompt did not answer (thread_failed). Look at the thread before you send it again.",
+      ]);
+    },
+  );
 
   // spec: UI-732, UI-1711
   test("`@` asks find_file fuzzily once typing pauses; Tab inserts the workspace-relative path", async () => {
@@ -432,10 +759,9 @@ describe("composer", () => {
   test("pasted and dropped images become attachments sent with the prompt", async () => {
     const { client } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
     const png = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "a.png", { type: "image/png" });
-    const text = new File(["hi"], "a.txt", { type: "text/plain" });
     fireEvent.paste(input(), { clipboardData: { files: [png], getData: () => "" } });
     await waitFor(() => expect(screen.getAllByTestId("attachment").length).toBe(1));
-    fireEvent.drop(screen.getByTestId("composer"), { dataTransfer: { files: [png, text] } });
+    fireEvent.drop(screen.getByTestId("composer"), { dataTransfer: { files: [png] } });
     await waitFor(() => expect(screen.getAllByTestId("attachment").length).toBe(2));
     await userEvent.click(screen.getAllByTestId("attachment-remove")[1] as HTMLElement);
     expect(screen.getAllByTestId("attachment").length).toBe(1);
@@ -447,13 +773,14 @@ describe("composer", () => {
     });
   });
 
-  // spec: UI-1270
-  test("the picker opens from the labelled button, attaches images, and reports a mixed selection", async () => {
+  // spec: UI-2092
+  test("the picker opens from the labelled button and takes images and any other files together", async () => {
+    const uploads = new Uploads();
     const { client, host } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
     const picker = screen.getByTestId("composer").querySelector<HTMLInputElement>('input[type="file"]');
     if (!picker) throw new Error("Missing file picker");
     const attach = screen.getByRole("button", { name: "Attach files" });
-    expect(picker.accept).toBe("image/*");
+    expect(picker.accept).toBe("");
     expect(picker.multiple).toBe(true);
     let opens = 0;
     picker.addEventListener("click", () => opens++);
@@ -463,21 +790,99 @@ describe("composer", () => {
     expect(client.callsTo("thread.prompt")).toHaveLength(0);
 
     const png = new File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], "a.png", { type: "image/png" });
-    const text = new File(["hi"], "a.txt", { type: "text/plain" });
-    fireEvent.change(picker, { target: { files: [png, text] } });
+    fireEvent.change(picker, { target: { files: [zipFile("my files.zip"), png, zipFile("gone.zip")] } });
+    expect(uploads.urls).toEqual(["PUT /files/test/01W?name=my%20files.zip", "PUT /files/test/01W?name=gone.zip"]);
+    await userEvent.type(input(), "unpack it");
+    expect(screen.getByTestId("send-status").textContent).toBe("Attaching files…");
+    expect(screen.getByTestId<HTMLButtonElement>("send").disabled).toBe(true);
+    await act(async () => {
+      uploads.keep("/data/uploads/1/my files.zip");
+      uploads.answer(new Response("the disk is full", { status: 507 }));
+    });
     await screen.findByTestId("attachment");
-    expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual([
-      "Cannot attach “a.txt”: only image files are supported.",
-    ]);
+    expect(screen.getAllByTestId("attached-file").map((chip) => chip.textContent)).toEqual(["my files.zip"]);
+    expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual(["Could not attach “gone.zip”: the disk is full"]);
     await userEvent.click(screen.getByTestId("send"));
     expect(client.callsTo("thread.prompt")[0]?.params).toEqual({
       threadId: THREAD,
-      text: "",
+      text: 'unpack it\n\nAttached file: "/data/uploads/1/my files.zip"',
+      images: [{ type: "image", data: "iVBORw==", mimeType: "image/png" }],
+    });
+    expect(screen.queryByTestId("attached-file")).toBeNull();
+  });
+
+  // spec: UI-2092
+  test("a pasted or dropped zip can be removed, sent alone, and comes back when the send is refused", async () => {
+    const uploads = new Uploads();
+    const { client } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+    const files = () => screen.queryAllByTestId("attached-file").map((chip) => chip.textContent);
+    // The file manager also puts the name of a copied file on the clipboard as text.
+    fireEvent.paste(input(), { clipboardData: { files: [zipFile("a.zip")], getData: () => "a.zip" } });
+    await act(async () => uploads.keep("/data/uploads/1/a.zip"));
+    fireEvent.drop(screen.getByTestId("composer"), { dataTransfer: { files: [zipFile("b.zip")] } });
+    await act(async () => uploads.keep("/data/uploads/2/b.zip"));
+    expect(files()).toEqual(["a.zip", "b.zip"]);
+    expect(input().value).toBe("");
+    await userEvent.click(screen.getByRole("button", { name: "Remove a.zip" }));
+    expect(files()).toEqual(["b.zip"]);
+    await userEvent.click(screen.getByTestId("send"));
+    expect(client.callsTo("thread.prompt")[0]?.params).toEqual({
+      threadId: THREAD,
+      text: "Attached file: /data/uploads/2/b.zip",
+    });
+    await act(async () => client.callsTo("thread.prompt")[0]?.reject(new Error("refused")));
+    expect(files()).toEqual(["b.zip"]);
+    expect(input().value).toBe("");
+    await userEvent.click(screen.getByRole("button", { name: "Remove b.zip" }));
+    expect(screen.getByTestId<HTMLButtonElement>("send").disabled).toBe(true);
+  });
+
+  // spec: UI-2092
+  test("a !command with a file is refused and stays in the draft", async () => {
+    const uploads = new Uploads();
+    const { client, host } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+    fireEvent.drop(screen.getByTestId("composer"), { dataTransfer: { files: [zipFile("a.zip")] } });
+    await act(async () => uploads.keep("/data/uploads/1/a.zip"));
+    await userEvent.type(input(), "!ls{Enter}");
+    expect(client.callsTo("thread.prompt")).toHaveLength(0);
+    expect(input().value).toBe("!ls");
+    expect(screen.getAllByTestId("attached-file")).toHaveLength(1);
+    expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual([
+      "A !command takes no files. Remove them, or ask the agent instead.",
+    ]);
+  });
+
+  // spec: UI-060, UI-064, UI-2092, UI-1970
+  test("a thread switch cannot bypass a running image read and send only the text", async () => {
+    const { client, flush, host } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+    const bytes = Promise.withResolvers<ArrayBuffer>();
+    const slow = new File([], "photo.png", { type: "image/png" });
+    Object.defineProperty(slow, "arrayBuffer", { value: () => bytes.promise });
+    await userEvent.type(input(), "look");
+    fireEvent.paste(input(), { clipboardData: { files: [slow], getData: () => "" } });
+    act(() => host.window.set(SELECTED_THREAD, "02T"));
+    client.thread("02T", fixtureEvents("text_reply"));
+    flush();
+    expect(screen.getByTestId("send-status").textContent).toBe("");
+    act(() => host.window.set(SELECTED_THREAD, THREAD));
+    client.thread(THREAD, fixtureEvents("text_reply"));
+    flush();
+    fireEvent.submit(screen.getByTestId("composer"));
+    expect(client.callsTo("thread.prompt")).toHaveLength(0);
+    expect(screen.getByTestId<HTMLButtonElement>("send").disabled).toBe(true);
+    expect(screen.getByTestId("send-status").textContent).toBe("Attaching files…");
+    await act(async () => bytes.resolve(new Uint8Array([0x89, 0x50, 0x4e, 0x47]).buffer));
+    await screen.findByTestId("attachment");
+    expect(screen.getByTestId("send-status").textContent).toBe("");
+    await userEvent.click(screen.getByTestId("send"));
+    expect(client.callsTo("thread.prompt")[0]?.params).toEqual({
+      threadId: THREAD,
+      text: "look",
       images: [{ type: "image", data: "iVBORw==", mimeType: "image/png" }],
     });
   });
 
-  // spec: UI-1270
+  // spec: UI-2092
   test("a slow file read does not send a partial prompt, and a failed read does not discard the other images", async () => {
     const { client, host } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
     const picker = screen.getByTestId("composer").querySelector<HTMLInputElement>('input[type="file"]');
@@ -543,6 +948,26 @@ describe("composer", () => {
     expect(client.callsTo("thread.prompt")[0]?.params).toMatchObject({
       images: [{ type: "image", data: "AQID", mimeType: "image/jpeg" }],
     });
+  });
+
+  // spec: UI-1742
+  test("the busy composer distinguishes a priority draft from live steering", async () => {
+    const test = renderThread(<ComposerWidget />, busyEvents());
+    const set = (agentMethods: string[]) => {
+      test.client.index({ threads: [{ ...summary(THREAD), agentMethods }] });
+      test.flush();
+    };
+    set(["thread.queue.promote"]);
+    expect(screen.getByTestId("send").textContent).toBe("Queue nextenter");
+    await userEvent.click(input());
+    await userEvent.keyboard("Please focus here{Enter}");
+    expect(test.client.callsTo("thread.prompt")[0]?.params).toEqual({
+      threadId: THREAD,
+      text: "Please focus here",
+      behavior: "steer",
+    });
+    set(["thread.steer"]);
+    expect(screen.getByTestId("send").textContent).toBe("Steer nowenter");
   });
 
   // spec: UI-061, UI-148, UI-172
@@ -845,6 +1270,194 @@ describe("queue chips", () => {
     expect(host.announcer.getSnapshot().message).toBe("\u201clater please\u201d is no longer queued");
     expect(screen.getByTestId("queue-chip").getAttribute("aria-busy")).toBe("false");
   });
+
+  // spec: UI-1988
+  test("double-tapping a lingering steer chip on a phone removes it into the composer with its images and focuses it", async () => {
+    const pointer = new PointerMedia(true);
+    try {
+      const clock = new ManualClock(1000);
+      const events: ThreadEvent[] = [
+        ...busyEvents(),
+        { kind: "pi", event: { type: "queue_update", steering: ["Also bro, check this"], followUp: ["after"] } },
+      ];
+      const { client, host } = renderThread(<ComposerWidget />, events, clock);
+      host.window.set(FRAME_LAYOUT, "mobile");
+      host.window.set(draftKey(THREAD), { text: "existing draft", images: [], pastes: [] });
+      const [steerChip] = screen.getAllByTestId("queue-chip");
+      if (steerChip === undefined) throw new Error("Expected steer chip");
+      expect(steerChip.dataset.editable).toBe("true");
+      const textSpan = within(steerChip).getByText("Also bro, check this");
+      const touchTap = (at: number, x = 40, y = 20) => {
+        clock.advance(at - clock.now());
+        fireEvent.pointerDown(textSpan, {
+          pointerId: 1,
+          pointerType: "touch",
+          isPrimary: true,
+          clientX: x,
+          clientY: y,
+        });
+        fireEvent.pointerUp(textSpan, { pointerId: 1, pointerType: "touch", isPrimary: true, clientX: x, clientY: y });
+      };
+      touchTap(1000);
+      expect(client.callsTo("thread.queue.remove")).toHaveLength(0);
+      touchTap(1150, 46, 22);
+      // A browser-synthesized dblclick right after the touch double-tap does not send a second remove.
+      fireEvent.doubleClick(textSpan);
+      const calls = client.callsTo("thread.queue.remove");
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.params).toEqual({ threadId: THREAD, message: "Also bro, check this", queue: "steering" });
+      expect(steerChip.getAttribute("aria-busy")).toBe("true");
+      expect(steerChip.dataset.pending).toBe("edit");
+      const png = { type: "image" as const, data: "iVBORw0KGgo=", mimeType: "image/png" };
+      await act(async () => calls[0]?.resolve({ removed: true, images: [png] }));
+      expect(input().value).toBe("Also bro, check this\n\nexisting draft");
+      expect(host.window.get(draftKey(THREAD)).images).toEqual([png]);
+      expect(document.activeElement === input()).toBe(true);
+      expect(input().selectionStart).toBe(input().value.length);
+      expect(input().selectionEnd).toBe(input().value.length);
+      expect(host.announcer.getSnapshot().message).toBe("Editing \u201cAlso bro, check this\u201d");
+    } finally {
+      pointer.restore();
+    }
+  });
+
+  // spec: UI-1988
+  test("double-clicking a follow-up chip in mobile layout edits it; failed removal keeps the draft", async () => {
+    const pointer = new PointerMedia(false);
+    try {
+      const { client, host } = renderThread(<ComposerWidget />, queuedEvents());
+      act(() => host.window.set(FRAME_LAYOUT, "mobile"));
+      const chip = screen.getByTestId("queue-chip");
+      expect(chip.dataset.editable).toBe("true");
+      // Double-clicking the chip's action buttons never triggers edit.
+      fireEvent.doubleClick(within(chip).getByTestId("queue-remove"));
+      fireEvent.doubleClick(within(chip).getByTestId("queue-promote"));
+      expect(client.callsTo("thread.queue.remove")).toHaveLength(0);
+      // Double-clicking the chip body requests removal and restores only on applied: true.
+      fireEvent.doubleClick(within(chip).getByText("later please"));
+      const first = client.callsTo("thread.queue.remove")[0];
+      expect(first?.params).toEqual({ threadId: THREAD, message: "later please", queue: "followUp" });
+      await act(async () => first?.resolve({ removed: false }));
+      expect(input().value).toBe("");
+      expect(document.activeElement === input()).toBe(false);
+      expect(host.announcer.getSnapshot().message).toBe("\u201clater please\u201d is no longer queued");
+      // When the daemon removes it, the message lands in the composer and focuses it.
+      fireEvent.doubleClick(within(chip).getByText("later please"));
+      const second = client.callsTo("thread.queue.remove")[1];
+      await act(async () => second?.resolve({ removed: true }));
+      expect(input().value).toBe("later please");
+      expect(document.activeElement === input()).toBe(true);
+    } finally {
+      pointer.restore();
+    }
+  });
+
+  // spec: UI-1988
+  test("mouse double-click on desktop, slow/dragged touch taps, and read-only threads do not edit queue chips", () => {
+    const pointer = new PointerMedia(false);
+    try {
+      const clock = new ManualClock(2000);
+      const { client } = renderThread(<ComposerWidget />, queuedEvents(), clock);
+      const chip = screen.getByTestId("queue-chip");
+      expect(chip.dataset.editable).toBeUndefined();
+      // Desktop mouse double-click does nothing.
+      fireEvent.doubleClick(within(chip).getByText("later please"));
+      expect(client.callsTo("thread.queue.remove")).toHaveLength(0);
+      // A drag gesture or two slow touch taps do not trigger edit.
+      const textSpan = within(chip).getByText("later please");
+      fireEvent.pointerDown(textSpan, {
+        pointerId: 2,
+        pointerType: "touch",
+        isPrimary: true,
+        clientX: 10,
+        clientY: 10,
+      });
+      fireEvent.pointerUp(textSpan, { pointerId: 2, pointerType: "touch", isPrimary: true, clientX: 40, clientY: 10 });
+      fireEvent.pointerDown(textSpan, {
+        pointerId: 3,
+        pointerType: "touch",
+        isPrimary: true,
+        clientX: 10,
+        clientY: 10,
+      });
+      fireEvent.pointerUp(textSpan, { pointerId: 3, pointerType: "touch", isPrimary: true, clientX: 10, clientY: 10 });
+      clock.advance(500);
+      fireEvent.pointerDown(textSpan, {
+        pointerId: 4,
+        pointerType: "touch",
+        isPrimary: true,
+        clientX: 10,
+        clientY: 10,
+      });
+      fireEvent.pointerUp(textSpan, { pointerId: 4, pointerType: "touch", isPrimary: true, clientX: 10, clientY: 10 });
+      expect(client.callsTo("thread.queue.remove")).toHaveLength(0);
+    } finally {
+      pointer.restore();
+    }
+
+    cleanup();
+    const touchPointer = new PointerMedia(true);
+    try {
+      const { client, host, flush } = renderThread(<ComposerWidget />, queuedEvents(), new ManualClock(3000));
+      client.index({ threads: [{ ...summary(THREAD), readOnly: true, parentThreadId: "01PARENT" }] });
+      flush();
+      act(() => host.window.set(FRAME_LAYOUT, "mobile"));
+      const chip = screen.getByTestId("queue-chip");
+      expect(chip.dataset.editable).toBeUndefined();
+      fireEvent.doubleClick(within(chip).getByText("later please"));
+      expect(client.callsTo("thread.queue.remove")).toHaveLength(0);
+    } finally {
+      touchPointer.restore();
+    }
+  });
+
+  // spec: UI-2116
+  test("shows a compact pacing summary and collapse toggle when 4+ messages wait or the thread is lagging", async () => {
+    const clock = new ManualClock(130_000);
+    const { client, flush } = renderThread(
+      <ComposerWidget />,
+      [
+        { kind: "process", state: { state: "running" } },
+        { kind: "pi", event: { type: "agent_start" } },
+        {
+          kind: "pi",
+          event: { type: "queue_update", steering: ["urgent"], followUp: ["one", "two", "three"] },
+        },
+      ],
+      clock,
+    );
+    client.index({
+      threads: [
+        {
+          ...summary(THREAD),
+          queue: {
+            steering: 1,
+            followUp: 3,
+            enqueued: 6,
+            processed: 2,
+            oldestAt: 10_000,
+            since: 10_000,
+            lagging: true,
+          },
+        },
+      ],
+    });
+    flush();
+
+    expect(screen.getByTestId("queue-count").textContent).toBe("4 queued");
+    expect(screen.getByTestId("queue-lagging").textContent).toBe("falling behind");
+    expect(screen.getByTestId("queue-pace").textContent).toBe("6 in / 2 out · 2m");
+    expect(screen.getByTestId("queue-pace").getAttribute("title")).toBe("6 in / 2 out · oldest 2m");
+    expect(screen.getAllByTestId("queue-chip")).toHaveLength(4);
+
+    await userEvent.click(screen.getByTestId("queue-toggle"));
+    expect(screen.queryAllByTestId("queue-chip")).toHaveLength(0);
+    expect(screen.getByTestId("queue-toggle").textContent).toBe("Show");
+
+    await userEvent.click(screen.getByTestId("queue-toggle"));
+    expect(screen.getAllByTestId("queue-chip")).toHaveLength(4);
+    expect(screen.getByTestId("queue-toggle").textContent).toBe("Hide");
+  });
 });
 
 describe("the composer's bar by pointer and width", () => {
@@ -861,8 +1474,8 @@ describe("the composer's bar by pointer and width", () => {
     const { client } = renderThread(<ComposerWidget />, busyEvents());
     expect(input().getAttribute("enterkeyhint")).toBe("enter");
     await userEvent.click(input());
-    await userEvent.keyboard("first{Enter}second");
-    expect(input().value).toBe("first\nsecond");
+    await userEvent.keyboard("first.{Shift>}{Enter}{/Shift}{Enter}second");
+    expect(input().value).toBe("first.\n\nsecond");
     expect(client.callsTo("thread.prompt")).toHaveLength(0);
     await userEvent.click(screen.getByTestId("send"));
     await userEvent.click(input());
@@ -871,10 +1484,36 @@ describe("the composer's bar by pointer and width", () => {
     await userEvent.click(input());
     await userEvent.keyboard("keyed{Control>}{Enter}{/Control}");
     expect(client.callsTo("thread.prompt").map((call) => call.params)).toEqual([
-      { threadId: THREAD, text: "first\nsecond", behavior: "steer" },
+      { threadId: THREAD, text: "first.\n\nsecond", behavior: "steer" },
       { threadId: THREAD, text: "later", behavior: "followUp" },
       { threadId: THREAD, text: "keyed", behavior: "followUp" },
     ]);
+  });
+
+  // spec: UI-2110
+  test("Enter sends while the iOS app says a hardware keyboard is attached, and is a new line again without it", async () => {
+    pointer = new PointerMedia(true);
+    const app = window as { omfpIos?: unknown };
+    const attach = (keyboard: boolean) =>
+      act(() => {
+        app.omfpIos = { keyboard, windows: true };
+        window.dispatchEvent(new Event(IOS_CHANGED));
+      });
+    try {
+      const { client } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+      expect(input().getAttribute("enterkeyhint")).toBe("enter");
+      attach(true);
+      expect(input().getAttribute("enterkeyhint")).toBe("send");
+      await userEvent.click(input());
+      await userEvent.keyboard("hello{Enter}");
+      expect(client.callsTo("thread.prompt").map((call) => call.params)).toEqual([{ threadId: THREAD, text: "hello" }]);
+      attach(false);
+      await userEvent.keyboard("one{Enter}two");
+      expect(input().value).toBe("one\ntwo");
+      expect(client.callsTo("thread.prompt")).toHaveLength(1);
+    } finally {
+      delete app.omfpIos;
+    }
   });
 
   // spec: UI-060, UI-421
@@ -923,6 +1562,93 @@ describe("the composer's bar by pointer and width", () => {
       "Abort",
       "Steer nowenter",
     ]);
+  });
+
+  // spec: UI-1770
+  test("a phone opens access for this chat without submitting the draft, and retains a passive badge without a handler", async () => {
+    const { client, flush, host } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+    const harness = {
+      id: "Away",
+      kind: "codex",
+      account: "office",
+      node: "desk",
+      access: "supervised",
+      tools: "native",
+      checksLogin: false,
+    } as const;
+    client.index({ threads: [{ ...summary(THREAD), harness, agentMethods: [] }] });
+    flush();
+    act(() => host.window.set(FRAME_LAYOUT, "mobile"));
+    await userEvent.click(input());
+    await userEvent.keyboard("keep my draft");
+    const pane = within(screen.getByTestId("composer-account"));
+    expect(pane.queryByRole("button")).toBeNull();
+    const seen: (readonly string[])[] = [];
+    let unregister: () => void = () => {};
+    act(() => {
+      unregister = host.commands.register({
+        id: "thread.access",
+        title: "Access",
+        run: (args) => {
+          seen.push(args);
+        },
+      });
+    });
+    await userEvent.click(pane.getByRole("button", { name: /Access.*Supervised/ }));
+    expect(seen).toEqual([[THREAD]]);
+    expect(client.callsTo("thread.prompt")).toHaveLength(0);
+    expect(input().value).toBe("keep my draft");
+    act(unregister);
+    expect(pane.queryByRole("button")).toBeNull();
+  });
+
+  // spec: UI-1762
+  test("a phone keeps the native destination next to its draft and clears it on a Pi thread", async () => {
+    const { client, flush, host } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));
+    const work = {
+      id: "Work",
+      kind: "claude",
+      account: "office",
+      node: "desk",
+      access: "full",
+      tools: "native",
+      checksLogin: true,
+    } as const;
+    const home = { ...work, kind: "codex", account: "personal", node: "laptop", access: "supervised" } as const;
+    client.index({
+      threads: [
+        { ...summary(THREAD), harness: work, agentMethods: [] },
+        { ...summary("02T"), harness: home, agentMethods: [] },
+        summary("03T"),
+      ],
+    });
+    flush();
+    expect(client.model.index.threads.get(THREAD)?.harness?.account).toBe("office");
+    const destination = () => screen.queryByTestId("composer-account")?.textContent;
+    expect(destination()).toBeUndefined();
+    act(() => host.window.set(FRAME_LAYOUT, "mobile"));
+    await userEvent.click(input());
+    await userEvent.keyboard("for Work");
+    expect(screen.getByTestId("composer").dataset.phone).toBe("true");
+    expect(destination()).toBe("Work · Claude Code office on desk Full YOLO");
+    const tone = () =>
+      screen.queryByTestId("composer-account")?.querySelector(".omfp-badge")?.getAttribute("data-tone");
+    expect(tone()).toBe("warning");
+    const open = (id: string) => {
+      act(() => host.window.set(SELECTED_THREAD, id));
+      client.thread(id, fixtureEvents("text_reply"));
+      flush();
+    };
+    open("02T");
+    expect(destination()).toBe("Work · Codex personal on laptop Supervised");
+    expect(tone()).toBe("default");
+    expect(input().value).toBe("");
+    open("03T");
+    expect(destination()).toBeUndefined();
+    open(THREAD);
+    expect(destination()).toBe("Work · Claude Code office on desk Full YOLO");
+    expect(input().value).toBe("for Work");
+    expect(client.callsTo("thread.prompt")).toHaveLength(0);
   });
 
   // spec: UI-1273, UI-421
@@ -1562,5 +2288,87 @@ describe("word completion", () => {
       { workspaceId: "01W", method: "prompts.predict_word", params: { text: "hel", cursor: 3 } },
       { workspaceId: "01W", method: "prompts.predict_word", params: { text: "help", cursor: 4 } },
     ]);
+  });
+});
+
+describe("the keyboard writing the sent message back", () => {
+  const MESSAGE = "Update everything so that we have the best models";
+  /** What the on-screen keyboard leaves in the field, in one event. */
+  const keyboard = (value: string, inputType = "insertText") =>
+    fireEvent(input(), withValue(value, new InputEvent("input", { bubbles: true, inputType })));
+  const withValue = (value: string, event: InputEvent) => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(input(), value);
+    return event;
+  };
+  const onTouch = (coarse: boolean, run: (draft: () => string, clock: ManualClock) => void) => {
+    const pointer = new PointerMedia(coarse);
+    try {
+      const clock = new ManualClock(0);
+      const { host } = renderThread(<ComposerWidget />, fixtureEvents("text_reply"), clock);
+      keyboard(MESSAGE);
+      fireEvent.submit(screen.getByTestId("composer"));
+      run(() => {
+        const { text } = host.window.get(draftKey(THREAD));
+        expect(input().value).toBe(text);
+        return text;
+      }, clock);
+    } finally {
+      pointer.restore();
+    }
+  };
+
+  // spec: UI-2095
+  test("leaves the composer empty, dictation's own corrections included", () => {
+    onTouch(true, (draft, clock) => {
+      clock.advance(30_000);
+      for (const echo of [MESSAGE, `${MESSAGE}. `]) {
+        keyboard(echo);
+        expect(draft()).toBe("");
+      }
+      keyboard("N");
+      keyboard("New text");
+      expect(draft()).toBe("New text");
+    });
+  });
+
+  // spec: UI-2095, UI-2110
+  test("leaves the composer empty on an iPad with a hardware keyboard, whose user may still dictate", () => {
+    const app = window as { omfpIos?: unknown };
+    app.omfpIos = { keyboard: true, windows: true };
+    try {
+      onTouch(true, (draft) => {
+        keyboard(MESSAGE);
+        expect(draft()).toBe("");
+      });
+    } finally {
+      delete app.omfpIos;
+    }
+  });
+
+  // spec: UI-2095
+  test("never drops a paste, an undo, other words or the same words said again", () => {
+    for (const inputType of ["insertFromPaste", "historyUndo"]) {
+      onTouch(true, (draft) => {
+        keyboard(MESSAGE, inputType);
+        expect(draft()).toBe(MESSAGE);
+      });
+      cleanup();
+    }
+    onTouch(true, (draft) => {
+      keyboard(`${MESSAGE} today`);
+      expect(draft()).toBe(`${MESSAGE} today`);
+    });
+    cleanup();
+    onTouch(true, (draft, clock) => {
+      keyboard(MESSAGE);
+      clock.advance(2_001);
+      keyboard(MESSAGE);
+      expect(draft()).toBe(MESSAGE);
+    });
+    cleanup();
+    onTouch(false, (draft) => {
+      keyboard(MESSAGE);
+      expect(draft()).toBe(MESSAGE);
+    });
   });
 });

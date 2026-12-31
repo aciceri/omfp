@@ -394,6 +394,37 @@ describe("model", () => {
     expect(decodeServerFrame(frame([{ mode: "normal", keys: "g t", command: "x", args: [1] }])).ok).toBe(false);
   });
 
+  // spec: PRT-655
+  test("a reconnect restores presets, keymap changes preserve them and malformed presets cannot install", () => {
+    const model = new Model();
+    const topic = viewsTopic("01W");
+    model.track(topic);
+    const preset = { id: "night", title: "Night", command: "window.theme", args: ["dark"] };
+    const palette = { revision: "initial", actions: [preset], canUndo: false };
+    const older = { widgets: [], stored: {} };
+    expect(model.applySubscribed(topic, snapshot("v1", 0, { ...older, palette })).ok).toBe(true);
+    preset.title = "Renamed";
+    preset.args[0] = "changed";
+    const saved = model.views.get("01W")?.palette;
+    expect(saved?.actions[0]?.title).toBe("Night");
+    expect(saved?.actions[0]?.args).toEqual(["dark"]);
+    const frame = { type: "event", topic, epoch: "v1", seq: 1, event: { kind: "views_keymap", keymap: [] } } as const;
+    expect(model.applyEvent({ ...frame, event: { kind: "views_keymap", keymap: [] } })).toBe("applied");
+    expect(model.views.get("01W")?.palette).toEqual(saved);
+    const update = (palette: unknown) => decodeServerFrame({ ...frame, seq: 2, event: { ...frame.event, palette } });
+    const parsed = update(palette);
+    if (!parsed.ok || parsed.value.type !== "event") throw new Error("expected valid preset update");
+    preset.title = "Changed after decoding";
+    expect(model.applyEvent(parsed.value)).toBe("applied");
+    expect(model.views.get("01W")?.palette?.actions[0]?.title).toBe("Renamed");
+    const invalid = { ...palette, actions: [{ ...preset, command: "quick.recursive" }] };
+    expect(update(invalid).ok).toBe(false);
+    expect(update(null).ok).toBe(false);
+    expect(model.applySubscribed(topic, snapshot("v2", 0, { ...older, palette: invalid })).ok).toBe(false);
+    expect(model.applySubscribed(topic, snapshot("v3", 0, older)).ok).toBe(true);
+    expect(model.views.get("01W")?.palette).toBeUndefined();
+  });
+
   // spec: PRT-095
   test("the init versions: the index and views topics follow them; snapshots without one have none", () => {
     const model = new Model();
@@ -505,6 +536,25 @@ describe("model", () => {
     expect(decodeServerFrame(changed(1)).ok).toBe(true);
     expect(decodeServerFrame(changed(null)).ok).toBe(false);
     expect(decodeServerFrame(changed(1.5)).ok).toBe(false);
+  });
+
+  // spec: PRT-670
+  test("the page served and a waiting update: the index follows them, and refuses a malformed status", () => {
+    const model = new Model();
+    model.track(INDEX_TOPIC);
+    expect(model.applySubscribed(INDEX_TOPIC, snapshot("i1", 1, indexState())).ok).toBe(true);
+    expect(model.index.release).toBeNull();
+    const release = { web: "aa", pending: { title: "Faster search" } };
+    expect(model.applyEvent(indexFrame("i1", 2, { kind: "release_changed", release }))).toBe("applied");
+    expect(model.index.release).toEqual(release);
+    const broken = {
+      ...indexFrame("i1", 3, { kind: "release_changed", release }),
+      event: { kind: "release_changed", release: { web: 1 } },
+    };
+    expect(decodeServerFrame(broken).ok).toBe(false);
+    expect(
+      model.applySubscribed(INDEX_TOPIC, snapshot("i2", 1, { ...indexState(), release: { web: null, pending: 1 } })).ok,
+    ).toBe(false);
   });
 
   // spec: DMN-290, UI-640
@@ -682,6 +732,60 @@ describe("model", () => {
     const chunkBounded = model.terminals.get("01TERMINAL");
     expect(chunkBounded?.scrollback.length).toBe(TERMINAL_CHUNKS_LIMIT);
     expect(chunkBounded?.dropped).toBe(1 + TERMINAL_BYTES_LIMIT);
+  });
+
+  // spec: PRT-637
+  test("a snapshot is taken only when every field its shape names has that type, however deep", () => {
+    const run = { id: "01RUN", workspaceId: "01W", trigger: "manual", startedAt: 5, status: "running" };
+    const view = {
+      name: "deploy",
+      job: { trigger: "manual", missed: "skip", restart: "always", enabled: true },
+      status: "idle",
+    };
+    const job = { id: "01JOB", workspaceId: "01W", command: "make", startedAt: 5, status: { state: "running" } };
+    const exited = { state: "exited", endedAt: 9, code: "1" };
+    const jobs = (changed: object) => ({ jobs: [{ ...view, ...changed }] });
+    const refused: [string, unknown][] = [
+      [jobsTopic("01W"), jobs({ status: "exploded" })],
+      [jobsTopic("01W"), jobs({ job: { ...view.job, restart: "sometimes" } })],
+      [jobsTopic("01W"), jobs({ job: { ...view.job, prompt: { text: "go", thread: "another" } } })],
+      [jobsTopic("01W"), jobs({ run: { ...run, status: "exploded" } })],
+      [jobsTopic("01W"), jobs({ lastRun: { ...run, trigger: "whim" } })],
+      [jobsTopic("01W"), jobs({ run: { ...run, startedBy: { kind: "nobody" } } })],
+      [jobsTopic("01W"), jobs({ run: { ...run, startedBy: { kind: "thread" } } })],
+      [jobTopic("01JOB"), { job, lines: [{ stream: "stdin", text: "" }], dropped: 0 }],
+      [jobTopic("01JOB"), { job: { ...job, status: exited }, lines: [], dropped: 0 }],
+      [
+        terminalTopic("01T"),
+        { terminal: { ...job, cwd: "/w", cols: 80, rows: 24, status: exited }, scrollback: [], dropped: 0 },
+      ],
+    ];
+    for (const [topic, state] of refused) {
+      const model = new Model();
+      model.track(topic);
+      const result = model.applySubscribed(topic, snapshot("e1", 1, state));
+      expect(result.ok === false && result.error.kind, JSON.stringify(state)).toBe("snapshot");
+    }
+    // The events of those topics go by their shapes too.
+    const frame = (topic: string, event: unknown) =>
+      decodeServerFrame({ type: "event", topic, epoch: "e1", seq: 2, event });
+    expect(frame(jobsTopic("01W"), { kind: "run_started", run }).ok).toBe(true);
+    expect(frame(jobsTopic("01W"), { kind: "run_started", run: { ...run, status: "exploded" } }).ok).toBe(false);
+    expect(frame(jobsTopic("01W"), { kind: "job_updated", job: { ...view, status: "exploded" } }).ok).toBe(false);
+    expect(frame(jobTopic("01JOB"), { kind: "job_exited", endedAt: 9, code: "1" }).ok).toBe(false);
+    expect(frame(terminalTopic("01T"), { kind: "output", data: "not base64!" }).ok).toBe(false);
+    // With those fields right the state is taken, without what no shape names.
+    const model = new Model();
+    model.track(jobsTopic("01W"));
+    const taken = {
+      jobs: [{ ...view, run: { ...run, startedBy: { kind: "thread", threadId: "01T" }, more: 1 } }],
+      more: 2,
+    };
+    expect(model.applySubscribed(jobsTopic("01W"), snapshot("e1", 1, taken)).ok).toBe(true);
+    expect(model.workspaceJobs.get("01W")?.state as unknown).toEqual({
+      jobs: [{ ...view, run: { ...run, startedBy: { kind: "thread", threadId: "01T" } } }],
+      error: null,
+    });
   });
 
   // spec: PRT-200
@@ -866,5 +970,46 @@ describe("model", () => {
     model.applySubscribed(TOPIC, snapshot("e2", 1, replay(events)));
 
     expect(view(model).closed).toEqual([]);
+  });
+
+  // spec: PRT-746
+  test("decodes ThreadSummary.queue when valid and rejects malformed queue summaries", () => {
+    const queue = {
+      steering: 1,
+      followUp: 3,
+      enqueued: 5,
+      processed: 1,
+      oldestAt: 1_700_000_000_000,
+      since: 1_700_000_000_000,
+      lagging: true,
+    };
+    const ok = decodeServerFrame(
+      indexFrame("i1", 1, {
+        kind: "thread_upserted",
+        thread: { ...summary(THREAD, "slow"), queue },
+      }),
+    );
+    expect(ok.ok).toBe(true);
+    if (ok.ok && ok.value.type === "event") {
+      const event = ok.value.event as { kind: string; thread?: { queue?: unknown } };
+      expect(event.thread?.queue).toEqual(queue);
+    }
+
+    for (const bad of [
+      { ...queue, steering: 0, followUp: 0 },
+      { ...queue, followUp: -1 },
+      { ...queue, enqueued: 1.5 },
+      { ...queue, oldestAt: "now" },
+      { ...queue, lagging: "yes" },
+      "bad",
+    ]) {
+      const rejected = decodeServerFrame(
+        indexFrame("i1", 2, {
+          kind: "thread_upserted",
+          thread: { ...summary(THREAD, "slow"), queue: bad as never },
+        }),
+      );
+      expect(rejected.ok).toBe(false);
+    }
   });
 });

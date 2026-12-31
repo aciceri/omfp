@@ -17,8 +17,10 @@
 
 import { isObject } from "@omfp/core";
 import {
+  EFFECT_UNKNOWN,
   type ErrorBody,
   type HelloParams,
+  isThreadCreation,
   type MethodName,
   type ParamsOf,
   PROTOCOL_VERSION,
@@ -26,6 +28,7 @@ import {
   type Response,
   type ResultOf,
   type ServerFrame,
+  type ThreadCreation,
   type Topic,
   type TransientFrame,
   type WindowRequestFrame,
@@ -57,6 +60,25 @@ export const SUBSCRIBE_PROBE_MS = 30_000;
 /** 500 ms, doubling, capped at 10 s. */
 export const DEFAULT_BACKOFF: Backoff = { initialMs: 500, maxMs: BACKOFF_CAP_MS };
 
+/**
+ * When a quiet connection is taken for dead (UI-1850). A phone that changes networks or sleeps is told nothing: its
+ * socket stays open and silent. All in milliseconds.
+ */
+export interface Liveness {
+  /** How long the connection may be silent before the client asks for a sign of life. */
+  readonly quietMs: number;
+  /** How long any frame may then take to arrive. */
+  readonly answerMs: number;
+  /** The same while a request is unanswered: on a slow link the sign of life waits behind a large answer, of which a
+   * browser shows nothing until it is whole. Hanging up would only start that answer over. */
+  readonly busyMs: number;
+  /** How long a connection may take from its opening to the daemon's hello. */
+  readonly openMs: number;
+}
+
+/** For a window that may be on a mobile network. */
+export const MOBILE_LIVENESS: Liveness = { quietMs: 20_000, answerMs: 15_000, busyMs: 90_000, openMs: 30_000 };
+
 /** Delay before reconnect attempt `attempt` (1 for the first retry). */
 export function backoffDelay(backoff: Backoff, attempt: number): number {
   // 2^30 already exceeds any cap; the bound keeps `0 · 2^n` finite.
@@ -79,6 +101,13 @@ export type CallFailure =
   | { kind: "codec"; message: string }
   /** The daemon's `system.hello` did not list the method (`HelloResult.methods`): it was not sent. */
   | { kind: "unsupported"; method: string };
+
+/** Whether what a failed call asked for may have been done all the same: its answer was lost, or never came. */
+export function effectUnknown(failure: CallFailure): boolean {
+  if (failure.kind !== "daemon") return failure.kind === "connection_lost";
+  const { details } = failure.error;
+  return isObject(details) && details.effect === EFFECT_UNKNOWN.effect;
+}
 
 function describeFailure(failure: CallFailure): string {
   switch (failure.kind) {
@@ -108,6 +137,9 @@ export class CallError extends Error {
   }
 }
 
+/** The id a sign of life asks about: never a request's own (`c<n>`), so its answer changes nothing. */
+const LIFE_SIGN = "alive";
+
 /** Methods the session sends itself. */
 export type SessionMethod = "system.hello" | "subscribe" | "unsubscribe" | "watch" | "subscribe.pending";
 
@@ -132,6 +164,8 @@ export interface ClientOptions {
   readonly client: string;
   /** Default: {@link DEFAULT_BACKOFF}. */
   readonly backoff?: Backoff;
+  /** Default: none, a silent connection is trusted until its transport reports it closed. */
+  readonly liveness?: Liveness;
   /** Default: {@link systemTimer}. */
   readonly timer?: Timer;
 }
@@ -139,6 +173,7 @@ export interface ClientOptions {
 interface Call {
   readonly method: MethodName;
   readonly params: unknown;
+  readonly onThreadStart?: (threadId: string) => void;
   readonly resolve: (result: unknown) => void;
   readonly reject: (error: CallError) => void;
 }
@@ -146,7 +181,7 @@ interface Call {
 /** What a sent request waits for. */
 type Pending =
   | { kind: "hello" }
-  | { kind: "call"; call: Call }
+  | { kind: "call"; call: Call; notified?: true }
   | { kind: "subscribe"; topic: Topic }
   | { kind: "unsubscribe" }
   | { kind: "watch" };
@@ -165,6 +200,8 @@ class Link {
   readonly subscribing = new Map<Topic, string>();
   /** Cancels the next probe of each topic's pending subscribe (PRT-631). */
   readonly probes = new Map<Topic, () => void>();
+  /** Cancels the next step of the connection's {@link Liveness}. */
+  cancelWatch: (() => void) | undefined;
   /** Stops waiting for `topic`'s subscribe answer and cancels future probes. */
   settle(topic: Topic): void {
     const request = this.subscribing.get(topic);
@@ -214,6 +251,7 @@ export class Client {
   readonly #timer: Timer;
   readonly #hello: HelloParams;
   readonly #backoff: Backoff;
+  readonly #liveness: Liveness | undefined;
   readonly #model = new Model();
   readonly #hub = new ChangeHub(() => this.#model.revision);
   readonly #done: Promise<void>;
@@ -234,7 +272,14 @@ export class Client {
     this.#connector = options.connector;
     this.#timer = options.timer ?? systemTimer;
     this.#backoff = options.backoff ?? DEFAULT_BACKOFF;
-    this.#hello = { token: options.token, protocol: PROTOCOL_VERSION, client: options.client, imageUrls: true };
+    this.#liveness = options.liveness;
+    this.#hello = {
+      token: options.token,
+      protocol: PROTOCOL_VERSION,
+      client: options.client,
+      imageUrls: true,
+      agentVersion: 1,
+    };
     this.#done = new Promise((resolve) => {
       this.#finish = resolve;
     });
@@ -265,8 +310,13 @@ export class Client {
    * Sends `method` now, or once connected, and resolves to its result; rejects with a {@link CallError}. A call made
    * while disconnected waits for the next connection; one in flight when the connection drops fails with
    * `connection_lost`. The result is the daemon's, typed by the protocol's method table but not validated.
+   * For creation, `onThreadStart` can learn the provisional ID once, before the index. Only the reply settles the call.
    */
-  call<M extends CallMethod>(method: M, params: ParamsOf<M>): Promise<ResultOf<M>> {
+  call<M extends CallMethod>(
+    method: M,
+    params: ParamsOf<M>,
+    onThreadStart?: M extends ThreadCreation ? (threadId: string) => void : never,
+  ): Promise<ResultOf<M>> {
     if (Object.hasOwn(SESSION_METHODS, method)) {
       return Promise.reject(new CallError({ kind: "reserved", method }));
     }
@@ -275,7 +325,13 @@ export class Client {
     }
     return new Promise<ResultOf<M>>((resolve, reject) => {
       // The daemon's result for `method` is `ResultOf<M>` (PRT-010).
-      const call: Call = { method, params, resolve: resolve as (result: unknown) => void, reject };
+      const call: Call = {
+        method,
+        params,
+        resolve: resolve as (result: unknown) => void,
+        reject,
+        ...(isThreadCreation(method) && onThreadStart && { onThreadStart }),
+      };
       this.#command((link) => {
         if (link === undefined) {
           this.#queued.push(call);
@@ -343,6 +399,29 @@ export class Client {
         this.#send(link, "watch", { topic, watch }, { kind: "watch" });
       }
     });
+  }
+
+  /**
+   * The host has reason to doubt the connection, or to expect one again: the window came back to the front, the device
+   * is online (UI-1850). A waiting reconnect starts now; an open connection is asked for a sign of life at once.
+   */
+  wake(): void {
+    if (this.#stopped) {
+      return;
+    }
+    const link = this.#link;
+    if (link === undefined) {
+      this.#cancelRetry?.();
+      this.#cancelRetry = undefined;
+      this.#attempt = 0;
+      this.#run(() => {
+        this.#model.setConnection({ kind: "connecting" });
+        this.#open();
+      });
+    } else if (link.ready && this.#liveness !== undefined) {
+      const liveness = this.#liveness;
+      this.#onLink(link, () => this.#askForLife(link, liveness));
+    }
   }
 
   /** Closes the connection and stops reconnecting; pending calls fail. */
@@ -419,11 +498,19 @@ export class Client {
   #open(): void {
     const link = new Link();
     this.#link = link;
+    if (this.#liveness !== undefined) {
+      this.#giveUpAfter(link, this.#liveness.openMs, "the daemon did not answer while connecting");
+    }
     let transport: Transport;
     try {
       transport = this.#connector({
         opened: () => this.#onLink(link, () => this.#onOpened(link)),
-        received: (text) => this.#onLink(link, () => this.#onText(link, text)),
+        received: (text) =>
+          this.#onLink(link, () => {
+            const outcome = this.#onText(link, text);
+            this.#heard(link);
+            return outcome;
+          }),
         closed: (closed) => this.#onLink(link, () => onClosed(link, closed)),
         failed: (error) => this.#onLink(link, () => ({ kind: "lost", error, ready: false })),
       });
@@ -438,12 +525,40 @@ export class Client {
     }
   }
 
+  /** A frame arrived: the ready `link` is alive, and may be silent for a while again. */
+  #heard(link: Link): void {
+    const liveness = this.#liveness;
+    if (liveness === undefined || !link.ready) {
+      return;
+    }
+    link.cancelWatch?.();
+    link.cancelWatch = this.#timer.schedule(liveness.quietMs, () =>
+      this.#onLink(link, () => this.#askForLife(link, liveness)),
+    );
+  }
+
+  /** Sends a request every daemon answers, if only to say it does not know it, and waits for any frame. */
+  #askForLife(link: Link, liveness: Liveness): undefined {
+    const busy = link.pending.size > 0;
+    this.#send(link, "subscribe.pending", { request: LIFE_SIGN }, undefined, LIFE_SIGN);
+    this.#giveUpAfter(link, busy ? liveness.busyMs : liveness.answerMs, "the connection went silent");
+  }
+
+  /** Takes `link` for lost in `delayMs`, unless a frame arrives before. */
+  #giveUpAfter(link: Link, delayMs: number, error: string): void {
+    link.cancelWatch?.();
+    link.cancelWatch = this.#timer.schedule(delayMs, () =>
+      this.#onLink(link, () => ({ kind: "lost", error, ready: link.ready })),
+    );
+  }
+
   /** Ends `link`: in-flight calls fail, then the client retries after a backoff or stops. */
   #end(link: Link, outcome: Outcome): void {
     if (link !== this.#link) {
       return;
     }
     this.#link = undefined;
+    link.cancelWatch?.();
     link.transport?.close();
     for (const topic of [...link.probes.keys()]) link.settle(topic);
     for (const pending of link.pending.values()) {
@@ -497,7 +612,8 @@ export class Client {
     link.nextId += 1;
     let text: string;
     try {
-      text = JSON.stringify({ type: "request", id, method, params });
+      const notifyThreadStart = pending?.kind === "call" && pending.call.onThreadStart !== undefined;
+      text = JSON.stringify({ type: "request", id, method, params, ...(notifyThreadStart && { notifyThreadStart }) });
     } catch (error) {
       if (pending?.kind === "call") {
         pending.call.reject(new CallError({ kind: "codec", message: String(error) }));
@@ -595,6 +711,14 @@ export class Client {
 
   #onFrame(link: Link, frame: ServerFrame): Outcome | undefined {
     switch (frame.type) {
+      case "thread_starting": {
+        const pending = link.pending.get(frame.id);
+        if (pending?.kind === "call" && !pending.notified && pending.call.onThreadStart) {
+          link.pending.set(frame.id, { ...pending, notified: true });
+          pending.call.onThreadStart(frame.threadId);
+        }
+        return undefined;
+      }
       case "response":
         return this.#onResponse(link, frame);
       case "event":

@@ -9,11 +9,11 @@
 import { shell } from "electron";
 import { note } from "../daemon.ts";
 import { openUri } from "../portal.ts";
+import { cannotOpen } from "./policy.ts";
 
 export function openExternal(url: string): void {
   const portal = process.platform === "linux" ? openUri(url) : Promise.resolve(false);
   void portal.then((opened) => {
-    if (!opened)
-      shell.openExternal(url).catch((error: unknown) => note(`omfp desktop: cannot open ${url}: ${String(error)}`));
+    if (!opened) shell.openExternal(url).catch((error: unknown) => note(cannotOpen(url, error)));
   });
 }

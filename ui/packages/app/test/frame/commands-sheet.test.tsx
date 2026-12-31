@@ -135,12 +135,14 @@ describe("commands sheet", () => {
     }
   });
 
-  // spec: UI-462, UI-463
+  // spec: UI-462, UI-463, UI-1787
   test("grouped rows of what the `:` line runs; the search narrows them", async () => {
     const { user } = setup();
     await user.click(screen.getByTestId("area-action"));
     const groups = screen.getAllByTestId("commands-group");
-    expect(groups[0]?.querySelector("h3")?.textContent).toBe("Threads");
+    expect(groups[0]?.querySelector("h3")?.textContent).toBe("Quick actions");
+    expect(groups[0]?.querySelector('[data-command="window.theme"]')).not.toBeNull();
+    expect(groups[1]?.querySelector("h3")?.textContent).toBe("Threads");
     expect(groups.map((group) => group.dataset.group).includes("other")).toBe(true);
     expect([rows().includes("window.theme"), rows().includes("threads.toggle")]).toEqual([true, false]);
     const ping = screen.getAllByTestId("commands-row").find((row) => row.dataset.command === "demo.ping");

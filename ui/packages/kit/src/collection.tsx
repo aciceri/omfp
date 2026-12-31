@@ -170,6 +170,8 @@ export interface SelectProps
   prefix?: string;
   /** Only the icon shows in the control (the value is its tooltip and accessible text); the list opens as usual. */
   iconOnly?: boolean;
+  /** Keep full labels and metadata on separate, wrapping lines, e.g. for account and permission choices. */
+  wrapOptions?: boolean;
   /** A search field in the popover. The caller filters and orders the matching items. */
   search?: { label: string; results: (query: string) => readonly SelectItem[] };
 }
@@ -190,6 +192,7 @@ export function Select({
   onOpenChange,
   className,
   search,
+  wrapOptions,
   ...props
 }: SelectProps) {
   const [query, setQuery] = useState("");
@@ -201,6 +204,7 @@ export function Select({
           id={item.id}
           textValue={item.label}
           {...(item.isDisabled === undefined ? {} : { isDisabled: item.isDisabled })}
+          {...(wrapOptions && { className: "omfp-option--wrap" })}
           data-testid="select-option"
           data-key={String(item.id)}
           meta={item.meta}

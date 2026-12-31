@@ -1,13 +1,14 @@
 /**
- * The mutation gate (TST-121, `just mutants-gate`): every mutant of each module below runs that module's tests
+ * The mutation gate (TST-121, TST-136, TST-140, `just mutants-gate`): every mutant of each module runs its tests
  * (`mutate.ts`), and a module fails when its score, the share of its mutants the tests kill (a timeout counts as
  * killed), falls under its floor. A floor of 100 means no surviving mutant; lower floors are where the tests are not
- * strong enough yet, and only ever go up. Prints each module's score and survivors; exits 1 when a module fails.
+ * strong enough yet, and only ever go up. Prints each module's score, how many of its mutants a failing test killed,
+ * how many ran out of time and how many survived (TST-135), then its survivors; exits 1 when a module fails.
  *
  * `--shard i/n` runs only the `i`-th of `n` disjoint shares of the modules (`shard`), which together are all of them:
  * CI runs each share as a job of its own (`just mutants-gate-shard i n`). Four mutants run at a time, one per CPU of a
- * GitHub runner: a mutant that loops spends its timeout idle (47 of `declared.ts`'s 263 time out), and on four CPUs
- * `declared.ts` ends twice as fast with the same outcomes as two at a time.
+ * GitHub runner. The three targets that exercise the entire kernel suite first try their small unit tests. Every
+ * change that passes those still has to pass the same integration tests under one deadline (TST-138).
  *
  * CLI, from `ui/`: `bun packages/devtools/src/mutate-gate.ts [--jobs 4] [--shard 1/1]`.
  */
@@ -15,37 +16,68 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { mutate } from "./mutate.ts";
+import { cliLimits, mutate, type Outcome, tally } from "./mutate.ts";
 
 /**
  * A module under the gate: its source and tests (relative to `ui/`), its minimum score in percent, and how many
  * seconds its run took on a CI runner two mutants at a time (what balances the shards).
  */
 export interface Target {
-  file: string;
-  tests: string[];
-  min: number;
-  seconds: number;
+  readonly file: string;
+  readonly tests: readonly string[];
+  readonly first?: string;
+  readonly min: number;
+  readonly seconds: number;
 }
+
+// Test pure swarm decisions directly. A faulty schedule can keep dispatching before a live test gets a turn.
+const swarmTests = ["packages/daemon/test/swarm/schedule.test.ts", "packages/daemon/test/swarm/reviews.test.ts"];
 
 /**
  * The floors under the scores measured when each module came under the gate (2026-12-03): the reducer 65.85%, rpc
  * 44.44%, the event log 62.5%, the registry 64.28%, the supervisor 64.28%, approvals 54.09% (thread host) and 50%
  * (kernel), files 58.99% (`files.ts`) and 86.66% (`select.ts`), the scheduler 81.53% (`cron.ts`), 50% (`clock.ts`) and
- * 55.89% (`declared.ts`). Each module runs its fastest tests that exercise it. No module is at 100% yet; raise a floor
- * whenever its tests kill more. The seconds are each module's share of the unsharded gate in CI run 47105656843
- * (2026-12-03); remeasure them when a module's run changes much.
+ * 55.89% (`declared.ts`). The RPC, event log and registry tests now kill 54/55, 12/12 and 15/17 respectively.
+ * Raise a floor whenever its tests kill more. The seconds are each module's share of the unsharded gate in CI run 47105656843
+ * (2026-12-03), with local estimates for swarm and native approvals. Remeasure when a run changes much.
  */
-export const TARGETS: Target[] = [
+const modules: readonly Target[] = [
   { file: "packages/core/src/reducer.ts", tests: ["packages/core/test"], min: 65, seconds: 23 },
+  { file: "packages/daemon/src/swarm/schedule.ts", tests: swarmTests, min: 100, seconds: 12 },
+  { file: "packages/daemon/src/swarm/control.ts", tests: swarmTests, min: 100, seconds: 8 },
+  {
+    file: "packages/daemon/src/native/approvals.ts",
+    tests: ["packages/daemon/test/agent/approval-lifetime.test.ts"],
+    min: 100,
+    seconds: 12,
+  },
+  {
+    file: "packages/daemon/src/native/acp-permission.ts",
+    tests: ["packages/daemon/test/agent/acp-permission.test.ts"],
+    min: 100,
+    seconds: 3,
+  },
   {
     file: "packages/daemon/src/rpc.ts",
+    first: "packages/daemon/test/kernel/rpc.test.ts",
     tests: ["packages/daemon/test/supervisor.test.ts", "packages/daemon/test/kernel"],
-    min: 40,
+    min: 98,
     seconds: 102,
   },
-  { file: "packages/daemon/src/kernel/event-log.ts", tests: ["packages/daemon/test/kernel"], min: 60, seconds: 42 },
-  { file: "packages/daemon/src/kernel/registry.ts", tests: ["packages/daemon/test/kernel"], min: 60, seconds: 40 },
+  {
+    file: "packages/daemon/src/kernel/event-log.ts",
+    first: "packages/daemon/test/kernel/topics.test.ts",
+    tests: ["packages/daemon/test/kernel"],
+    min: 100,
+    seconds: 42,
+  },
+  {
+    file: "packages/daemon/src/kernel/registry.ts",
+    first: "packages/daemon/test/kernel/topics.test.ts",
+    tests: ["packages/daemon/test/kernel"],
+    min: 88,
+    seconds: 40,
+  },
   {
     file: "packages/daemon/src/supervisor.ts",
     tests: ["packages/daemon/test/supervisor.test.ts"],
@@ -95,11 +127,18 @@ export const TARGETS: Target[] = [
     seconds: 413,
   },
 ];
+function copyTargets(targets: readonly Target[]) {
+  return Object.freeze(
+    targets.map(({ tests, ...target }) => Object.freeze({ ...target, tests: Object.freeze([...tests]) })),
+  );
+}
+
+export const TARGETS = copyTargets(modules);
 
 /** The share of `outcomes` that are not survivors, in percent (100 without mutants). */
-export function score(outcomes: string[]): number {
+export function score(outcomes: readonly Outcome[]): number {
   if (outcomes.length === 0) return 100;
-  return (outcomes.filter((outcome) => outcome !== "survived").length * 100) / outcomes.length;
+  return (outcomes.filter((outcome) => outcome === "killed" || outcome === "timeout").length * 100) / outcomes.length;
 }
 
 /**
@@ -107,48 +146,52 @@ export function score(outcomes: string[]): number {
  * slowest target first, each goes to the share with the fewest seconds so far (the first of equal ones), which keeps
  * the slowest share short without splitting a target.
  */
-export function shard(targets: Target[], index: number, count: number): Target[] {
-  const totals = Array.from({ length: count }, () => 0);
+export function shard(targets: readonly Target[], index: number, count: number): readonly Target[] {
+  const totals = Array.from({ length: Math.min(count, targets.length) }, () => 0);
   const owner = new Map<Target, number>();
   for (const target of [...targets].sort((a, b) => b.seconds - a.seconds)) {
     const least = totals.indexOf(Math.min(...totals));
     totals[least] = (totals[least] ?? 0) + target.seconds;
     owner.set(target, least + 1);
   }
-  return targets.filter((target) => owner.get(target) === index);
+  return copyTargets(targets.filter((target) => owner.get(target) === index));
 }
 
 /** `--shard`'s `i/n`; `undefined` unless it is two numbers with 1 ≤ i ≤ n. */
 export function parseShard(spec: string): { index: number; count: number } | undefined {
   const [, index = 0, count = 0] = /^(\d+)\/(\d+)$/.exec(spec)?.map(Number) ?? [];
-  return index < 1 || index > count ? undefined : { index, count };
+  return !Number.isSafeInteger(count) || index < 1 || index > count ? undefined : { index, count };
 }
 
 /**
  * Mutates each of `targets` (paths relative to `root`, `jobs` mutants at a time) and prints through `log` its score
- * and survivors; resolves whether every module reached its floor and its tests passed without a mutant.
+ * and survivors; resolves whether every module reached its floor and its tests passed without a mutant, as many at a
+ * time as its mutants run (TST-134).
  */
 export async function gate(
-  targets: Target[],
+  targets: readonly Target[],
   { root, jobs }: { root: string; jobs: number },
   log: (line: string) => void = console.log,
 ): Promise<boolean> {
   let failed = false;
-  for (const target of targets) {
+  for (const target of copyTargets(targets)) {
     const lines = readFileSync(join(root, target.file), "utf8").split("\n");
-    const result = await mutate({ root, file: target.file, tests: target.tests, jobs, timeoutMs: 0 });
+    const result = await mutate({ ...target, root, jobs, timeoutMs: 0 });
     if (result === undefined) {
-      log(`${target.file}: the tests fail without any mutant (bun test ${target.tests.join(" ")}) FAIL`);
+      const first = target.first ? `bun test ${target.first} then ` : "";
+      log(
+        `${target.file}: the tests fail without any mutant, up to ${jobs} at a time (${first}bun test ${target.tests.join(" ")}) FAIL`,
+      );
       failed = true;
       continue;
     }
     const percent = score(result.outcomes);
     const passed = percent >= target.min;
     failed ||= !passed;
-    const survivors = result.outcomes.filter((outcome) => outcome === "survived").length;
+    const { killed, timeout, survived } = tally(result.outcomes);
     log(
-      `${target.file}: ${Math.floor(percent * 100) / 100}% of ${result.mutants.length} mutants killed, ` +
-        `${survivors} survived (min ${target.min}%)${passed ? "" : " FAIL"}`,
+      `${target.file}: ${Math.floor(percent * 100) / 100}% of ${result.mutants.length} mutants: ${killed} killed, ` +
+        `${timeout} timed out, ${survived} survived (min ${target.min}%)${passed ? "" : " FAIL"}`,
     );
     for (const [index, mutant] of result.mutants.entries()) {
       if (result.outcomes[index] !== "survived") continue;
@@ -170,5 +213,5 @@ if (import.meta.main) {
     process.exit(2);
   }
   const targets = shard(TARGETS, share.index, share.count);
-  process.exitCode = (await gate(targets, { root: process.cwd(), jobs: Number(values.jobs) })) ? 0 : 1;
+  process.exitCode = (await gate(targets, { root: process.cwd(), ...cliLimits(values.jobs) })) ? 0 : 1;
 }

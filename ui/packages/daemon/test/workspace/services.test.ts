@@ -8,7 +8,7 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { ThreadEvent } from "@omfp/core";
+import { isObject, type ThreadEvent } from "@omfp/core";
 import { Context, type Fiber } from "cordis";
 import { KernelMethodsForHosts, type Registry, type ToolResult } from "../../src/contracts.ts";
 import { RpcFailure } from "../../src/rpc.ts";
@@ -304,7 +304,7 @@ test("ctx.call runs kernel.call; a disposed plugin's call, or one waiting when i
   expect(calls.map(([, params]) => (params as { method: string }).method)).toEqual(["threads.list", "slow"]);
 });
 
-// spec: DMN-1226
+// spec: DMN-1226, DMN-1728
 test("ctx.threads.follow hands its listener the thread's events until stop; signal sends plain data", async () => {
   const followed = { state: { settled: true }, summary: { id: "t1" } };
   const { path, load, threads, calls } = await host({
@@ -332,6 +332,26 @@ test("ctx.threads.follow hands its listener the thread's events until stop; sign
   threads.deliver({ followId, event });
   threads.deliver({ followId: "unknown", event });
   expect(events).toEqual([event]);
+
+  const updates: string[] = [];
+  const v2 = await ctx.threads.follow(
+    "t1",
+    (update) => updates.push(update.kind === "agent" ? update.event.type : update.kind),
+    { version: 2 },
+  );
+  const params = calls.at(-1)?.[1];
+  if (!isObject(params) || typeof params.followId !== "string") throw new Error("Missing the version 2 subscription");
+  const v2Id = params.followId;
+  threads.deliver({ followId: v2Id, event: { kind: "pi", event: { type: "agent_start" } } });
+  threads.deliver({ followId: v2Id, event: { kind: "process", state: { state: "running" } } });
+  await v2.stop();
+  threads.deliver({ followId: v2Id, event: { kind: "pi", event: { type: "agent_start" } } });
+  expect(updates).toEqual(["agent_start", "process"]);
+  const beforeVersion = calls.length;
+  await expect(Reflect.apply(ctx.threads.follow, ctx.threads, ["t1", () => {}, { version: 3 }])).rejects.toThrow(
+    "version",
+  );
+  expect(calls).toHaveLength(beforeVersion);
 
   await ctx.threads.signal("t1", "progress", { done: 1 });
   await ctx.threads.signal("t1", "ping", undefined);

@@ -190,7 +190,7 @@ test("removing a workspace forgets it for good and leaves its folder; one with t
   expect(await names(user)).not.toContain("idle");
   expect(lstatSync(idle.path).isDirectory()).toBe(true);
   const again = client(await restarted(test));
-  expect(await names(again)).toEqual(["alpha", "beta", "busy"]);
+  expect(await names(again)).toEqual(["busy", "alpha", "beta"]);
 });
 
 // spec: DMN-022, DMN-1271

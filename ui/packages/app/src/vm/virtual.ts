@@ -4,13 +4,14 @@
  * container, S-11), and where `nav.*` commands go.
  *
  * Pinned: while streaming, growth keeps the view at the bottom. Only the user unpins it — wheel up, a scroll-up key,
- * or any move of the view up from where the last scroll or follow left it, unless the view sits at the very end
- * (shrinking content clamps it there). Layout never moves a pinned view up otherwise: the transcript turns off the
- * virtualizer's scroll adjustments and the browser's scroll anchoring while pinned. A move up unpins even within
- * {@link PIN_THRESHOLD_PX} of the bottom: smooth scrolling (WebKitGTK's wheel) and touchpads scroll a few pixels per
- * frame, and re-pinning on such a step lets the next streamed delta pull the view back to the bottom. Moving down to
- * within the threshold, or being clamped to the very end, pins it again. A scroll event that did not move the view
- * changes nothing: WebKitGTK dispatches the one a follow caused at the next frame, possibly after the user's wheel.
+ * dragging a touch down, or any move of the view up from where the last scroll or follow left it, unless the view sits
+ * at the very end (shrinking content clamps it there). Layout never moves a pinned view up otherwise: the transcript
+ * turns off the virtualizer's scroll adjustments and the browser's scroll anchoring while pinned. A move up unpins even
+ * within {@link PIN_THRESHOLD_PX} of the bottom: smooth scrolling (WebKitGTK's wheel) and touchpads scroll a few pixels
+ * per frame, and re-pinning on such a step lets the next streamed delta pull the view back to the bottom. Only moving
+ * down to within the threshold (or an explicit pin) pins an unpinned view again: clamping to the end of content that
+ * shrank keeps it unpinned, and a scroll event that did not move the view changes nothing (WebKitGTK dispatches the one
+ * a follow caused at the next frame, possibly after the user's wheel).
  */
 
 /** The view counts as at the bottom within this distance. */
@@ -79,6 +80,33 @@ export function movedUpByUser(previous: ScrollPosition | undefined, position: Sc
   return up > 1 && up > endUp + 1 && scrollHeight - scrollTop - clientHeight >= END_PX;
 }
 
+/** Whether the view is within the bottom pinning threshold (UI-042). */
+export function atBottom({ scrollTop, scrollHeight, clientHeight }: ScrollPosition): boolean {
+  return scrollHeight - scrollTop - clientHeight <= PIN_THRESHOLD_PX;
+}
+
+/**
+ * The position to remember after a scroll event while `pinned` (UI-042): if the view is still pinned and drifted up by
+ * at most 1 px without the end moving up (the first frames of a slow 120 Hz, touch or scrollbar scroll), keep the
+ * higher baseline capped to the current end so consecutive small steps accumulate past 1 px and unpin.
+ */
+export function nextScrollPosition(
+  pinned: boolean,
+  previous: ScrollPosition | undefined,
+  current: ScrollPosition,
+): ScrollPosition {
+  if (!pinned || previous === undefined) {
+    return current;
+  }
+  const end = Math.max(0, current.scrollHeight - current.clientHeight);
+  const anchor = Math.min(previous.scrollTop, end);
+  const up = anchor - current.scrollTop;
+  if (up > 0 && up <= 1) {
+    return { ...current, scrollTop: anchor };
+  }
+  return current;
+}
+
 /** The state after `event`; the same object when nothing changed. */
 export function pinReducer(state: PinState, event: PinEvent): PinState {
   let next: PinState;
@@ -87,10 +115,8 @@ export function pinReducer(state: PinState, event: PinEvent): PinState {
       const below = event.scrollHeight - event.scrollTop - event.clientHeight;
       const previous = event.previous?.scrollTop;
       const movedDown = previous === undefined || event.scrollTop > previous + 1;
-      const movedUp = previous !== undefined && event.scrollTop < previous - 1;
       const pinned =
-        !movedUpByUser(event.previous, event) &&
-        (state.pinned || (movedDown && below <= PIN_THRESHOLD_PX) || (movedUp && below < END_PX));
+        !movedUpByUser(event.previous, event) && (state.pinned || (movedDown && below <= PIN_THRESHOLD_PX));
       next = { ...state, scrollTop: pinned ? state.scrollTop : event.scrollTop, pinned };
       break;
     }

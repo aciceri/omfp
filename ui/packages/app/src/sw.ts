@@ -23,6 +23,9 @@ declare const __OMFP_OFFLINE_RELEASE__: ShellRelease;
 /** The `type` of the message a window gets when one of the app's notifications is pressed. */
 export const NOTIFICATION_CLICK = "omfp-notification-click";
 
+/** The `type` of the message a window sends a waiting worker before it reloads onto the worker's release (UI-1871). */
+export const TAKE_OVER = "omfp-take-over";
+
 /** The icon of the notifications it shows (the installed app's). */
 export const NOTIFICATION_ICON = "/app-icon-192.png";
 
@@ -274,6 +277,8 @@ export function installServiceWorker(scope: WorkerScope, shell?: ReturnType<type
     });
     scope.addEventListener("message", (event) => {
       const { data } = event;
+      if (event.origin === scope.location.origin && isObject(data) && data.type === TAKE_OVER)
+        event.waitUntil(scope.skipWaiting());
       if (
         event.origin === scope.location.origin &&
         isObject(data) &&

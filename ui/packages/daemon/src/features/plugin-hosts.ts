@@ -25,13 +25,11 @@ import {
   KernelMethodsForHosts,
   type ThreadEventOf,
   type ThreadFollow,
-  ThreadMethods,
   type ThreadSignal,
   type ThreadUnfollow,
 } from "../contracts.ts";
 import type { KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
-import { LONG_CALL_DEADLINE_MS } from "../kernel/threads.ts";
 import { createModelRuntime } from "../pi/models.ts";
 import { RpcFailure } from "../rpc.ts";
 import { voiceLogTurns } from "../voice-log.ts";
@@ -68,6 +66,7 @@ export function install(k: KernelContext): void {
 
   k.hosts.handle(KernelMethodsForHosts.authToken, async (from, raw) => {
     if (from.kind !== "user") throw new RpcFailure("unauthorized", "only the user host reads access tokens");
+    if (k.options.pi === false) return null;
     const { providerId } = raw as AuthToken;
     const auth = await (await createModelRuntime(agentDir, k.user.registry.modelProviders)).getAuth(providerId);
     return auth?.auth.apiKey ?? null;
@@ -148,7 +147,7 @@ export function install(k: KernelContext): void {
     if (from.kind !== "user") throw new RpcFailure("unauthorized", "only the user host records voice logs");
     const params = new Params(KernelMethodsForHosts.recordVoiceLog, raw);
     const turns = voiceLogTurns(params.raw("turns"));
-    return voiceThread(params).callRunning(ThreadMethods.recordVoiceLog, { turns }, LONG_CALL_DEADLINE_MS);
+    return voiceThread(params).agent.recordVoiceLog({ turns });
   });
 
   // A host that went away lost its follows; it starts again from scratch.

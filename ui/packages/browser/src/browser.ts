@@ -125,6 +125,9 @@ interface AxNode {
 export class Browser {
   readonly #cdp: Cdp;
   readonly #tabs = new Map<string, Tab>();
+  /** A target we own from creation until its attachment becomes a tab, even across cancellation. */
+  readonly #opening = new Set<Promise<string>>();
+  #stopped = false;
   #current: Tab | undefined;
   #nextTab = 1;
   readonly #stop: () => void;
@@ -136,12 +139,16 @@ export class Browser {
     this.#stop = cdp.on((method, params, sessionId) => this.#event(method, params, sessionId));
   }
 
+  #active(): void {
+    if (this.#stopped) throw new Error("The browser session stopped. Retry the action in the active workspace.");
+    actionSignal.getStore()?.throwIfAborted();
+  }
+
   /** Sends a command for the running action, none once its call was cancelled, nor goes on after one that was. */
   async #send<T = Record<string, unknown>>(method: string, params: object = {}, sessionId?: string): Promise<T> {
-    const signal = actionSignal.getStore();
-    signal?.throwIfAborted();
+    this.#active();
     const result = await this.#cdp.send<T>(method, params, sessionId);
-    signal?.throwIfAborted();
+    this.#active();
     return result;
   }
 
@@ -165,13 +172,45 @@ export class Browser {
     throw new Error('no tab is open: open one with { action: "open", url }');
   }
 
+  /** Keep the reply even after cancellation. Only this reply can name the target we are allowed to close. */
+  async #create(): Promise<string> {
+    const result = await this.#cdp.send<unknown>("Target.createTarget", { url: "about:blank" });
+    if (result !== null && typeof result === "object" && "targetId" in result) {
+      const id = result.targetId;
+      if (typeof id === "string" && id !== "") return id;
+    }
+    throw new Error("The browser returned no target ID. Check for a blank tab before retrying.");
+  }
+
   /** Opens `url` in a new tab, which becomes the current one. */
   async open(url: string, action: string): Promise<Tab> {
-    const { targetId } = await this.#send<{ targetId: string }>("Target.createTarget", { url: "about:blank" });
+    this.#active();
+    const creating = this.#create();
+    this.#opening.add(creating);
+    const targetId = await creating.catch((error: unknown) => {
+      this.#opening.delete(creating);
+      throw error;
+    });
     const { sessionId } = await this.#send<{ sessionId: string }>("Target.attachToTarget", {
       targetId,
       flatten: true,
+    }).catch(async (cause: unknown) => {
+      // A cancelled action sends nothing more. Shutdown owns this target in that case.
+      if (!actionSignal.getStore()?.aborted && this.#opening.delete(creating)) {
+        try {
+          await this.#cdp.send("Target.closeTarget", { targetId });
+        } catch (cleanup) {
+          throw new AggregateError(
+            [cause, cleanup],
+            "The new browser tab could not be attached or closed. Check for a blank tab before retrying.",
+            { cause },
+          );
+        }
+      }
+      throw cause;
     });
+    this.#active();
+    this.#opening.delete(creating);
     const tab: Tab = {
       id: String(this.#nextTab++),
       targetId,
@@ -324,6 +363,7 @@ export class Browser {
         {},
         sessionId,
       );
+      this.#active();
       const tab: Tab = {
         id: String(this.#nextTab++),
         targetId: info.targetId,
@@ -351,10 +391,16 @@ export class Browser {
 
   /** Closes every tab this browser opened, lets go of the adopted ones, and stops listening. */
   async closeAll(): Promise<void> {
+    this.#stopped = true;
+    const opening = [...this.#opening];
+    this.#opening.clear();
     const tabs = [...this.#tabs.values()];
     for (const tab of tabs) this.#forget(tab);
     this.#stop();
-    await Promise.allSettled(tabs.map((tab) => this.#release(tab)));
+    await Promise.allSettled([
+      ...tabs.map((tab) => this.#release(tab)),
+      ...opening.map(async (id) => this.#cdp.send("Target.closeTarget", { targetId: await id })),
+    ]);
   }
 
   #release(tab: Tab): Promise<unknown> {

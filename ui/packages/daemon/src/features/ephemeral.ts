@@ -10,6 +10,7 @@
  * turn continues, DMN-373, and settles again).
  */
 
+import { activity } from "@omfp/core";
 import type { KernelContext } from "../kernel/context.ts";
 import type { ThreadRuntime } from "../kernel/threads.ts";
 import { hasPendingWork } from "./lifecycle.ts";
@@ -50,7 +51,7 @@ export function install(k: KernelContext): void {
   }
   const stop = k.threads.onEvent((thread, event) => {
     if (thread.row.ephemeral) {
-      if (event.kind === "pi" && event.event.type === "agent_settled") settled.add(thread.id);
+      if (activity(event)?.type === "agent_settled") settled.add(thread.id);
       if (settled.has(thread.id)) later(thread);
     }
     const parent = thread.row.parentThreadId === null ? undefined : k.threads.get(thread.row.parentThreadId);

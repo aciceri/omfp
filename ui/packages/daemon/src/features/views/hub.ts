@@ -52,7 +52,7 @@
 
 import { existsSync, type FSWatcher, watch } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import type { ViewsEvent, ViewsState, WidgetInfo, WorkspaceBinding } from "@omfp/protocol";
+import { applyViews, type ViewsEvent, type ViewsState, type WidgetInfo, type WorkspaceBinding } from "@omfp/protocol";
 import { type InitError, type Registry, WorkspaceNotices } from "../../contracts.ts";
 import type { KernelContext } from "../../kernel/context.ts";
 import type { EventLog } from "../../kernel/event-log.ts";
@@ -68,6 +68,7 @@ import {
 import { ModuleFiles } from "../widgets/graph.ts";
 
 import { defaultManifest, sameViewOrder } from "./manifest.ts";
+import { Palettes } from "./palette.ts";
 /** The scope of what the user's init file declares for windows. */
 export const USER_SCOPE = "user";
 /** The URL name of window-side modules. */
@@ -139,6 +140,7 @@ export function hubOf(k: KernelContext): ViewsHub {
 
 /** The views and widgets of every workspace. */
 export class ViewsHub {
+  readonly #palettes: Palettes;
   readonly files: ModuleFiles;
   readonly #logs = new Map<string, EventLog<ViewsEvent, ViewsState>>();
   readonly #overlays = new Map<string, Overlay>();
@@ -149,7 +151,14 @@ export class ViewsHub {
 
   constructor(private readonly k: KernelContext) {
     this.files = new ModuleFiles(() => this.exports());
+    k.web.onChange(() => {
+      this.#exports = null;
+    });
     k.store.migrate("views", STORE_MIGRATIONS);
+    this.#palettes = new Palettes(k, (id, palette, overlay) => {
+      const log = this.#logs.get(id);
+      if (log) log.push({ kind: "views_keymap", keymap: log.state.keymap ?? [], palette, overlay });
+    });
     this.#restore();
     k.workspaces.onNotice((workspace, name) => {
       if (name === WorkspaceNotices.registry) this.refresh(workspace.id);
@@ -179,9 +188,9 @@ export class ViewsHub {
     });
   }
 
-  /** The export names of the bundle's import-map modules (`<webDir>/widget-exports.json`), read once. */
+  /** The export names of the bundle's import-map modules (`<webDir>/widget-exports.json`), read once per bundle. */
   exports(): Exports | undefined {
-    if (this.#exports === null) this.#exports = readExports(this.k.options.webDir);
+    if (this.#exports === null) this.#exports = readExports(this.k.web.dir);
     return this.#exports;
   }
 
@@ -190,7 +199,14 @@ export class ViewsHub {
     const existing = this.#logs.get(workspaceId);
     if (existing !== undefined) return existing;
     const workspace = this.k.workspaces.require(workspaceId);
-    const state: ViewsState = { ...this.#compute(workspace), stored: this.#stored(workspaceId) };
+    const palette = this.#palettes.view(workspaceId);
+    const overlay = this.#palettes.overlay(workspaceId);
+    const state: ViewsState = {
+      ...this.#compute(workspace),
+      stored: this.#stored(workspaceId),
+      ...(palette && { palette }),
+      ...(overlay && { overlay }),
+    };
     const log = this.k.topics.log<ViewsEvent, ViewsState>(`views/${workspaceId}`, state, applyViews, VIEWS_CAPACITY);
     this.#logs.set(workspaceId, log);
     this.#watch(workspace);
@@ -670,30 +686,6 @@ function javascript(body: string | Blob, offline = false): Response {
 
 function notFound(): Response {
   return new Response("not found", { status: 404, headers: { "cache-control": "no-store" } });
-}
-
-/** Folds a `views/<id>` event into its state (PRT-040). */
-export function applyViews(state: ViewsState, event: ViewsEvent): ViewsState {
-  switch (event.kind) {
-    case "views_manifest":
-      return { ...state, manifest: event.manifest ?? null, declared: event.declared ?? null };
-    case "views_widgets":
-      return { ...state, widgets: event.widgets };
-    case "views_methods":
-      return { ...state, methods: event.methods };
-    case "views_keymap":
-      return { ...state, keymap: event.keymap };
-    case "views_init":
-      return { ...state, init: event.init ?? null };
-    case "widget_stored": {
-      const keys = { ...state.stored[event.instance] };
-      if (event.value === null) delete keys[event.key];
-      else keys[event.key] = event.value;
-      const stored = { ...state.stored, [event.instance]: keys };
-      if (Object.keys(keys).length === 0) delete stored[event.instance];
-      return { ...state, stored };
-    }
-  }
 }
 
 /** The events turning `state` into `fresh` (without the stored values). */

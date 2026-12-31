@@ -10,11 +10,12 @@
  * The pi session and its file keep the images inline: only what the topic carries changes. The thread keeps the images
  * that the topic's state or its replay tail still refer to (`retain`): after a `history` event, which replaces the
  * transcript (the tool runs the reducer keeps with it, such as the nested calls of a kept call whose results the
- * session does not record, keep theirs), and whenever the kept images doubled since the last sweep (`due`), so that
+ * session does not record, keep theirs), and whenever the kept images doubled since the last sweep, so that
  * superseded ones, such as a tool's successive partial results, go once no event a client may replay refers to them.
  */
 
-import type { ThreadEvent } from "@omfp/core";
+import type { ThreadEvent, ThreadState } from "@omfp/core";
+import type { EventLog } from "./event-log.ts";
 
 /** Kept images below which no sweep runs. */
 const MIN_SWEEP = 32;
@@ -22,9 +23,9 @@ const MIN_SWEEP = 32;
 /** One kept image. */
 export interface KeptImage {
   /** The MIME type its block declared, `application/octet-stream` without one. */
-  mimeType: string;
+  readonly mimeType: string;
   /** The base64 data. */
-  data: string;
+  readonly data: string;
 }
 
 /** The images of one thread. */
@@ -58,11 +59,6 @@ export class ThreadImages {
     return { ...rest, data: image.data };
   }
 
-  /** Whether enough images came since the last sweep to `retain` again. */
-  get due(): boolean {
-    return this.#images.size > this.#sweepAt;
-  }
-
   /** Forgets every image (the topic starts over). */
   clear(): void {
     this.#images.clear();
@@ -74,8 +70,9 @@ export class ThreadImages {
     return this.#walk(event) as ThreadEvent;
   }
 
-  /** Keeps only the images `state` (the topic's state and replay tail, by reference) refers to. */
-  retain(state: unknown): void {
+  /** After history replacement or a doubling, keep only the images that the state or replay can still show. */
+  retain(log: Pick<EventLog<ThreadEvent, ThreadState>, "state" | "visitRetained">, kind: ThreadEvent["kind"]): void {
+    if (this.size === 0 || (kind !== "history" && this.size <= this.#sweepAt)) return;
     const referred = new Set<string>();
     const prefix = `${this.base}/`;
     const visit = (value: unknown): void => {
@@ -92,7 +89,8 @@ export class ThreadImages {
         }
       }
     };
-    visit(state);
+    visit(log.state);
+    log.visitRetained(visit);
     for (const hash of this.#images.keys()) if (!referred.has(hash)) this.#images.delete(hash);
     this.#sweepAt = Math.max(MIN_SWEEP, 2 * this.#images.size);
   }
@@ -132,7 +130,8 @@ export class ThreadImages {
   #reference(block: Record<string, unknown>, data: string): Record<string, unknown> {
     const mimeType = typeof block.mimeType === "string" && block.mimeType !== "" ? block.mimeType : undefined;
     const hash = imageKey(mimeType, data);
-    if (!this.#images.has(hash)) this.#images.set(hash, { mimeType: mimeType ?? "application/octet-stream", data });
+    if (!this.#images.has(hash))
+      this.#images.set(hash, Object.freeze({ mimeType: mimeType ?? "application/octet-stream", data }));
     const { data: _data, ...rest } = block;
     return { ...rest, url: `${this.base}/${hash}` };
   }

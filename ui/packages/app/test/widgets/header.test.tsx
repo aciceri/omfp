@@ -6,27 +6,28 @@ import type { ThreadEvent } from "@omfp/core";
 import type { ThreadSummary } from "@omfp/protocol";
 import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
+import type { ReactNode } from "react";
 import {
-  AUTH_REVISION,
   DRAFT_THREAD,
   draftKey,
   ERRORS,
   FRAME_LAYOUT,
   LOGIN,
-  OmfpProvider,
+  MODEL_REVISION,
   RENAMING_THREAD,
   REVEAL_WIDGET,
   SELECTED_THREAD,
   SUCCESSES,
 } from "../../src/sdk/index.ts";
-import { Composer } from "../../src/widgets/chat/composer.tsx";
+import { ComposerWidget } from "../../src/widgets/chat/index.ts";
 import { ClockContext } from "../../src/widgets/chat/state.ts";
-import { ThreadMoreButton, ThreadRename } from "../../src/widgets/header/header.tsx";
+import { ThreadRename } from "../../src/widgets/header/header.tsx";
 import { HeaderWidget } from "../../src/widgets/header/index.ts";
 import { captureDownloads } from "../support/downloads.ts";
 import { folder, thread, workspace } from "../support/fixtures.ts";
 import { type FakeClient, renderWithHost, testHost } from "../support/host.tsx";
 import { installResizeObserver, resize } from "../support/resize.ts";
+import { openSwitcher, pick, switcher } from "../support/switcher.ts";
 import { fixtureEvents, isEvent } from "./chat/fixtures.ts";
 import { ManualClock } from "./chat/harness.tsx";
 
@@ -58,22 +59,28 @@ function answer(client: FakeClient): void {
   }
 }
 
-function setup(summary: ThreadSummary = thread("t1", "checkout", "w1"), clock?: ManualClock, models?: unknown[]) {
+function setup(
+  summary: ThreadSummary = thread("t1", "checkout", "w1"),
+  clock?: ManualClock,
+  models?: unknown[],
+  beside?: ReactNode,
+) {
   const base = testHost();
   answer(base.client);
   if (models !== undefined) base.client.answers.set("thread.models", () => ({ models }));
   base.host.window.set(SELECTED_THREAD, summary.id);
-  const ui = <HeaderWidget />;
+  const ui = (
+    <>
+      <HeaderWidget />
+      {beside}
+    </>
+  );
   const test = renderWithHost(clock === undefined ? ui : <ClockContext value={clock}>{ui}</ClockContext>, base);
   test.client.connected();
   test.client.index({ workspaces: [workspace("w1", [folder("w1", "fe")])], threads: [summary] });
+  if (beside !== undefined) test.client.thread(summary.id, []);
   test.flush();
   return { ...test, user: userEvent.setup() };
-}
-
-async function choose(user: UserEvent, testid: string, option: string): Promise<void> {
-  await user.click(within(screen.getByTestId(testid)).getByRole("button"));
-  await user.click(await screen.findByRole("option", { name: option }));
 }
 
 /** Opens the header's `⋯` popover (UI-482) and returns it. */
@@ -196,7 +203,7 @@ describe("omfp:header", () => {
   });
 
   // spec: UI-030, UI-020
-  test("it shows the title, process state and the session's model, thinking and context; no tags, no workspace", async () => {
+  test("it shows the title, process state and the session's context; no tags, no workspace", async () => {
     const { user } = setup();
     expect(screen.getByTestId("thread-title").textContent).toBe("checkout");
     expect(screen.queryByTestId("edit-tags")).toBeNull();
@@ -205,86 +212,6 @@ describe("omfp:header", () => {
     await openMore(user);
     await waitFor(() => expect(screen.getByTestId("context-usage").textContent).toBe("84k/200k"));
     expect(screen.getByTestId("context-usage").getAttribute("aria-label")).toBe("Context window usage: 42% of 200k");
-    expect(within(screen.getByTestId("model-select")).getByRole("button").textContent).toContain("Opus (anthropic)");
-    expect(within(screen.getByTestId("thinking-select")).getByRole("button").textContent).toContain("high");
-  });
-
-  // spec: UI-030
-  test("the model is a brain button whose tooltip names it; its list ends with a login to another provider", async () => {
-    const { client, host, user } = setup();
-    const model = screen.getByTestId("model-select");
-    const button = within(model).getByRole("button");
-    // Only the brain shows: the value stays the button's accessible text, visually hidden, with no chevron.
-    await waitFor(() => expect(button.textContent).toContain("Opus (anthropic)"));
-    const value = button.querySelector(".omfp-select__value");
-    expect([
-      model.dataset.iconOnly,
-      button.querySelector('[data-icon="brain"]') !== null,
-      value?.classList.contains("omfp-visually-hidden"),
-      button.querySelector(".omfp-select__chevron"),
-    ]).toEqual(["true", true, true, null]);
-    await user.click(button);
-    const options = await screen.findAllByRole("option");
-    expect(options.map((option) => option.textContent)).toEqual([
-      "Opus (anthropic)",
-      "Haiku (anthropic)",
-      "Log in to a provider…",
-    ]);
-    await user.click(screen.getByRole("option", { name: "Log in to a provider…" }));
-    expect(host.window.get(LOGIN)).toEqual({ providerId: undefined });
-    expect(client.callsTo("thread.set_model")).toEqual([]);
-  });
-
-  // spec: UI-1605
-  test("the picker renders and searches Pi's labels, using rank only to break equally good matches", async () => {
-    const { client, user } = setup(undefined, undefined, [
-      opus,
-      { id: "org/copy", name: "Small", provider: "local", label: "hf cache", rank: 2 },
-      { id: "org/preset", name: "Small", provider: "local", label: "preset", rank: 0 },
-      { id: "default-rank", name: "Small", provider: "local" },
-      { id: "plain", name: "Small Other", provider: "local" },
-      { id: "unranked", name: "Small Lite", provider: "local" },
-      { id: "alternate", name: "Not So Small", provider: "local", rank: -1 },
-    ]);
-    const button = within(screen.getByTestId("model-select")).getByRole("button");
-    const keys = () => screen.getAllByRole("option").map((option) => option.dataset.key);
-    await waitFor(() => expect(button.textContent).toContain("Opus (anthropic)"));
-    await user.click(button);
-    const search = await screen.findByRole("searchbox", { name: "Search models" });
-    expect(keys()).toEqual([
-      "anthropic/opus",
-      "local/org/copy",
-      "local/org/preset",
-      "local/default-rank",
-      "local/plain",
-      "local/unranked",
-      "local/alternate",
-      "omfp:login",
-    ]);
-    await user.type(search, "small");
-    expect(keys()).toEqual([
-      "local/org/preset",
-      "local/default-rank",
-      "local/org/copy",
-      "local/plain",
-      "local/unranked",
-      "local/alternate",
-      "omfp:login",
-    ]);
-    await user.clear(search);
-    await user.type(search, "HF CACHE");
-    expect(keys()).toEqual(["local/org/copy", "omfp:login"]);
-    const cached = screen.getByRole("option", { name: /hf cache/i });
-    expect(cached.textContent).toContain("hf cache");
-    await user.clear(search);
-    await user.type(search, "local/org/copy");
-    expect(keys()).toEqual(["local/org/copy", "omfp:login"]);
-    await user.keyboard("{Enter}");
-    expect(client.callsTo("thread.set_model").map((call) => call.params)).toEqual([
-      { threadId: "t1", provider: "local", modelId: "org/copy" },
-    ]);
-    await user.click(button);
-    expect((await screen.findByRole<HTMLInputElement>("searchbox", { name: "Search models" })).value).toBe("");
   });
 
   // spec: UI-202
@@ -314,23 +241,6 @@ describe("omfp:header", () => {
     expect(screen.queryByTestId("title-input")).toBeNull();
     expect(document.activeElement?.getAttribute("data-testid")).toBe("thread-title");
     expect(client.callsTo("threads.update")).toHaveLength(1);
-  });
-
-  // spec: UI-030
-  test("choosing a model or thinking level sets it and refreshes the session", async () => {
-    const { client, user } = setup();
-    const model = within(screen.getByTestId("model-select")).getByRole("button");
-    await waitFor(() => expect(model.textContent).toContain("Opus (anthropic)"));
-    await choose(user, "model-select", "Haiku (anthropic)");
-    expect(client.callsTo("thread.set_model").map((call) => call.params)).toEqual([
-      { threadId: "t1", provider: "anthropic", modelId: "haiku" },
-    ]);
-    await openMore(user);
-    await choose(user, "thinking-select", "off");
-    expect(client.callsTo("thread.set_thinking").map((call) => call.params)).toEqual([
-      { threadId: "t1", level: "off" },
-    ]);
-    await waitFor(() => expect(client.callsTo("thread.state")).toHaveLength(3));
   });
 
   // spec: UI-030
@@ -390,7 +300,7 @@ describe("omfp:header", () => {
       }));
 
     contextAt(180_000);
-    await choose(test.user, "thinking-select", "off");
+    act(() => test.host.window.set(MODEL_REVISION, 1));
     await waitFor(() => expect(marker()?.style.insetInlineStart).toBe("90%"));
     const label = "42% of 200k; Auto-compaction threshold: 180,000 tokens";
     expect(meter().parentElement?.title).toBe(label);
@@ -405,37 +315,6 @@ describe("omfp:header", () => {
     test.flush();
     await waitFor(() => expect(marker() === null).toBe(true));
     expect(meter().parentElement?.title).toBe("42% of 200k");
-  });
-
-  // spec: UI-030
-  test("sending waits for the selected model to be applied without losing the first message", async () => {
-    const base = testHost();
-    answer(base.client);
-    base.client.answers.delete("thread.set_model");
-    base.host.window.set(SELECTED_THREAD, "t1");
-    const { client, flush } = renderWithHost(
-      <>
-        <HeaderWidget />
-        <Composer threadId="t1" busy={false} abortable={false} commands={[]} />
-      </>,
-      base,
-    );
-    client.connected();
-    client.index({ workspaces: [workspace("w1")], threads: [thread("t1", "", "w1")] });
-    flush();
-    const user = userEvent.setup();
-    await user.type(screen.getByTestId("composer-input"), "first message");
-    await choose(user, "model-select", "Haiku (anthropic)");
-    expect(screen.getByTestId("send").hasAttribute("disabled")).toBe(true);
-    await user.type(screen.getByTestId("composer-input"), "{Enter}");
-    expect(client.callsTo("thread.prompt")).toHaveLength(0);
-    expect(screen.getByTestId("composer-input")).toHaveProperty("value", "first message");
-    act(() => client.callsTo("thread.set_model")[0]?.resolve({}));
-    await waitFor(() => expect(screen.getByTestId("send").hasAttribute("disabled")).toBe(false));
-    await user.click(screen.getByTestId("send"));
-    expect(client.callsTo("thread.prompt").map((call) => call.params)).toEqual([
-      { threadId: "t1", text: "first message" },
-    ]);
   });
 
   // spec: UI-030, UI-482, UI-524
@@ -479,14 +358,16 @@ describe("omfp:header", () => {
     expect(client.callsTo("threads.unarchive")).toHaveLength(1);
   });
 
-  // spec: UI-1241, UI-1242
-  test("a thread with a tool list shows a small tools chip whose kit tooltip lists them; every tool: none", async () => {
+  // spec: UI-1241, UI-1242, UI-1985
+  test("a thread with a tool list shows a small tools chip inside ⋯ whose kit tooltip lists them; every tool: none", async () => {
     const test = setup(thread("t1", "checkout", "w1", { tools: ["read", "bash"] }));
+    expect(screen.queryAllByTestId("thread-tools").length).toBe(0);
+    await openMore(test.user);
     const chip = screen.getByTestId("thread-tools");
     expect(chip.textContent).toBe("2 tools");
     expect(chip.getAttribute("aria-label")).toBe("Only these tools: read, bash");
     expect(chip.getAttribute("tabindex")).toBe("0");
-    for (let step = 0; step < 20 && document.activeElement?.getAttribute("data-testid") !== "thread-tools"; step++) {
+    for (let step = 0; step < 30 && document.activeElement?.getAttribute("data-testid") !== "thread-tools"; step++) {
       await test.user.tab();
     }
     expect(document.activeElement?.getAttribute("data-testid")).toBe("thread-tools");
@@ -506,15 +387,14 @@ describe("omfp:header", () => {
     expect(screen.queryAllByTestId("thread-tools").length).toBe(0);
   });
 
-  // spec: UI-1052
-  test("an approval mode other than yolo shows as a chip beside the model, following the summary", async () => {
+  // spec: UI-1052, UI-1985
+  test("an approval mode other than yolo shows as a chip inside ⋯, following the summary", async () => {
     const test = setup(thread("t1", "checkout", "w1", { approvalMode: "always-ask" }));
+    expect(screen.queryByTestId("approval-mode")).toBeNull();
+    await openMore(test.user);
     const chip = screen.getByTestId("approval-mode");
     expect(chip.textContent).toBe("asks: always-ask");
     expect(chip.getAttribute("title")).toContain("Approval mode always-ask");
-    const header = screen.getByTestId("thread-header");
-    const ids = [...header.querySelectorAll("[data-testid]")].map((e) => e.getAttribute("data-testid"));
-    expect(ids.indexOf("approval-mode")).toBe(ids.indexOf("model-select") - 1);
     act(() => {
       test.client.indexEvents({
         kind: "thread_upserted",
@@ -526,18 +406,17 @@ describe("omfp:header", () => {
   });
 
   // spec: UI-482, UI-030
-  test("the title row: the title, the state, the model and ⋯; everything else only in the ⋯", async () => {
+  test("the title row: the title, the state and ⋯; everything else only in the ⋯, the model in the message box", async () => {
     const { user } = setup();
     const header = screen.getByTestId("thread-header");
     const ids = [...header.querySelectorAll("[data-testid]")].map((e) => e.getAttribute("data-testid"));
-    // `hidden-select-container` is React Aria's hidden native select inside the model's.
-    expect(ids).toEqual(["thread-title", "thread-state", "model-select", "hidden-select-container", "header-more"]);
+    expect(ids).toEqual(["thread-title", "thread-state", "header-more"]);
     const more = await openMore(user);
     expect(
-      ["rename-thread", "archive-thread", "delete-thread", "process-action", "thinking-select", "model-select"].map(
+      ["rename-thread", "archive-thread", "delete-thread", "process-action", "model-switcher"].map(
         (testid) => within(more).queryAllByTestId(testid).length,
       ),
-    ).toEqual([1, 1, 1, 1, 1, 0]);
+    ).toEqual([1, 1, 1, 1, 0]);
   });
 
   // spec: UI-483
@@ -559,18 +438,18 @@ describe("omfp:header", () => {
   });
 
   // spec: UI-202
-  test("the header is one row at any width: title, state, model and a ⋯ popover with the rest", async () => {
+  test("the header is one row at any width: title, state and a ⋯ popover with the rest", async () => {
     const restore = installResizeObserver();
     try {
       const { client, user } = setup();
       const header = screen.getByTestId("thread-header");
       const inHeader = (testid: string) => within(header).queryAllByTestId(testid).length;
-      const row = ["thread-title", "thread-state", "model-select", "header-more", "process-action", "archive-thread"];
+      const row = ["thread-title", "thread-state", "header-more", "process-action", "archive-thread"];
       for (const width of [600, 1000]) {
         resize(header, width);
         expect(header.dataset.compact).toBeUndefined();
-        expect(row.map(inHeader)).toEqual([1, 1, 1, 1, 0, 0]);
-        expect(["thinking-select", "rename-thread"].map(inHeader)).toEqual([0, 0]);
+        expect(row.map(inHeader)).toEqual([1, 1, 1, 0, 0]);
+        expect(["model-switcher", "rename-thread"].map(inHeader)).toEqual([0, 0]);
       }
       resize(header, 600);
       await fromMore(user, "rename-thread");
@@ -596,7 +475,7 @@ describe("omfp:header", () => {
     const more = await openMore(user);
     expect(within(more).getByTestId("process-action").dataset.action).toBe("restart");
     const login = within(more).getByTestId("header-login");
-    expect(login.textContent).toBe("Log in");
+    expect(login.textContent).toBe("Pi login");
     await user.click(login);
     expect(host.window.get(LOGIN)).toEqual({ providerId: undefined });
     cleanup();
@@ -612,7 +491,13 @@ describe("omfp:header", () => {
     base.client.answers.set("auth.models", () => ({ models: [opus] }));
     base.client.answers.set("thread.session", () => ({ model: "anthropic/claude-opus-5-5" }));
     base.host.window.set(SELECTED_THREAD, "t1");
-    const { client, host, flush } = renderWithHost(<HeaderWidget />, base);
+    const { client, host, flush } = renderWithHost(
+      <>
+        <HeaderWidget />
+        <ComposerWidget />
+      </>,
+      base,
+    );
     client.connected();
     const failed = thread("t1", "x", "w1", {
       process: {
@@ -622,18 +507,17 @@ describe("omfp:header", () => {
       },
     });
     client.index({ workspaces: [workspace("w1")], threads: [failed] });
+    client.thread("t1", []);
     flush();
     const user = userEvent.setup();
 
-    const select = screen.getByTestId("model-select");
-    await waitFor(() => expect(select.dataset.unavailable).toBe("true"));
+    await waitFor(() => expect(switcher().dataset.unavailable).toBe("true"));
     const more = await openMore(user);
     const note = within(more).getByTestId("model-unavailable");
     expect(note.textContent).toBe(
       "The saved model anthropic/claude-opus-5-5 is unavailable. Choose another model or log in to resume this conversation.",
     );
-    expect(select.dataset.unavailable).toBe("true");
-    expect(within(select).getByRole("button").textContent).toContain("anthropic/claude-opus-5-5 (unavailable)");
+    expect(switcher().textContent).toContain("anthropic/claude-opus-5-5 (unavailable)");
     // Read without starting omp; nothing is switched by itself.
     expect(client.callsTo("thread.state").length).toBe(0);
     expect(client.callsTo("thread.set_model").length).toBe(0);
@@ -644,141 +528,19 @@ describe("omfp:header", () => {
     expect(host.window.get(LOGIN)).toEqual({ providerId: undefined });
 
     // The saved model cannot be picked again; a usable one is stored and resumes the conversation.
-    await user.click(within(select).getByRole("button"));
+    await openSwitcher(user);
     const saved = await screen.findByRole("option", { name: "anthropic/claude-opus-5-5 (unavailable)" });
     expect(saved.getAttribute("aria-disabled")).toBe("true");
-    await user.click(await screen.findByRole("option", { name: "Opus (anthropic)" }));
+    await pick(user, "Opus (anthropic)");
     expect(client.callsTo("thread.set_model").map((call) => call.params)).toEqual([
       { threadId: "t1", provider: "anthropic", modelId: "opus" },
     ]);
   });
-
-  // spec: UI-385, UI-388
-  test("with no model the model list offers Log in, and a login of the window reads the models again", async () => {
-    setup();
-    // The default answer lists models: the selector shows.
-    await waitFor(() => expect(screen.queryAllByTestId("model-select").length).toBe(1));
-    expect(screen.queryAllByTestId("models-login").length).toBe(0);
-    cleanup();
-
-    const base = testHost();
-    answer(base.client);
-    base.client.answers.set("thread.models", () => ({ models: [] }));
-    base.client.answers.set("thread.state", () => ({ sessionId: "s" }));
-    base.host.window.set(SELECTED_THREAD, "t1");
-    const { client, host, flush } = renderWithHost(<HeaderWidget />, base);
-    client.connected();
-    client.index({ workspaces: [workspace("w1")], threads: [thread("t1", "checkout", "w1")] });
-    flush();
-    const login = await screen.findByTestId("models-login");
-    expect(screen.getByTestId("no-models").textContent).toBe("No modelsLog in");
-    await userEvent.setup().click(login);
-    expect(host.window.get(LOGIN)).toEqual({ providerId: undefined });
-
-    // A login worked: the models are read again and the list shows.
-    expect(client.callsTo("thread.models").length).toBe(1);
-    client.answers.set("thread.models", () => ({ models: [opus] }));
-    act(() => host.window.set(AUTH_REVISION, (revision) => revision + 1));
-    await waitFor(() => expect(client.callsTo("thread.models").length).toBe(2));
-    await screen.findByTestId("model-select");
-    expect(screen.queryAllByTestId("models-login").length).toBe(0);
-  });
-
-  // spec: UI-998, UI-030
-  test("stopped threads shown one after the other read the usable models once, again after a login", async () => {
-    const base = testHost();
-    answer(base.client);
-    base.client.answers.set("auth.models", () => ({ models: [opus] }));
-    base.host.window.set(SELECTED_THREAD, "t1");
-    const { client, host, flush } = renderWithHost(<HeaderWidget />, base);
-    client.connected();
-    const stopped = { process: { state: "stopped" } } as const;
-    client.index({
-      workspaces: [workspace("w1")],
-      threads: [thread("t1", "one", "w1", stopped), thread("t2", "two", "w1", stopped)],
-    });
-    flush();
-    await screen.findByTestId("model-select");
-    act(() => host.window.set(SELECTED_THREAD, "t2"));
-    await waitFor(() => expect(screen.getByTestId("thread-header").dataset.threadId).toBe("t2"));
-    await screen.findByTestId("model-select");
-    // Each `auth.models` starts a short-lived omp; nothing asked would start a thread's.
-    expect(client.calls.map((call) => call.method)).toEqual(["auth.models"]);
-
-    act(() => host.window.set(AUTH_REVISION, (revision) => revision + 1));
-    await waitFor(() => expect(client.callsTo("auth.models").length).toBe(2));
-  });
-});
-
-describe("`:model`, omp's `/model` in omfp", () => {
-  // spec: UI-980
-  test("thread.pickModel opens the header's model list; without a model it logs in", async () => {
-    const { client, host, user } = setup();
-    await waitFor(() =>
-      expect(within(screen.getByTestId("model-select")).getByRole("button").textContent).toContain("Opus (anthropic)"),
-    );
-    expect(host.commands.resolve("model")?.id).toBe("thread.pickModel");
-    act(() => {
-      host.commands.run("thread.pickModel");
-    });
-    await user.click(await screen.findByRole("option", { name: "Haiku (anthropic)" }));
-    expect(client.callsTo("thread.set_model").map((call) => call.params)).toEqual([
-      { threadId: "t1", provider: "anthropic", modelId: "haiku" },
-    ]);
-    cleanup();
-
-    const base = testHost();
-    answer(base.client);
-    base.client.answers.set("thread.models", () => ({ models: [] }));
-    base.client.answers.set("thread.state", () => ({ sessionId: "s" }));
-    base.host.window.set(SELECTED_THREAD, "t1");
-    const empty = renderWithHost(<HeaderWidget />, base);
-    empty.client.connected();
-    empty.client.index({ workspaces: [workspace("w1")], threads: [thread("t1", "checkout", "w1")] });
-    empty.flush();
-    await screen.findByTestId("models-login");
-    act(() => {
-      empty.host.commands.run("model");
-    });
-    expect(empty.host.window.get(LOGIN)).toEqual({ providerId: undefined });
-  });
 });
 
 describe("the header on a phone", () => {
-  // spec: UI-419
-  test("a thread's header gives way to the mode line; its ⋯ there holds the model, which :model opens", async () => {
-    const base = testHost();
-    answer(base.client);
-    base.host.window.set(SELECTED_THREAD, "t1");
-    base.host.window.set(FRAME_LAYOUT, "mobile");
-    const summary = thread("t1", "checkout", "w1");
-    const test = renderWithHost(
-      <>
-        <HeaderWidget />
-        <ThreadMoreButton summary={summary} shown />
-      </>,
-      base,
-    );
-    test.client.connected();
-    test.client.index({ workspaces: [workspace("w1", [folder("w1", "fe")])], threads: [summary] });
-    test.flush();
-    const user = userEvent.setup();
-    expect(screen.queryAllByTestId("thread-header").length).toBe(0);
-    // The model is in the popover only: `:model` opens the popover with its list.
-    expect(screen.queryAllByTestId("model-select").length).toBe(0);
-    act(() => {
-      test.host.commands.run("model");
-    });
-    const more = await screen.findByTestId("header-more-dialog");
-    expect(within(more).queryAllByTestId("model-select").length).toBe(1);
-    await user.click(await screen.findByRole("option", { name: "Haiku (anthropic)" }));
-    expect(test.client.callsTo("thread.set_model").map((call) => call.params)).toEqual([
-      { threadId: "t1", provider: "anthropic", modelId: "haiku" },
-    ]);
-  });
-
-  // spec: UI-419
-  test("a draft keeps its header: its workspace and model have nowhere else to go", () => {
+  // spec: UI-419, UI-1984
+  test("on a phone a draft folds its controls into the single top mode bar instead of stacking a second header", () => {
     const base = testHost();
     answer(base.client);
     base.host.window.set(FRAME_LAYOUT, "mobile");
@@ -787,32 +549,7 @@ describe("the header on a phone", () => {
     test.client.connected();
     test.client.index({ workspaces: [workspace("w1")], threads: [] });
     test.flush();
-    expect(screen.getByTestId("thread-header").dataset.draft).toBe("true");
-  });
-
-  // spec: UI-419, UI-980
-  test("while the : line hides the ⋯, :model stays registered and opens the popover with its list once it shows", async () => {
-    const base = testHost();
-    answer(base.client);
-    base.host.window.set(SELECTED_THREAD, "t1");
-    const summary = thread("t1", "checkout", "w1");
-    const more = (shown: boolean) => (
-      <OmfpProvider host={base.host}>
-        <ThreadMoreButton summary={summary} shown={shown} />
-      </OmfpProvider>
-    );
-    const test = renderWithHost(<ThreadMoreButton summary={summary} shown={false} />, base);
-    test.client.connected();
-    test.client.index({ workspaces: [workspace("w1")], threads: [summary] });
-    test.flush();
-    expect(screen.queryAllByTestId("header-more").length).toBe(0);
-    act(() => {
-      expect(test.host.commands.run("model")).toBe(true);
-    });
-    test.view.rerender(more(true));
-    const dialog = await screen.findByTestId("header-more-dialog");
-    expect(within(dialog).queryAllByTestId("model-select").length).toBe(1);
-    expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toContain("Haiku (anthropic)");
+    expect(screen.queryAllByTestId("thread-header").length).toBe(0);
   });
 
   // spec: UI-419
@@ -872,6 +609,37 @@ describe("copying and exporting from the header", () => {
       downloads.restore();
     }
   });
+});
+
+// spec: UI-1741
+test("a managed thread keeps conversation actions and leaves process controls with the run", async () => {
+  const { user } = setup(
+    thread("t1", "writer", "w1", { process: { state: "running" }, agentMethods: [], swarmId: "team" }),
+  );
+  const menu = within(await openMore(user));
+  expect(menu.queryByTestId("process-action") === null).toBe(true);
+  expect(menu.queryByTestId("copy-conversation") !== null).toBe(true);
+});
+
+// spec: UI-1730
+test("a conversation-only agent never opens a Pi model picker or requests Pi controls, and a new offer takes effect", async () => {
+  const basic = thread("t1", "checkout", "w1", { process: { state: "running" }, agentMethods: [] });
+  const test = setup(basic, undefined, undefined, <ComposerWidget />);
+  const dialog = await openMore(test.user);
+  expect(within(dialog).queryByTestId("compact-context") === null).toBe(true);
+  for (const id of ["model-switcher", "no-models"]) expect(screen.queryByTestId(id) === null, id).toBe(true);
+  for (const method of ["thread.models", "thread.thinking_levels", "auth.models"] as const)
+    expect(test.client.callsTo(method)).toHaveLength(0);
+  test.client.index({
+    workspaces: [workspace("w1")],
+    threads: [{ ...basic, agentMethods: ["thread.compact", "thread.models", "thread.set_model"] }],
+  });
+  test.flush();
+  await screen.findByTestId("compact-context");
+  await screen.findByTestId("model-switcher");
+  // The header and the message box ask together.
+  expect(test.client.callsTo("thread.models")).toHaveLength(1);
+  expect(test.client.callsTo("thread.thinking_levels")).toHaveLength(0);
 });
 
 describe("compacting from the header", () => {
@@ -982,4 +750,355 @@ describe("one meaning of job in the header", () => {
       "1 background command runs: show them",
     );
   });
+});
+
+const maple = {
+  id: "Antigravity",
+  kind: "antigravity",
+  account: "local",
+  node: "Mac",
+  access: "supervised",
+  tools: "native",
+  checksLogin: false,
+} as const;
+const away = { ...maple, id: "Away", access: "full" } as const;
+const grant = "c".repeat(64);
+
+function accessSetup(harness: NonNullable<ThreadSummary["harness"]> = maple) {
+  const t = setup(thread("t1", "Panel", "w1", { harness, agentMethods: [] }));
+  t.client.answers.set("handoffs.list", () => ({ targets: [], links: [] }));
+  return t;
+}
+
+// spec: UI-1783
+test("the native handoff keeps taps away from shifting controls as the two lists arrive", async () => {
+  const t = accessSetup();
+  t.client.answers.delete("handoffs.list");
+  t.client.thread("t1", fixtureEvents("text_reply"));
+  t.flush();
+  await fromMore(t.user, "handoff-open");
+  const dialog = within(await screen.findByTestId("handoff-dialog"));
+  expect(dialog.queryByTestId("handoff-last") === null).toBe(true);
+  await act(async () => t.client.callsTo("handoffs.list").at(-1)?.resolve({ targets: [], links: [] }));
+  expect(dialog.queryByTestId("handoff-last") === null).toBe(true);
+  expect(dialog.queryByTestId("handoff-target") === null).toBe(true);
+  act(() =>
+    t.client
+      .callsTo("harnesses.list")
+      .at(-1)
+      ?.resolve({ profiles: [{ identity: away, offer: grant }] }),
+  );
+  await t.user.click(await dialog.findByTestId("handoff-last"));
+  expect((dialog.getByRole("textbox") as HTMLTextAreaElement).value).toContain("Assistant");
+  expect(dialog.getByTestId("handoff-target").textContent).toContain("Select account");
+  expect(t.client.callsTo("harnesses.handoff")).toHaveLength(0);
+});
+
+// spec: UI-1783
+test("the native handoff can be closed while loading and recovers when the profile read fails", async () => {
+  const t = accessSetup();
+  await fromMore(t.user, "handoff-open");
+  await t.user.click(within(await screen.findByTestId("handoff-dialog")).getByRole("button", { name: "Close" }));
+  expect(screen.queryByTestId("handoff-dialog") === null).toBe(true);
+  await fromMore(t.user, "handoff-open");
+  await act(async () => t.client.callsTo("harnesses.list").at(-1)?.reject(new Error("unavailable")));
+  expect((await screen.findByTestId("handoff-dialog")).querySelector("[role=alert]") !== null).toBe(true);
+  expect(screen.queryByTestId("handoff-access") === null).toBe(true);
+  expect(screen.getByTestId("handoff-target").textContent).toContain("Select account");
+});
+
+// spec: UI-1769
+test("the saved access control explains missing Full YOLO on this machine without changing or sending anything", async () => {
+  const t = accessSetup();
+  t.client.answers.set("harnesses.list", () => ({
+    profiles: [maple, { ...away, account: "another" }, { ...away, node: "other" }, { ...away, kind: "codex" }].map(
+      (identity, i) => ({ identity, offer: String(i).repeat(64) }),
+    ),
+  }));
+  const button = screen.getByRole("button", { name: /Access.*Supervised/ });
+  await t.user.click(button);
+  const info = await screen.findByTestId("handoff-access");
+  expect(info.textContent).toContain("No matching Full YOLO profile");
+  expect(info.textContent).toContain("harnesses.json");
+  expect(info.textContent).toContain("native tools");
+  expect(screen.queryByTestId("access-choice")).toBeNull();
+  expect(screen.getByTestId("handoff-target").textContent).toContain("Select account");
+  expect(screen.getByTestId("handoff-send").hasAttribute("disabled")).toBe(true);
+  await t.user.keyboard("{Escape}");
+  expect(t.host.window.get(SELECTED_THREAD)).toBe("t1");
+  expect(t.client.callsTo("harnesses.handoff")).toHaveLength(0);
+  expect(t.client.callsTo("thread.prompt")).toHaveLength(0);
+  expect(t.client.callsTo("threads.update")).toHaveLength(0);
+});
+
+// spec: UI-1769, UI-1770
+test("the access command offers a matching mode and requires a separate click, excerpt and send for a linked chat", async () => {
+  const t = accessSetup();
+  t.client.answers.set("harnesses.list", () => ({ profiles: [{ identity: away, offer: grant }] }));
+  expect(t.host.commands.run("thread.access", ["different"])).toBe(false);
+  act(() => {
+    expect(t.host.commands.run("access")).toBe(true);
+  });
+  const choice = await screen.findByTestId("access-choice");
+  expect(choice.textContent).toContain("Full YOLO");
+  expect(choice.textContent).toContain("Away");
+  expect(screen.getByTestId("handoff-access").textContent).toContain("linked chat");
+  expect(screen.getByTestId("handoff-target").textContent).toContain("Select account");
+  expect(screen.queryByTestId("handoff-choice")).toBeNull();
+  await t.user.click(choice);
+  expect(screen.getByTestId("handoff-target").textContent).toContain("Away · Antigravity · local · Mac · Full YOLO");
+  expect(screen.getByRole("alert").textContent).toContain("without asking");
+  await t.user.type(screen.getByRole("textbox"), "Review the plan");
+  expect(t.client.callsTo("harnesses.handoff")).toHaveLength(0);
+  expect(t.host.window.get(SELECTED_THREAD)).toBe("t1");
+  await t.user.click(screen.getByTestId("handoff-send"));
+  expect(t.client.callsTo("harnesses.handoff").map((c) => c.params)).toEqual([
+    {
+      workspaceId: "w1",
+      sourceThreadId: "t1",
+      prompt: "Review the plan",
+      offer: grant,
+      access: "full",
+      context: "chat",
+    },
+  ]);
+  expect(t.client.callsTo("thread.prompt")).toHaveLength(0);
+  expect(t.client.callsTo("threads.update")).toHaveLength(0);
+});
+
+// spec: UI-1769
+test("a full chat can choose supervised access without relabelling the running profile", async () => {
+  const t = accessSetup(away);
+  t.client.answers.set("harnesses.list", () => ({ profiles: [{ identity: maple, offer: grant }] }));
+  await t.user.click(within(await openMore(t.user)).getByTestId("handoff-open"));
+  const choice = await screen.findByTestId("access-choice");
+  expect(choice.textContent).toContain("Supervised");
+  await t.user.click(choice);
+  expect(screen.getByTestId("handoff-target").textContent).toContain("Supervised");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(t.client.callsTo("harnesses.handoff")).toHaveLength(0);
+  expect(screen.getByTestId("harness-account").textContent).toContain("Full YOLO");
+});
+
+// spec: UI-1769
+test("an ambiguous or invalid catalog never selects an access profile", async () => {
+  const t = accessSetup();
+  t.client.answers.set("harnesses.list", () => ({
+    profiles: [
+      { identity: away, offer: grant },
+      { identity: { ...away, id: "Also" }, offer: "a".repeat(64) },
+    ],
+  }));
+  await t.user.click(screen.getByTestId("harness-account"));
+  expect((await screen.findByTestId("handoff-access")).textContent).toContain("Choose a Full YOLO profile");
+  expect(screen.queryByTestId("access-choice")).toBeNull();
+  await t.user.keyboard("{Escape}");
+  t.client.answers.set("harnesses.list", () => ({ profiles: [{ identity: away, offer: "invalid" }] }));
+  await t.user.click(screen.getByTestId("harness-account"));
+  expect((await screen.findByRole("alert")).textContent).toContain("Cannot read the harness list");
+  expect(screen.queryByTestId("handoff-access")).toBeNull();
+  expect(screen.queryByTestId("access-choice")).toBeNull();
+  expect(t.client.callsTo("harnesses.handoff")).toHaveLength(0);
+});
+
+// spec: UI-1768
+test("the header shows a matching profile and harness name once, keeping the account and machine", () => {
+  setup(
+    thread("t1", "Panel", "w1", {
+      harness: {
+        id: "Antigravity",
+        kind: "antigravity",
+        account: "local",
+        node: "Mac",
+        access: "supervised",
+        tools: "native",
+        checksLogin: false,
+      },
+      agentMethods: [],
+    }),
+  );
+  const chip = screen.getByTestId("harness-account");
+  expect(chip.textContent).toBe("Antigravity · local · Mac · Supervised");
+  expect(chip.title).toContain("Native tools only");
+});
+
+// spec: UI-388, UI-1764
+test("a native thread mentioning /login keeps its own sign-in instructions and never offers a Pi login", async () => {
+  const t = setup(
+    thread("t1", "checkout", "w1", {
+      harness: {
+        id: "Work",
+        account: "work",
+        node: "laptop",
+        access: "full",
+        kind: "codex",
+        tools: "native",
+        checksLogin: true,
+      },
+      process: { state: "failed", message: "Run /login in the native client" },
+      agentMethods: [],
+    }),
+  );
+  const dialog = await openMore(t.user);
+  expect(dialog.textContent).toContain("Codex CLI");
+  expect(within(dialog).queryAllByTestId("header-login")).toHaveLength(0);
+  expect(t.client.callsTo("auth.providers")).toHaveLength(0);
+});
+
+// spec: UI-1739
+test("handoff requires a destination and a typed excerpt, then a link opens the original", async () => {
+  const source = thread("t1", "Private plan", "w1");
+  const t = setup(source);
+  const identity = {
+    id: "Home",
+    account: "personal",
+    node: "laptop",
+    access: "full",
+    kind: "claude",
+    tools: "native",
+    checksLogin: true,
+  } as const;
+  const offer = "b".repeat(64);
+  t.client.answers.set("harnesses.list", () => ({ profiles: [{ offer, identity }] }));
+  const created = thread("t2", "New thread", "w1", {
+    harness: identity,
+    agentMethods: [],
+    provenance: { createdBy: { kind: "user", handoffFrom: source.id } },
+  });
+  t.client.answers.set("harnesses.handoff", () => created);
+  await t.user.click(within(await openMore(t.user)).getByTestId("handoff-open"));
+  const dialog = within(await screen.findByTestId("handoff-dialog"));
+  const prompt = dialog.getByRole("textbox");
+  expect((prompt as HTMLTextAreaElement).value).toBe("");
+  await t.user.type(prompt, "Review one file");
+  expect((dialog.getByTestId("handoff-send") as HTMLButtonElement).disabled).toBe(true);
+  await t.user.click(within(dialog.getByTestId("handoff-target")).getByRole("button"));
+  await t.user.click(await screen.findByRole("option", { name: /Home.*personal.*laptop.*Full YOLO/i }));
+  expect(dialog.getByTestId("handoff-target").textContent).toContain("personal · laptop · Full YOLO");
+  expect(dialog.getByTestId("handoff-choice").textContent).toContain("Native tools only");
+  expect(dialog.getByRole("alert").textContent).toContain("local user");
+  await t.user.click(dialog.getByTestId("handoff-send"));
+  expect(t.client.callsTo("harnesses.handoff").map((c) => c.params)).toEqual([
+    {
+      workspaceId: "w1",
+      sourceThreadId: "t1",
+      prompt: "Review one file",
+      access: "full",
+      offer,
+      context: "chat",
+    },
+  ]);
+  expect(t.host.window.get(SELECTED_THREAD)).toBe("t2");
+  expect(t.client.callsTo("threads.fork")).toHaveLength(0);
+  t.client.index({ workspaces: [workspace("w1", [folder("w1", "fe")])], threads: [source, created] });
+  t.flush();
+  const link = within(await openMore(t.user)).getByRole("button", { name: /return to private plan/i });
+  expect(link.textContent).toContain("Handed off from Private plan");
+  await t.user.click(link);
+  expect(t.host.window.get(SELECTED_THREAD)).toBe("t1");
+});
+
+// spec: UI-1739
+test("an unknown handoff result keeps the source visible and prevents an immediate second send", async () => {
+  const t = setup();
+  t.client.answers.set("harnesses.list", () => ({ profiles: [] }));
+  t.client.answers.set("harnesses.handoff", () => thread("elsewhere", "Other", "w2"));
+  await t.user.click(within(await openMore(t.user)).getByTestId("handoff-open"));
+  const dialog = within(await screen.findByTestId("handoff-dialog"));
+  await t.user.click(within(dialog.getByTestId("handoff-target")).getByRole("button"));
+  await t.user.click(await screen.findByRole("option", { name: /Pi.*Supervised/ }));
+  const prompt = dialog.getByRole("textbox");
+  await t.user.type(prompt, "Check the UI");
+  await t.user.click(dialog.getByTestId("handoff-send"));
+  expect(dialog.getByRole("alert").textContent).toContain("may have started");
+  expect((prompt as HTMLTextAreaElement).value).toBe("Check the UI");
+  expect((dialog.getByTestId("handoff-send") as HTMLButtonElement).disabled).toBe(true);
+  expect(t.host.window.get(SELECTED_THREAD)).toBe("t1");
+});
+
+// spec: UI-1754
+test("the handoff keeps the selected text editable while the source receives another reply", async () => {
+  const t = setup();
+  t.client.thread("t1", [
+    {
+      kind: "history",
+      session: { session_id: "s", resumed: true },
+      messages: [
+        { role: "user", content: "Where were we?" },
+        {
+          role: "assistant",
+          content: [
+            { type: "thinking", thinking: "private" },
+            { type: "text", text: "Review changes" },
+          ],
+        },
+      ],
+    },
+  ]);
+  t.flush();
+  t.client.answers.set("harnesses.list", () => ({ profiles: [] }));
+  await t.user.click(within(await openMore(t.user)).getByTestId("handoff-open"));
+  const dialog = within(await screen.findByTestId("handoff-dialog"));
+  const editor = dialog.getByRole("textbox") as HTMLTextAreaElement;
+  await t.user.click(dialog.getByRole("button", { name: "Last exchange" }));
+  expect(editor.value).toBe("You\nWhere were we?\n\nAssistant\nReview changes");
+  await t.user.type(editor, " here");
+  t.client.thread("t1", [
+    {
+      kind: "history",
+      session: { session_id: "s", resumed: true },
+      messages: [{ role: "user", content: "late message" }],
+    },
+  ]);
+  t.flush();
+  expect(editor.value.endsWith("Review changes here")).toBe(true);
+  expect(t.client.callsTo("harnesses.handoff")).toHaveLength(0);
+  expect(dialog.queryByRole("button", { name: "Recent chat" })).toBeNull();
+  await t.user.clear(editor);
+  await t.user.click(dialog.getByRole("button", { name: "Recent chat" }));
+  expect(editor.value).toBe("You\nlate message");
+});
+
+// spec: UI-1978
+test("the whole chat goes along without a note, and leaving it out says so and asks for text", async () => {
+  const t = accessSetup();
+  t.client.answers.set("harnesses.list", () => ({ profiles: [{ identity: away, offer: grant }] }));
+  t.client.answers.set("harnesses.handoff", () => thread("elsewhere", "Other", "w2"));
+  await fromMore(t.user, "handoff-open");
+  const dialog = within(await screen.findByTestId("handoff-dialog"));
+  await t.user.click(await dialog.findByTestId("access-choice"));
+  const whole = dialog.getByRole("checkbox", { name: "Include the whole chat" }) as HTMLInputElement;
+  const send = dialog.getByTestId("handoff-send") as HTMLButtonElement;
+  expect(whole.checked).toBe(true);
+  await t.user.click(whole);
+  expect(send.disabled).toBe(true);
+  expect(dialog.getByRole("status").textContent).toContain("only the text");
+  await t.user.click(whole);
+  expect(send.disabled).toBe(false);
+  await t.user.click(send);
+  expect(t.client.callsTo("harnesses.handoff").map((c) => c.params)).toEqual([
+    {
+      workspaceId: "w1",
+      sourceThreadId: "t1",
+      prompt: "Continue where this chat stopped.",
+      offer: grant,
+      access: "full",
+      context: "chat",
+    },
+  ]);
+});
+
+// spec: UI-1757
+test("copy the running chat as a clean link without a login or the current view launch options", async () => {
+  const t = setup(thread("t1", "Sensitive title", "w1"));
+  const original = location.href;
+  try {
+    history.replaceState(null, "", "/app/test/reader?standalone=1#token=omitted&prompt=private");
+    await fromMore(t.user, "copy-chat-link");
+    await waitFor(async () => expect(await navigator.clipboard.readText()).toBe(`${location.origin}/#thread=t1`));
+    expect(t.client.callsTo("harnesses.handoff")).toHaveLength(0);
+    expect(t.client.callsTo("handoffs.send")).toHaveLength(0);
+  } finally {
+    history.replaceState(null, "", original);
+  }
 });

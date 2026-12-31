@@ -2,10 +2,10 @@
 
 import { afterEach, describe, expect, test } from "bun:test";
 import { CallError } from "@omfp/client";
-import { act, cleanup, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Frame } from "../../src/frame/frame.tsx";
-import { SELECTED_THREAD, type WidgetComponent } from "../../src/sdk/index.ts";
+import { DRAFT_THREAD, SELECTED_THREAD, type WidgetComponent } from "../../src/sdk/index.ts";
 import type { WidgetRegistry } from "../../src/view/resolve.ts";
 import { thread, workspace } from "../support/fixtures.ts";
 import { ManualTimers, renderWithHost, testHost } from "../support/host.tsx";
@@ -24,7 +24,7 @@ const registry: WidgetRegistry = new Map<string, WidgetComponent>(
 );
 
 /** A connected window whose index knows `models` (`undefined`: the daemon has not checked yet). */
-function setup(models: number | undefined) {
+function setup(models: number | undefined, methods?: readonly string[]) {
   const base = testHost(undefined, {
     importer: () => new Promise<unknown>(() => {}),
     reportTimers: new ManualTimers(),
@@ -32,7 +32,7 @@ function setup(models: number | undefined) {
   });
   base.client.answers.set("widgets.report", () => ({}));
   const test = renderWithHost(<Frame registry={registry} now={() => 0} />, base);
-  test.client.connected();
+  test.client.connected(methods);
   test.client.index({
     workspaces: [workspace("w1")],
     threads: [thread("t1", "checkout", "w1")],
@@ -50,9 +50,31 @@ function welcomed(): boolean {
 }
 
 describe("the first run", () => {
+  // spec: UI-1737, UI-1765
+  test("a Pi login never hides a draft that could run with a native account", () => {
+    const { host, client } = setup(0);
+    expect(welcomed()).toBe(true);
+    const why = screen.getByTestId("welcome-why").textContent;
+    expect(why).toMatch(/Pi.*provider/);
+    expect(why).toMatch(/Claude Code.*Codex.*Antigravity.*CLI sign-ins/);
+    expect(why).toContain("without a Pi login");
+    expect(why).toContain("+ thread");
+    expect(why).toContain("Harness and account");
+    expect(client.callsTo("auth.login")).toHaveLength(0);
+    act(() => host.window.set(DRAFT_THREAD, { workspaceId: "w1" }));
+    expect(welcomed()).toBe(false);
+  });
+
+  // spec: UI-1737
+  test("a native-only window never requests the Pi credential status", () => {
+    const { client } = setup(undefined, ["harnesses.create", "harnesses.list"]);
+    expect(client.callsTo("auth.status")).toHaveLength(0);
+    expect(welcomed()).toBe(false);
+  });
+
   // spec: UI-500
   test("without a usable model and no thread selected, the main area welcomes and says why instead of the view", () => {
-    setup(0);
+    setup(0, ["auth.status", "auth.login", "threads.create"]);
     expect(welcomed()).toBe(true);
     const welcome = screen.getByTestId("welcome");
     expect(welcome.querySelector("h1")?.textContent).toBe("Welcome to omfp");
@@ -72,12 +94,14 @@ describe("the first run", () => {
     const [asked] = test.client.callsTo("auth.status");
     expect(asked?.params).toEqual({});
     await act(async () => {
-      asked?.resolve({ models: 0, keysFile: "/home/me/.omfp/omp/agent/.env" });
+      asked?.resolve({ models: 0, keysFile: "/home/me/.local/share/omfp/pi-agent/auth.json" });
       await Promise.resolve();
     });
     const keys = screen.getByTestId("welcome-keys");
-    expect(keys.textContent).toContain("ANTHROPIC_API_KEY");
-    expect(screen.getByTestId("welcome-keys-file").textContent).toBe("/home/me/.omfp/omp/agent/.env");
+    // The file is JSON: the example is an entry pi reads.
+    const example = /\{.*\}/.exec(within(keys).getByTestId("welcome-keys-example").textContent ?? "")?.[0] ?? "";
+    expect(JSON.parse(example)).toEqual({ google: { type: "api_key", key: "…" } });
+    expect(screen.getByTestId("welcome-keys-file").textContent).toBe("/home/me/.local/share/omfp/pi-agent/auth.json");
     expect(screen.queryAllByTestId("welcome-keys-none").length).toBe(0);
     const check = screen.getByTestId("welcome-keys-check");
     expect(check.textContent).toBe("Check again");
@@ -87,7 +111,7 @@ describe("the first run", () => {
     expect(recheck?.params).toEqual({ recheck: true });
     expect(screen.getByTestId("welcome-keys-check").dataset.pending).toBe("true");
     await act(async () => {
-      recheck?.resolve({ models: 0, keysFile: "/home/me/.omfp/omp/agent/.env" });
+      recheck?.resolve({ models: 0, keysFile: "/home/me/.local/share/omfp/pi-agent/auth.json" });
       await Promise.resolve();
     });
     expect(screen.getByTestId("welcome-keys-none").textContent).toBe("Still no model pi can use.");
@@ -101,7 +125,7 @@ describe("the first run", () => {
       providers: [{ id: "anthropic", name: "Anthropic (Claude Pro/Max)", available: true, authenticated: false }],
     }));
     const button = screen.getByTestId("welcome-login");
-    expect(button.textContent).toBe("Log in to a provider");
+    expect(button.textContent).toBe("Log in to a Pi provider");
     expect(button.dataset.variant).toBe("primary");
 
     await test.user.click(button);

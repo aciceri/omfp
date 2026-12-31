@@ -4,9 +4,9 @@
 
 import { expect, test } from "bun:test";
 import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { SubagentKernelMethods } from "../../src/agent/subagents.ts";
 import { AGENT_JOBS } from "../../src/features/jobs/contract.ts";
 import type { ThreadHostContext } from "../../src/pi/feature.ts";
-import { SubagentKernelMethods } from "../../src/pi/features/subagents/contract.ts";
 import {
   branchPhases,
   reminderText,

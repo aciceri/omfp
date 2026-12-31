@@ -1,0 +1,51 @@
+# The iPhone and iPad app. Apple's tools must not see the Nix toolchain.
+xcrun := "env -u SDKROOT -u DEVELOPER_DIR -u CC -u LD /usr/bin/xcrun"
+# The Apple team that signs, needed to archive and upload.
+team := env("OMFP_IOS_TEAM", "")
+
+test:
+    {{xcrun}} swift test --package-path Core
+
+project:
+    nix run nixpkgs#xcodegen -- generate
+
+simulator: project
+    {{xcrun}} xcodebuild -project OMFP.xcodeproj -scheme OMFP -configuration Debug \
+        -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO build
+
+[private]
+signer:
+    @test -n "{{team}}" || { echo "Set OMFP_IOS_TEAM to your Apple team ID."; exit 1; }
+
+# The App Store Connect key, with which Xcode fetches what it signs with.
+key := '-allowProvisioningUpdates -authenticationKeyPath "${ASC_KEY_PATH:?}" -authenticationKeyID "${ASC_KEY_ID:?}" -authenticationKeyIssuerID "${ASC_ISSUER:?}"'
+# What the app may do beyond any other, which names the sign-in services whose passkeys its pages may use.
+services := "'com\\.apple\\.developer\\.associated-domains'"
+
+# The export gives the app what the archive's signature holds and nothing of project.yml, so an unsigned archive loses
+# the sign-in services without a word.
+# A release archive, signed for development: the team needs one registered device.
+archive build: signer test project
+    {{xcrun}} xcodebuild -project OMFP.xcodeproj -scheme OMFP -configuration Release \
+        -destination 'generic/platform=iOS' -archivePath build/OMFP.xcarchive \
+        CURRENT_PROJECT_VERSION={{build}} DEVELOPMENT_TEAM={{team}} {{key}} clean archive
+
+# Stops unless the archive is signed with the sign-in services that project.yml names.
+signed:
+    #!/bin/sh
+    set -u
+    named=$(/usr/bin/plutil -extract {{services}} json -o - OMFP.entitlements 2>/dev/null) || named=none
+    signed=$(/usr/bin/codesign -d --entitlements - --xml build/OMFP.xcarchive/Products/Applications/OMFP.app 2>/dev/null \
+        | /usr/bin/plutil -extract {{services}} json -o - - 2>/dev/null) || signed=none
+    [ "$named" = "$signed" ] && exit 0
+    echo "The archive and project.yml disagree on the sign-in services whose passkeys the app's pages may use:" \
+        "project.yml names $named, the archive's signature holds $signed. An App Store build gets the archive's and" \
+        "no others. Nothing was sent. Make the archive again with \`just archive\`, which signs it with those of" \
+        "project.yml." >&2
+    exit 1
+
+upload: signer signed
+    cp ExportOptions.plist build/ExportOptions.plist
+    /usr/bin/plutil -insert teamID -string {{team}} build/ExportOptions.plist
+    {{xcrun}} xcodebuild -exportArchive -archivePath build/OMFP.xcarchive -exportPath build/upload \
+        -exportOptionsPlist build/ExportOptions.plist {{key}}

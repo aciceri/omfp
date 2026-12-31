@@ -11,7 +11,7 @@ export function cards(state: ThreadState): ToolCard[] {
     const content = rowContent(state, item);
     return content?.type === "message"
       ? content.view.blocks.flatMap((block) =>
-          block.type === "tool" ? [block.card] : block.type === "readGroup" ? block.cards : [],
+          block.type === "tool" ? [block.card] : "cards" in block ? block.cards : [],
         )
       : [];
   });

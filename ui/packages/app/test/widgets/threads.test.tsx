@@ -191,7 +191,8 @@ describe("omfp:threads", () => {
     expect(chevron.getAttribute("aria-expanded")).toBe("true");
     await user.click(chevron);
     expect(rows()).toEqual(["t2"]);
-    expect(within(section("w1")).queryByTestId("add-thread")).toBeNull();
+    // The new-thread button stays available in the collapsed workspace's head (UI-1980).
+    expect(within(section("w1")).getByTestId("add-thread").closest(".omfp-wsection__head")).not.toBeNull();
     expect(host.window.get(COLLAPSED_WORKSPACES)).toEqual(["w1"]);
     expect(within(section("w1")).getByTestId("workspace-collapse").getAttribute("aria-expanded")).toBe("false");
     act(() => within(section("w2")).getByTestId("workspace-menu").focus());
@@ -231,8 +232,8 @@ describe("omfp:threads", () => {
     expect(client.callsTo("threads.archive")).toHaveLength(0);
   });
 
-  // spec: UI-020, UI-026, UI-740
-  test("a section's rows: threads, the draft, + thread, then Jobs (N) and Archived (N), collapsed and toggled apart", async () => {
+  // spec: UI-020, UI-026, UI-740, UI-1980, UI-1983
+  test("a section puts its new-thread button in the head, then the draft, threads, Jobs (N) and Archived (N), collapsed and toggled apart", async () => {
     const jobs = { total: 2, manual: 2, schedule: 0, service: 0, running: 0, failing: 0, error: false };
     const { host, user } = setup({
       ...INDEX,
@@ -247,7 +248,10 @@ describe("omfp:threads", () => {
           "[data-testid=thread-row], [data-testid=draft-thread], [data-testid=add-thread], [data-testid=jobs-toggle], [data-testid=archived-toggle]",
         ),
       ].map((element) => element.getAttribute("data-testid"));
-    expect(order()).toEqual(["thread-row", "draft-thread", "add-thread", "jobs-toggle", "archived-toggle"]);
+    expect(order()).toEqual(["add-thread", "draft-thread", "thread-row", "jobs-toggle", "archived-toggle"]);
+    expect(within(section("w2")).getByTestId("add-thread").closest(".omfp-wsection__head")).not.toBeNull();
+    expect(within(section("w2")).getByTestId("add-thread").closest(".omfp-wsection__primary")).not.toBeNull();
+    expect(within(section("w2")).getByTestId("add-thread").closest(".omfp-wsection__actions")).toBeNull();
     expect(within(section("w1")).queryByTestId("jobs-toggle")).toBeNull();
 
     const jobsToggle = within(section("w2")).getByTestId("jobs-toggle");
@@ -286,17 +290,21 @@ describe("omfp:threads", () => {
     expect(host.window.get(SELECTED_THREAD)).toBe("t2");
   });
 
-  // spec: UI-020, UI-442
-  test("a section's head: no badges after the name, the count last, the menu and delete after it to take its place", () => {
+  // spec: UI-020, UI-442, UI-1980
+  test("a section's head: toggle, name, primary new-thread button, count flush right, then menu and delete", () => {
     const jobs = { total: 1, manual: 1, schedule: 0, service: 0, running: 1, failing: 0, error: false };
     setup({ ...INDEX, workspaces: (INDEX.workspaces ?? []).map((candidate) => ({ ...candidate, jobs })) });
     const head = section("w1").querySelector(".omfp-wsection__head");
     expect([...(head?.children ?? [])].map((child) => child.classList[0])).toEqual([
       "omfp-wsection__toggle",
       "omfp-wsection__name",
+      "omfp-wsection__primary",
       "omfp-wsection__count",
       "omfp-wsection__actions",
     ]);
+    expect(head?.querySelector(".omfp-wsection__primary [data-testid]")?.getAttribute("data-testid")).toBe(
+      "add-thread",
+    );
     expect(head?.querySelector(".omfp-wsection__count")?.textContent).toBe("1");
     expect(
       [...(head?.querySelectorAll(".omfp-wsection__actions [data-testid]") ?? [])].map((button) =>
@@ -329,6 +337,24 @@ describe("omfp:threads", () => {
     await user.click(within(section("w1")).getByTestId("draft-thread"));
     expect(host.window.get(SELECTED_THREAD)).toBeUndefined();
     expect(host.window.get(DRAFT_THREAD)?.workspaceId).toBe("w1");
+  });
+
+  // spec: UI-1980, UI-023
+  test("the workspace head's new-thread button stays accessible when collapsed and hides only while renaming", async () => {
+    const { host, user } = setup();
+    await user.click(within(section("w1")).getByTestId("workspace-collapse"));
+    expect(rows()).toEqual(["t2"]);
+    const add = within(section("w1")).getByTestId("add-thread");
+    expect(add.getAttribute("aria-label")).toBe("New thread in checkout");
+    await user.click(add);
+    expect(host.window.get(DRAFT_THREAD)).toEqual({ workspaceId: "w1" });
+    expect(host.window.get(SELECTED_THREAD)).toBeUndefined();
+    // Opening rename hides the primary button until renaming closes.
+    await user.click(within(section("w1")).getByTestId("workspace-menu"));
+    await user.click(await screen.findByTestId("workspace-rename"));
+    expect(within(section("w1")).queryByTestId("add-thread")).toBeNull();
+    await user.keyboard("{Escape}");
+    expect(within(section("w1")).getByTestId("add-thread")).toBeDefined();
   });
 
   // spec: UI-020, UI-023
@@ -537,6 +563,7 @@ describe("omfp:threads", () => {
   // spec: UI-020, DMN-028
   test("deleting a workspace with threads lists them and deletes them first once asked to", async () => {
     const { client, host, user } = setup();
+    const beforeDelete = client.calls.length;
     act(() => within(section("w2")).getByTestId("workspace-collapse").focus());
     act(() => {
       host.commands.run("nav.delete", [], ["threads"]);
@@ -549,7 +576,7 @@ describe("omfp:threads", () => {
     await user.click(within(dialog).getByTestId("delete-workspace-threads"));
     await user.click(within(dialog).getByTestId("confirm-delete-workspace"));
     await waitFor(() => expect(client.callsTo("workspaces.remove")).toHaveLength(1));
-    expect(client.calls.map((call) => [call.method, call.params])).toEqual([
+    expect(client.calls.slice(beforeDelete).map((call) => [call.method, call.params])).toEqual([
       ["threads.delete", { threadId: "t2", jobs: "kill" }],
       ["threads.delete", { threadId: "t3", jobs: "kill" }],
       ["workspaces.remove", { workspaceId: "w2" }],
@@ -1032,5 +1059,78 @@ describe("background commands in the column", () => {
     await user.keyboard("{Enter}");
     expect(host.window.get(SELECTED_THREAD)).toBe("root");
     expect(host.window.get(OPEN_BACKGROUND_JOB)).toMatchObject({ threadId: "root", jobId: "j1" });
+  });
+});
+
+describe("queued and lagging chats in the left column", () => {
+  // spec: UI-2117
+  test("shows per-row queue badges and a falling-behind bar that filters to lagging chats across collapsed workspaces", async () => {
+    const user = userEvent.setup();
+    const clock = new ManualClock(250_000);
+    const { client, flush, host } = renderWithHost(
+      <ClockContext value={clock}>
+        <ThreadsWidget />
+      </ClockContext>,
+    );
+    const w1 = workspace("alpha");
+    const w2 = workspace("beta");
+    client.index({
+      workspaces: [w1, w2],
+      threads: [
+        thread("fast", "Fast chat", "alpha", { position: 0 }),
+        thread("steady", "Steady queue", "alpha", {
+          position: 1,
+          queue: {
+            steering: 0,
+            followUp: 2,
+            enqueued: 2,
+            processed: 1,
+            oldestAt: 220_000,
+            since: 200_000,
+            lagging: false,
+          },
+        }),
+        thread("slow", "Slow agent", "beta", {
+          position: 0,
+          queue: {
+            steering: 1,
+            followUp: 7,
+            enqueued: 10,
+            processed: 2,
+            oldestAt: 10_000,
+            since: 10_000,
+            lagging: true,
+          },
+        }),
+      ],
+    });
+    act(() => host.window.set(COLLAPSED_WORKSPACES, ["beta"]));
+    flush();
+
+    expect(screen.getByTestId("lagging-bar").textContent).toContain("1 chat falling behind");
+    const steadyBadge = within(screen.getByText("Steady queue").closest("li") as HTMLElement).getByTestId(
+      "thread-queue",
+    );
+    expect(steadyBadge.textContent).toBe("2 queued");
+    expect(steadyBadge.dataset.lagging).toBeUndefined();
+    expect(steadyBadge.getAttribute("title")).toContain("2 queued (2 follow-up)");
+    expect(steadyBadge.getAttribute("title")).toContain("oldest waiting 30s");
+
+    // Toggle filter: collapses away non-lagging chats and reveals the lagging chat even in a collapsed workspace.
+    await user.click(screen.getByTestId("toggle-lagging-filter"));
+    const rows = screen.getAllByTestId("thread-row").map((el) => el.getAttribute("data-thread-id"));
+    expect(rows).toEqual(["slow"]);
+    const slowBadge = screen.getByTestId("thread-queue");
+    expect(slowBadge.textContent).toBe("8 behind");
+    expect(slowBadge.dataset.lagging).toBe("true");
+    expect(slowBadge.getAttribute("title")).toContain("falling behind: 10 enqueued, 2 processed");
+    expect(slowBadge.getAttribute("title")).toContain("oldest waiting 4m");
+
+    // Toggling off restores every thread.
+    await user.click(screen.getByTestId("toggle-lagging-filter"));
+    expect(screen.getAllByTestId("thread-row").map((el) => el.getAttribute("data-thread-id"))).toEqual([
+      "fast",
+      "steady",
+    ]);
   });
 });

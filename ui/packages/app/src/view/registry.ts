@@ -4,7 +4,13 @@
  * reference reaches (AGT-022), or the user's (the index's `widgets`) without a workspace that declares them (UI-1120). */
 
 import type { WidgetComponent } from "../sdk/index.ts";
-import { ChatWidget, ComposerWidget, InteractionsWidget, TranscriptWidget } from "../widgets/chat/index.ts";
+import {
+  ChatWidget,
+  ComposerWidget,
+  InteractionsWidget,
+  ThinkingWidget,
+  TranscriptWidget,
+} from "../widgets/chat/index.ts";
 import { FileWidget } from "../widgets/file/index.ts";
 import { HeaderWidget } from "../widgets/header/index.ts";
 import { BUILTIN_PROVISIONS } from "./layout.ts";
@@ -13,6 +19,7 @@ import type { WidgetRegistry } from "./resolve.ts";
 export const BUILTIN_WIDGETS: WidgetRegistry = new Map<string, WidgetComponent>([
   ["omfp:header", HeaderWidget],
   ["omfp:chat", ChatWidget],
+  ["omfp:thinking", ThinkingWidget],
   ["omfp:transcript", TranscriptWidget],
   ["omfp:interactions", InteractionsWidget],
   ["omfp:composer", ComposerWidget],

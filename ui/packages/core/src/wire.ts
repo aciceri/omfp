@@ -1,14 +1,26 @@
 /**
- * The payloads of the reducer's events (`event.ts`) in their JSON form: pi's messages and session events
- * (`@earendil-works/pi-ai`, `@earendil-works/pi-coding-agent` 1.11.0) and the daemon's dialog and presentation
- * payloads.
+ * The payloads of the reducer's events (`event.ts`) in their JSON form (ARC-013). Message fields retain v1 names.
+ * Adapters map their native payloads here. Only the consumed fields have common meaning.
  *
  * Two kinds of records. Closed structs (events, dialog requests) decode their declared fields and drop every other
  * key: the reducer keeps them through the decoders below. Open records (messages, content blocks, streaming updates)
  * keep unknown keys: the reducer keeps them as received, so their types end in an index signature.
  */
 
-import { arrayOf, bool, type Decoder, fail, int, json, oneOf, optional, record, str, withDefault } from "./decode.ts";
+import {
+  arrayOf,
+  bool,
+  type Decoder,
+  fail,
+  int,
+  json,
+  num,
+  oneOf,
+  optional,
+  record,
+  str,
+  withDefault,
+} from "./decode.ts";
 import { isObject, type JsonObject, type JsonValue } from "./json.ts";
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -81,7 +93,7 @@ export type UserContent = TextContent | ImageContent;
 
 export interface AssistantMessage {
   role?: "assistant";
-  content?: AssistantContent[];
+  content?: readonly AssistantContent[];
   api?: string;
   provider?: string;
   model?: string;
@@ -95,7 +107,7 @@ export interface AssistantMessage {
 
 export interface UserMessage {
   role: "user";
-  content?: string | UserContent[];
+  content?: string | readonly UserContent[];
   timestamp?: number;
   [key: string]: unknown;
 }
@@ -104,7 +116,7 @@ export interface ToolResultMessage {
   role: "toolResult";
   toolCallId?: string;
   toolName?: string;
-  content?: UserContent[];
+  content?: readonly UserContent[];
   isError?: boolean;
   timestamp?: number;
   [key: string]: unknown;
@@ -265,18 +277,19 @@ export interface ToolExecutionUpdateEvent extends ToolEventFields {
 }
 
 export interface ToolExecutionEndEvent extends ToolEventFields {
+  durationMs?: number;
   result?: JsonValue;
   isError: boolean;
 }
 
 export interface QueueUpdateEvent {
-  steering: string[];
-  followUp: string[];
+  steering: readonly string[];
+  followUp: readonly string[];
 }
 
 const compactionReason = oneOf<CompactionReason>(["manual", "threshold", "overflow"]);
 
-const compactionResult = record<CompactionResult>({
+export const compactionResult = record<CompactionResult>({
   summary: str,
   firstKeptEntryId: str,
   tokensBefore: int,
@@ -323,6 +336,7 @@ export const toolExecutionUpdateEvent = record<ToolExecutionUpdateEvent>({
 });
 
 export const toolExecutionEndEvent = record<ToolExecutionEndEvent>({
+  durationMs: optional(num),
   toolCallId: str,
   toolName: str,
   parentToolCallId: optional(str),
@@ -360,10 +374,10 @@ export interface SlashSubcommand {
 export interface AvailableSlashCommand {
   name: string;
   source: SlashCommandSource;
-  aliases?: string[];
+  aliases?: readonly string[];
   description?: string;
   input?: { hint?: string };
-  subcommands?: SlashSubcommand[];
+  subcommands?: readonly SlashSubcommand[];
 }
 
 export const availableSlashCommand = record<AvailableSlashCommand>({
@@ -383,12 +397,12 @@ export interface TodoItem {
   content: string;
   status: TodoStatus;
   details?: string;
-  notes?: string[];
+  notes?: readonly string[];
 }
 
 export interface TodoPhase {
   name: string;
-  tasks: TodoItem[];
+  tasks: readonly TodoItem[];
 }
 
 export const todoPhase = record<TodoPhase>({
@@ -419,14 +433,14 @@ export type SelectionMarker = "radio" | "checkbox";
 export interface SelectUiRequest {
   id: string;
   title: string;
-  options: string[];
-  optionDetails?: SelectOptionDetail[];
+  options: readonly string[];
+  optionDetails?: readonly SelectOptionDetail[];
   /** Index into `options` to focus first. */
   initialIndex?: number;
   /** Marker style for the first `markableCount` options. */
   selectionMarker?: SelectionMarker;
   /** For `checkbox`: indices into `options` currently checked; authoritative. */
-  checkedIndices?: number[];
+  checkedIndices?: readonly number[];
   /** Leading options that get a marker; trailing ones are actions. All options when absent and `selectionMarker` set. */
   markableCount?: number;
   /** Milliseconds before the agent side gives up waiting. */
@@ -465,7 +479,7 @@ export interface AskOption {
 export interface AskQuestion {
   id: string;
   question: string;
-  options: AskOption[];
+  options: readonly AskOption[];
   header?: string;
   multi: boolean;
   /** Index into `options` of the recommended choice. */
@@ -474,14 +488,14 @@ export interface AskQuestion {
 
 export interface AskUiRequest {
   id: string;
-  questions: AskQuestion[];
+  questions: readonly AskQuestion[];
   timeout?: number;
 }
 
 /** Answer to one `ask` question: exact option labels, plus optional free text. */
 export interface AskAnswer {
   id: string;
-  selectedOptions: string[];
+  selectedOptions: readonly string[];
   customInput?: string;
 }
 
@@ -513,7 +527,7 @@ export interface SetStatusUiRequest {
 export interface SetWidgetUiRequest {
   id: string;
   widgetKey: string;
-  widgetLines?: string[];
+  widgetLines?: readonly string[];
   widgetPlacement?: WidgetPlacement;
 }
 

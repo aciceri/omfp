@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { isObject, type ThreadState } from "@omfp/core";
 import { INDEX_TOPIC, threadTopic } from "@omfp/protocol";
 import type { Client } from "../../../client/src/index.ts";
+import { DEFAULT_PATTERN_TIMEOUT_MS } from "../../src/features/jobs/contract.ts";
 import { client as wsClient } from "../kernel/support.ts";
 import { jobsDaemon, REAL_HOST_TIMING, stopDaemons, untilHosted } from "./support.ts";
 
@@ -36,9 +37,10 @@ afterEach(async () => {
 setDefaultTimeout(30_000);
 
 /** A daemon on the scripted model and a thread running `prompt`, followed by a client. */
-async function run(prompt: string, tools?: string[]) {
+async function run(prompt: string, { tools, patternMs }: { tools?: string[]; patternMs?: number } = {}) {
   const daemon = await jobsDaemon({
     threadHost: new URL("../../src/hosts/thread.ts", import.meta.url),
+    ...(patternMs === undefined ? {} : { workspaceHost: new URL("../../src/hosts/workspace.ts", import.meta.url) }),
     model: MODEL,
     timing: REAL_HOST_TIMING,
   });
@@ -46,6 +48,12 @@ async function run(prompt: string, tools?: string[]) {
   const c = wsClient(daemon.test.daemon, { name: "services-test" });
   clients.push(c);
   const workspaceId = daemon.workspaceIds[0] ?? "";
+  if (patternMs !== undefined) {
+    await daemon.k.workspaces.require(workspaceId).eval({
+      code: `ctx.settings({ agents: { jobs: { patternTimeoutMs: ${patternMs} } } });`,
+      name: "pattern-deadline",
+    });
+  }
   const thread = await c.call("threads.create", {
     workspace: { id: workspaceId },
     prompt,
@@ -57,7 +65,7 @@ async function run(prompt: string, tools?: string[]) {
 
 // spec: AGT-326
 test("an allowlisted job_progress is available directly and through codemode", async () => {
-  const { c, threadId } = await run("progress", ["job_start", "job_progress", "codemode"]);
+  const { c, threadId } = await run("progress", { tools: ["job_start", "job_progress", "codemode"] });
   c.subscribe(INDEX_TOPIC);
   const state = () => c.model.thread(threadId)?.state;
   await untilHosted(c, "the agent reporting progress", () => replies(state()).includes("reported"));
@@ -202,9 +210,11 @@ test("too many matching lines stop a job's notices, its last notice saying so", 
   expect(replies(state).some((said) => said.includes("Too many lines matched"))).toBe(true);
 });
 
-// spec: AGT-462
+// The engine can finish backtracking near the default deadline. Configure a much shorter one through the workspace.
+// spec: AGT-462, DMN-1209
 test("a notify pattern too slow on a line is given up, the agent told once; the kernel goes on meanwhile", async () => {
-  const { c, folder, threadId } = await run("slow notify");
+  expect(DEFAULT_PATTERN_TIMEOUT_MS).toBe(250);
+  const { c, folder, threadId } = await run("slow notify", { patternMs: 50 });
   await untilHosted(c, "the last notice", (model) =>
     notices(model.thread(threadId)?.state).some((notice) => notice.stopped),
   );
@@ -215,17 +225,17 @@ test("a notify pattern too slow on a line is given up, the agent told once; the 
   const all = notices(c.model.thread(threadId)?.state) as { lines: string[]; stopped: boolean; slowMs?: number }[];
   // The line before the slow one was told; the line after it was not matched.
   expect(all.flatMap((notice) => notice.lines)).toEqual(["aaa"]);
-  expect(all.at(-1)).toMatchObject({ stopped: true, slowMs: 250 });
+  expect(all.at(-1)).toMatchObject({ stopped: true, slowMs: 50 });
   expect(all.filter((notice) => notice.stopped)).toHaveLength(1);
   const said = replies(c.model.thread(threadId)?.state);
-  expect(said.some((reply) => reply.includes("Matching notify took over 250 ms on one line"))).toBe(true);
+  expect(said.some((reply) => reply.includes("Matching notify took over 50 ms on one line"))).toBe(true);
 });
 
-// spec: AGT-460
+// spec: AGT-460, DMN-1209
 test("a ready.log pattern too slow on a line ends the wait saying so; the job keeps running", async () => {
-  const { c, threadId } = await run("slow ready");
+  const { c, threadId } = await run("slow ready", { patternMs: 50 });
   const done = await untilReply(c, threadId, "done:");
-  expect(done).toMatch(/^done: Background job \S+: its ready\.log took over 250 ms on one line of its output/);
+  expect(done).toMatch(/^done: Background job \S+: its ready\.log took over 50 ms on one line of its output/);
   expect(done).toEndWith("[error]");
   const state = c.model.thread(threadId)?.state;
   expect(state?.tools.find((tool) => tool.tool_name === "job_start")?.background).toMatchObject({ state: "running" });

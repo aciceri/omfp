@@ -26,6 +26,9 @@ export interface WidgetLoadError {
   /** 1-based, `null` when not known. */
   readonly line: number | null;
   readonly column: number | null;
+  /** `true` when `import()` itself rejected (network, suspension, auth redirect, missing sub-module) rather than
+   * returning a module with a compile error or missing default export (UI-1982). */
+  readonly importFailed?: true;
 }
 
 /** A settled import. */
@@ -33,8 +36,25 @@ export type LoadedWidget =
   | { readonly kind: "component"; readonly component: WidgetComponent }
   | { readonly kind: "error"; readonly error: WidgetLoadError };
 
-function loadError(message: string): LoadedWidget {
-  return { kind: "error", error: { kind: "load", message, file: undefined, line: null, column: null } };
+function loadError(message: string, importFailed = false): LoadedWidget {
+  return {
+    kind: "error",
+    error: {
+      kind: "load",
+      message,
+      file: undefined,
+      line: null,
+      column: null,
+      ...(importFailed ? { importFailed: true as const } : {}),
+    },
+  };
+}
+
+/** Appends a cache-busting query parameter on retries after a failed import so browsers do not replay a cached failed
+ * ES module fetch (UI-1982). */
+export function retryModuleUrl(url: string, attempt: number): string {
+  if (attempt <= 0) return url;
+  return `${url}${url.includes("?") ? "&" : "?"}retry=${attempt}`;
 }
 
 function position(value: unknown): number | null {
@@ -82,12 +102,24 @@ export function compileError(message: string): WidgetLoadError {
     : { kind: "compile", message: text, file, line: position(Number(line)), column: position(Number(column)) };
 }
 
+/** Options for loading a widget module URL. */
+export interface LoadModuleOptions {
+  /** Whether a failed import of this URL may be forgotten and retried after reconnect (`true` by default; `false` for
+   * offline cache aliases, UI-1981). */
+  readonly retryable?: boolean;
+  /** When `import()` rejects, returns `true` if the failure is due to disconnect, suspension or expired sign-in rather
+   * than a broken widget (UI-1982): the failure is not cached and `load` resolves to `undefined`. */
+  readonly suppressImportError?: () => boolean | Promise<boolean>;
+}
+
 /** The window's widget modules, by URL, and its cards' compiled sources, by source. */
 export class WidgetModules {
   readonly #importer: Importer;
   readonly #noDefaultExport: string;
-  readonly #pending = new Map<string, Promise<LoadedWidget>>();
+  readonly #pending = new Map<string, Promise<LoadedWidget | undefined>>();
   readonly #settled = new Map<string, LoadedWidget>();
+  readonly #importFailed = new Set<string>();
+  readonly #attempts = new Map<string, number>();
   readonly #sources = new Map<string, Promise<LoadedWidget>>();
   readonly #settledSources = new Map<string, LoadedWidget>();
 
@@ -101,14 +133,25 @@ export class WidgetModules {
     return this.#settled.get(url);
   }
 
-  /** Imports `url` once; later calls share the same import. Never rejects. */
-  load(url: string): Promise<LoadedWidget> {
+  /** Imports `url` once; later calls share the same import. Resolves to `undefined` when an import rejection was
+   * suppressed as transient (UI-1982). Never rejects. */
+  load(url: string, options?: LoadModuleOptions): Promise<LoadedWidget | undefined> {
     let pending = this.#pending.get(url);
     if (pending === undefined) {
-      pending = this.#import(url);
+      pending = this.#import(url, options);
       this.#pending.set(url, pending);
     }
     return pending;
+  }
+
+  /** Forgets previously rejected imports so a reconnect can retry them (UI-1982); loaded components and module-level
+   * errors stay cached. */
+  forgetImportFailures(): void {
+    for (const url of this.#importFailed) {
+      this.#pending.delete(url);
+      this.#settled.delete(url);
+    }
+    this.#importFailed.clear();
   }
 
   /** The module of the card source `code` when its compile and import already settled. */
@@ -131,8 +174,23 @@ export class WidgetModules {
     return pending;
   }
 
-  async #import(url: string): Promise<LoadedWidget> {
-    const loaded = await this.#classify(url);
+  async #import(url: string, options?: LoadModuleOptions): Promise<LoadedWidget | undefined> {
+    const attempt = this.#attempts.get(url) ?? 0;
+    const loaded = await this.#classify(retryModuleUrl(url, attempt));
+    if (loaded.kind === "error" && loaded.error.importFailed) {
+      if (options?.retryable !== false) {
+        this.#attempts.set(url, attempt + 1);
+      }
+      if (options?.suppressImportError !== undefined && (await options.suppressImportError())) {
+        this.#pending.delete(url);
+        return undefined;
+      }
+      if (options?.retryable !== false) {
+        this.#importFailed.add(url);
+      }
+    } else {
+      this.#importFailed.delete(url);
+    }
     this.#settled.set(url, loaded);
     return loaded;
   }
@@ -141,7 +199,7 @@ export class WidgetModules {
     try {
       return classifyModule(await this.#importer(url), this.#noDefaultExport);
     } catch (error) {
-      return loadError(error instanceof Error ? error.message : String(error));
+      return loadError(error instanceof Error ? error.message : String(error), true);
     }
   }
 

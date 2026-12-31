@@ -15,23 +15,29 @@ import "./styles.css";
 import "./widgets/chat/chat.css";
 import "./boring.css";
 
-import { type Client, connect, webSocketConnector } from "@omfp/client";
+import { connect, MOBILE_LIVENESS, webSocketConnector } from "@omfp/client";
 import { hasNativeWebViews } from "@omfp/kit";
 import { INDEX_TOPIC } from "@omfp/protocol";
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { TokenScreen } from "./frame/dialogs.tsx";
+import { browserDoor } from "./frame/door.ts";
+import { browserDraftStorage, clearReloadDrafts } from "./frame/draft-storage.ts";
 import { Frame } from "./frame/frame.tsx";
 import { browserNotifications } from "./frame/notifications.ts";
 import { browserPush } from "./frame/push.ts";
 import { registerServiceWorker } from "./frame/service-worker.ts";
+import { browserUpdates, restoreDrafts } from "./frame/updates.ts";
+import { onWake } from "./frame/wake.ts";
 import { Gallery } from "./gallery/gallery.tsx";
 import { isGalleryPath } from "./gallery/params.ts";
-import { createHost, type OmfpHost, OmfpProvider } from "./sdk/index.ts";
+import { createHost, OmfpProvider } from "./sdk/index.ts";
+import { tellConnection, tellPlace } from "./sdk/ios-app.ts";
 import { WORKSPACE_APP } from "./sdk/keys.ts";
 import { applyLaunch, openApp } from "./sdk/launch.ts";
 import { clearLaunchCache } from "./sdk/launch-cache.ts";
 import { browserImporter } from "./sdk/modules.ts";
+import { openModus } from "./sdk/modus.ts";
 import { followPlace, restorePlace } from "./sdk/place.ts";
 import { OFFLINE_WIDGET_PREFIX } from "./view/offline-widget.ts";
 import { appRoute, takeLaunch } from "./vm/launch.ts";
@@ -55,19 +61,27 @@ function socketUrl(): string {
   return `${scheme}://${window.location.host}/api/ws`;
 }
 
+function clearLoginState(storage: Storage | undefined): void {
+  clearLaunchCache(storage);
+  clearReloadDrafts(storage);
+}
+
 function Root(): ReactNode {
   const [token, setToken] = useState(() => {
     const storage = pageStorage();
     const previous = storage?.getItem(TOKEN_KEY);
     const token = takeToken({ location: window.location, history: window.history, storage });
-    if (token !== previous) clearLaunchCache(storage);
+    if (token !== (previous ?? undefined)) clearLoginState(storage);
     return token;
   });
   // Bumped on every submitted token, so the same token can be tried again.
   const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (token === undefined) tellConnection(window, "unauthenticated");
+  }, [token]);
   const submit = (value: string) => {
     const storage = pageStorage();
-    if (storage?.getItem(TOKEN_KEY) !== value) clearLaunchCache(storage);
+    if (storage?.getItem(TOKEN_KEY) !== value) clearLoginState(storage);
     storage?.setItem(TOKEN_KEY, value);
     setToken(value);
     setAttempt((count) => count + 1);
@@ -80,38 +94,53 @@ function Root(): ReactNode {
 
 /** One connection with `token` while mounted; the token screen again when the daemon refuses it. */
 function Connection({ token, onToken }: { token: string; onToken: (token: string) => void }): ReactNode {
-  const [{ host, client }] = useState(() => openHost(token));
+  const [{ host, client, updates, restored }] = useState(() => openHost(token));
+  const [ready, setReady] = useState(false);
   useEffect(() => {
+    void restored.then(() => setReady(true));
     host.frames.start();
     const release = host.topics.retain(INDEX_TOPIC);
+    const stopWaking = onWake({ window, document }, () => client.wake());
     return () => {
+      stopWaking();
       release();
       host.frames.stop();
       client.close();
     };
-  }, [host, client]);
-  const rejected = useSyncExternalStore(
-    host.frames.subscribe,
-    () => host.frames.getSnapshot().connection.kind === "unauthenticated",
-  );
+  }, [host, client, restored]);
+  const kind = useSyncExternalStore(host.frames.subscribe, () => host.frames.getSnapshot().connection.kind);
+  useEffect(() => tellConnection(window, kind), [kind]);
+  const rejected = kind === "unauthenticated";
   useEffect(() => {
     const storage = pageStorage();
-    if (rejected && storage?.getItem(TOKEN_KEY) === token) clearLaunchCache(storage);
+    if (rejected && storage?.getItem(TOKEN_KEY) === token) clearLoginState(storage);
   }, [rejected, token]);
   if (rejected) {
     return <TokenScreen rejected onSubmit={onToken} />;
   }
+  // Mount the composers and the auto-reload check only after the device has returned this window's drafts.
+  if (!ready) return null;
   return (
     <OmfpProvider host={host}>
-      <Frame {...(notifications === undefined ? {} : { notifications })} {...(push === undefined ? {} : { push })} />
+      <Frame
+        door={door}
+        updates={updates}
+        {...(notifications === undefined ? {} : { notifications })}
+        {...(push === undefined ? {} : { push })}
+      />
     </OmfpProvider>
   );
 }
 
-function openHost(token: string): { host: OmfpHost; client: Client } {
-  const client = connect({ connector: webSocketConnector(socketUrl()), token, client: CLIENT_NAME });
+function openHost(token: string) {
+  const client = connect({
+    connector: webSocketConnector(socketUrl()),
+    token,
+    client: CLIENT_NAME,
+    liveness: MOBILE_LIVENESS,
+  });
   const storage = pageStorage();
-  // `#thread=`, `#workspace=`, `#view=`, `#prompt=`: what the window opens on (`omfp desktop`, UI-214, UI-218); a
+  // `#thread=`, `#workspace=`, `#view=`, `#prompt=`, `#modus=`: what the window opens on (`omfp desktop`, UI-214, UI-218); a
   // view's app (`/app/<workspace>/<view>`, `?full=1` for a full one) opens on its view at every load (UI-1008, UI-1021).
   const launch = takeLaunch({ location: window.location, history: window.history });
   const app = appRoute(window.location.pathname, window.location.search);
@@ -129,9 +158,10 @@ function openHost(token: string): { host: OmfpHost; client: Client } {
     ...(storage === undefined ? {} : { storage }),
     ...(app?.standalone === true ? { standaloneApp: app } : {}),
     importer: async (url) => {
-      // A stale tab may still have the previous alias in memory after another tab changes the login.
-      if (url.startsWith(OFFLINE_WIDGET_PREFIX) && storage?.getItem(TOKEN_KEY) !== token) {
-        throw new Error("Offline widget is no longer available for this login");
+      // A stale tab may still have the previous alias in memory after another tab changes the login, and environments
+      // without a service worker (such as WKWebView) cannot serve offline aliases locally (UI-1981).
+      if (url.startsWith(OFFLINE_WIDGET_PREFIX) && (worker === undefined || storage?.getItem(TOKEN_KEY) !== token)) {
+        throw new Error("Offline widget is not available");
       }
       return importWidget(url);
     },
@@ -144,6 +174,7 @@ function openHost(token: string): { host: OmfpHost; client: Client } {
           },
         }),
   });
+  openModus(host, { launch: launch?.modus, app: app?.view, session: window.sessionStorage });
   if (app !== undefined) {
     openApp(host, app);
   } else if (new URLSearchParams(window.location.search).get("standalone") === "1") {
@@ -153,14 +184,22 @@ function openHost(token: string): { host: OmfpHost; client: Client } {
     // Without a thread or workspace to launch on, the window opens where the last one was (UI-1102); a view's app
     // never moves it.
     if (launch?.thread === undefined && launch?.workspace === undefined) {
-      restorePlace(host);
+      restorePlace(host, window.sessionStorage);
     }
     if (launch !== undefined) {
       applyLaunch(host, launch);
     }
-    followPlace(host);
+    followPlace(host, window.sessionStorage, (place) => tellPlace(window, place));
   }
-  return { host, client };
+  const drafts = browserDraftStorage(storage, token);
+  const updates = browserUpdates({
+    document,
+    location: window.location,
+    history: window.history,
+    storage: drafts,
+    takeOver: () => worker?.takeOver() ?? Promise.resolve(),
+  });
+  return { host, client, updates, restored: restoreDrafts(host, drafts) };
 }
 
 const container = document.getElementById("root");
@@ -178,5 +217,6 @@ const worker = gallery
       desktop: hasNativeWebViews(),
     });
 const notifications = gallery ? undefined : browserNotifications(worker);
+const door = browserDoor({ location: window.location, fetch: (url, init) => window.fetch(url, init) });
 const push = browserPush(worker, pageStorage());
 createRoot(container).render(gallery ? <Gallery search={window.location.search} /> : <Root />);

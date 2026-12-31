@@ -15,13 +15,14 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { JobOutput, JobOutputParams } from "@omfp/protocol";
 import { Type } from "typebox";
+import { MODEL_APPLIED_NOTICE } from "../../agent/model-choice.ts";
+import { Jobs } from "../../agent/operations.ts";
+import { serve } from "../../capability.ts";
 import {
   AGENT_JOB_PROGRESS,
   AGENT_JOB_READY,
   AGENT_JOBS,
   type AgentJobIds,
-  BACKGROUND_ENDED,
-  BACKGROUND_NOTICE,
   type BackgroundEnded,
   type BackgroundNotice,
   JOB_MESSAGE,
@@ -33,7 +34,7 @@ import {
   RESULT_CHARS,
 } from "../../features/jobs/contract.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
-import { isModelBlocked, MODEL_APPLIED_NOTICE, requireUsableModel } from "./models.ts";
+import { isModelBlocked, requireUsableModel } from "./models.ts";
 
 /** `job_wait`'s default and longest wait. */
 const WAIT_DEFAULT_MS = 300_000;
@@ -470,14 +471,16 @@ export const backgroundFeature: ThreadFeature = {
       background.awaitingModelCommit = false;
       background.flush();
     });
-    host.endpoint.handle(BACKGROUND_ENDED, (payload) => {
-      background.ended(payload as BackgroundEnded);
-      return null;
-    });
-    host.endpoint.handle(BACKGROUND_NOTICE, (payload) => {
-      requireUsableModel(host);
-      background.notice(payload as BackgroundNotice);
-      return null;
+    serve(host.endpoint, Jobs, {
+      ended: (payload) => {
+        background.ended(payload);
+        return null;
+      },
+      notice: (payload) => {
+        requireUsableModel(host);
+        background.notice(payload);
+        return null;
+      },
     });
   },
 };

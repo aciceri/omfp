@@ -2,9 +2,7 @@
  * Inputs of the thread reducer: everything that changes a thread's visible state, in the order the daemon applies
  * them (ARC-006). Two families:
  *
- * - `pi`: one of pi's session events (`AgentSessionEvent` of `@earendil-works/pi-coding-agent`), only the kinds the
- *   UI reads ({@link PiEvent}). The daemon strips the duplicated payloads of `message_update` (see
- *   {@link AssistantMessageEvent}); the reducer also accepts them unstripped.
+ * - `pi`: the original name on the v1 wire of an agent event. See activity.ts for the shared decoder.
  * - Daemon events: the process lifecycle, the transcript on start (`history`), dialogs and presentation requests of
  *   pi's extension UI (`ctx.ui`), the slash commands and the host tools' requests (`open_file`, `notify`).
  */
@@ -13,16 +11,13 @@ import { bool, type Decoder, fail, i32, int, oneOf, optional, record, str } from
 import { isObject, type JsonValue } from "./json.ts";
 import type {
   AgentMessage,
-  AssistantMessageEvent,
   AvailableSlashCommand,
-  CompactionReason,
-  CompactionResult,
   DialogRequest,
   ExtensionError,
   PresentationRequest,
 } from "./wire.ts";
 
-/** Lifecycle of the pi session host behind a thread (02-daemon, "Process states"). */
+/** Lifecycle of the agent host behind a thread (02-daemon, "Process states"). */
 export type ProcessState =
   | { state: "stopped" }
   | { state: "starting" }
@@ -68,48 +63,12 @@ export interface NotifyRequest {
   body: string;
 }
 
-/**
- * The tool events of a call: `parentToolCallId` marks a call another tool made (a `codemode` script's), whose run is
- * that call's child (PRT-454).
- */
-interface ToolEventBase {
-  toolCallId: string;
-  toolName: string;
-  parentToolCallId?: string;
-}
-
-/**
- * The pi session events the reducer reads, as pi emits them (pi-coding-agent 1.11.0, `AgentSessionEvent`). The daemon
- * forwards no other kind (`agent_end`, `turn_*`, `entry_appended`, `session_info_changed`, `thinking_level_changed`,
- * `summarization_retry_*`, `bash_execution_update`); the reducer ignores any other kind it receives.
- */
-export type PiEvent =
-  | { type: "agent_start" }
-  /** pi will not continue on its own: retries and queued follow-ups are done. */
-  | { type: "agent_settled"; aborted: boolean }
-  | { type: "message_start"; message: AgentMessage }
-  /** `message` (pi's partial message) is optional: the daemon strips it, the reducer rebuilds from the deltas. */
-  | { type: "message_update"; assistantMessageEvent: AssistantMessageEvent; message?: AgentMessage }
-  | { type: "message_end"; message: AgentMessage }
-  | ({ type: "tool_execution_start"; args?: JsonValue } & ToolEventBase)
-  | ({ type: "tool_execution_update"; args?: JsonValue; partialResult?: JsonValue } & ToolEventBase)
-  | ({ type: "tool_execution_end"; result?: JsonValue; isError: boolean; durationMs?: number } & ToolEventBase)
-  | { type: "queue_update"; steering: string[]; followUp: string[] }
-  | { type: "compaction_start"; reason: CompactionReason }
-  | {
-      type: "compaction_end";
-      reason: CompactionReason;
-      result?: CompactionResult;
-      aborted: boolean;
-      willRetry: boolean;
-      errorMessage?: string;
-    }
-  | { type: "auto_retry_start"; attempt: number; maxAttempts: number; delayMs: number; errorMessage: string }
-  | { type: "auto_retry_end"; success: boolean; attempt: number; finalError?: string };
+/** The legacy v1 name of a harness activity. */
+export type PiEvent = import("./activity.ts").AgentEvent;
 
 /** One input of the thread reducer, discriminated by `kind`. */
 export type ThreadEvent =
-  /** One of pi's session events. */
+  /** The v1 envelope for all harnesses. */
   | { kind: "pi"; event: PiEvent }
   /**
    * The transcript of the session right after its host started (DMN-032), or read from its newest session file before

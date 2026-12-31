@@ -8,6 +8,7 @@
  * {@link WHICH_KEY_DELAY_MS}, at once for the leader, and Escape cancels the sequence.
  */
 
+import { presetOf } from "../sdk/commands.ts";
 import { type CommandRegistry, scopesAt } from "../sdk/index.ts";
 import { type Binding, composesText, KeymapMatcher, keyToken, sharesNormal, type WindowMode } from "./keymap.ts";
 import { type KeyTimers, opensAtOnce, type PendingKeys, WHICH_KEY_DELAY_MS } from "./which-key.ts";
@@ -210,7 +211,10 @@ export function createKeyHandler(options: KeymapOptions): KeyHandler {
       return;
     }
     const { command, args = [] } = match.binding;
-    const ran = options.commands.run(command, args, scopesAt(element));
+    const target = options.commands.resolve(command, scopesAt(element), args);
+    if (match.binding.source === "palette" && (!target || !presetOf(target))) return;
+    if (target) void target.run(args);
+    const ran = target !== undefined;
     if (!ran && command === "focus.leave" && element instanceof HTMLElement) {
       // No widget decides where focus goes: a field of the view leaves for the view (View mode), any other field for
       // nothing (Threads mode), UI-095.

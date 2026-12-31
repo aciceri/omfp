@@ -42,17 +42,34 @@ if (setup?.transport === "host") {
   );
 } else if (setup?.transport === "main") {
   webFrame.setVisualZoomLevelLimits(1, 3);
-  // omfp ends a native page's fullscreen when it hides or moves it (UI-1725), from this world, without a gesture.
-  ipcRenderer.on("omfp:exit-fullscreen", async () => {
-    // Every element of a nested fullscreen, one exit each.
-    for (let left = 0; document.fullscreenElement && left < 16; left += 1) {
+  // Electron can ask a covered page to leave fullscreen before Chromium publishes its element (UI-1725).
+  // Keep the request until the matching leave, even when the element is not ready yet.
+  /** @type {{ started: boolean } | undefined} */
+  let pending;
+  const exitIfReady = async () => {
+    const request = pending;
+    if (!request || request.started || !document.fullscreenElement) return;
+    request.started = true;
+    // Leave nested elements in this isolated world. A late completion cannot end the next session.
+    for (let left = 0; pending === request && document.fullscreenElement && left < 16; left += 1) {
       try {
         await document.exitFullscreen();
       } catch {
         return;
       }
     }
+  };
+  ipcRenderer.on("omfp:exit-fullscreen", (_event, requested) => {
+    pending = requested === true ? { started: false } : undefined;
+    if (pending) void exitIfReady();
   });
+  window.addEventListener(
+    "fullscreenchange",
+    (event) => {
+      if (event.isTrusted && pending) void exitIfReady();
+    },
+    true,
+  );
 }
 
 if (setup) {

@@ -15,7 +15,7 @@
  */
 
 import type { AgentSession, AgentSessionEvent, ExtensionError } from "@earendil-works/pi-coding-agent";
-import type { AgentMessage, PiEvent, ThreadEvent } from "@omfp/core";
+import { agentEvent, agentMessage, type ThreadEvent, wireEvent } from "@omfp/core";
 import type { ThreadReady } from "../contracts.ts";
 
 /** A message of pi's transcript. */
@@ -74,7 +74,7 @@ export function historyEvent(ready: ThreadReady, messages: readonly PiMessage[])
     kind: "history",
     session: { session_id: ready.sessionId, session_file: ready.sessionFile, resumed: ready.resumed },
     // `@omfp/core`'s messages are pi's, as open records.
-    messages: messages.filter((message) => message.role !== "system") as unknown as AgentMessage[],
+    messages: messages.filter((message) => message.role !== "system").map(agentMessage),
   };
 }
 
@@ -99,5 +99,5 @@ export function extensionErrorEvent(error: ExtensionError): ThreadEvent {
 
 /** A pi event; pi's events are JSON (structured clone and the session file carry them as such). */
 function pi(event: object): ThreadEvent {
-  return { kind: "pi", event: event as PiEvent };
+  return wireEvent(agentEvent(event));
 }

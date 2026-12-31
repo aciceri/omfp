@@ -9,11 +9,14 @@
 
 import { readdirSync, readlinkSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { isObject } from "@omfp/core";
 import type { Workspace, WorkspaceFolder } from "@omfp/protocol";
+import { readReply } from "../capability.ts";
 import {
   type EvalParams,
   type EvalResult,
   KernelMethodsForHosts,
+  KernelRequests,
   type MethodCall,
   type MethodCaller,
   type Registry,
@@ -31,10 +34,17 @@ import { hostFailure } from "./errors.ts";
 import type { WorkspaceRow } from "./store.ts";
 
 /** Deadlines and restart policy of a host (see `HostSpec`). */
-export type HostTiming = Pick<HostSpec, "deadlineMs" | "drainMs" | "heartbeatMs" | "maxRestarts" | "restartWindowMs">;
+export type HostTiming = Pick<
+  HostSpec,
+  "deadlineMs" | "drainMs" | "heartbeatMs" | "maxRestarts" | "restartWindowMs"
+> & {
+  /** Deadline of a native thread host's initial `init` call (ms), `deadlineMs` if unset. */
+  nativeInitDeadlineMs?: number;
+};
 
 /** How every workspace host of a daemon runs. */
 export interface WorkspaceHosting {
+  readonly webDir?: string;
   entry: URL | string;
   timing: HostTiming;
   /**
@@ -44,6 +54,7 @@ export interface WorkspaceHosting {
   dataDir: string;
   /** The user's init file, loaded in every workspace before the workspace's own. */
   userInit: string | undefined;
+  readonly models?: boolean;
   log(line: string): void;
   /** The kernel's telemetry, handed to each host. */
   telemetry: TelemetryHub;
@@ -77,6 +88,28 @@ export const EMPTY_REGISTRY: Registry = {
   errors: [],
 };
 
+/**
+ * A host's `workspace.registry` as the kernel takes it (DMN-1715): every list a list of records and every method
+ * named, which is all the kernel itself reads of it. The fields of an entry stay as the host's registry wrote them:
+ * a feature that reads one in a message's handler fails at worst the host that sent it.
+ */
+export function parseRegistry(payload: unknown): Registry {
+  const registry = isObject(payload) ? payload : {};
+  const broken = Object.keys(EMPTY_REGISTRY).find((key) => {
+    const list = registry[key];
+    if (key === "agents") return false;
+    return !(
+      Array.isArray(list) &&
+      list.every((entry) => isObject(entry) && (key !== "methods" || typeof entry.name === "string"))
+    );
+  });
+  if (broken === undefined) return registry as unknown as Registry;
+  throw new RpcFailure(
+    "bad_request",
+    `the host's registry needs \`${broken}\` as a list of records, methods with their names`,
+  );
+}
+
 /** One workspace and its host. */
 export class WorkspaceRuntime {
   readonly host: Host;
@@ -94,7 +127,9 @@ export class WorkspaceRuntime {
       entry,
       timing,
       dataDir,
+      webDir,
       userInit,
+      models = true,
       log,
       telemetry,
       handlers,
@@ -105,6 +140,8 @@ export class WorkspaceRuntime {
   ) {
     this.#folders = topLevelFolders(row.path);
     const init: WorkspaceInit = {
+      ...(webDir !== undefined && { webDir }),
+      ...(models ? {} : { models }),
       workspaceId: row.id,
       path: row.path,
       ...(userInit === undefined ? {} : { userInit }),
@@ -119,7 +156,7 @@ export class WorkspaceRuntime {
         attach: (endpoint) => {
           for (const name of Object.values(WorkspaceNotices)) {
             endpoint.onNotice(name, (payload) => {
-              if (name === WorkspaceNotices.registry) this.#setRegistry(payload as Registry);
+              if (name === WorkspaceNotices.registry) this.#setRegistry(parseRegistry(payload));
               notice(this, name, payload);
             });
           }
@@ -195,8 +232,9 @@ export class WorkspaceRuntime {
   }
 
   /** Calls `method` of its host itself (not a workspace method), once it runs; host failures are `internal`. */
-  async callHost(method: string, params: unknown, deadlineMs?: number): Promise<unknown> {
+  async callHost(method: string, params: unknown, deadlineMs?: number, guard?: () => void): Promise<unknown> {
     await this.#running();
+    guard?.();
     try {
       return await this.host.call(method, params, deadlineMs);
     } catch (error) {
@@ -228,8 +266,8 @@ export class WorkspaceRuntime {
   }
 
   /** Runs an eval in the workspace's host (a thread's `kernel.workspace_eval`). */
-  async eval(params: EvalParams): Promise<EvalResult> {
-    return (await this.callHost(WorkspaceMethods.eval, params)) as EvalResult;
+  async eval(params: EvalParams, guard?: () => void): Promise<EvalResult> {
+    return readReply(KernelRequests.eval, await this.callHost(WorkspaceMethods.eval, params, undefined, guard));
   }
 
   /**

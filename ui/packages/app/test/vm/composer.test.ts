@@ -1,3 +1,4 @@
+/** Composer decisions and recovery of pending work (UI-060..064, UI-1974). */
 import { describe, expect, test } from "bun:test";
 import { type AvailableSlashCommand, replay } from "@omfp/core";
 import {
@@ -10,6 +11,8 @@ import {
   commandsOf,
   complete,
   completeFile,
+  composerCommandKeys,
+  composerQueueModifier,
   fileMention,
   fileSuggestions,
   followGhost,
@@ -17,15 +20,22 @@ import {
   INTERRUPT_WINDOW_MS,
   imageAttachment,
   interruptAction,
+  isBlank,
   isBusy,
+  isShellWithFiles,
   keyAction,
   type Modifiers,
+  preferredNewlineKey,
+  preferredQueueKey,
+  preferredSendKey,
+  promptText,
   queueKeys,
   reasoningPreview,
   restoreCleared,
   restoreDraft,
   restoredTexts,
   restoreFailedPrompt,
+  restoreFailedPrompts,
   slashSuggestions,
   type WordGhost,
   wordAt,
@@ -207,6 +217,9 @@ describe("composer", () => {
   test("on a touch screen a plain enter is left to the text area (a newline); modified enters keep their roles", () => {
     expect(keyAction("Enter", PLAIN, { ...IDLE, touch: true })).toEqual({ type: "none" });
     expect(keyAction("Enter", PLAIN, { ...BUSY, touch: true, repeat: true })).toEqual({ type: "none" });
+    // iOS holds Shift by itself where a sentence starts.
+    expect(keyAction("Enter", { ...PLAIN, shift: true }, { ...IDLE, touch: true })).toEqual({ type: "none" });
+    expect(keyAction("Enter", { ...PLAIN, shift: true }, { ...BUSY, touch: true })).toEqual({ type: "none" });
     expect(keyAction("Enter", { ...PLAIN, ctrl: true }, { ...BUSY, touch: true })).toEqual({
       type: "send",
       mode: "follow-up",
@@ -400,6 +413,22 @@ describe("composer", () => {
     expect(restoredTexts(null)).toEqual({ steering: [], followUp: [] });
   });
 
+  // spec: UI-1974, UI-064
+  test("restoring a batch leaves the snapshots intact, including an empty batch and an image-only message", () => {
+    const later = Object.freeze({ text: "new\n  ", images: Object.freeze([]), pastes: Object.freeze([]) });
+    const image = Object.freeze({ type: "image" as const, data: "AA==", mimeType: "image/png" });
+    const picture = Object.freeze({ ...later, text: "", images: Object.freeze([image]) });
+    const sent = Object.freeze({ ...later, text: "first" });
+    expect(restoreFailedPrompts(later, [])).toEqual(later);
+    expect(restoreFailedPrompts(later, Object.freeze([sent, picture]))).toEqual({
+      text: "first\n\nnew\n  ",
+      images: [image],
+      pastes: [],
+    });
+    expect(later.text).toBe("new\n  ");
+    expect(picture.images).toEqual([image]);
+  });
+
   // spec: UI-064
   test("a failed send puts its text and images back before what was typed since", () => {
     const image = { type: "image" as const, data: "AA==", mimeType: "image/png" };
@@ -472,5 +501,54 @@ describe("composer", () => {
       mimeType: "image/png",
     });
     expect(imageAttachment("text/plain", bytes("hi"))).toBeUndefined();
+  });
+
+  // spec: UI-1987, UI-148
+  test("composer binding helpers prefer custom overrides and match rebound queue modifiers", () => {
+    const bindings = [
+      { mode: "insert", keys: "Enter", command: "composer.send" },
+      { mode: "insert", keys: "Ctrl-Enter", command: "composer.queue" },
+      { mode: "insert", keys: "Meta-Enter", command: "composer.queue" },
+      { mode: "insert", keys: "Shift-Enter", command: "composer.newline", source: "config" },
+      { mode: "insert", keys: "Ctrl-Shift-Enter", command: "composer.queue", source: "config" },
+      { mode: "insert", keys: "Alt-Enter", command: "composer.newline" },
+    ];
+    const newlineKeys = composerCommandKeys(bindings, "composer.newline");
+    const queueKeyList = composerCommandKeys(bindings, "composer.queue");
+    const sendKeys = composerCommandKeys(bindings, "composer.send");
+    expect(newlineKeys).toEqual(["Shift-Enter", "Alt-Enter"]);
+    expect(queueKeyList).toEqual(["Ctrl-Shift-Enter", "Ctrl-Enter", "Meta-Enter"]);
+    expect(sendKeys).toEqual(["Enter"]);
+    expect(preferredNewlineKey(newlineKeys)).toBe("Shift-Enter");
+    expect(preferredQueueKey(queueKeyList, true)).toBe("Ctrl-Shift-Enter");
+    expect(preferredQueueKey(queueKeyList, false)).toBe("Ctrl-Shift-Enter");
+    expect(preferredSendKey(sendKeys)).toBe("Enter");
+    expect(composerQueueModifier({ ...PLAIN, shift: true }, queueKeyList)).toBe(false);
+    expect(composerQueueModifier({ ...PLAIN, ctrl: true, shift: true }, queueKeyList)).toBe(true);
+    expect(composerQueueModifier({ ...PLAIN, meta: true }, queueKeyList)).toBe(true);
+    expect(composerQueueModifier(PLAIN, queueKeyList)).toBe(false);
+  });
+});
+
+// spec: UI-2092
+test("attached files count as content, are named after the text, and survive a merge of drafts", () => {
+  const zip = { name: "a.zip", path: "/up/1/a.zip", size: 4 };
+  const spaced = { name: "b c.zip", path: "/up/2/b c.zip", size: 4 };
+  const draft = { text: "", images: [], pastes: [], files: [zip] };
+  expect(isBlank(draft)).toBe(false);
+  expect(isBlank({ ...draft, files: [] })).toBe(true);
+  expect(interruptAction(draft, 0, undefined)).toBe("clear");
+  expect(promptText(draft)).toBe("Attached file: /up/1/a.zip");
+  expect(promptText({ ...draft, text: " look \n", files: [zip, spaced] })).toBe(
+    'look\n\nAttached file: /up/1/a.zip\nAttached file: "/up/2/b c.zip"',
+  );
+  expect(isShellWithFiles({ ...draft, text: " !ls" })).toBe(true);
+  expect(isShellWithFiles({ ...draft, text: "!ls", files: [] })).toBe(false);
+  expect(isShellWithFiles({ ...draft, text: "ls!" })).toBe(false);
+  expect(restoreFailedPrompt({ ...draft, text: "later" }, { ...draft, text: "first", files: [spaced] })).toEqual({
+    text: "first\n\nlater",
+    images: [],
+    pastes: [],
+    files: [spaced, zip],
   });
 });

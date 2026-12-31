@@ -20,7 +20,7 @@ import {
   webSearch,
   webSearchFeature,
 } from "../../src/pi/features/web-search.ts";
-import { thread, useSandbox } from "./support.ts";
+import { useSandbox } from "./support.ts";
 
 const sandbox = useSandbox();
 const cleanups: (() => void)[] = [];
@@ -232,7 +232,7 @@ async function fauxSearch(outcome: SearchProviderOutcome) {
   const credentials = Object.entries(process.env).filter(([name]) => name.startsWith("ANTHROPIC_"));
   for (const [name] of credentials) delete process.env[name];
   try {
-    const host = await thread(sandbox.init(), (method, params) => {
+    const host = await sandbox.thread(sandbox.init(), (method, params) => {
       if (method !== DeclaredSearchMethods.run) return null;
       expect(params).toEqual({ query: "bun 1.4", toolCallId: "call_search" });
       return outcome;

@@ -104,6 +104,7 @@ const NAMESPACE_GROUPS: Readonly<Record<string, KeyGroup>> = {
   // The context menu of the focused item (UI-317).
   menu: "navigation",
   cmdline: "commands",
+  modus: "commands",
   window: "commands",
   density: "commands",
   settings: "commands",

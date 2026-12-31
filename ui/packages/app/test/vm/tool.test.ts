@@ -394,4 +394,87 @@ describe("tool cards", () => {
     expect([waited?.status, waited?.result]).toEqual(["failed", "1 failed"]);
     expect(lost?.status).not.toBe("running");
   });
+
+  // spec: UI-2130, UI-1989
+  test("interrupted runs, native interruption results, stale running runs with a result, and explicit interrupted flags never stay running", () => {
+    const runningRun: ToolRun = {
+      tool_call_id: "c1",
+      tool_name: "codex.commandExecution",
+      args: { command: "sleep 60" },
+      intent: null,
+      status: "running",
+      partial_result: null,
+      preview: null,
+      result: null,
+      background: null,
+    };
+    // A committed non-error result settles even if the live run missed tool_execution_end.
+    expect(
+      toolCard(
+        "c1",
+        { type: "toolCall", id: "c1", name: "codex.commandExecution" },
+        runningRun,
+        {
+          role: "toolResult",
+          toolCallId: "c1",
+          toolName: "codex.commandExecution",
+          isError: false,
+          content: [{ type: "text", text: "completed" }],
+        },
+        1000,
+      ).status,
+    ).toBe("succeeded");
+    // An interrupted run (e.g. after process exit) is interrupted and drops any live edit preview.
+    const interruptedEdit = toolCard(
+      "e1",
+      { type: "toolCall", id: "e1", name: "edit", arguments: { path: "a.ts" } },
+      { ...runningRun, tool_call_id: "e1", tool_name: "edit", status: "interrupted", preview: { files: [] } },
+      undefined,
+      1000,
+    );
+    expect(interruptedEdit.status).toBe("interrupted");
+    // A bare native "interrupted" result is interrupted; failures with details or non-native errors remain failed.
+    expect(
+      toolCard(
+        "n1",
+        { type: "toolCall", id: "n1", name: "codex.wait" },
+        undefined,
+        {
+          role: "toolResult",
+          toolCallId: "n1",
+          toolName: "codex.wait",
+          isError: true,
+          content: [{ type: "text", text: "interrupted" }],
+        },
+        1000,
+      ).status,
+    ).toBe("interrupted");
+    expect(
+      toolCard(
+        "n2",
+        { type: "toolCall", id: "n2", name: "bash" },
+        undefined,
+        {
+          role: "toolResult",
+          toolCallId: "n2",
+          toolName: "bash",
+          isError: true,
+          content: [{ type: "text", text: "interrupted" }],
+        },
+        1000,
+      ).status,
+    ).toBe("failed");
+    // An unanswered call flagged interrupted is interrupted rather than pending.
+    expect(
+      toolCard(
+        "u1",
+        { type: "toolCall", id: "u1", name: "bash", arguments: { command: "ls" } },
+        undefined,
+        undefined,
+        1000,
+        undefined,
+        true,
+      ).status,
+    ).toBe("interrupted");
+  });
 });

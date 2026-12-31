@@ -11,3 +11,5 @@ ui/packages/app/src/gallery/matugen-forest.css linguist-generated=true
 docs/brand/*.svg linguist-generated=true
 # `OMFP_UPDATE_KEYMAP=1 just test-ts` (the app's keymap-export test writes it)
 ui/packages/daemon/docs/keymap-defaults.json linguist-generated=true
+# `just lock` in android/
+android/gradle/verification-metadata.xml linguist-generated=true

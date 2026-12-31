@@ -12,6 +12,7 @@ import {
   NOTIFICATION_ICON,
   type NotificationClick,
   type NotificationTarget,
+  TAKE_OVER,
 } from "../../src/sw.ts";
 
 /** A `navigator.serviceWorker` that records registrations and whose registration shows notifications into `shown`. */
@@ -58,6 +59,7 @@ function fakeWorker() {
       return () => listeners.delete(listener);
     },
     pushManager: async () => undefined,
+    takeOver: async () => {},
   };
   const press = (target: NotificationTarget) => {
     for (const listener of listeners) {
@@ -111,6 +113,32 @@ describe("the service worker in the page", () => {
     expect(registerServiceWorker({ serviceWorker: asContainer(desktop), desktop: true })).toBeUndefined();
     expect(desktop.registered).toEqual([]);
     expect(registerServiceWorker({ serviceWorker: undefined, desktop: false })).toBeUndefined();
+  });
+
+  // spec: UI-1871
+  test("before a reload the newest worker is fetched, installed and told to take over", async () => {
+    const posted: unknown[] = [];
+    const installing = Object.assign(new EventTarget(), { state: "installing" });
+    const registration = {
+      installing: null as typeof installing | null,
+      waiting: null as { postMessage(message: unknown): void } | null,
+      update: async () => {
+        registration.installing = installing;
+        queueMicrotask(() => {
+          installing.state = "installed";
+          registration.waiting = { postMessage: (message) => posted.push(message) };
+          installing.dispatchEvent(new Event("statechange"));
+        });
+      },
+    };
+    const container = Object.assign(new FakeContainer(), { ready: Promise.resolve(registration) });
+    const worker = registerServiceWorker({ serviceWorker: asContainer(container as never), desktop: false });
+    await worker?.takeOver();
+    expect(posted).toEqual([{ type: TAKE_OVER }]);
+    // A worker that cannot be reached does not hold the reload.
+    registration.update = () => Promise.reject(new TypeError("offline"));
+    await worker?.takeOver();
+    expect(posted).toHaveLength(1);
   });
 
   // spec: UI-1014

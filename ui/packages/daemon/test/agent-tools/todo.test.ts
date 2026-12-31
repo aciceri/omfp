@@ -7,7 +7,7 @@ import { isObject, replay, type ThreadState } from "@omfp/core";
 import { toolCard } from "../../../app/src/vm/tool.ts";
 import { TODO_REMINDER } from "../../src/pi/features/todo.ts";
 import { transcript } from "../thread/support.ts";
-import { thread, useSandbox } from "./support.ts";
+import { useSandbox } from "./support.ts";
 
 const sandbox = useSandbox();
 
@@ -27,7 +27,7 @@ function reminders(state: ThreadState): number {
 // spec: AGT-520
 // spec: AGT-403
 test("todo keeps a phased list in omp's shape and reminds the agent once of open tasks", async () => {
-  const host = await thread(sandbox.init());
+  const host = await sandbox.thread();
   const state = await host.prompt("plan");
   expect(transcript(state)).toEqual([
     "user: plan",
@@ -93,7 +93,7 @@ test("todo keeps a phased list in omp's shape and reminds the agent once of open
 // spec: AGT-520
 test("the reminder comes once per run, and a new host reads the list back from the session", async () => {
   const init = sandbox.init();
-  const first = await thread(init);
+  const first = await sandbox.thread(init);
   const stubborn = await first.prompt("stubborn");
   expect(transcript(stubborn).slice(-3)).toEqual([
     "assistant: Stopping.",
@@ -101,9 +101,9 @@ test("the reminder comes once per run, and a new host reads the list back from t
     "assistant: Still stopping.",
   ]);
   expect(reminders(stubborn)).toBe(1);
-  first.host.stop();
+  await first.host.stop();
 
-  const second = await thread(init);
+  const second = await sandbox.thread(init);
   // The restored transcript gives the list back to the windows…
   const history = second.events.find((event) => event.kind === "history");
   expect(replay(history === undefined ? [] : [history]).todo_phases).toEqual([
@@ -125,7 +125,7 @@ test("the reminder comes once per run, and a new host reads the list back from t
 // spec: AGT-400
 // spec: AGT-520
 test("a call without op is read by its shape, and a reply asking the user gets no reminder", async () => {
-  const host = await thread(sandbox.init());
+  const host = await sandbox.thread();
   const state = await host.prompt("flat");
   expect(todoDetails(state)).toEqual([
     {
@@ -140,7 +140,7 @@ test("a call without op is read by its shape, and a reply asking the user gets n
 
 // spec: AGT-521
 test("task_wait, job_wait and the conventions tell the agent to end its turn rather than wait for what reaches it as a message", async () => {
-  const host = await thread(sandbox.init());
+  const host = await sandbox.thread();
   const state = await host.prompt("waits");
   const said: Record<string, string | undefined> = JSON.parse(
     (transcript(state).at(-1) ?? "").replace(/^assistant: /, ""),

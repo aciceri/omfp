@@ -48,3 +48,24 @@ test("an empty result never loses the original selection, including a picker ope
   fireEvent.keyDown(screen.getByTestId("thread-picker-input"), { key: "Escape" });
   expect(test.host.window.get(SELECTED_THREAD)).toBeUndefined();
 });
+
+// spec: UI-1983
+test("the thread picker lists active threads most recently updated first, ties by position then id", () => {
+  const test = renderWithHost(<ThreadPicker />);
+  test.client.index({
+    workspaces: [workspace("w1")],
+    threads: [
+      thread("t1", "Oldest", "w1", { updatedAt: 10, position: 0 }),
+      thread("t2", "Tie second", "w1", { updatedAt: 20, position: 1 }),
+      thread("t3", "Newest", "w1", { updatedAt: 30, position: 2 }),
+      thread("t4", "Tie first", "w1", { updatedAt: 20, position: 0 }),
+      thread("t5", "Archived newest", "w1", { updatedAt: 99, archivedAt: 99 }),
+    ],
+  });
+  test.flush();
+  act(() => {
+    test.host.commands.run("threads.pick");
+  });
+  const ids = [...screen.getAllByTestId("thread-picker-option")].map((option) => option.getAttribute("data-id"));
+  expect(ids).toEqual(["t3", "t4", "t2", "t1"]);
+});

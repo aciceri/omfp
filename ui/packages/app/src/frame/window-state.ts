@@ -12,6 +12,7 @@
 import type { DesktopWindow, ViewSource, WindowCommand, WindowReport, WindowView } from "@omfp/protocol";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { Binding } from "../keymap/keymap.ts";
+import { paletteCatalog } from "../keymap/palette.ts";
 import { type Command, useHost, useWindowState } from "../sdk/index.ts";
 import { HIDDEN_TABS } from "../sdk/keys.ts";
 import { type DeclaredSource, declaredTree, hiddenStill } from "../view/edit.ts";
@@ -96,6 +97,8 @@ export interface WindowStateInput {
   /** The window is an autonomous workspace app; it has no conversational selection. */
   readonly standalone?: boolean;
   readonly focused: boolean;
+  /** The modus the window is in (UI-1883); none by default. */
+  readonly modus?: string | undefined;
   /** The window's views (after the init files). */
   readonly views: Views;
   /** The view of the switcher the window shows. */
@@ -155,7 +158,10 @@ export function windowReport(input: WindowStateInput): WindowReport {
   const commands = input.commands
     .filter((command) => command.init !== undefined || command.widget !== undefined)
     .map((command) => windowCommand(command, input.bindings));
-  const desktop = input.desktop === undefined ? {} : { desktop: input.desktop };
+  const desktop = {
+    modus: input.modus ?? null,
+    ...(input.desktop === undefined ? {} : { desktop: input.desktop }),
+  };
   const context = input.standalone ? { context: "workspace" as const, threadId: null } : { threadId: threadId ?? null };
   if (workspaceId === undefined) {
     return {
@@ -172,6 +178,7 @@ export function windowReport(input: WindowStateInput): WindowReport {
     ...context,
     focused,
     activeView: shown?.id ?? null,
+    ...(input.commands.length && { palette: paletteCatalog(input.commands, input.bindings) }),
     defaultView: views.defaultId,
     views: views.views.map((view) =>
       windowView(view, workspaceId, input.live ?? [], input.hidden ?? NO_HIDDEN_TABS, input.source),
@@ -204,7 +211,7 @@ export function useWindowStateReport(input: Omit<WindowStateInput, "commands" | 
     return commands.subscribe(() => setRegistered(commands.list()));
   }, [commands]);
   const [hidden] = useWindowState(HIDDEN_TABS);
-  const { workspaceId, threadId, focused, views, shown, bindings, live, source, standalone } = input;
+  const { workspaceId, threadId, focused, views, shown, bindings, live, source, standalone, modus } = input;
   useEffect(() => {
     reports.setWindow(
       windowReport({
@@ -212,6 +219,7 @@ export function useWindowStateReport(input: Omit<WindowStateInput, "commands" | 
         threadId,
         ...(standalone === undefined ? {} : { standalone }),
         focused,
+        modus,
         views,
         shown,
         bindings,
@@ -227,6 +235,7 @@ export function useWindowStateReport(input: Omit<WindowStateInput, "commands" | 
     workspaceId,
     threadId,
     focused,
+    modus,
     views,
     shown,
     bindings,

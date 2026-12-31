@@ -154,6 +154,44 @@ test("the index snapshot lists the command line's workspaces", async () => {
   }
 });
 
+// spec: PRT-638, DMN-1726
+test("the thread offers what its host installed and rejects absent operations for new and old windows", async () => {
+  const { daemon } = await started();
+  const client = wsClient(daemon);
+  const old = await RawSocket.ready(daemon);
+  const fresh = await RawSocket.open(daemon.url);
+  try {
+    resultOf(
+      await fresh.request("system.hello", {
+        token: daemon.token,
+        protocol: PROTOCOL_VERSION,
+        client: "fresh",
+        agentVersion: 1,
+      }),
+    );
+    const [workspace] = (await client.call("workspaces.list", {})).workspaces;
+    const thread = await client.call("threads.create", { workspace: { id: workspace?.id ?? "" } });
+    const params = { threadId: thread.id };
+    client.subscribe(INDEX_TOPIC);
+    await client.call("thread.state", params);
+    await until(client, "running thread", (model) => model.index.threads.get(thread.id)?.process.state === "running");
+    // This worker offers no optional window controls. A caller cannot add an operation to it.
+    expect(client.model.index.threads.get(thread.id)?.agentMethods).toEqual([]);
+    const request = { ...params, agentMethods: ["thread.compact"] };
+    expect(await fresh.request("thread.compact", request)).toMatchObject({
+      ok: false,
+      error: { code: "unsupported", message: expect.stringContaining("Nothing changed") },
+    });
+    expect(await old.request("thread.compact", request)).toMatchObject({ ok: false, error: { code: "omp_error" } });
+    expect(await old.request("thread.session", params)).toMatchObject({ ok: true });
+    expect(await fresh.request("thread.prompt", { ...params, text: "still here" })).toMatchObject({ ok: true });
+  } finally {
+    old.close();
+    fresh.close();
+    client.close();
+  }
+});
+
 test("a resubscription from a kept position replays the missed events, an unknown one gets a snapshot", async () => {
   const { daemon } = await started();
   const first = await RawSocket.ready(daemon);

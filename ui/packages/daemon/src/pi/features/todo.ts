@@ -13,9 +13,9 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { isObject } from "@omfp/core";
 import { type Static, Type } from "typebox";
+import { type RunningChildren, SubagentKernelMethods } from "../../agent/subagents.ts";
 import { AGENT_JOBS, type AgentJobIds } from "../../features/jobs/contract.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
-import { type RunningChildren, SubagentKernelMethods } from "./subagents/contract.ts";
 
 export type TodoStatus = "pending" | "in_progress" | "completed" | "abandoned";
 export type TodoOp = "init" | "start" | "done" | "rm" | "drop" | "append" | "view";

@@ -77,7 +77,10 @@ test("a stop closes connections, marks the cut work, kills jobs for good and kee
 });
 
 /** Runs `main.ts` with the fake hosts and one workspace in a temporary directory, hands `work` a raw socket of it. */
-async function withMain(work: (daemon: Bun.Subprocess, raw: RawSocket) => Promise<void>): Promise<void> {
+async function withMain(
+  work: (daemon: Bun.Subprocess, raw: RawSocket, hello: unknown) => Promise<void>,
+  pi = true,
+): Promise<void> {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "omfp-lifecycle-")));
   mkdirSync(join(dir, "workspace"));
   const fixture = (name: string) => new URL(`../fixtures/${name}`, import.meta.url).pathname;
@@ -87,7 +90,9 @@ async function withMain(work: (daemon: Bun.Subprocess, raw: RawSocket) => Promis
       new URL("../../src/main.ts", import.meta.url).pathname,
       ...["--data", join(dir, "data"), "--home", join(dir, "home"), "--config", join(dir, "config")],
       ...["--workspace", join(dir, "workspace"), "--listen", "127.0.0.1:0", "--token", "lifecycle-token"],
-      ...["--thread-host", fixture("fake-thread-host.ts"), "--workspace-host", fixture("fake-workspace-host.ts")],
+      ...(pi ? ["--thread-host", fixture("fake-thread-host.ts")] : ["--no-pi"]),
+      "--workspace-host",
+      fixture("fake-workspace-host.ts"),
     ],
     { stdout: "pipe", stderr: "ignore" },
   );
@@ -95,15 +100,27 @@ async function withMain(work: (daemon: Bun.Subprocess, raw: RawSocket) => Promis
     const first = await within("the daemon's address", daemon.stdout.getReader().read());
     const [url] = new TextDecoder().decode(first.value).trim().split(" ");
     const raw = await RawSocket.open(url ?? "");
-    resultOf(
+    const hello = resultOf(
       await raw.request("system.hello", { token: "lifecycle-token", protocol: PROTOCOL_VERSION, client: "raw" }),
     );
-    await work(daemon, raw);
+    await work(daemon, raw, hello);
   } finally {
-    daemon.kill("SIGKILL");
+    if (daemon.exitCode === null) daemon.kill("SIGKILL");
+    await daemon.exited;
     rmSync(dir, { recursive: true, force: true });
   }
 }
+
+// spec: DMN-1764
+test("--no-pi omits Pi from the live protocol even when installed", async () => {
+  await withMain(async (_daemon, raw, hello) => {
+    expect(hello).toMatchObject({ methods: expect.arrayContaining(["harnesses.create"]) });
+    expect(hello).not.toMatchObject({ methods: expect.arrayContaining(["threads.create"]) });
+    const rejected = await raw.request("threads.create", { workspace: { new: { name: "inactive" } } });
+    expect(rejected).toMatchObject({ error: { code: "bad_request" } });
+    expect(resultOf(await raw.request("threads.list", {}))).toMatchObject({ threads: [] });
+  }, false);
+});
 
 // spec: DMN-1120
 test("SIGTERM stops main.ts gracefully: its connections close and it exits 0", async () => {

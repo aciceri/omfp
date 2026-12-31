@@ -140,6 +140,36 @@ test("a thread's agent and a workspace's code call methods through kernel.call a
   raw.close();
 });
 
+// spec: DMN-1777
+test("only the adapter supplies a principal and a thread cannot ask for a workspace activation", async () => {
+  let effects = 0;
+  const test = await started({ features: [{ install: (k) => k.methods.define("test.write", () => ++effects) }] });
+  const user = client(test);
+  const [workspace] = (await user.call("workspaces.list", {})).workspaces;
+  const workspaceId = workspace?.id ?? "";
+  const thread = await user.call("threads.create", { workspace: { id: workspaceId } });
+  user.subscribe(threadTopic(thread.id));
+  const raw = await RawSocket.ready(test.daemon);
+  const forged = { method: "test.write", params: {}, principal: { kind: "user" } };
+  const invalid = await raw.request("workspace.call", { workspaceId, method: "kernel", params: forged });
+  raw.close();
+  expect(invalid).toMatchObject({ ok: false, error: { code: "bad_request" } });
+  for (const [i, text] of [
+    `raw kernel.call ${JSON.stringify(forged)}`,
+    'raw kernel.call {"method":42}',
+    'raw kernel.workspace_eval {"code":"return 1","activation":"old"}',
+    'raw kernel.workspace_eval {"code":42}',
+    'raw kernel.call {"method":"test.write"}',
+  ].entries()) {
+    await user.call("thread.prompt", { threadId: thread.id, text });
+    const length = (i + 1) * 2;
+    await until(user, "the reply", (model) => model.thread(thread.id)?.state.transcript.length === length);
+    const answer = user.model.thread(thread.id)?.state.transcript.at(-1)?.message;
+    expect(JSON.stringify(answer)).toContain(i === 4 ? '"text":"1"' : "error bad_request");
+  }
+  expect(effects).toBe(1);
+});
+
 test("a feature's topic gives snapshots, numbered events and transient frames to its followers", async () => {
   const test = await started({ features: [probe] });
   const follower = await RawSocket.ready(test.daemon);
@@ -231,6 +261,59 @@ test("a feature's migrations run once each, appended statements later", async ()
   };
   running.push(await testDaemon({ features: [v2] }, first));
   expect(rows).toEqual([1, 2]);
+});
+
+// spec: DMN-1721
+test("a defect thrown in a method is logged once with the method and where it was thrown; a refusal is not", async () => {
+  const lines: string[] = [];
+  const broken: Feature = {
+    install(k) {
+      k.methods.define("probe.defect", () => {
+        throw new TypeError("no such list");
+      });
+      k.methods.define("probe.refusal", () => {
+        throw new RpcFailure("conflict", "taken");
+      });
+    },
+  };
+  const test = await started({ features: [broken], log: (line) => lines.push(line) });
+  const socket = await RawSocket.ready(test.daemon);
+  expect(await socket.request("probe.refusal", {})).toMatchObject({ ok: false, error: { code: "conflict" } });
+  expect(await socket.request("probe.defect", {})).toMatchObject({
+    ok: false,
+    error: { code: "internal", message: "no such list" },
+  });
+  socket.close();
+  const logged = lines.filter((line) => line.includes("probe."));
+  expect(logged.length).toBe(1);
+  expect(logged[0]).toStartWith("probe.defect failed on a defect: TypeError: no such list");
+  expect(logged[0]).toContain("features.test.ts");
+});
+
+// spec: DMN-1720
+test("a daemon refuses a store that a newer one wrote, naming the feature and both steps", async () => {
+  const migrating = (statements: string[]): Feature => ({ install: (k) => k.store.migrate("probe", statements) });
+  const first = await started({
+    features: [migrating(["CREATE TABLE probe (n INTEGER)", "INSERT INTO probe VALUES (1)"])],
+  });
+  await first.stop();
+  running.splice(running.indexOf(first), 1);
+  // The same data folder, and a daemon that knows one statement of the two that ran.
+  const refusal: unknown = await testDaemon({ features: [migrating(["CREATE TABLE probe (n INTEGER)"])] }, first).then(
+    (daemon) => running.push(daemon),
+    (error: unknown) => error,
+  );
+  expect(refusal instanceof Error && refusal.message).toBe(
+    "this omfp is older than its data: `probe` of the store is at step 2, and this omfp knows 1; start the omfp that " +
+      "wrote the data, or give this one another data folder (--data)",
+  );
+  // The newer daemon still starts on it: the refusal changed nothing.
+  running.push(
+    await testDaemon(
+      { features: [migrating(["CREATE TABLE probe (n INTEGER)", "INSERT INTO probe VALUES (1)"])] },
+      first,
+    ),
+  );
 });
 
 // spec: DMN-1271

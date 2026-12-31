@@ -17,11 +17,11 @@ export interface InterruptedTurn {
 
 /** The notice of `summary`'s interrupted turn, `undefined` when it has none. */
 export function interruptedTurn(
-  summary: Pick<ThreadSummary, "interruptedAt"> | undefined,
+  summary: Pick<ThreadSummary, "interruptedAt" | "swarmId"> | undefined,
   now: number = Date.now(),
 ): InterruptedTurn | undefined {
   const at = summary?.interruptedAt;
-  if (at === undefined || at === null) {
+  if (summary?.swarmId || at === undefined || at === null) {
     return undefined;
   }
   return { at, text: strings.chat.interrupted.text(formatWhen(at, now)) };

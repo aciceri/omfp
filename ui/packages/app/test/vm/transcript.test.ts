@@ -9,6 +9,7 @@ import {
   type ThreadEvent,
   type ThreadState,
 } from "@omfp/core";
+import { strings } from "../../src/strings/index.ts";
 import { expandedByDefault } from "../../src/vm/tool.ts";
 import {
   type Block,
@@ -17,6 +18,7 @@ import {
   items,
   type MessageView,
   messageView,
+  opensStep,
   rowContent,
   streamingView,
   transcriptOutline,
@@ -770,6 +772,477 @@ function rowShapes(state: ThreadState): string[][] {
   });
 }
 
+describe("native activity", () => {
+  const name = "antigravity.read";
+  const call = (id: string, tool = name): AssistantContent => ({ type: "toolCall", id, name: tool });
+  const done = (toolCallId: string, toolName = name) => ({
+    role: "toolResult" as const,
+    toolName,
+    toolCallId,
+    isError: false,
+    content: [{ type: "text" as const, text: "completed" }],
+  });
+
+  // spec: UI-1989, UI-191
+  test("a strip spans separate messages, mixed tools and out-of-order completions without losing call order", () => {
+    const state = transcriptOf(
+      [call("a")],
+      [call("b", "antigravity.execute")],
+      done("b", "antigravity.execute"),
+      done("a"),
+      [{ type: "thinking", thinking: " " }, call("c", "antigravity.omfp_catalog"), call("d", "antigravity.omfp_call")],
+      done("c", "antigravity.omfp_catalog"),
+      done("d", "antigravity.omfp_call"),
+    );
+    expect(rowShapes(state)).toEqual([["m0", "activity"]]);
+    const [item] = items(state);
+    if (!item) throw new Error("Missing row of completed calls");
+    const content = rowContent(state, item);
+    expect(rowContent(state, item)).toBe(content);
+    const block = content?.type === "message" && content.view.blocks[0];
+    expect(block && block.type === "activity" && block.cards.map((c) => c.toolCallId)).toEqual(["a", "b", "c", "d"]);
+  });
+
+  // spec: UI-1989
+  test("messages with nothing to show take no row and never part a strip, on any day", () => {
+    const state = transcriptOf(
+      { role: "user", content: "Go", timestamp: local(12, 21) },
+      { role: "assistant", content: [], stopReason: "stop", timestamp: local(12, 21) },
+      { role: "assistant", content: [call("a", "claude.Read")], timestamp: local(12, 21) },
+      done("a", "claude.Read"),
+      { role: "assistant", content: [], stopReason: "stop", timestamp: local(12, 22) },
+      [{ type: "thinking", thinking: " " }],
+      { role: "assistant", content: [call("b", "claude.Bash")], timestamp: local(12, 22) },
+      done("b", "claude.Bash"),
+      { role: "assistant", content: [], timestamp: local(13, 1) },
+      { role: "assistant", content: [{ type: "text", text: "Done" }], timestamp: local(13, 1) },
+      { role: "assistant", content: [], stopReason: "aborted" },
+      { role: "assistant", content: [], errorMessage: "stopped" },
+    );
+    expect(rowShapes(state)).toEqual([["m0", "text"], ["m2", "activity"], ["m9", "text"], ["m10"], ["m11"]]);
+    const kinds = items(state).map(({ kind }) => (kind.type === "message" ? [kind.continues, kind.day?.at] : []));
+    // The first shown reply names the assistant; the first shown message of a day carries its separator.
+    expect(kinds).toEqual([
+      [false, local(12, 21)],
+      [false, undefined],
+      [true, local(13, 1)],
+      [true, undefined],
+      [true, undefined],
+    ]);
+  });
+
+  // spec: UI-1989, UI-1782, UI-052
+  test("compact only matching native completions or bare failures with no arguments, intent, details or useful output", () => {
+    const state = transcriptOf(
+      [
+        call("a"),
+        { ...call("b"), arguments: {} },
+        { ...call("c"), intent: "Open the receipt" },
+        { ...call("d"), partialArgs: "{" },
+        ...["e", "f", "g", "h", "i", "j", "k"].map((id) => call(id)),
+        call("l", "local.read"),
+        call("m", "codex.command"),
+        call("n", "claude.Bash"),
+        call("o", "antigravity.execute"),
+        call("p", "codex.command"),
+        call("q", "antigravity.execute"),
+        call("r", "antigravity.execute"),
+        call("s", "antigravity.execute"),
+        { ...call("t", "antigravity.execute"), arguments: { command: "ls" } },
+      ],
+      done("a"),
+      done("b"),
+      done("c"),
+      done("d"),
+      { ...done("e"), isError: true },
+      done("f", "antigravity.edit"),
+      { ...done("g"), content: [{ type: "text", text: "output" }] },
+      { ...done("h"), content: [{ type: "image", mimeType: "image/png", data: "eA==" }] },
+      { ...done("i"), details: { key: "value" } },
+      { ...done("j"), content: [{ type: "text", text: "failed" }] },
+      done("l", "local.read"),
+      { ...done("m", "codex.command"), content: [] },
+      done("n", "claude.Bash"),
+      { ...done("o", "antigravity.execute"), isError: true, content: [{ type: "text", text: "failed" }] },
+      { ...done("p", "codex.command"), isError: true, content: [] },
+      { ...done("q", "antigravity.execute"), isError: true, content: [{ type: "text", text: "permission denied" }] },
+      { ...done("r", "antigravity.execute"), isError: true, content: [{ type: "text", text: "interrupted" }] },
+      {
+        ...done("s", "antigravity.execute"),
+        isError: true,
+        details: { exit: 1 },
+        content: [{ type: "text", text: "failed" }],
+      },
+      { ...done("t", "antigravity.execute"), isError: true, content: [{ type: "text", text: "failed" }] },
+    );
+    expect(rowShapes(state)).toEqual([
+      [
+        "m0",
+        "activity",
+        "tool b",
+        "tool c",
+        "tool d",
+        "tool e",
+        "tool f",
+        "tool g",
+        "tool h",
+        "tool i",
+        "tool j",
+        "tool k",
+        "tool l",
+        "activity",
+        "tool q",
+        "tool r",
+        "tool s",
+        "tool t",
+      ],
+    ]);
+    const block = messageView(state, 0).blocks[12];
+    expect(block?.type === "activity" && block.cards.map((c) => [c.toolCallId, c.status])).toEqual([
+      ["m", "succeeded"],
+      ["n", "succeeded"],
+      ["o", "failed"],
+      ["p", "failed"],
+    ]);
+  });
+
+  // spec: UI-1989, UI-765
+  test("interruption leaves a native call visible and preserves regular groups of file reads", () => {
+    const state = transcriptOf(
+      {
+        role: "assistant",
+        content: [readCall("a", "src/a.rs"), readCall("b", "src/b.rs"), call("c")],
+        stopReason: "aborted",
+      },
+      readResult("a", "first"),
+      readResult("b", "second"),
+      done("c"),
+    );
+    expect(rowShapes(state)).toEqual([["m0", "reads a,b", "tool c"]]);
+    expect(messageView(state, 0).interrupted).toBe(true);
+  });
+
+  // spec: UI-1989, UI-043, UI-750
+  test("text, notices, days, interruptions and prompts break strips", () => {
+    const frame: NoticeFrame = { type: "unknown", data: { type: "example" } };
+    const state = transcriptOf(
+      { role: "assistant", timestamp: local(12, 21), content: [call("a")] },
+      done("a"),
+      { role: "assistant", timestamp: local(13, 1), content: [call("b")] },
+      done("b"),
+      [call("c")],
+      done("c"),
+      [call("d"), { type: "text", text: "Visible" }, call("e")],
+      done("d"),
+      done("e"),
+      { role: "assistant", content: [call("f")], stopReason: "aborted" },
+      done("f"),
+      { role: "user", content: "Next" },
+      [call("g")],
+      done("g"),
+    );
+    expect(rowShapes({ ...state, notices: [{ position: 4, frame }] })).toEqual([
+      ["m0", "activity"],
+      ["m2", "activity"],
+      ["n0", "notice"],
+      ["m4", "activity"],
+      ["m6", "activity", "text", "activity"],
+      ["m9", "tool f"],
+      ["m11", "text"],
+      ["m12", "activity"],
+    ]);
+  });
+});
+
+describe("squares", () => {
+  const bash = (id: string, command = "ls"): AssistantContent => ({
+    type: "toolCall",
+    id,
+    name: "bash",
+    arguments: { command },
+  });
+  const output = (toolCallId: string, text = "a.ts", isError = false): AgentMessage => ({
+    role: "toolResult",
+    toolName: "bash",
+    toolCallId,
+    isError,
+    content: [{ type: "text", text }],
+  });
+  const thinking = (text: string): AssistantContent => ({ type: "thinking", thinking: text });
+  const text = (value: string): AssistantContent => ({ type: "text", text: value });
+  /** Each row of `state` as squares: its key, then its blocks, a strip as its steps (a call's id, a thinking's text). */
+  const squares = (state: ThreadState): string[][] =>
+    items(state, "squares").map((item) => {
+      const content = rowContent(state, item);
+      return content?.type !== "message"
+        ? [item.key, content?.type ?? "none"]
+        : [
+            item.key,
+            ...content.view.blocks.map((block) =>
+              block.type === "steps"
+                ? block.steps.map((step) => (step.type === "tool" ? step.card.toolCallId : `"${step.text}"`)).join(" ")
+                : block.type,
+            ),
+          ];
+    });
+  const live = (state: ThreadState, content: AssistantContent[]): ThreadState => ({
+    ...state,
+    streaming: { message_id: "live", message: { role: "assistant", content } },
+  });
+
+  // spec: UI-2130
+  test("calls with their input and output and the thinking between them are one strip, whatever the harness", () => {
+    const state = transcriptOf(
+      { role: "user", content: "Go" },
+      [thinking("Look around"), bash("a")],
+      output("a"),
+      [bash("b"), readCall("c", "src/c.rs"), readCall("d", "src/d.rs")],
+      output("b", "No such file", true),
+      readResult("c", "1:fn c() {}"),
+      readResult("d", "1:fn d() {}"),
+      [{ type: "toolCall", id: "e", name: "claude.Bash", arguments: { command: "ls" } }],
+      [thinking(" "), text(" ")],
+      [{ type: "redactedThinking" }, { type: "toolCall", id: "f", name: "codex.omfp_call" }],
+    );
+    expect(squares(state)).toEqual([
+      ["m0", "text"],
+      ["m1", `"Look around" a b c d e "${strings.chat.redactedThinking}" f`],
+    ]);
+    // The other detail keeps its cards and groups.
+    expect(rowShapes(state).slice(1)).toEqual([
+      ["m1", "thinking", "tool a"],
+      ["m3", "tool b", "reads c,d"],
+      ["m7", "tool e"],
+      ["m9", "thinking", "tool f"],
+    ]);
+  });
+
+  // spec: UI-2130
+  test("text, a question or card for the user, an error, a notice, a day and a prompt part strips", () => {
+    const frame: NoticeFrame = { type: "unknown", data: { type: "example" } };
+    const state = transcriptOf(
+      { role: "assistant", timestamp: local(12, 21), content: [bash("a")] },
+      { role: "assistant", timestamp: local(13, 1), content: [bash("b"), text("Now the card"), bash("c")] },
+      [bash("d")],
+      [{ type: "toolCall", id: "e", name: "omfp_card", arguments: { widget: "chart" } }],
+      [bash("f")],
+      [{ type: "toolCall", id: "g", name: "ask", arguments: {} }, bash("h")],
+      [bash("i")],
+      { role: "assistant", content: [bash("j")], errorMessage: "overloaded" },
+      [bash("k")],
+      { role: "user", content: "Next" },
+      [bash("l")],
+      { role: "assistant", content: [bash("m")], stopReason: "aborted" },
+    );
+    expect(squares({ ...state, notices: [{ position: 7, frame }] })).toEqual([
+      ["m0", "a"],
+      ["m1", "b", "text", "c d"],
+      ["m3", "tool"],
+      ["m4", "f"],
+      ["m5", "tool", "h i"],
+      ["n0", "notice"],
+      ["m7", "j"],
+      ["m8", "k"],
+      ["m9", "text"],
+      ["m10", "l m"],
+    ]);
+    const last = items(state, "squares").at(-1);
+    const content = last && rowContent(state, last);
+    expect(content?.type === "message" && content.view.interrupted).toBe(true);
+  });
+
+  // spec: UI-2130, UI-191
+  test("the reply being streamed joins the strip until it says something, and leaves finished rows as they were", () => {
+    const settled = transcriptOf({ role: "user", content: "Go" }, [text("First"), bash("a")], output("a"));
+    // Nothing yet, then thinking without a word, then with one, then a call.
+    expect(squares(live(settled, []))).toEqual([
+      ["m0", "text"],
+      ["m1", "text", "a"],
+    ]);
+    expect(squares(live(settled, [thinking("")]))[1]).toEqual(["m1", "text", 'a ""']);
+    expect(squares(live(settled, [thinking("Hm")]))[1]).toEqual(["m1", "text", 'a "Hm"']);
+    expect(squares(live(settled, [thinking("Hm"), bash("b")]))[1]).toEqual(["m1", "text", 'a "Hm" b']);
+    expect(squares(live(settled, [thinking("Hm"), text("So")]))).toEqual([
+      ["m0", "text"],
+      ["m1", "text", "a"],
+      ["m3", '"Hm"', "text"],
+    ]);
+    const before = live(settled, [thinking("Hm"), text("So")]);
+    const after = live(settled, [thinking("Hm"), text("So far")]);
+    const [, row] = items(before, "squares");
+    if (!row) throw new Error("Missing the row of the first reply");
+    expect(items(after, "squares")).toBe(items(before, "squares"));
+    expect(rowContent(after, row)).toBe(rowContent(before, row));
+  });
+
+  // spec: UI-2130, UI-2133, UI-191
+  test("both details of one conversation keep their rows while the other is read", () => {
+    const state = transcriptOf([bash("a")], output("a"), [bash("b")], output("b"));
+    const full = items(state);
+    const folded = items(state, "squares");
+    const contents = [...full, ...folded].map((item) => rowContent(state, item));
+    expect(items(state)).toBe(full);
+    expect(items(state, "squares")).toBe(folded);
+    for (const [index, item] of [...full, ...folded].entries()) {
+      expect(rowContent(state, item)).toBe(contents[index]);
+    }
+  });
+
+  // spec: UI-2131, UI-1989
+  test("only a call recorded without its input and output has nothing to open", () => {
+    const state = transcriptOf(
+      [
+        { type: "toolCall", id: "a", name: "claude.Bash" },
+        { type: "toolCall", id: "b", name: "claude.Bash" },
+        { type: "toolCall", id: "c", name: "claude.Bash" },
+        { type: "toolCall", id: "d", name: "claude.Bash", arguments: { command: "ls" } },
+        bash("e"),
+      ],
+      { ...output("a", "completed"), toolName: "claude.Bash" },
+      { ...output("b", "failed", true), toolName: "claude.Bash" },
+      { ...output("c", "a.ts"), toolName: "claude.Bash" },
+      { ...output("d", "completed"), toolName: "claude.Bash" },
+      output("e", ""),
+    );
+    const [block] = messageView(state, 0, "squares").blocks;
+    expect(block?.type === "steps" && block.steps.map((step) => opensStep(step))).toEqual([
+      false,
+      false,
+      true,
+      true,
+      true,
+    ]);
+  });
+});
+
+describe("quiet OMFP calls", () => {
+  const tool = (id: string, name: string): AssistantContent => ({ type: "toolCall", id, name });
+  const result = (toolCallId: string, toolName: string): AgentMessage => ({
+    role: "toolResult",
+    toolCallId,
+    toolName,
+    content: [{ type: "text", text: "Saved a change" }],
+  });
+  const pair = (id: string, name: string): [AssistantContent[], AgentMessage] => [[tool(id, name)], result(id, name)];
+
+  // spec: UI-1796, UI-191
+  test("native OMFP and Pi customization receipts join across calls only within one harness", () => {
+    const state = transcriptOf(
+      ...pair("a", "codex.omfp_catalog"),
+      ...pair("b", "codex.omfp_call"),
+      ...pair("c", "claude.mcp__omfp__omfp_catalog"),
+      ...pair("d", "claude.mcp__omfp__omfp_call"),
+      ...pair("e", "antigravity.omfp_catalog"),
+      ...pair("f", "antigravity.omfp_call"),
+      ...pair("g", "palette_list"),
+      ...pair("h", "palette_edit"),
+      ...pair("i", "overlay_inspect"),
+      ...pair("j", "overlay_preview"),
+      ...pair("k", "overlay_edit"),
+    );
+    expect(rowShapes(state)).toEqual([
+      ["m0", "omfpGroup"],
+      ["m4", "omfpGroup"],
+      ["m8", "omfpGroup"],
+      ["m12", "omfpGroup"],
+    ]);
+    const [item] = items(state);
+    if (!item) throw new Error("Missing OMFP group for Codex");
+    expect(items(state)).toBe(items(state));
+    expect(rowContent(state, item)).toBe(rowContent(state, item));
+  });
+
+  // spec: UI-1796, UI-050
+  test("even inside one reply, a result needs to name the matching tool to be folded", () => {
+    const name = "codex.omfp_call";
+    const state = transcriptOf(
+      ["a", "b", "c", "d", "e", "f"].map((id) => tool(id, name)),
+      result("a", name),
+      { role: "toolResult", toolCallId: "b" },
+      result("c", name),
+      result("d", "codex.omfp_eval"),
+      result("e", name),
+      result("f", name),
+    );
+    expect(rowShapes(state)).toEqual([["m0", "tool a", "tool b", "tool c", "tool d", "omfpGroup"]]);
+  });
+
+  // spec: UI-1796, UI-043, UI-750
+  test("notice and day boundaries remain visible between completed calls", () => {
+    const name = "overlay_edit";
+    const frame: NoticeFrame = { type: "unknown", data: { type: "mystery" } };
+    const state = transcriptOf(
+      { role: "assistant", content: [tool("a", name)], timestamp: local(12, 21) },
+      result("a", name),
+      { role: "assistant", content: [tool("b", name)], timestamp: local(12, 23) },
+      result("b", name),
+      { role: "assistant", content: [tool("c", name)], timestamp: local(13, 1) },
+      result("c", name),
+    );
+    expect(rowShapes(state)).toEqual([
+      ["m0", "omfpGroup"],
+      ["m4", "tool c"],
+    ]);
+    expect(rowShapes({ ...state, notices: [{ position: 1, frame }] })).toEqual([
+      ["m0", "tool a"],
+      ["n0", "notice"],
+      ["m2", "tool b"],
+      ["m4", "tool c"],
+    ]);
+  });
+
+  // spec: UI-1796, UI-765
+  test("live work, evaluations, other tools, images and messages break a run of completed calls", () => {
+    const name = "codex.omfp_call";
+    const state = transcriptOf(
+      ...pair("a", name),
+      [tool("b", name)],
+      ...pair("c", name),
+      ...pair("d", "codex.omfp_eval"),
+      ...pair("e", name),
+      ...pair("f", "unknown.codex.omfp_call"),
+      ...pair("g", name),
+      { role: "user", content: "Next" },
+      ...pair("h", name),
+      [{ type: "text", text: "I need a decision." }],
+      ...pair("i", name),
+      [tool("image", name)],
+      {
+        role: "toolResult",
+        toolCallId: "image",
+        toolName: name,
+        content: [{ type: "image", mimeType: "image/png", data: "AQID" }],
+      },
+      ...pair("j", name),
+      [readCall("r", "one.txt")],
+      readResult("r", "1"),
+      ...pair("k", name),
+      { role: "assistant", errorMessage: "stopped", content: [tool("n", name)] },
+      result("n", name),
+      ...pair("m", name),
+    );
+    expect(rowShapes(state).flatMap((row) => row.slice(1))).toEqual([
+      "tool a",
+      "tool b",
+      "tool c",
+      "tool d",
+      "tool e",
+      "tool f",
+      "tool g",
+      "text",
+      "tool h",
+      "text",
+      "tool i",
+      "tool image",
+      "tool j",
+      "tool r",
+      "tool k",
+      "tool n",
+      "tool m",
+    ]);
+  });
+});
+
 describe("read groups across messages", () => {
   const ask: AgentMessage = { role: "user", content: "read them" };
 
@@ -886,8 +1359,25 @@ describe("read groups across messages", () => {
     expect(rowShapes(streamingWith([{ type: "thinking", thinking: "next" }]))).toEqual([
       ["m0", "text"],
       ["m1", "tool a"],
-      ["streaming", "thinking"],
+      ["m3", "thinking"],
     ]);
+  });
+
+  // spec: UI-042
+  test("the streaming row keeps the key its finished message will take, so settling preserves its measured height", () => {
+    const before = transcriptOf(ask);
+    const live: ThreadState = {
+      ...before,
+      streaming: { message_id: "m-live", message: { role: "assistant", content: [{ type: "text", text: "hi" }] } },
+    };
+    const settled = transcriptOf(ask, { role: "assistant", content: [{ type: "text", text: "hi" }] });
+    const nextLive: ThreadState = {
+      ...settled,
+      streaming: { message_id: "m-next", message: { role: "assistant", content: [{ type: "text", text: "again" }] } },
+    };
+    expect(items(live).at(-1)?.key).toBe("m1");
+    expect(items(settled).at(-1)?.key).toBe("m1");
+    expect(items(nextLive).at(-1)?.key).toBe("m2");
   });
 });
 
@@ -909,6 +1399,83 @@ describe("interrupted replies", () => {
     expect([aborted?.error, aborted?.interrupted]).toEqual([undefined, true]);
     const failed = view({ role: "assistant", content: [], stopReason: "error", errorMessage: "overloaded" });
     expect([failed?.error, failed?.interrupted]).toEqual(["overloaded", undefined]);
+  });
+
+  // spec: UI-2130
+  test("unanswered calls in aborted, errored, past-turn, or stopped-history messages are interrupted, never pending", () => {
+    const call = (id: string, name = "bash"): AssistantContent => ({
+      type: "toolCall",
+      id,
+      name,
+      arguments: { command: id },
+    });
+    const statusOf = (state: ThreadState, index: number) => {
+      const [block] = messageView(state, index).blocks;
+      return block?.type === "tool" ? block.card.status : undefined;
+    };
+    // Aborted and errored replies mark unanswered calls interrupted even while a later turn is running.
+    const aborted: ThreadState = {
+      ...transcriptOf(
+        { role: "assistant", content: [call("a")], stopReason: "aborted" },
+        { role: "assistant", content: [call("b")], stopReason: "error", errorMessage: "boom" },
+      ),
+      process: { state: "running" },
+      settled: false,
+    };
+    expect([statusOf(aborted, 0), statusOf(aborted, 1)]).toEqual(["interrupted", "interrupted"]);
+
+    // Cold restored history on a stopped/settled thread marks orphan calls interrupted.
+    const cold: ThreadState = {
+      ...transcriptOf({ role: "assistant", content: [call("orphan")], stopReason: "toolUse" }),
+      session: { session_id: "s1", resumed: true },
+      process: { state: "stopped" },
+      settled: true,
+    };
+    expect(statusOf(cold, 0)).toBe("interrupted");
+    // While actively running with no later prompt, an unanswered call in the current turn remains pending.
+    expect(statusOf({ ...cold, process: { state: "running" }, settled: false }, 0)).toBe("pending");
+
+    // Once a new non-steering user prompt follows, an earlier turn's orphan stays interrupted even while the new turn runs.
+    const nextTurn: ThreadState = {
+      ...transcriptOf(
+        { role: "user", content: "turn 1" },
+        { role: "assistant", content: [call("old")], stopReason: "toolUse" },
+        { role: "user", content: "turn 2" },
+        { role: "assistant", content: [call("now")], stopReason: "toolUse" },
+      ),
+      session: { session_id: "s1", resumed: true },
+      process: { state: "running" },
+      settled: false,
+    };
+    expect([statusOf(nextTurn, 1), statusOf(nextTurn, 3)]).toEqual(["interrupted", "pending"]);
+
+    // A mid-turn steering message does not prematurely interrupt the current turn's pending call.
+    const steered: ThreadState = {
+      ...transcriptOf(
+        { role: "user", content: "turn 1" },
+        { role: "assistant", content: [call("mid")], stopReason: "toolUse" },
+        { role: "user", content: "adjust", steering: true },
+      ),
+      session: { session_id: "s1", resumed: true },
+      process: { state: "running" },
+      settled: false,
+    };
+    expect(statusOf(steered, 1)).toBe("pending");
+
+    // A bare native "interrupted" result is outcome-only in squares mode (opens nothing).
+    const nativeInterrupted = transcriptOf(
+      { role: "assistant", content: [{ type: "toolCall", id: "ni", name: "codex.wait" }], stopReason: "toolUse" },
+      {
+        role: "toolResult",
+        toolCallId: "ni",
+        toolName: "codex.wait",
+        isError: true,
+        content: [{ type: "text", text: "interrupted" }],
+      },
+    );
+    const [stepsBlock] = messageView(nativeInterrupted, 0, "squares").blocks;
+    const [step] = stepsBlock?.type === "steps" ? stepsBlock.steps : [];
+    expect(step?.type === "tool" && [step.card.status, opensStep(step)]).toEqual(["interrupted", false]);
   });
 });
 

@@ -159,6 +159,25 @@ describe("thread list", () => {
     expect(sections(filter("nothing like it"))).toEqual([]);
   });
 
+  // spec: UI-2082
+  test("a filter starting with # keeps the threads with those tags, narrowed by its other words", () => {
+    const cart = thread("a", "Cart", "w1", { tags: ["favourite"] });
+    const plan = thread("b", "Favourite plan", "w1");
+    const budget = thread("c", "Budget", "w1", { tags: ["favourite", "work"] });
+    const shown = (query: string, conversation: ReadonlyMap<string, string> = new Map()) =>
+      sidebarSections([cart, plan, budget], [workspace("w1")], { query, conversation }).flatMap((s) => s.threadIds);
+    expect(shown("favourite")).toEqual(["b"]);
+    expect(shown("#fav").toSorted()).toEqual(["a", "c"]);
+    expect(shown("#fav #work")).toEqual(["c"]);
+    expect(shown("#fav cart")).toEqual(["a"]);
+    const said = new Map([
+      ["b", "tax"],
+      ["c", "tax"],
+    ]);
+    expect(shown("#fav tax", said)).toEqual(["c"]);
+    expect(shown("#fav", new Map([["b", "about #fav"]])).toSorted()).toEqual(["a", "c"]);
+  });
+
   // spec: UI-023
   test("+ workspace input starting with / or ~ links that folder, anything else is the name", () => {
     expect(isWorkspacePath("/src/be")).toBe(true);

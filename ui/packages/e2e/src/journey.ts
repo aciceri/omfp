@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { PROTOCOL_VERSION, type WorkspaceList } from "@omfp/protocol";
 import { type Daemon, startDaemon } from "../../daemon/src/index.ts";
+import { installProfiles } from "../../daemon/test/kernel/profiles.ts";
 import { ChromeDriver, type ElementRef, Keys, Session } from "./webdriver.ts";
 
 /** How long a wait may take before the journey fails. */
@@ -54,15 +55,16 @@ export interface JourneyOptions {
   home?: Record<string, string>;
   /** Names of empty workspace folders in the root. */
   folders?: string[];
-  /** `false`: the daemon has no model (the first-run welcome shows until a login). Default: the faux model. */
-  model?: false;
+  /** Default to faux Pi. Use false for first-run login, a workspace name for two scripted native accounts without
+   * Pi, or the fake host that fails startup when the journey writes .release-init in its workspace. */
+  model?: false | { readonly native: string } | "fail-init-released";
   /** The window's size; default 1400 × 1000. */
   size?: { width: number; height: number };
   /**
    * `false`: no user init file, so the window is omfp's core alone. Default: a user init file loading the default
-   * flavor (`@omfp/flavor`), as the starter one does.
+   * flavor (`@omfp/flavor`), as the starter one does. Supply `init` to configure the flavor before any host starts.
    */
-  flavor?: false;
+  flavor?: false | { readonly init: string };
 }
 
 /** The user init file of a journey with the default flavor. */
@@ -119,18 +121,24 @@ export class Journey {
       mkdirSync(join(home, path, ".."), { recursive: true });
       writeFileSync(join(home, path), content);
     }
-    let userInit: string | undefined;
-    if (options.flavor !== false) {
-      userInit = join(dir, "config", "init.ts");
-      mkdirSync(join(dir, "config"));
-      writeFileSync(userInit, FLAVOR_INIT);
-    }
+    const configDir = join(dir, "config");
+    mkdirSync(configDir);
+    const userInit = options.flavor === false ? undefined : join(configDir, "init.ts");
+    if (userInit) writeFileSync(userInit, options.flavor ? options.flavor.init : FLAVOR_INIT);
+    const nativeWorkspace = typeof options.model === "object" ? options.model.native : undefined;
+    if (nativeWorkspace !== undefined) installProfiles(configDir, join(home, nativeWorkspace));
     const daemon = await startDaemon({
       dataDir: join(dir, "data"),
       home,
       webDir: web,
       ...(userInit === undefined ? {} : { userInit }),
-      ...(options.model === false ? {} : { model: { faux: FAUX } }),
+      configDir,
+      ...(nativeWorkspace !== undefined && { pi: false }),
+      ...(options.model === "fail-init-released" && {
+        threadHost: new URL("../../daemon/test/fixtures/fake-thread-host.ts", import.meta.url),
+        model: { provider: "fake", id: options.model },
+      }),
+      ...(options.model === undefined && { model: { faux: FAUX } }),
       log: (line) => console.error(`[${name}] ${line}`),
     });
     let driver: ChromeDriver | undefined;
@@ -286,6 +294,12 @@ const timer = setTimeout(() => { observer.disconnect(); done(check()); }, timeou
     await this.click(`[data-testid=thread-row][data-thread-id="${thread.id}"]`);
     await this.element(`[data-testid=thread-row][data-thread-id="${thread.id}"][aria-current=true]`);
     return thread.id;
+  }
+
+  /** Opens the tool card of the chat's first call from its square (UI-2131). */
+  async openCall(): Promise<void> {
+    await this.click("[data-testid=thread] [data-testid=steps] [data-opens][data-call]");
+    await this.element("[data-testid=thread] [data-testid=tool-card]");
   }
 
   /** Runs a window command from normal mode: `:`, `text`, Enter; waits until the command line closes. */

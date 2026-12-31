@@ -210,6 +210,10 @@ test("without a session bus the daemon runs without a tray", async () => {
     shellCommand(["tray", "--data", join(home, "data"), "--home", join(home, "workspaces"), "--listen", "127.0.0.1:0"]),
     { env: isolated(home), stdout: "pipe", stderr: "pipe" },
   );
+  cleanups.push(async () => {
+    if (daemon.exitCode === null) daemon.kill("SIGTERM");
+    await daemon.exited;
+  });
   const reader = daemon.stdout.getReader();
   let line = "";
   while (!line.includes("\n")) {
@@ -219,9 +223,14 @@ test("without a session bus the daemon runs without a tray", async () => {
   }
   reader.releaseLock();
   const ready = parseReady(line.split("\n")[0] ?? "");
-  expect(ready).toBeDefined();
-  const address = `127.0.0.1:${ready?.address.port}`;
-  expect(await listening(address)).toBe(true);
+  if (!ready)
+    throw new Error("The no-bus tray did not report a daemon address, so its HTTP service cannot be checked.");
+  const address = `127.0.0.1:${ready.address.port}`;
+  // Connect immediately on readiness. A busy runner can take longer than the one-second shutdown
+  // probe to serve the first response. Require the actual stylesheet response without retrying.
+  const theme = await fetch(`http://${address}/theme.css`, { signal: AbortSignal.timeout(30_000), redirect: "error" });
+  await theme.body?.cancel();
+  expect(theme.status).toBe(200);
   const shell = await until("the shell's process", () => shellPid(daemon.pid));
   process.kill(shell, "SIGTERM");
   expect(await daemon.exited).toBe(0);

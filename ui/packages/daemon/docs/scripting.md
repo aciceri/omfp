@@ -22,6 +22,8 @@ the daemon that started them with no options.
 - Exit status: `0` the result was printed; `1` the method answered an error (`omfp call: <method>: <message> (<code>)`
   on stderr); `2` bad arguments or params that are not JSON; `3` no daemon reached, the token refused, or the connection lost before the answer; `4` no
   answer within `--timeout`. Without `--timeout` it waits as long as the method takes.
+- Exit status `5` means the output could be incomplete. Discard partial JSON and check the workspace before
+  repeating a change. The daemon may already have applied it. The CLI never repeats the call for you.
 - Pipe the output into `jq`: `omfp call threads.list | jq -r '.threads[] | select(.needsAttention) | .id'`.
 
 Examples:

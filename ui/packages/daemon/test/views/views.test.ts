@@ -6,7 +6,7 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ReloadedInit, ViewsState } from "@omfp/protocol";
-import { until } from "../kernel/support.ts";
+import { until, within } from "../kernel/support.ts";
 import { call, get, type ViewsTest, views, viewsTest, widgetPath, writeFiles } from "./support.ts";
 
 const running: ViewsTest[] = [];
@@ -359,6 +359,61 @@ test("the user scope serves a user widget's whole graph, the files its relative 
   expect((await get(t, url)).status).toBe(200);
   expect((await get(t, new URL("../shared.ts", `${t.origin}${url}`).pathname)).status).toBe(200);
   expect((await get(t, `${t.widgetBase}/user/panel/${panel.version}${t.dir}/elsewhere.ts`)).status).toBe(404);
+});
+
+// spec: DMN-972, DMN-974, DMN-1290, DMN-1918
+test("an unchanged user widget stays fetchable while init reloads, then loses access when removed", async () => {
+  const declare = 'ctx.widgets.define("panel", "../project/ui/panel.tsx");';
+  const entered = Promise.withResolvers<void>();
+  const snapshots: string[][] = [];
+  const t = await started(null, {
+    userInit: {
+      "init.ts": `export default (ctx) => { ${declare} };`,
+      "../project/ui/panel.tsx": 'import { text } from "../shared.ts";\nexport default () => <p>{text}</p>;\n',
+      "../project/shared.ts": 'export const text = "shared";\n',
+      "../private/other.ts": 'export const text = "other";\n',
+    },
+    features: [
+      {
+        install(k) {
+          k.user.onChange(({ widgets, methods }) => {
+            snapshots.push(widgets.map(({ name }) => name));
+            if (methods.some(({ name }) => name === "reload.resume")) entered.resolve();
+          });
+        },
+      },
+    ],
+  });
+  await until(t.client, "the initial panel", (model) => model.index.widgets.length === 1);
+  const [panel] = t.client.model.index.widgets;
+  if (panel === undefined) throw new Error("The first init must publish the panel so the browser can request it");
+  const url = `${t.widgetBase}/user/panel/${panel.version}/${panel.entry}`;
+  const init = join(t.dir, "config", "init.ts");
+  snapshots.length = 0;
+  writeFileSync(
+    init,
+    `export default async (ctx) => {
+    await new Promise(resolve => ctx.methods.define("reload.resume", () => { resolve(); return null; }));
+    ${declare}
+  };`,
+  );
+  const reload = call(t, "workspaces.reload_init", {});
+  await within("the replacement init before it redeclares the widget", entered.promise);
+  try {
+    expect((await get(t, url)).status).toBe(200);
+    expect((await get(t, new URL("../shared.ts", `${t.origin}${url}`).pathname)).status).toBe(200);
+    expect((await get(t, `${t.widgetBase}/user/panel/${panel.version}${t.dir}/private/other.ts`)).status).toBe(404);
+  } finally {
+    await call(t, "user.call", { method: "reload.resume", params: {} });
+    await reload;
+  }
+  expect(snapshots.length).toBeGreaterThan(0);
+  expect(snapshots.every((names) => names.length === 1 && names[0] === "panel")).toBe(true);
+  expect(t.client.model.index.widgets).toEqual([panel]);
+  writeFileSync(init, "export default () => {};");
+  await call(t, "workspaces.reload_init", {});
+  await until(t.client, "the removed panel", (model) => model.index.widgets.length === 0);
+  expect((await get(t, url)).status).toBe(404);
 });
 
 // spec: DMN-1441, PRT-611

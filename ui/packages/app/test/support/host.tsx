@@ -55,6 +55,7 @@ function workspaceCallOf(params: unknown): { method: string; params: unknown } |
 export interface CallRecord {
   readonly method: CallMethod;
   readonly params: unknown;
+  readonly onThreadStart?: (id: string) => void;
   resolve(result: unknown): void;
   reject(error: unknown): void;
 }
@@ -92,9 +93,19 @@ export class FakeClient implements SdkClient {
     return this.model.takeDirty();
   }
 
-  call<M extends CallMethod>(method: M, params: ParamsOf<M>): Promise<ResultOf<M>> {
+  call<M extends CallMethod>(
+    method: M,
+    params: ParamsOf<M>,
+    onThreadStart?: (id: string) => void,
+  ): Promise<ResultOf<M>> {
     const { promise, resolve, reject } = Promise.withResolvers<ResultOf<M>>();
-    this.calls.push({ method, params, resolve: resolve as (result: unknown) => void, reject });
+    this.calls.push({
+      method,
+      params,
+      ...(onThreadStart && { onThreadStart }),
+      resolve: resolve as (result: unknown) => void,
+      reject,
+    });
     const answer = this.answers.get(method) ?? (method === "workspace.call" ? this.#methodAnswer(params) : undefined);
     if (answer !== undefined) {
       resolve(answer(params) as ResultOf<M>);

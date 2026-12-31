@@ -3,12 +3,13 @@
 // and a `!command` taken as a message by a thread whose list has no `bash`.
 
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CallError } from "../../../client/src/index.ts";
+import { narrowTools } from "../../src/agent/harness.ts";
 import type { KernelContext } from "../../src/kernel/context.ts";
-import { narrowTools, toolAllowlist } from "../../src/pi/tool-names.ts";
+import { toolAllowlist } from "../../src/pi/tool-names.ts";
 import { within } from "../kernel/support.ts";
 import { cleanup, client, messageEntry, started, workspaceIds, writeSession } from "./support.ts";
 
@@ -101,7 +102,7 @@ test("a refused list keeps the new workspace made for it once another thread ado
     );
     expect(refused?.message).toContain("unknown tool `bsh`");
     const workspace = (await user.call("workspaces.list", {})).workspaces.find((known) => known.name === "adopted");
-    expect(workspace?.path).toBe(join(root, "adopted"));
+    expect(workspace?.path).toBe(realpathSync(join(root, "adopted")));
     expect(existsSync(join(root, "adopted"))).toBe(true);
     const threads = (await user.call("threads.list", {})).threads.filter((t) => t.workspaceId === workspace?.id);
     expect(threads.map((thread) => thread.title)).toEqual(["adopted at init"]);
@@ -205,6 +206,14 @@ test("a task child's session gets its agent kind's tools that its thread's list 
   expect(narrowTools(null, ["read"])).toEqual(["read"]);
   expect(narrowTools(["bash"], null)).toEqual(["bash"]);
   expect(narrowTools(null, null)).toBeNull();
+  const inputs = ["read", "bash"];
+  const child = narrowTools(inputs, ["read"]);
+  const copy = narrowTools(null, inputs);
+  inputs.splice(0, 2);
+  expect(copy).toEqual(["read", "bash"]);
+  expect(child).toEqual(["read"]);
+  expect(Object.isFrozen(copy)).toBe(true);
+  expect(Object.isFrozen(child)).toBe(true);
 });
 
 // spec: AGT-505

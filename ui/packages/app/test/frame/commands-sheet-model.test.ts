@@ -1,8 +1,8 @@
 /** L1: the phone's commands sheet's content (UI-462, UI-463). */
 
 import { describe, expect, test } from "bun:test";
-import { sheetGroups } from "../../src/frame/commands-sheet.ts";
 import type { Command } from "../../src/sdk/index.ts";
+import { sheetGroups } from "../support/phone-commands.ts";
 
 const run = () => {};
 
@@ -50,11 +50,12 @@ describe("commands sheet content", () => {
       ["commands", [["window.theme", "theme", true]]],
       ["other", [["demo.ping", "demo.ping", false]]],
     ]);
+    // :new belongs to the global command. In the threads scope only the canonical id reaches the local one.
     expect(shape(["composer", "threads"])[0]).toEqual([
       "threads",
       [
         ["composer.interrupt", "composer.interrupt", false],
-        ["thread.new", "new", false],
+        ["thread.new", "thread.new", false],
       ],
     ]);
   });

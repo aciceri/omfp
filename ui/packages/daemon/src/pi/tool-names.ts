@@ -10,6 +10,8 @@
  * so neither the model, a `codemode` script nor an extension's `executeTool` reaches them.
  */
 
+import { isThreadToolName } from "@omfp/protocol";
+import { narrowTools } from "../agent/harness.ts";
 import type { ThreadInit } from "../contracts.ts";
 
 /** The tools a thread host may register itself, by the names the model sees. */
@@ -26,6 +28,11 @@ export const THREAD_TOOL_NAMES: readonly string[] = [
   "codemode",
   // omfp's own tools.
   "omfp_call",
+  "palette_list",
+  "palette_edit",
+  "overlay_inspect",
+  "overlay_preview",
+  "overlay_edit",
   "omfp_thread_wait",
   "omfp_eval",
   "omfp_card",
@@ -48,9 +55,6 @@ export const THREAD_TOOL_NAMES: readonly string[] = [
 /** The prefix of MCP server tools: `mcp__<server>__<tool>`. */
 export const MCP_TOOL_PREFIX = "mcp__";
 
-/** A tool name: no pattern, no modifier. */
-const NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/;
-
 /**
  * `tools` checked for a workspace declaring the tools `declared`: the list without its duplicates, in its order, or why
  * it is no valid list.
@@ -60,25 +64,18 @@ export function checkToolList(
   declared: readonly string[],
 ): { tools: string[] } | { error: string } {
   const known = new Set([...THREAD_TOOL_NAMES, ...declared]);
-  const names: string[] = [];
+  const names = new Set<string>();
   for (const name of tools) {
-    if (typeof name !== "string" || !NAME.test(name)) {
+    if (!isThreadToolName(name)) {
       return { error: `\`tools\` takes exact tool names, not ${JSON.stringify(name)}` };
     }
     if (!known.has(name) && !(name.startsWith(MCP_TOOL_PREFIX) && name.length > MCP_TOOL_PREFIX.length)) {
       const all = [...known].sort().join(", ");
       return { error: `unknown tool \`${name}\`: a thread's tools are ${all}, or MCP tools \`mcp__<server>__<tool>\`` };
     }
-    if (!names.includes(name)) names.push(name);
+    names.add(name);
   }
-  return { tools: names };
-}
-
-/** The tools of a thread limited to `limit` too (a parent's list for its child): those of `tools` also in `limit`. */
-export function narrowTools(tools: readonly string[] | null, limit: readonly string[] | null): string[] | null {
-  if (limit === null) return tools === null ? null : [...tools];
-  if (tools === null) return [...limit];
-  return tools.filter((name) => limit.includes(name));
+  return { tools: [...names] };
 }
 
 /** The MCP servers a list names a tool of (`mcp__<server>__…`). */
@@ -94,8 +91,7 @@ export function mcpServersOf(tools: readonly string[]): Set<string> {
 }
 
 /** A session's tool allowlist (AGT-500): the thread's list, a child's kind's tools narrowed to it; else none. */
-export function toolAllowlist(init: ThreadInit): string[] | undefined {
+export function toolAllowlist(init: ThreadInit): readonly string[] | undefined {
   if (init.tools === undefined) return undefined;
-  const kind = init.agent?.tools ?? null;
-  return kind === null ? [...init.tools] : kind.filter((name) => init.tools?.includes(name));
+  return narrowTools(init.agent?.tools ?? null, init.tools) ?? undefined;
 }

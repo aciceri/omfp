@@ -7,13 +7,21 @@
  * - `task <text>`: delegates `<text>` to one subagent, `Helper`, a child thread running this same model; its result
  *   comes back as a message starting with "Subagent `Helper`", answered `you said …`;
  * - `slow <path>`: answers `slow done` only once the file `<path>` exists (a gate the journey opens);
+ * - `work <path>`: thinks, then calls `read` on `<path>`, on a file that is not there and on `<path>` again, saying
+ *   nothing between them;
  * - anything else: `you said <prompt>`.
  * A tool's result is answered `<tool> done: <its text>`.
  */
 
 import { existsSync, watch } from "node:fs";
 import { basename, dirname } from "node:path";
-import { type FauxResponseFactory, fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
+import {
+  type FauxResponseFactory,
+  fauxAssistantMessage,
+  fauxText,
+  fauxThinking,
+  fauxToolCall,
+} from "@earendil-works/pi-ai";
 import type { FauxScript } from "../../daemon/src/pi/faux.ts";
 
 function text(content: unknown): string {
@@ -60,6 +68,16 @@ const reply: FauxResponseFactory = async (context) => {
   const [verb = "", ...rest] = prompt.split(" ");
   const argument = rest.join(" ");
   if (verb === "read" && argument !== "") return call("Reading it.", "read", { path: argument });
+  if (verb === "work" && argument !== "") {
+    const read = (path: string, at: number) => fauxToolCall("read", { path }, { id: `call_work_${at}_${Date.now()}` });
+    return fauxAssistantMessage(
+      [
+        fauxThinking("**Checking the notes**\n\nThey should be in one of these files."),
+        ...[argument, "missing.md", argument].map(read),
+      ],
+      { stopReason: "toolUse" },
+    );
+  }
   if (prompt === "ask") {
     return call("Asking.", "ask", {
       html: '<form><fieldset><legend>Colour</legend><label><input type="radio" name="color" value="red" checked> Red</label><label><input type="radio" name="color" value="blue"> Blue</label></fieldset></form>',

@@ -4,7 +4,8 @@
  */
 
 import { Type } from "typebox";
-import { type EvalParams, type EvalResult, KernelMethodsForThreads } from "../../contracts.ts";
+import { readReply } from "../../capability.ts";
+import { type EvalParams, KernelRequests } from "../../contracts.ts";
 import type { ThreadFeature } from "../feature.ts";
 
 /** Name of the tool that runs code in the workspace host. */
@@ -32,7 +33,10 @@ export const evalFeature: ThreadFeature = {
       async execute(_toolCallId, params) {
         const request: EvalParams = params.name === undefined ? { code: params.code } : params;
         try {
-          const { output } = (await host.endpoint.call(KernelMethodsForThreads.eval, request)) as EvalResult;
+          const { output } = readReply(
+            KernelRequests.eval,
+            await host.endpoint.call(KernelRequests.eval.name, request),
+          );
           return { content: [{ type: "text", text: output }], details: {} };
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);

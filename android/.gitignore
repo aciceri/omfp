@@ -1,0 +1,7 @@
+/.gradle
+/.kotlin
+/build
+/*/build
+/local.properties
+# The descriptions of the apps of your own views (README.md): they name your workspaces and may name your server.
+/views

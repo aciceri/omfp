@@ -100,6 +100,56 @@ test("a prompt's events reduce to the transcript, and the index follows the thre
   await until(follower, "a stopped thread", (model) => model.thread(thread.id)?.state.process.state === "stopped");
 });
 
+// spec: PRT-753, PRT-010, PRT-022
+test("only the requesting window learns the provisional ID before the first index publication", async () => {
+  const test = await started();
+  const workspace = { id: await firstWorkspace(client(test)) };
+  const creator = await RawSocket.ready(test.daemon);
+  const observer = await RawSocket.ready(test.daemon);
+  resultOf(await creator.request("subscribe", { topic: INDEX_TOPIC }));
+  resultOf(await observer.request("subscribe", { topic: INDEX_TOPIC }));
+  const create = { type: "request", method: "threads.create", params: { workspace, prompt: "hello" } };
+  creator.send({ ...create, id: "mine", notifyThreadStart: true });
+  const response = await creator.next("creation", (f) => f.type === "response" && f.id === "mine");
+  if (response.type !== "response" || !response.ok) throw new Error("The test thread did not start.");
+  const first = creator.frames.findIndex((f) => f.type === "thread_starting");
+  expect(creator.frames[first]).toEqual({ type: "thread_starting", id: "mine", threadId: expect.any(String) });
+  const start = creator.frames[first];
+  if (start?.type !== "thread_starting") throw new Error("Missing the private start before indexing.");
+  const listed = (f: ServerFrame) =>
+    f.type === "event" &&
+    f.topic === INDEX_TOPIC &&
+    f.event.kind === "thread_upserted" &&
+    f.event.thread.id === start.threadId;
+  await observer.next("the same thread in the other window", listed);
+  expect(response.result).toMatchObject({ id: start.threadId });
+  expect(creator.frames.findIndex(listed)).toBeGreaterThan(first);
+  expect(creator.frames.filter((f) => f.type === "thread_starting")).toHaveLength(1);
+  expect(observer.frames.filter((f) => f.type === "thread_starting")).toHaveLength(0);
+  resultOf(await observer.request(create.method, create.params));
+  expect(observer.frames.filter((f) => f.type === "thread_starting")).toHaveLength(0);
+});
+
+// spec: PRT-753
+test("malformed start requests fail before creating a thread", async () => {
+  const test = await started();
+  const user = client(test);
+  const workspace = { id: await firstWorkspace(user) };
+  const raw = await RawSocket.ready(test.daemon);
+  raw.send({ type: "request", id: "bad", method: "threads.create", params: { workspace }, notifyThreadStart: "yes" });
+  expect(await raw.next("rejection", (f) => f.type === "response" && f.id === "bad")).toMatchObject({
+    ok: false,
+    error: { code: "bad_request" },
+  });
+  expect((await user.call("threads.list", {})).threads).toEqual([]);
+  raw.send({ type: "request", id: "wrong", method: "threads.list", params: {}, notifyThreadStart: true });
+  expect(await raw.next("wrong method", (f) => f.type === "response" && f.id === "wrong")).toMatchObject({
+    ok: false,
+    error: { code: "bad_request" },
+  });
+  expect(raw.frames.some((f) => f.type === "thread_starting")).toBe(false);
+});
+
 test("a first prompt starts the thread, which is titled after it", async () => {
   const test = await started();
   const creator = client(test);
@@ -191,10 +241,10 @@ test("threads persist across a restart of the daemon", async () => {
   reader.subscribe(INDEX_TOPIC);
   await until(reader, "the index", (model) => model.topic(INDEX_TOPIC)?.sync.kind === "live");
   expect([...reader.model.index.threads.values()].map(({ id, title, position }) => ({ id, title, position }))).toEqual([
-    { id: one.id, title: "one", position: 0 },
-    { id: two.id, title: "two", position: 1 },
+    { id: one.id, title: "one", position: 1 },
+    { id: two.id, title: "two", position: 0 },
   ]);
-  expect(reader.model.index.workspaces.get(workspaceId)?.threadIds).toEqual([one.id, two.id]);
+  expect(reader.model.index.workspaces.get(workspaceId)?.threadIds).toEqual([two.id, one.id]);
   expect(one.id < two.id).toBe(true);
 });
 

@@ -3,7 +3,7 @@
  * `/mcp reauth`), so a window on another machine never sees that browser. Each URL a followed thread's notices name
  * after the window first saw the thread's state shows once, as a toast with Open and Copy staying as long as omp's
  * OAuth wait ({@link OPENED_URL_MS}); the URLs already there when the window looked are only in the transcript's card.
- * A login this window runs (UI-380) adds its URL with the provider's name and instructions, until the login ends.
+ * A login this window runs (UI-380, UI-1764) adds its URL with the Pi provider's name and instructions until it ends.
  */
 
 import { Button, Icon, Toast } from "@omfp/kit";
@@ -98,6 +98,7 @@ export function OpenedUrlToast({ opened, onDismiss }: { opened: OpenedUrl; onDis
         text.openedUrl(urlHost(opened.url))
       ) : (
         <>
+          <span className="omfp-login__context">{strings.shell.login.providerLabel}</span>
           {strings.shell.login.url(opened.login.name, urlHost(opened.url))}
           {opened.login.instructions !== undefined && (
             <span className="omfp-login__instructions" data-testid="login-instructions">

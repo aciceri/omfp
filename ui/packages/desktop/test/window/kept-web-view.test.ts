@@ -4,7 +4,7 @@
  * the kept page over CDP, and reads where the native view is from the main process's inspector (test-only switches).
  */
 
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Server, Subprocess } from "bun";
@@ -149,6 +149,13 @@ beforeAll(async () => {
   // Side by side, as a user watching both would have them: a window under another may not paint.
   await inspectMain(`require("electron").BrowserWindow.getAllWindows().sort((a, b) => a.id - b.id)
     .forEach((win, at) => win.setBounds({ x: at * 640, y: 0, width: 640, height: 800 }))`);
+  if (process.platform === "darwin") {
+    await inspectMain(`require("electron").BrowserWindow.getAllWindows().forEach((win) => {
+      win.testSettledFullscreen = win.isFullScreen();
+      win.on("enter-full-screen", () => { win.testSettledFullscreen = true; });
+      win.on("leave-full-screen", () => { win.testSettledFullscreen = false; });
+    })`);
+  }
 }, 180_000);
 
 // Every test starts alike: both widgets as they started, one page under the key, shown by the first window, out of
@@ -166,7 +173,10 @@ beforeEach(async () => {
       page.evaluate<boolean>("document.readyState === 'complete' && !!window.fullscreenChanges"),
     );
     await page.evaluate(
-      `document.fullscreenElement && Document.prototype.exitFullscreen.call(document); window.fullscreenChanges = []`,
+      `(async () => {
+        if (document.fullscreenElement) await Document.prototype.exitFullscreen.call(document);
+        window.fullscreenChanges = [];
+      })()`,
     );
   } finally {
     page.close();
@@ -174,7 +184,7 @@ beforeEach(async () => {
   await focus(0);
   await until("the page shown by the first window", async () => {
     const now = await where();
-    return now.window === 0 && now.visible && !now.fullscreen.includes(true);
+    return now.window === 0 && now.visible && now.fullscreen.every((mode) => mode === false);
   });
 }, 60_000);
 
@@ -249,7 +259,7 @@ interface Where {
   pages: number;
   muted: boolean;
   bounds: { x: number; y: number; width: number; height: number } | null;
-  fullscreen: boolean[];
+  fullscreen: (boolean | null)[];
 }
 
 async function where(): Promise<Where> {
@@ -263,15 +273,43 @@ async function where(): Promise<Where> {
       pages: kept.length,
       muted: kept[0]?.isAudioMuted() ?? false,
       bounds: view === undefined ? null : view.getBounds(),
-      fullscreen: all.map((win) => win.isFullScreen()),
+      fullscreen: all.map((win) => win.testSettledFullscreen !== undefined &&
+        win.testSettledFullscreen !== win.isFullScreen() ? null : win.isFullScreen()),
     };
   })()`);
 }
 
+// AppKit may focus the second window just after it opens or the first leaves fullscreen. Keep
+// both windows visible, but only let the second take focus when the test requests the transfer.
+let restoreFocusable: boolean | undefined;
+async function releaseSecondWindow(): Promise<void> {
+  if (restoreFocusable === undefined) return;
+  await inspectMain(`${native()}.all[1].setFocusable(${restoreFocusable})`);
+  restoreFocusable = undefined;
+}
+
+afterEach(releaseSecondWindow);
+
 /** Gives window `index` the focus, as a click on it would. */
-async function focus(index: number): Promise<void> {
+async function focus(index: 0 | 1): Promise<void> {
+  if (process.platform === "darwin") {
+    if (index === 1) await releaseSecondWindow();
+    else if (restoreFocusable === undefined) {
+      restoreFocusable = await inspectMain<boolean>(`(() => {
+        const second = ${native()}.all[1];
+        const previous = second.isFocusable();
+        second.setFocusable(false);
+        return previous;
+      })()`);
+    }
+    await inspectMain(`${native()}.all[${index}].focus()`);
+    await until(`native focus on window ${index + 1}`, () =>
+      inspectMain<boolean>(`${native()}.all[${index}].isFocused()`),
+    );
+    return;
+  }
   await inspectMain(`(() => {
-    const all = require("electron").BrowserWindow.getAllWindows().sort((a, b) => a.id - b.id);
+    const all = ${native()}.all;
     all[${index}].focus();
     // Without a window manager (Xvfb) X11 does not always move the focus: tell the windows as a click would.
     for (const win of all) if (win !== all[${index}]) win.emit("blur");
@@ -529,9 +567,43 @@ test("a page granted the camera closes at once when no WebView has it", async ()
 }, 60_000);
 
 // spec: UI-1725
+test("a fullscreen entry arriving under a cover exits and the next uncovered entry works", async () => {
+  const page = await keptPage();
+  try {
+    await press(0, "cover");
+    try {
+      await until("the view hidden under the cover", async () => !(await where()).visible);
+      // Chromium can leave in the capture handler before the document observes its own entry.
+      // Await the successful request and both changes, not a transient element in a hidden page.
+      expect(await page.evaluate<boolean>("document.body.requestFullscreen().then(() => true)", true)).toBe(true);
+      await until("the late entry undone while still covered", () =>
+        page.evaluate<boolean>("window.fullscreenChanges.length === 2 && !document.fullscreenElement"),
+      );
+      await until("the window back to its previous mode", async () => (await where()).fullscreen[0] === false);
+    } finally {
+      await press(0, "cover");
+    }
+    await until("the view shown again", async () => (await where()).visible);
+    await page.evaluate("document.body.requestFullscreen().then(() => true)", true);
+    await until("the new fullscreen accepted", async () => {
+      const now = await where();
+      return (
+        now.fullscreen[0] === true &&
+        page.evaluate<boolean>("window.fullscreenChanges.length === 3 && !!document.fullscreenElement")
+      );
+    });
+    await page.evaluate("Document.prototype.exitFullscreen.call(document)");
+    await until("the new fullscreen left", () =>
+      page.evaluate<boolean>("window.fullscreenChanges.length === 4 && !document.fullscreenElement"),
+    );
+    await until("the first window out of fullscreen", async () => (await where()).fullscreen[0] === false);
+  } finally {
+    page.close();
+  }
+}, 60_000);
+
+// spec: UI-1725
 test("a kept page's fullscreen fills its window, and leaves it when the page moves to another window", async () => {
-  await focus(0);
-  await until("the view in the first window", async () => (await where()).window === 0);
   const page = await keptPage();
   try {
     await until("the page loaded", () => page.evaluate<boolean>("!!window.fullscreenChanges"));
@@ -559,16 +631,22 @@ test("a kept page's fullscreen fills its window, and leaves it when the page mov
     // omfp's own UI over it ends its fullscreen too.
     await page.evaluate(`document.getElementById("fullscreen").click()`, true);
     await until("the page fullscreen again", () => page.evaluate<boolean>("!!document.fullscreenElement"));
+    await until("the window fullscreen again", async () => (await where()).fullscreen[0] === true);
     await press(0, "cover");
     try {
       await until("the covered page out of fullscreen", () => page.evaluate<boolean>("!document.fullscreenElement"));
+      // The view stays visible while its mirror starts. Wait for the cover to take effect so the next
+      // fullscreen request is made after the cover is removed, with only the dialog to end it.
+      await until("the view hidden under the cover", async () => !(await where()).visible);
     } finally {
       await press(0, "cover");
     }
     await until("the view shown again", async () => (await where()).visible);
     // So does a dialog of omfp's anywhere in the window, outside the page's own slot.
+    await until("the window out of fullscreen after the cover", async () => (await where()).fullscreen[0] === false);
     await page.evaluate(`document.getElementById("fullscreen").click()`, true);
     await until("the page fullscreen for a dialog", () => page.evaluate<boolean>("!!document.fullscreenElement"));
+    await until("the window fullscreen for a dialog", async () => (await where()).fullscreen[0] === true);
     await press(0, "dialog");
     try {
       await until("the page out of fullscreen for the dialog", () =>
@@ -578,8 +656,10 @@ test("a kept page's fullscreen fills its window, and leaves it when the page mov
       await press(0, "dialog");
     }
     await until("the view shown after the dialog", async () => (await where()).visible);
+    await until("the window out of fullscreen after the dialog", async () => (await where()).fullscreen[0] === false);
     await page.evaluate(`document.getElementById("fullscreen").click()`, true);
     await until("the page fullscreen once more", () => page.evaluate<boolean>("!!document.fullscreenElement"));
+    await until("the window fullscreen once more", async () => (await where()).fullscreen[0] === true);
     // The page's own world cannot keep it in fullscreen: omfp ends it from the isolated preload.
     await page.evaluate("document.exitFullscreen = () => new Promise(() => {})");
     await focus(1);
@@ -599,8 +679,6 @@ test("a kept page's fullscreen fills its window, and leaves it when the page mov
 
 // spec: UI-1725
 test("a kept page leaving fullscreen by itself gives its window back, and enters it again", async () => {
-  await focus(0);
-  await until("the view in the first window", async () => (await where()).window === 0);
   const page = await keptPage();
   try {
     for (const round of [1, 2]) {

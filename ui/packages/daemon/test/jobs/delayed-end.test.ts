@@ -2,6 +2,8 @@
 
 import { expect, test } from "bun:test";
 import type { ThreadEvent } from "@omfp/core";
+import { Jobs } from "../../src/agent/operations.ts";
+import { asking } from "../../src/capability.ts";
 import { followAgentJobs } from "../../src/features/jobs/agents.ts";
 import type { Job, JobEngine } from "../../src/features/jobs/engine.ts";
 import type { KernelContext } from "../../src/kernel/context.ts";
@@ -15,10 +17,11 @@ function setup() {
     id: "t1",
     hostState: "running",
     push: () => {},
-    call: (method: string) => {
+    agent: asking(Jobs, async (method) => {
       calls.push(method);
-      return Promise.resolve(null);
-    },
+      return null;
+    }),
+    offers: (key: string) => Object.hasOwn(Jobs, key),
   };
   const k = {
     threads: { get: () => thread, onEvent: (listener: (typeof listeners)[number]) => listeners.push(listener) },

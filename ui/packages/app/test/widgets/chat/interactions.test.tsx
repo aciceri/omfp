@@ -102,8 +102,22 @@ describe("interactions", () => {
     expect(screen.queryByTestId("interaction")).toBeNull();
     const closed = screen.getByTestId("interaction-closed");
     expect(closed.textContent).toContain("Answered elsewhere by contract-test");
+    expect(closed.querySelector(".omfp-resolved")?.getAttribute("data-outcome")).toBe("answered");
     await userEvent.click(within(closed).getByTestId("interaction-closed-dismiss"));
     expect(screen.queryByTestId("interaction-closed")).toBeNull();
+  });
+
+  // spec: UI-1781
+  test("a cancelled approval cannot look like an accepted answer", () => {
+    const { pending, resolved } = approval();
+    if (resolved.kind !== "interaction_resolved") throw new Error("The fixture must identify a resolved request");
+    const { client, flush } = renderThread(<InteractionsWidget />, pending);
+    client.threadEvents(THREAD, { kind: "interaction_cancelled", id: resolved.id });
+    flush();
+    const row = screen.getByTestId("interaction-closed");
+    expect(row.textContent).toContain("Closed by the agent (timed out or cancelled)");
+    expect(row.querySelector(".omfp-resolved")?.getAttribute("data-outcome")).toBe("closed");
+    expect(client.callsTo("interaction.respond")).toHaveLength(0);
   });
 
   // spec: UI-072

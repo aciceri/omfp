@@ -4,10 +4,11 @@
  * that can declare something (an init file, an eval). Declarations of one kind and key stack up: the latest live one
  * wins, and disposing it brings the previous one back (settings are each their own key, merged in declaration order).
  * Every change publishes the `Registry` once the current microtask settles, so the removals and additions of one load
- * reach the kernel as one notice when they run in one go, and an unchanged registry is never sent twice.
+ * reach the kernel as one notice when they run in one go, and an unchanged registry is never sent twice. Jobs and
+ * window declarations change only at the end of an init load (DMN-1452, DMN-1918).
  */
 
-import type { JobDefinition, WorkspaceBinding } from "@omfp/protocol";
+import type { JobDefinition, Modus, WorkspaceBinding } from "@omfp/protocol";
 import type { Context, Fiber } from "cordis";
 import type {
   AgentsContext,
@@ -22,6 +23,7 @@ import type {
 import type { AgentReader } from "./readers.ts";
 import type { SearchProvider } from "./search-providers.ts";
 import type { DeclaredSettings } from "./settings.ts";
+import { registration } from "./staged.ts";
 import type { AgentTool } from "./tools.ts";
 import type { AgentUri } from "./uris.ts";
 import type { VcsProvider } from "./vcs.ts";
@@ -78,10 +80,17 @@ let nextSeq = 0;
 export class Stacks<T> {
   private readonly stacks = new Map<string, Placed<T>[]>();
 
-  constructor(private readonly changed: () => void) {}
+  constructor(
+    private readonly changed: () => void,
+    private readonly modulePath?: (value: T) => string,
+  ) {}
 
   /** Declares `key` on top of its earlier declarations; the returned function removes this declaration only. */
   add(key: string, value: T, origin: string): () => void {
+    return registration(() => this.#place(key, value, origin), this.modulePath?.(value));
+  }
+
+  #place(key: string, value: T, origin: string) {
     const declared: Placed<T> = { value, origin, seq: nextSeq++ };
     const stack = this.stacks.get(key);
     if (stack) stack.push(declared);
@@ -141,52 +150,49 @@ export class Stacks<T> {
   }
 }
 
+/** A reload's jobs and window declarations have a single publication point, including on failure. */
+type ReloadGroup = Pick<Registry, "jobs" | "views" | "widgets" | "windowModules" | "slots">;
+
 /** Everything a workspace host declares now. */
 export class Declarations {
-  readonly methods: Stacks<MethodHandler<never>>;
-  readonly views: Stacks<ViewSpec>;
-  readonly widgets: Stacks<string>;
-  readonly keys: Stacks<WorkspaceBinding>;
-  readonly jobs: Stacks<Job>;
-  readonly windowModules: Stacks<string>;
-  readonly agents: Stacks<AgentsContext>;
-  readonly agentPrompts: Stacks<string>;
-  readonly slots: Stacks<string>;
-  readonly toolHooks: Stacks<ToolHook>;
-  readonly mcp: Stacks<Record<string, unknown>>;
-  readonly tools: Stacks<AgentTool>;
-  readonly searchProviders: Stacks<SearchProvider>;
-  readonly uris: Stacks<AgentUri>;
-  readonly readers: Stacks<AgentReader>;
-  readonly settings: Stacks<DeclaredSettings>;
-  readonly modelProviders: Stacks<DeclaredModelProvider>;
-  readonly vcs: Stacks<VcsProvider>;
+  /** Every stack tells the host that what it declares changed. */
+  private readonly renew = () => this.changed();
+  #activation: string = crypto.randomUUID();
+  private readonly activate = () => {
+    this.#activation = crypto.randomUUID();
+    this.changed();
+  };
+  activated() {
+    this.activate();
+  }
+  get activation() {
+    return this.#activation;
+  }
+  readonly methods = new Stacks<MethodHandler<never>>(this.activate);
+  readonly views = new Stacks<ViewSpec>(this.activate);
+  readonly widgets = new Stacks<string>(this.activate, (path) => path);
+  readonly keys = new Stacks<WorkspaceBinding>(this.renew);
+  readonly jobs = new Stacks<Job>(this.renew);
+  readonly windowModules = new Stacks<string>(this.renew);
+  readonly agents = new Stacks<AgentsContext>(this.renew);
+  readonly agentPrompts = new Stacks<string>(this.renew);
+  readonly slots = new Stacks<string>(this.renew);
+  readonly toolHooks = new Stacks<ToolHook>(this.activate);
+  readonly mcp = new Stacks<Record<string, unknown>>(this.renew);
+  readonly tools = new Stacks<AgentTool>(this.activate);
+  readonly searchProviders = new Stacks<SearchProvider>(this.renew);
+  readonly uris = new Stacks<AgentUri>(this.renew);
+  readonly readers = new Stacks<AgentReader>(this.renew);
+  readonly settings = new Stacks<DeclaredSettings>(this.renew);
+  readonly modi = new Stacks<Modus>(this.renew);
+  readonly modelProviders = new Stacks<DeclaredModelProvider>(this.renew);
+  readonly vcs = new Stacks<VcsProvider>(this.renew);
   private errors: InitError[] = [];
   private scheduled = false;
-  private jobsBeforeReload: Registry["jobs"] | undefined;
+  private beforeReload: ReloadGroup | undefined;
   private sent: string | undefined;
 
-  constructor(private readonly send: (registry: Registry) => void) {
-    const changed = () => this.changed();
-    this.methods = new Stacks(changed);
-    this.views = new Stacks(changed);
-    this.widgets = new Stacks(changed);
-    this.keys = new Stacks(changed);
-    this.jobs = new Stacks(changed);
-    this.windowModules = new Stacks(changed);
-    this.agents = new Stacks(changed);
-    this.agentPrompts = new Stacks(changed);
-    this.slots = new Stacks(changed);
-    this.toolHooks = new Stacks(changed);
-    this.mcp = new Stacks(changed);
-    this.tools = new Stacks(changed);
-    this.searchProviders = new Stacks(changed);
-    this.uris = new Stacks(changed);
-    this.readers = new Stacks(changed);
-    this.settings = new Stacks(changed);
-    this.modelProviders = new Stacks(changed);
-    this.vcs = new Stacks(changed);
-  }
+  constructor(private readonly send: (registry: Registry) => void) {}
 
   /** Replaces the errors of the last load of the init files. */
   setErrors(errors: InitError[]): void {
@@ -202,16 +208,13 @@ export class Declarations {
 
   registry(): Registry {
     const modelProviders = this.modelProviders.sorted().map(([, { value }]) => value);
+    const modi = this.modi.ordered().map(([, { value }]) => value);
     return {
       ...(this.vcs.live().length === 0 ? {} : { vcs: true as const }),
       methods: this.methods.sorted().map(([name, { origin }]) => ({ name, origin })),
-      views: this.views.ordered().map(([id, { value, origin }]) => ({ id, ...value, origin })),
-      widgets: this.widgets.sorted().map(([name, { value, origin }]) => ({ name, path: value, origin })),
+      ...(this.beforeReload ?? this.reloadGroup()),
       keys: this.keys.sorted().map(([, { value, origin }]) => ({ ...value, origin })),
-      jobs: this.jobsBeforeReload ?? this.jobRegistry(),
-      windowModules: this.windowModules.ordered().map(([path, { origin }]) => ({ path, origin })),
       agents: this.agentContext(),
-      slots: this.slots.sorted().map(([name, { value, origin }]) => ({ name, ref: value, origin })),
       toolHooks: this.toolHooks.live().map(([, { origin }]) => ({ origin })),
       mcp: this.mcp.sorted().map(([name, { value, origin }]) => ({ name, config: value, origin })),
       tools: this.tools.sorted().map(([, { value, origin }]) => ({ ...value.declared, origin })),
@@ -219,28 +222,35 @@ export class Declarations {
       uris: this.uris.sorted().map(([, { value, origin }]) => ({ ...value.declared, origin })),
       readers: this.readers.sorted().map(([, { value, origin }]) => ({ ...value.declared, origin })),
       settings: this.settings.live().map(([, { value, origin }]) => ({ declared: value, origin })),
+      ...(modi.length === 0 ? {} : { modi }),
       ...(modelProviders.length === 0 ? {} : { modelProviders }),
       errors: this.errors,
     };
   }
 
-  private jobRegistry(): Registry["jobs"] {
-    return this.jobs.sorted().map(([name, { value, origin }]) => ({
-      name,
-      job: value.definition,
-      run: value.run !== undefined,
-      ...(value.runHash === undefined ? {} : { runHash: value.runHash }),
-      origin,
-    }));
+  private reloadGroup(): ReloadGroup {
+    return {
+      views: this.views.ordered().map(([id, { value, origin }]) => ({ id, ...value, origin })),
+      widgets: this.widgets.sorted().map(([name, { value, origin }]) => ({ name, path: value, origin })),
+      windowModules: this.windowModules.ordered().map(([path, { origin }]) => ({ path, origin })),
+      slots: this.slots.sorted().map(([name, { value, origin }]) => ({ name, ref: value, origin })),
+      jobs: this.jobs.sorted().map(([name, { value, origin }]) => ({
+        name,
+        job: value.definition,
+        run: value.run !== undefined,
+        ...(value.runHash === undefined ? {} : { runHash: value.runHash }),
+        origin,
+      })),
+    };
   }
 
-  /** Hides intermediate job removals during a reload (DMN-1452), not other declarations init-time calls may need. */
-  async batchJobs<T>(load: () => Promise<T>): Promise<T> {
-    this.jobsBeforeReload = this.jobRegistry();
+  /** An interim removal can stop a job or make a browser cache a failed import. Methods used during init stay live. */
+  async batchReload<T>(load: () => Promise<T>): Promise<T> {
+    this.beforeReload = this.reloadGroup();
     try {
       return await load();
     } finally {
-      this.jobsBeforeReload = undefined;
+      this.beforeReload = undefined;
       this.publish();
     }
   }

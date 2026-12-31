@@ -42,6 +42,7 @@ serveHost<UserInit>(async (endpoint, init): Promise<WorkspaceReady> => {
     {
       kernel: (method, params) => endpoint.call(method, params),
       auth: { agentDir: init.agentDir },
+      models: init.agentDir !== undefined,
       daemonWide: () => true,
       pluginsDir: init.pluginsDir,
     },

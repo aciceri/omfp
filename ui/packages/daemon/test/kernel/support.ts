@@ -70,7 +70,7 @@ export async function testDaemon(
 }
 
 /** Removes a test daemon's directory, after stopping it. */
-export function removeDir(test: TestDaemon): void {
+export function removeDir(test: TestDaemonPaths): void {
   rmSync(test.dir, { recursive: true, force: true });
 }
 

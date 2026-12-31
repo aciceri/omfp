@@ -12,6 +12,39 @@ async function settle(): Promise<void> {
 }
 
 describe("frame store", () => {
+  // spec: UI-1794
+  test("a cancelled frame cannot publish into a later run, which catches up without another change", async () => {
+    const client = new FakeClient();
+    const frames = new ManualFrames();
+    const restarted = new ManualFrames();
+    let queue = frames;
+    const store = new FrameStore(client, (commit) => queue.schedule(commit));
+    store.start();
+    client.index({});
+    await settle();
+    expect(frames.pending).toBe(1);
+    store.stop();
+    queue = restarted;
+    // Keep the first wake around as though it had already entered the event queue.
+    store.start();
+    await settle();
+    frames.run();
+    expect(store.getSnapshot().frame).toBe(0);
+    expect(restarted.pending).toBe(1);
+    restarted.run();
+    expect(store.getSnapshot().frame).toBe(1);
+    store.stop();
+    client.connected();
+    await settle();
+    expect(restarted.pending).toBe(0);
+    store.start();
+    await settle();
+    expect(restarted.pending).toBe(1);
+    restarted.run();
+    expect(store.getSnapshot().connection.kind).toBe("connected");
+    store.stop();
+  });
+
   // spec: UI-012
   test("any number of model changes between two frames wake subscribers once, with one snapshot", async () => {
     const client = new FakeClient();

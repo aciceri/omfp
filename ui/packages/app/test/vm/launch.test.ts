@@ -1,6 +1,8 @@
 /** L1: what a window opens on, from its address bar (`omfp desktop --thread/--workspace/--view/--prompt`). */
 
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { viewAppMode, viewAppPath } from "../../index-html.ts";
 import { appPath, appRoute, findWorkspace, takeLaunch } from "../../src/vm/launch.ts";
 import { workspace } from "../support/fixtures.ts";
 
@@ -102,5 +104,38 @@ describe("a view's app", () => {
     expect(path).toBe("/app/w1/web?name=Web&full=1");
     const url = new URL(path, "https://omfp.example");
     expect(appRoute(url.pathname, url.search)).toEqual({ workspace: "w1", view: "web", full: true });
+  });
+
+  // spec: UI-1008, UI-1021, UI-1703
+  test("the address an Android app of a view opens reads as the view it was built for", () => {
+    // The cases of the Android app's own tests (`android/core`, `ViewAppTest`): what it builds, this page must read.
+    const cases: {
+      workspace: string;
+      view: string;
+      title: string;
+      mode: "plain" | "full" | "standalone";
+      path: string;
+    }[] = JSON.parse(
+      readFileSync(
+        new URL(
+          "../../../../../android/core/src/test/resources/tech/okashi/omfp/core/view-app-addresses.json",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+    expect(cases.length).toBeGreaterThanOrEqual(7);
+    for (const { workspace, view, title, mode, path } of cases) {
+      const url = new URL(path, "https://omfp.example");
+      // A browser leaves it as written: nothing in it is a step between folders, or a fragment.
+      expect(`${url.pathname}${url.search}${url.hash}`).toBe(path);
+      expect(appRoute(url.pathname, url.search)).toEqual(
+        mode === "plain" ? { workspace, view } : { workspace, view, [mode]: true },
+      );
+      expect(url.searchParams.get("name")).toBe(title);
+      // The daemon serves omfp's page there, and names the app's manifest after the view.
+      expect(viewAppPath(url.pathname)).toEqual({ path: url.pathname, view, manifest: false });
+      expect(viewAppMode(url.searchParams)).toBe(mode);
+    }
   });
 });

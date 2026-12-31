@@ -132,6 +132,30 @@ describe("omfp:background", () => {
     }
   });
 
+  // spec: UI-2131, UI-271
+  test("a job's row opens its call's square, then goes to the card it opened", async () => {
+    const test = setup(running);
+    const chat = document.createElement("div");
+    chat.innerHTML = '<div role="option" data-call="call_bash_bg"></div>';
+    const square = chat.firstElementChild as HTMLElement;
+    const clicks: string[] = [];
+    square.addEventListener("click", () => {
+      clicks.push("square");
+      chat.insertAdjacentHTML("beforeend", '<div data-testid="tool-card" data-call="call_bash_bg"></div>');
+    });
+    document.body.append(chat);
+    try {
+      const row = screen.getByRole("button", { name: "Show the card of background command bg_1" });
+      await test.user.click(row);
+      await test.user.click(row);
+      // A second press does not close the card again.
+      expect(clicks).toEqual(["square"]);
+      expect(test.host.window.get(REVEAL_WIDGET)).toBeUndefined();
+    } finally {
+      chat.remove();
+    }
+  });
+
   // spec: UI-1072
   test("a left column's request opens its job's row once the thread holds it; another thread's waits", () => {
     const base = testHost();

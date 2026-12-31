@@ -289,6 +289,8 @@ export interface VirtualJob {
 /** Every job of the daemon. */
 export class JobEngine {
   readonly #jobs = new Map<string, Entry>();
+  /** Includes replaced jobs until the original process and its output streams finish (AGT-539). */
+  readonly #active = new Map<string, Set<string>>();
   /** The finished jobs of each workspace, oldest first. */
   readonly #finished = new Map<string, string[]>();
   /**
@@ -390,6 +392,11 @@ export class JobEngine {
       shell.pid,
     );
     this.#jobs.set(info.id, entry);
+    if (entry.startedBy !== undefined) {
+      const active = this.#active.get(entry.startedBy) ?? new Set<string>();
+      active.add(info.id);
+      this.#active.set(entry.startedBy, active);
+    }
     this.#trace(entry, spec.command);
     if (old !== undefined) {
       this.#forget(old.id);
@@ -463,9 +470,18 @@ export class JobEngine {
     return job.id;
   }
 
+  busy(threadId: string) {
+    return this.#active.has(threadId);
+  }
   /** The running jobs the agent of `threadId` started. */
   startedBy(threadId: string): Job[] {
-    return [...this.#jobs.values()].filter((job) => job.startedBy === threadId && !job.finished);
+    const entries: Job[] = [];
+    for (const id of this.#active.get(threadId) ?? []) {
+      const job = this.#jobs.get(id);
+      // A replacement removes the old job from the visible list immediately.
+      if (job) entries.push(job);
+    }
+    return entries;
   }
 
   /** The jobs the agent of `threadId` started that the engine holds, running or finished, in the order they started. */
@@ -482,15 +498,16 @@ export class JobEngine {
 
   /** Kills the jobs of a workspace that still have processes (DMN-081) and resolves once they finished. */
   async killWorkspace(workspaceId: string): Promise<void> {
-    const alive = this.#alive().filter((entry) => entry.workspaceId === workspaceId);
+    const alive = this.#alive((entry) => entry.workspaceId === workspaceId);
     await Promise.all(alive.map(async (entry) => Promise.all([entry.terminate("workspace removed"), entry.ended])));
   }
 
-  /** Kills the jobs the agents of `threadIds` started that still have processes (DMN-162). */
-  killStartedBy(threadIds: readonly string[]): void {
-    for (const entry of this.#alive()) {
-      if (entry.startedBy !== undefined && threadIds.includes(entry.startedBy)) void entry.terminate("thread stopped");
-    }
+  /** Terminate only this thread's jobs. A slot owner needs confirmation before reassigning it (AGT-549). */
+  killStartedBy(threadId: string): Promise<boolean> {
+    return this.#drain(
+      this.#alive((entry) => entry.startedBy !== undefined && entry.startedBy === threadId),
+      "thread stopped",
+    );
   }
 
   /**
@@ -500,24 +517,31 @@ export class JobEngine {
    */
   async close(): Promise<void> {
     this.#closed = true;
-    const alive = this.#alive();
-    if (alive.length === 0) return;
-    const { promise: late, resolve } = Promise.withResolvers<void>();
-    const timer = setTimeout(resolve, KILL_GRACE_MS + CLOSE_OUTPUTS_MS);
-    await Promise.race([
-      Promise.all(alive.map((entry) => Promise.all([entry.terminate("daemon stopping"), entry.ended]))),
-      late,
-    ]);
-    clearTimeout(timer);
+    await this.#drain(
+      this.#alive(() => true),
+      "daemon stopping",
+    );
+  }
+
+  async #drain(alive: readonly Entry[], reason: string): Promise<boolean> {
+    if (!alive.length) return true;
+    const { promise: late, resolve } = Promise.withResolvers<boolean>();
+    const timer = setTimeout(() => resolve(false), KILL_GRACE_MS + CLOSE_OUTPUTS_MS);
+    try {
+      const stopped = Promise.all(alive.map((entry) => Promise.all([entry.terminate(reason), entry.ended])));
+      return await Promise.race([stopped.then(() => alive.every((entry) => !entry.groupAlive())), late]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /**
    * The jobs with processes: running ones, finished ones whose group still has members, and replaced ones still being
    * killed.
    */
-  #alive(): Entry[] {
+  #alive(select: (entry: Entry) => boolean): Entry[] {
     return [...this.#jobs.values(), ...this.#retiring].filter(
-      (entry) => entry.group !== undefined && (!entry.finished || entry.groupAlive()),
+      (entry) => select(entry) && entry.group !== undefined && (!entry.finished || entry.groupAlive()),
     );
   }
 
@@ -561,6 +585,11 @@ export class JobEngine {
     this.#keepFinished(entry);
     entry.log.push({ kind: "job_exited", code, signal, endedAt });
     entry.markEnded();
+    if (entry.startedBy !== undefined) {
+      const active = this.#active.get(entry.startedBy);
+      active?.delete(entry.id);
+      if (!active?.size) this.#active.delete(entry.startedBy);
+    }
     const span = this.#spans.get(entry.id);
     this.#spans.delete(entry.id);
     const outcome = killed ? "killed" : code === 0 ? "exited" : "failed";

@@ -397,6 +397,7 @@ export interface ClosedRow {
   readonly id: string;
   readonly title: string;
   readonly text: string;
+  readonly outcome: "closed" | "answered";
 }
 
 /**
@@ -412,10 +413,10 @@ export function closedRows(
     if (!isDialog(request) || answeredHere(request.id) || dismissed(request.id)) {
       return [];
     }
-    const text =
+    const status =
       resolution === undefined
-        ? strings.chat.interactions.closedByAgent
-        : strings.chat.interactions.answeredElsewhere(resolution.client);
-    return [{ id: request.id, title: title(request), text }];
+        ? { outcome: "closed" as const, text: strings.chat.interactions.closedByAgent }
+        : { outcome: "answered" as const, text: strings.chat.interactions.answeredElsewhere(resolution.client) };
+    return [{ id: request.id, title: title(request), ...status }];
   });
 }

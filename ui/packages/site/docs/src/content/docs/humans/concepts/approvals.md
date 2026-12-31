@@ -1,11 +1,17 @@
 ---
 title: Approvals
-description: Each thread's approval mode and the workspace's tool/before hooks decide whether a tool call asks first.
+description: Review Pi tool permissions, native harness settings and how managed runs handle questions.
 sidebar:
   order: 5
 ---
 
-Before every tool call, the thread's host asks the kernel what to do. Two things decide:
+An ordinary Pi thread checks every tool call with the kernel. A native agent follows the
+[profile's permissions](../harnesses/) for its own tools. Workspace hooks also apply to calls
+through the OMFP bridge. A [swarm](../swarms/) fixes access for the run at launch.
+
+## Pi threads
+
+Two decisions determine whether Pi asks for approval.
 
 1. The workspace's **`tool/before` hooks**, in its init files: the first answer wins. `deny` blocks the call;
    `{ ask }` asks the user that question. `allow` or no answer defers to the thread's mode. A failing hook or a
@@ -48,3 +54,5 @@ ctx.on("tool/before", ({ tool, args }) =>
 cannot loosen their own approvals. Questions show as cards in the windows following the thread; a subagent inherits
 its parent's mode. These controls are not a sandbox: they gate the agent's tool calls, not what an approved shell
 command can do or what a client with the daemon's token can do.
+
+*AI-assisted harness updates by OpenAI Codex (GPT-6). Reasoning effort unavailable.*

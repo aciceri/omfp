@@ -81,6 +81,7 @@ export function Buttons() {
         <Button variant="danger" size="sm" isPending>
           Remove
         </Button>
+        <IconButton label="Transcribe" variant="primary" icon={<Icon name="check" />} isPending />
       </Line>
       <div className="omfp-gallery__divider" />
       <Line label="small">

@@ -7,7 +7,7 @@
  */
 
 import type { Importer } from "../sdk/modules.ts";
-import { isNotificationClick, type NotificationClick } from "../sw.ts";
+import { isNotificationClick, type NotificationClick, TAKE_OVER } from "../sw.ts";
 import {
   CAPTURE_WIDGET_PATH_LIMIT,
   CAPTURE_WIDGET_PATHS,
@@ -23,6 +23,8 @@ export interface WorkerNotifications {
   onClick(listener: (click: NotificationClick) => void): () => void;
   /** The push manager of the active worker's registration; `undefined` where the browser has none. */
   pushManager(): Promise<PushManager | undefined>;
+  /** Puts the worker of the release the daemon serves now in charge, as far as it installs in a few seconds (UI-1871). */
+  takeOver(): Promise<void>;
   /** Gives the first visit a short chance to capture the real widget import and its relative imports (UI-1601). */
   readonly importWidget?: Importer;
 }
@@ -53,6 +55,25 @@ function controllerGate(container: ServiceWorkerContainer, ready: Promise<Servic
     changed();
     void ready.catch(done);
   });
+}
+
+/** How long a reload waits for the new worker; without it the page still loads, past the old worker's cache. */
+const TAKE_OVER_MS = 8_000;
+
+/** The worker of `registration` that waits, once a newer one finished installing; `undefined` when there is none. */
+async function waitingWorker(registration: ServiceWorkerRegistration): Promise<ServiceWorker | undefined> {
+  await registration.update();
+  const { installing } = registration;
+  if (installing !== null) {
+    await new Promise<void>((resolve) => {
+      const changed = () => {
+        if (installing.state !== "installing") resolve();
+      };
+      installing.addEventListener("statechange", changed);
+      changed();
+    });
+  }
+  return registration.waiting ?? undefined;
 }
 
 /** Registers `/sw.js` in a browser; `undefined` in the desktop window and where there are no service workers. */
@@ -110,6 +131,14 @@ export function registerServiceWorker(page: WorkerPage): WorkerNotifications | u
       };
       container.addEventListener("message", receive);
       return () => container.removeEventListener("message", receive);
+    },
+    takeOver: async () => {
+      const late = new Promise<void>((resolve) => setTimeout(resolve, TAKE_OVER_MS));
+      const taken = ready
+        .then(waitingWorker)
+        .then((worker) => worker?.postMessage({ type: TAKE_OVER }))
+        .catch(() => undefined);
+      await Promise.race([taken, late]);
     },
     pushManager: async () => {
       const registration = await ready;

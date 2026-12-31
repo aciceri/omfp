@@ -43,7 +43,7 @@ function setup() {
   let serve = (req: Request): Response =>
     new URL(req.url).pathname === "/"
       ? new Response(
-          '<link rel="manifest" href="/manifest.webmanifest"><link rel="stylesheet" href="/theme.css" data-omfp-theme>',
+          '<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials"><link rel="stylesheet" href="/theme.css" data-omfp-theme>',
           {
             headers: {
               "cache-control": "no-store",
@@ -96,7 +96,7 @@ test("starts from the warmed shell without network, with a safe per-view manifes
     ["/app/Other/status/", "/app/Other/status/manifest.webmanifest"],
   ] as const) {
     const response = await worker.respond(navigate(path));
-    expect(await response?.text()).toBe(`<link rel="manifest" href="${manifest}">`);
+    expect(await response?.text()).toBe(`<link rel="manifest" href="${manifest}" crossorigin="use-credentials">`);
     expect(response?.headers.get("content-security-policy")).toBe("default-src 'self'");
     expect(response?.headers.get("x-private-proxy")).toBeNull();
   }
@@ -112,8 +112,14 @@ test("starts from the warmed shell without network, with a safe per-view manifes
 // spec: UI-1600
 test("escapes view manifest links as attribute values", () => {
   expect(
-    withViewAppManifest('<link rel="manifest" href="/manifest.webmanifest">', '/app/home/"<view>', "?name=a&full=1"),
-  ).toBe('<link rel="manifest" href="/app/home/&quot;&lt;view&gt;/manifest.webmanifest?name=a&amp;full=1">');
+    withViewAppManifest(
+      '<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">',
+      '/app/home/"<view>',
+      "?name=a&full=1",
+    ),
+  ).toBe(
+    '<link rel="manifest" href="/app/home/&quot;&lt;view&gt;/manifest.webmanifest?name=a&amp;full=1" crossorigin="use-credentials">',
+  );
 });
 
 // spec: UI-1600, UI-1601

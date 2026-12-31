@@ -89,6 +89,7 @@ describe("window state", () => {
     expect(report).toEqual({
       threadId: "t1",
       focused: true,
+      modus: null,
       activeView: "work",
       defaultView: "work",
       views: [
@@ -157,7 +158,15 @@ describe("window state", () => {
         commands: [],
         bindings,
       }),
-    ).toEqual({ threadId: null, focused: true, activeView: null, defaultView: null, views: [], commands: [] });
+    ).toEqual({
+      threadId: null,
+      focused: true,
+      modus: null,
+      activeView: null,
+      defaultView: null,
+      views: [],
+      commands: [],
+    });
   });
 
   // spec: UI-1706

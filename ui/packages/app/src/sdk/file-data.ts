@@ -1,6 +1,6 @@
 /**
  * File access in the SDK: find, read, cache, save and follow workspace files (AGT-027, UI-110, UI-392, UI-731),
- * or get a URL for their raw bytes (UI-540). The hooks do not open, select or close tabs.
+ * get a URL for their raw bytes (UI-540), or upload one for an agent (UI-2092). The hooks do not open, select or close tabs.
  */
 
 import { CallError } from "@omfp/client";
@@ -11,7 +11,9 @@ import { errorMessage, useCurrentWorkspaceId } from "./actions.ts";
 import { useChangeRuns } from "./change-runs.ts";
 import type { FileViewer } from "./file-viewers.ts";
 import { useCall, useSnapshot } from "./hooks.ts";
-import { useHost } from "./host.tsx";
+import { type OmfpHost, useHost } from "./host.tsx";
+import { isObject } from "./json.ts";
+import type { AttachedFile } from "./keys.ts";
 import { type ResultCache, resultKey } from "./results.ts";
 import { WidgetScope } from "./widget.ts";
 
@@ -281,4 +283,25 @@ export function useFileUrl(path: string): string | undefined {
   const workspaceId = useCurrentWorkspaceId();
   const base = useFileBase();
   return base === undefined || workspaceId === undefined || path === "" ? undefined : fileUrl(base, workspaceId, path);
+}
+
+/**
+ * Gives `file`, of any kind, to the agents of `workspaceId`: the daemon keeps it on its own machine (DMN-2093), and a
+ * message can name the answered path. Rejects with a sentence for the user.
+ */
+export async function uploadFile(host: OmfpHost, workspaceId: string, file: File): Promise<AttachedFile> {
+  const text = strings.chat.composer.upload;
+  const { connection } = host.client.model;
+  if (connection.kind !== "connected") throw new Error(text.offline);
+  const url = `${connection.hello.fileBase}/${encodeURIComponent(workspaceId)}?name=${encodeURIComponent(file.name)}`;
+  // The browser says no more than that the request failed: the connection went, or the file can no longer be read.
+  const response = await fetch(url, { method: "PUT", body: file }).catch(() => {
+    throw new Error(text.interrupted);
+  });
+  // A daemon from before uploads, still running behind a newer window.
+  if (response.status === 405) throw new Error(text.outdated);
+  if (!response.ok) throw new Error((await response.text().catch(() => "")) || text.refused(response.status));
+  const kept: unknown = await response.json().catch(() => undefined);
+  if (!isObject(kept) || typeof kept.path !== "string") throw new Error(text.refused(response.status));
+  return { name: file.name, path: kept.path, size: file.size };
 }

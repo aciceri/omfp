@@ -8,7 +8,8 @@
  */
 
 import { jobsTopic, type ThreadSummary, type ViewsState } from "@omfp/protocol";
-import { type ReactNode, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useDoor } from "../sdk/door.tsx";
 import {
   type InitError,
   type InitFolder,
@@ -19,6 +20,7 @@ import {
   useThreads,
   useWorkspaces,
 } from "../sdk/index.ts";
+import { liveModulesBlocked, usePageMark, useReleaseGate } from "../sdk/release.tsx";
 import { strings } from "../strings/index.ts";
 import { useWidgetBase } from "../view/slot.tsx";
 import { threadNotices } from "./notifications.ts";
@@ -44,8 +46,51 @@ export function InitLoader({
   readonly workspaceId: string | undefined;
   readonly views: ViewsState | undefined;
 }): null {
-  const { init } = useHost();
+  const host = useHost();
+  const { init } = host;
+  const door = useDoor();
+  const pageMark = usePageMark();
+  const { blocked } = useReleaseGate();
   const base = useWidgetBase();
+  const hello = useSnapshot((snapshot) =>
+    snapshot.connection.kind === "connected" ? snapshot.connection.hello : undefined,
+  );
+  const connected = hello !== undefined;
+  const doorExpired = door?.expired === true;
+  const [visibleTick, setVisibleTick] = useState(0);
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") setVisibleTick((count) => count + 1);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
+  const suppressImportError = useMemo(
+    () => async () => {
+      if (
+        host.frames.getSnapshot().connection.kind !== "connected" ||
+        host.client.model.connection.kind !== "connected"
+      ) {
+        return true;
+      }
+      if (liveModulesBlocked(pageMark, host.frames.getSnapshot()) || liveModulesBlocked(pageMark, host.client.model)) {
+        return true;
+      }
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        return true;
+      }
+      if (door !== undefined) {
+        if (door.expired) return true;
+        if (await door.signInNeeded()) {
+          door.reportSignInNeeded();
+          return true;
+        }
+      }
+      return false;
+    },
+    [host, door, pageMark],
+  );
   const user = useSnapshot((snapshot) => snapshot.index.init);
   const workspace = views?.init ?? null;
   const folders = useSnapshot((snapshot) =>
@@ -60,17 +105,21 @@ export function InitLoader({
   // Before the loads, so a run reads this context; the user's file first: loads run in call order, and effects in
   // declaration order.
   useEffect(() => init.setContext(context), [init, context]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `hello` and `visibleTick` trigger retries after reconnect or foreground resume
   useEffect(() => {
-    if (base !== undefined) {
-      void init.load("user", user === null ? undefined : initUrl(base, "user", user));
+    if (base !== undefined && connected && !doorExpired && !blocked) {
+      void init.load("user", user === null ? undefined : initUrl(base, "user", user), undefined, {
+        suppressImportError,
+      });
     }
-  }, [init, base, user]);
+  }, [init, base, user, connected, doorExpired, blocked, hello, visibleTick, suppressImportError]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `hello` and `visibleTick` trigger retries after reconnect or foreground resume
   useEffect(() => {
-    if (base !== undefined) {
+    if (base !== undefined && connected && !doorExpired && !blocked) {
       const url = workspaceId === undefined || workspace === null ? undefined : initUrl(base, workspaceId, workspace);
-      void init.load("workspace", url, workspaceId);
+      void init.load("workspace", url, workspaceId, { suppressImportError });
     }
-  }, [init, base, workspaceId, workspace]);
+  }, [init, base, workspaceId, workspace, connected, doorExpired, blocked, hello, visibleTick, suppressImportError]);
   const threads = useThreads();
   const previous = useRef<ReadonlyMap<string, ThreadSummary> | undefined>(undefined);
   useEffect(() => {

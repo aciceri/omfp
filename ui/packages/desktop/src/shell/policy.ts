@@ -18,6 +18,8 @@ export type Launch =
       workspace?: string | undefined;
       view?: string | undefined;
       prompt?: string | undefined;
+      /** The modus the window opens in (UI-1884). */
+      modus?: string | undefined;
     }
   | { standalone: true; workspace: string; view: string };
 
@@ -82,7 +84,7 @@ export function windowUrl(base: string, token: string | undefined, local: boolea
       url.pathname = "/";
       url.search = "";
     }
-    for (const key of ["thread", "workspace", "view", "prompt"] as const) {
+    for (const key of ["thread", "workspace", "view", "prompt", "modus"] as const) {
       const value = launch[key];
       if (value !== undefined) parameters.push(`${key}=${fragmentValue(value)}`);
     }
@@ -108,6 +110,15 @@ export function browserLine(
 /** `text` (a URL, an error naming it) with the owner's `token` in it replaced: for what the shell writes to its log. */
 export function redacted(text: string, token: string | undefined): string {
   return token === undefined || token === "" ? text : text.replaceAll(token, "<token>");
+}
+
+/**
+ * The line the shell logs when the system cannot open `url` (UI-1728): the URL without its fragment, where the owner's
+ * token travels, in the error's own words too.
+ */
+export function cannotOpen(url: string, error: unknown): string {
+  const shown = url.replace(/#.*$/s, "#<not logged>");
+  return `omfp desktop: cannot open ${shown}: ${String(error).replaceAll(url, shown)}`;
 }
 
 /** What the window does with a navigation (DMN-182). */

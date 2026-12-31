@@ -1,9 +1,7 @@
 /**
- * omfp's text menu (UI-1005, UI-1006) where the window answers every right click itself, the Linux desktop window,
- * whose page gets `window.omfpOwnMenus` from the window's own script: Cut, Copy, Paste and Select all on a text field,
- * Copy on text selected elsewhere. Clipboard actions go through the desktop shell's native editing commands, so a
- * paste is the field's own paste event, an image's included. The menu takes the focus and a click on it can drop the
- * selection: the focus and selection of the right click are kept and given back before the command runs.
+ * omfp's text menu (UI-1005, UI-1006, UI-2161) in desktop windows that set `window.omfpOwnMenus`. A field gets
+ * its focus and selection back for native editing, including image paste. Outside fields, keep the selected text
+ * itself. Even a cloned Range changes when a streaming or virtualized reply replaces its text nodes.
  */
 
 /** What an item of the text menu does, as the engine's editing command of that name. */
@@ -12,7 +10,7 @@ export type TextAction = "cut" | "copy" | "paste" | "selectAll";
 /** The text menu of one right click: its items, and how one runs on what that click had focused and selected. */
 export interface TextMenu {
   readonly actions: readonly TextAction[];
-  /** Gives back the click's focus and selection, then runs `action`; `false` when the engine refused it. */
+  /** Runs `action` on the original selection or field. Returns `false` when the window refuses it. */
   readonly run: (action: TextAction) => boolean | Promise<boolean>;
 }
 
@@ -47,21 +45,44 @@ function selectedRanges(selection: Selection): Range[] {
 }
 
 /**
- * Whether text the page has selected lies in `element`, the one a right click landed on: the element holding the text
- * under the pointer. `Selection.containsNode` would not do: an element holding the whole selection is neither
- * contained in it nor partially contained.
+ * A press inside the highlight, including a selection spanning several elements. An unselected word can belong to
+ * the very same paragraph. Without a pointer or layout, use the event target alone.
  */
-export function selectedAt(element: Element): boolean {
+function hitsSelection(selection: Selection, element: Element, { clientX: x, clientY: y }: MouseEvent): boolean {
+  for (let i = 0; i < selection.rangeCount; i++) {
+    const range = selection.getRangeAt(i);
+    if (!range.intersectsNode(element)) continue;
+    if (x === 0 && y === 0) return true;
+    const boxes = range.getClientRects();
+    if (boxes.length === 0) return true;
+    for (const r of boxes) {
+      if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return true;
+    }
+  }
+  return false;
+}
+
+/** Copy exactly what was highlighted when the menu opened, even if the DOM changes underneath it. */
+export function selectionMenuAt(element: Element, event: MouseEvent): TextMenu | undefined {
   const selection = window.getSelection();
-  return (
-    selection !== null &&
-    !selection.isCollapsed &&
-    selectedRanges(selection).some((range) => range.intersectsNode(element))
-  );
+  if (!selection || selection.isCollapsed || !hitsSelection(selection, element, event)) return undefined;
+  const value = selection.toString();
+  if (!value) return undefined;
+  // A plain HTTP page may lack the Clipboard API. Keep ranges only for that engine's native command.
+  const ranges = typeof navigator.clipboard?.writeText === "function" ? undefined : selectedRanges(selection);
+  return {
+    actions: ["copy"],
+    run: async () => {
+      if (navigator.userActivation?.isActive === false) return false;
+      if (ranges) return restoreAndRun(ranges, "copy", value);
+      await navigator.clipboard.writeText(value);
+      return true;
+    },
+  };
 }
 
 /** Selects `ranges` again (none: a field's own selection stays) and runs `action` on the selection. */
-function restoreAndRun(ranges: readonly Range[], action: TextAction): boolean | Promise<boolean> {
+function restoreAndRun(ranges: readonly Range[], action: TextAction, expected?: string): boolean | Promise<boolean> {
   const selection = window.getSelection();
   if (selection !== null && ranges.length > 0) {
     selection.removeAllRanges();
@@ -69,6 +90,7 @@ function restoreAndRun(ranges: readonly Range[], action: TextAction): boolean | 
       selection.addRange(range);
     }
   }
+  if (expected !== undefined && selection?.toString() !== expected) return false;
   const { omfpEdit } = window as Window & {
     omfpEdit?: (action: Exclude<TextAction, "selectAll">) => boolean | Promise<boolean>;
   };
@@ -80,21 +102,16 @@ function restoreAndRun(ranges: readonly Range[], action: TextAction): boolean | 
 }
 
 /**
- * The text menu of a right click on `element`: on a text field, Cut and Copy with text selected in it (Cut only where
- * the field can change), Paste where it can change and Select all; elsewhere, Copy on selected text reaching `element`.
+ * A text field offers Cut and Copy with text selected in it (Cut only where the field can change), Paste where it
+ * can change and Select all.
  * An input without a selection range (`email`, `number`) does not say what is selected in it: Cut and Copy stay.
  * `undefined` when there is nothing to offer.
  */
-export function textMenuAt(element: Element): TextMenu | undefined {
+export function fieldMenuAt(element: Element): TextMenu | undefined {
+  const field = fieldAt(element);
+  if (field === undefined) return undefined;
   const selection = window.getSelection();
   const ranges = selection === null ? [] : selectedRanges(selection);
-  const field = fieldAt(element);
-  if (field === undefined) {
-    if (!selectedAt(element)) {
-      return undefined;
-    }
-    return { actions: ["copy"], run: (action) => restoreAndRun(ranges, action) };
-  }
   const control = field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement ? field : undefined;
   const changes = control === undefined ? field.isContentEditable : !control.readOnly && !control.disabled;
   const kept =

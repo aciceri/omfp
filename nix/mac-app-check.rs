@@ -1,0 +1,78 @@
+//! ENV-084, ENV-086. Run the exact activation program in the Nix build directory on Linux and macOS.
+use std::{env, fs, io, os::unix::fs::symlink, path::Path, process::Command};
+
+fn main() -> io::Result<()> {
+    let helper = env::args_os()
+        .nth(1)
+        .ok_or_else(|| io::Error::other("Pass the Home Manager activation binary to test."))?;
+    let root = env::current_dir()?.join("test installations");
+    fs::create_dir(&root)?;
+    let apps = root.join("home/Applications");
+    let app = apps.join("omfp.app");
+    let info = app.join("Contents/Info.plist");
+    let create = |name: &str| -> io::Result<_> {
+        let package = root.join(name);
+        let contents = package.join("Applications/omfp.app/Contents");
+        fs::create_dir_all(contents.join("Resources"))?;
+        fs::write(contents.join("Info.plist"), name)?;
+        Ok(package)
+    };
+    let activate = |package: &Path| -> io::Result<_> {
+        let result = Command::new(&helper).arg("install").arg(package).arg(&apps).output()?;
+        let warnings = String::from_utf8_lossy(&result.stderr).into_owned();
+        assert!(
+            result.status.success(),
+            "Activation failed with {}. {warnings}",
+            result.status
+        );
+        Ok(warnings)
+    };
+    let first = create("first")?;
+    let second = create("second")?;
+    assert!(activate(&root.join("headless"))?.is_empty());
+    assert!(!apps.exists());
+    assert!(activate(&first)?.is_empty());
+    assert_eq!(fs::read_to_string(&info)?, "first");
+    assert!(!info.metadata()?.permissions().readonly());
+    assert_eq!(
+        app.join("Contents/Resources").read_dir()?.count(),
+        0,
+        "Activation changed a signed resource"
+    );
+    fs::write(app.join("untouched"), "")?;
+    assert!(activate(&first)?.is_empty());
+    assert!(app.join("untouched").exists());
+    let state = apps.join(".omfp-install");
+    fs::create_dir(state.join("new"))?;
+    fs::create_dir(state.join("old"))?;
+    fs::write(state.join("unrelated"), "keep")?;
+    assert!(activate(&second)?.is_empty());
+    assert_eq!(fs::read_to_string(&info)?, "second");
+    assert!(!app.join("untouched").exists());
+    assert_eq!(fs::read_to_string(state.join("unrelated"))?, "keep");
+    assert_eq!(state.read_dir()?.count(), 2);
+    let broken = create("broken")?;
+    fs::remove_file(broken.join("Applications/omfp.app/Contents/Info.plist"))?;
+    let failure = Command::new(&helper).arg("install").arg(&broken).arg(&apps).output()?;
+    assert!(!failure.status.success());
+    assert!(String::from_utf8_lossy(&failure.stderr).contains("Info.plist"));
+    assert_eq!(
+        fs::read_to_string(&info)?,
+        "second",
+        "A bad candidate replaced a working installation"
+    );
+    // A user replaced the app with another copy of exactly the same version.
+    fs::remove_file(&info)?;
+    fs::write(&info, "second")?;
+    assert!(activate(&first)?.contains("leaving it as it is"));
+    assert_eq!(fs::read_to_string(&info)?, "second");
+    let manual = root.join("manual.app");
+    symlink("somewhere", app.join("Contents/Resources/copied-from"))?;
+    assert!(activate(&first)?.contains("leaving it as it is"));
+    fs::rename(&app, &manual)?;
+    symlink(&manual, &app)?;
+    assert!(activate(&first)?.contains("leaving it as it is"));
+    assert!(app.is_symlink());
+    assert_eq!(fs::read_to_string(&info)?, "second");
+    Ok(())
+}

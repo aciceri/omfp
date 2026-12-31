@@ -30,16 +30,16 @@
 import { join } from "node:path";
 import { createMcpExtension, type ExtensionAPI, type LoadedMcpConfig } from "@earendil-works/pi-coding-agent";
 import { isObject } from "@omfp/core";
+import { Servers } from "../../agent/operations.ts";
+import { serve } from "../../capability.ts";
 import { loadPiMcp, type McpServerConnection, type McpTransport, type PiMcp } from "../../features/mcp/pi-mcp.ts";
 import {
   type DeclaredMcpServer,
   isEnabled,
-  McpThreadMethods,
   type ThreadMcpState,
   type ThreadServerState,
   workspaceMcpConfig,
 } from "../../features/mcp/servers.ts";
-import { Params } from "../../kernel/errors.ts";
 import { RpcFailure } from "../../rpc.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
 import { MCP_TOOL_PREFIX, mcpServersOf, toolAllowlist } from "../tool-names.ts";
@@ -408,20 +408,21 @@ export function createMcpFeature(options: { timer?: McpReconnectTimer } = {}): T
       if (!sessions.has(host)) return;
       // Looked up at each call: a reload of the session runs the extension again, with a new `SessionMcp`.
       const current = () => sessions.get(host) ?? { config: undefined, states: new Map() };
-      host.endpoint.handle(McpThreadMethods.servers, () => snapshot(current()));
-      host.endpoint.handle(McpThreadMethods.reconnect, async (raw) => {
-        const session = current();
-        const name = new Params("thread.mcp_reconnect", raw).optionalString("name");
-        const enabled = (session.config?.servers ?? []).filter(isEnabled).map((entry) => entry.name);
-        if (name !== undefined && !enabled.includes(name)) {
-          throw new RpcFailure("not_found", `the thread's session has no enabled MCP server \`${name}\``);
-        }
-        for (const server of name === undefined ? enabled : [name]) {
-          // If the slash command ever falls through to a model turn, it must not use a blocked model's fallback.
-          requireUsableModel(host);
-          await host.session().prompt(`/mcp reconnect ${server}`);
-        }
-        return snapshot(current());
+      serve(host.endpoint, Servers, {
+        servers: () => snapshot(current()),
+        reconnect: async ({ name }) => {
+          const session = current();
+          const enabled = (session.config?.servers ?? []).filter(isEnabled).map((entry) => entry.name);
+          if (name !== undefined && !enabled.includes(name)) {
+            throw new RpcFailure("not_found", `the thread's session has no enabled MCP server \`${name}\``);
+          }
+          for (const server of name === undefined ? enabled : [name]) {
+            // If the slash command ever falls through to a model turn, it must not use a blocked model's fallback.
+            requireUsableModel(host);
+            await host.session().prompt(`/mcp reconnect ${server}`);
+          }
+          return snapshot(current());
+        },
       });
     },
   };

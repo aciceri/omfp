@@ -4,12 +4,13 @@
  */
 
 import type { ThreadView } from "@omfp/client";
-import type { AskForm, FormDraft, PendingQueueOp, VirtualItem } from "omfp/sdk";
+import type { AskForm, FormDraft, PendingQueueOp, TranscriptDetail, VirtualItem } from "omfp/sdk";
 import {
   type Draft,
   INITIAL_PIN,
   type PinState,
   SELECTED_THREAD,
+  SHOW_IO,
   useClock,
   useHost,
   useThread,
@@ -44,24 +45,26 @@ export const FORM_DRAFTS = windowKey<Readonly<Record<string, FormDraft>>>("chat/
 /** Expanded state of cards and disclosures the user toggled, by card key; absent = its default. */
 const EXPANDED = windowKey<Readonly<Record<string, boolean>>>("chat/expanded", {});
 
-/** Scrolling of each thread's transcript, so switching threads keeps the position (UI-042). */
-export function pinKey(threadId: string): WindowKey<PinState> {
-  let key = PIN_KEYS.get(threadId);
+/** Scrolling of each transcript, so switching threads keeps the position (UI-042). `place` is its thread's id, or names
+ * another transcript of that thread, whose rows are laid out differently (UI-2133). */
+export function pinKey(place: string): WindowKey<PinState> {
+  let key = PIN_KEYS.get(place);
   if (key === undefined) {
-    key = windowKey<PinState>(`chat/pin/${threadId}`, INITIAL_PIN);
-    PIN_KEYS.set(threadId, key);
+    key = windowKey<PinState>(`chat/pin/${place}`, INITIAL_PIN);
+    PIN_KEYS.set(place, key);
   }
   return key;
 }
 
 const PIN_KEYS = new Map<string, WindowKey<PinState>>();
 
-/** Measured item sizes of each thread's transcript, so a remount lays out (and restores its position) as before. */
-export function measurementsKey(threadId: string): WindowKey<readonly VirtualItem[]> {
-  let key = MEASUREMENT_KEYS.get(threadId);
+/** Measured item sizes of each transcript, by `place` as in {@link pinKey}, so a remount lays out (and restores its
+ * position) as before. */
+export function measurementsKey(place: string): WindowKey<readonly VirtualItem[]> {
+  let key = MEASUREMENT_KEYS.get(place);
   if (key === undefined) {
-    key = windowKey<readonly VirtualItem[]>(`chat/measurements/${threadId}`, []);
-    MEASUREMENT_KEYS.set(threadId, key);
+    key = windowKey<readonly VirtualItem[]>(`chat/measurements/${place}`, []);
+    MEASUREMENT_KEYS.set(place, key);
   }
   return key;
 }
@@ -91,6 +94,12 @@ export function useSelectedThread(): { threadId: string | undefined; view: Threa
   return { threadId, view: useThread(threadId) };
 }
 
+/** How much the chat shows of the agent's work: squares, until the user asks for the I/O (UI-2130, UI-2132). */
+export function useChatDetail(): TranscriptDetail {
+  const [showIo] = useWindowState(SHOW_IO);
+  return showIo ? "full" : "squares";
+}
+
 /** A card's expanded state and its toggle, kept in {@link EXPANDED}. */
 export function useExpanded(cardKey: string, byDefault: boolean): [boolean, (expanded: boolean) => void] {
   const [expanded, setExpanded] = useWindowState(EXPANDED);
@@ -99,6 +108,16 @@ export function useExpanded(cardKey: string, byDefault: boolean): [boolean, (exp
     [cardKey, setExpanded],
   );
   return [expanded[cardKey] ?? byDefault, set];
+}
+
+/** Which cards the user has open, for cards with nothing in their place while closed (UI-2131), and a toggle. */
+export function useOpenCards(): readonly [isOpen: (cardKey: string) => boolean, toggle: (cardKey: string) => void] {
+  const [expanded, setExpanded] = useWindowState(EXPANDED);
+  const toggle = useCallback(
+    (cardKey: string) => setExpanded((previous) => ({ ...previous, [cardKey]: previous[cardKey] !== true })),
+    [setExpanded],
+  );
+  return [(cardKey) => expanded[cardKey] === true, toggle];
 }
 
 /** Expands the cards and disclosures `keys` name, as if the user had (conversation search, UI-736); the caller does

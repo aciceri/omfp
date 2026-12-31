@@ -21,7 +21,7 @@ import type {
   ThreadsSettings,
   UiSettings,
 } from "@omfp/protocol";
-import type { ThreadInit } from "../contracts.ts";
+import { isLevel, THINKING_LEVELS, type ThreadInit } from "../contracts.ts";
 import { checkTelemetry, type TelemetrySettings } from "../telemetry/config.ts";
 
 /** What `ctx.settings` declares; an absent value leaves the earlier declaration (or the default), `null` the default. */
@@ -341,12 +341,6 @@ const KNOBS = {
 /** The knob tables that also take `enabled`, and `true` or `false` for `{ enabled }`. */
 const SWITCHED: readonly string[] = ["compaction", "retry"];
 
-/**
- * pi's thinking levels, which `agents.thinkingLevel` takes (DMN-1362); the same as `pi/features/models.ts`'s, kept here
- * so the plugin hosts do not load pi.
- */
-const THINKING_LEVELS: readonly string[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-
 /** The queues of `agents.queue` (DMN-1361) and the modes each takes. */
 const QUEUES = ["steering", "followUp"] as const;
 const QUEUE_MODES: readonly string[] = ["all", "one-at-a-time"];
@@ -366,7 +360,7 @@ function checkAgents(value: unknown): AgentsSettings {
       continue;
     }
     if (key === "thinkingLevel") {
-      if (field !== null && !(typeof field === "string" && THINKING_LEVELS.includes(field))) {
+      if (field !== null && !(typeof field === "string" && isLevel(field))) {
         throw new TypeError(`\`agents.thinkingLevel\` must be one of ${THINKING_LEVELS.join(", ")}`);
       }
       agents.thinkingLevel = field as string | null;

@@ -1,5 +1,5 @@
 #!/bin/sh
-# The daemon of the release packages (contrib/release/lib.sh): ui/packages/daemon/src/main.ts on the bundled Bun,
+# The daemon of the release packages (contrib/release/lib.sh): ui/packages/daemon/src/launch.ts on the bundled Bun,
 # serving the bundled web UI (a later `--web` replaces it), with the bundled fd, rg and ast-grep first on PATH. In the
 # Flatpak (/.flatpak-info, the tree under /app) it runs the same tree on the host through `flatpak-spawn --host`
 # (docs/specs/01-dev-environment.md, Release packages): pi's tools, git, jobs and terminals act on the user's
@@ -27,4 +27,4 @@ fi
 
 PATH=$root/tools:$PATH
 export PATH
-exec "$root/bun" "$root/ui/packages/daemon/src/main.ts" --web "$root/web" "$@"
+exec "$root/bun" "$root/ui/packages/daemon/src/launch.ts" --web "$root/web" "$@"

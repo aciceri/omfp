@@ -1,5 +1,6 @@
 /**
- * The view a window shows per thread (UI-302, UI-367): read from and written to {@link VIEW_CHOICES}. Every way of
+ * The view a window shows per thread (UI-302, UI-367): read from and written to {@link VIEW_CHOICES}, or its modus's
+ * own choices (UI-1882). Every way of
  * switching view (mode-line tabs, `:view`, `] v` / `[ v`, init files' `omfp.run("view.switch")`) goes through
  * {@link chooseView}.
  */
@@ -12,13 +13,15 @@ import { activeView, chooseView as choose, keepListed } from "../vm/view-choices
 import { useCurrentWorkspaceId } from "./actions.ts";
 import { useWindowState } from "./hooks.ts";
 import { type OmfpHost, useHost } from "./host.tsx";
-import { PENDING_TAB, SELECTED_THREAD, SHOWN_VIEW, TAB_CHOICES, VIEW_CHOICES, WORKSPACE_APP } from "./keys.ts";
+import { PENDING_TAB, SELECTED_THREAD, SHOWN_VIEW, TAB_CHOICES, type VIEW_CHOICES, WORKSPACE_APP } from "./keys.ts";
+import { currentViewChoices, MODUS, viewChoicesKey } from "./modus.ts";
 import { selectTab } from "./tab-choices.ts";
 
 /** The id among `viewIds` (the current workspace's views) this window shows for the selected thread (else the draft
  * thread): the thread's view, else `undefined` (the workspace's default view). */
 export function useActiveView(viewIds: readonly string[]): string | undefined {
-  const [choices] = useWindowState(VIEW_CHOICES);
+  const [modus] = useWindowState(MODUS);
+  const [choices] = useWindowState(viewChoicesKey(modus));
   const [selected] = useWindowState(SELECTED_THREAD);
   const [app] = useWindowState(WORKSPACE_APP);
   if (app !== undefined) return viewIds.includes(app.viewId) ? app.viewId : undefined;
@@ -29,7 +32,7 @@ export function useActiveView(viewIds: readonly string[]): string | undefined {
 export function chooseView(host: OmfpHost, viewId: string): void {
   if (host.window.get(WORKSPACE_APP) !== undefined) return;
   const selected = host.window.get(SELECTED_THREAD);
-  host.window.set(VIEW_CHOICES, (choices) => choose(choices, selected, viewId));
+  host.window.set(currentViewChoices(host), (choices) => choose(choices, selected, viewId));
 }
 
 /**
@@ -48,7 +51,7 @@ export function useViewChoicesUpkeep(): void {
       // A thread just created is selected, with its draft's view and tabs, before the index may list it.
       const selectedThread = host.window.get(SELECTED_THREAD);
       const kept = { has: (id: string) => id === selectedThread || threads.has(id) };
-      host.window.set(VIEW_CHOICES, (choices) => keepListed(choices, kept));
+      host.window.set(currentViewChoices(host), (choices) => keepListed(choices, kept));
       host.window.set(TAB_CHOICES, (choices) => keepListedTabs(choices, kept, workspaces));
     };
     prune();

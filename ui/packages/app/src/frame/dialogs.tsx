@@ -168,7 +168,10 @@ export function DeleteWorkspaceDialog(): ReactNode {
   const workspace = useWorkspaces().get(workspaceId ?? "");
   const threadMap = useThreads();
   const threads = useMemo(
-    () => [...threadMap.values()].filter((thread) => thread.workspaceId === workspaceId),
+    () =>
+      [...threadMap.values()]
+        .filter((thread) => thread.workspaceId === workspaceId)
+        .sort((a, b) => a.position - b.position || b.updatedAt - a.updatedAt),
     [threadMap, workspaceId],
   );
   return (

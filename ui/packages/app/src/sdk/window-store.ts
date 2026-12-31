@@ -76,6 +76,11 @@ export class WindowStore {
     return key.persist === undefined ? undefined : this.#load(key.name, key.persist);
   }
 
+  /** Every slot whose name starts with `prefix`. */
+  entries(prefix: string): readonly (readonly [string, unknown])[] {
+    return [...this.#values].filter(([name]) => name.startsWith(prefix));
+  }
+
   subscribe<T>(key: WindowKey<T>, listener: () => void): () => void {
     let listeners = this.#listeners.get(key.name);
     if (listeners === undefined) {

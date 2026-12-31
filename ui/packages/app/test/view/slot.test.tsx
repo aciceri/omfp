@@ -448,6 +448,62 @@ describe("widget slot", () => {
     expect(screen.getByTestId("widget-loading")).toBeDefined();
     expect(imports.urls).toEqual([]);
   });
+
+  // spec: UI-1982
+  test("a live import failure while disconnected or hidden shows no widget error and retries on recovery", async () => {
+    const slots = [{ reference: "./widgets/hello", props: { who: "you" } }];
+    const state = views(folder("workspace", "hello", "v1"));
+    const { client, flush, imports, rerender } = renderSlots(slots, state);
+    const v1 = "/widgets/test/01W/hello/v1/index.tsx";
+    expect(imports.urls).toEqual([v1]);
+
+    // Connection drops before the import settles: keep loading quietly and never cache the failure.
+    act(() => {
+      client.model.setConnection({ kind: "reconnecting", attempt: 1, retryInMs: 500, error: "closed" });
+      client.notify();
+    });
+    flush();
+    await imports.reject(v1, new TypeError("Importing a module script failed."));
+    expect(screen.queryAllByTestId("widget-error")).toHaveLength(0);
+    expect(screen.getByTestId("widget-loading")).toBeDefined();
+
+    // New versions do not start doomed imports while disconnected.
+    rerender(slots, views(folder("workspace", "hello", "v2")));
+    expect(imports.urls).toEqual([v1]);
+    expect(screen.queryAllByTestId("widget-error")).toHaveLength(0);
+
+    // Reconnecting loads v2 cleanly.
+    const v2 = "/widgets/test/01W/hello/v2/index.tsx";
+    act(() => client.connected());
+    flush();
+    expect(imports.urls).toEqual([v1, v2]);
+    await imports.resolve(v2, { default: Hello });
+    expect(screen.getByTestId("module").textContent).toBe("hello you");
+
+    // While a new version v3 loads, an import rejection while hidden keeps v2 visible and retries when shown again.
+    const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState");
+    let visibility = "hidden";
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => visibility });
+    try {
+      const v3 = "/widgets/test/01W/hello/v3/index.tsx";
+      rerender(slots, views(folder("workspace", "hello", "v3")));
+      expect(imports.urls).toEqual([v1, v2, v3]);
+      await imports.reject(v3, new TypeError("Importing a module script failed."));
+      expect(screen.queryAllByTestId("widget-error")).toHaveLength(0);
+      expect(screen.getByTestId("module").textContent).toBe("hello you");
+
+      visibility = "visible";
+      act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(imports.urls).toEqual([v1, v2, v3, `${v3}?retry=1`]);
+      await imports.resolve(`${v3}?retry=1`, { default: Bye });
+      expect(screen.getByTestId("module").textContent).toBe("bye you");
+    } finally {
+      if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility);
+      else delete (document as unknown as Record<string, unknown>).visibilityState;
+    }
+  });
 });
 
 describe("slot reports", () => {

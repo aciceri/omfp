@@ -103,6 +103,16 @@ test("`write` asks before bash: a denial blocks the call, an approval runs it", 
   ).toBe("ran: yes");
 });
 
+// spec: DMN-1719
+test("only an answer that confirms allows the call: any other value of `confirmed` is a denial", async () => {
+  setMode("write");
+  for (const confirmed of ["no", "true", 1, null]) {
+    expect(await run("echo maybe", () => ({ confirmed }))).toBe(
+      "blocked: Denied: the user did not allow this tool call.",
+    );
+  }
+});
+
 // spec: DMN-954
 test("`always-ask-cached` can allow a tool for the rest of the session", async () => {
   setMode("always-ask-cached");
@@ -125,6 +135,17 @@ test("a tool allowed for the session asks again once the thread's mode changes",
       return { value: "Allow" };
     }),
   ).toBe("ran: three");
+});
+
+// spec: DMN-954
+test("switching away and back between calls forgets an allowance", async () => {
+  const change = async (approvalMode: string) =>
+    resultOf(await socket.request("threads.update", { threadId, approvalMode }));
+  await change("always-ask-cached");
+  expect(await run("echo one", () => ({ value: "Allow bash for this session" }))).toBe("ran: one");
+  await change("write");
+  await change("always-ask-cached");
+  expect(await run("echo two", () => ({ value: "Deny" }))).toContain("Denied: the user did not allow");
 });
 
 // spec: DMN-955

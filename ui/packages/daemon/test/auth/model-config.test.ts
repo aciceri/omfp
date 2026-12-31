@@ -29,8 +29,8 @@ test("legacy profile models.json is ignored without removing built-in models", a
   }
 });
 
-// spec: DMN-1712
-test("the daemon's default model is Claude Opus 5.6 of pi's bundled catalog", async () => {
+// spec: DMN-2040
+test("the daemon's fallback model is Claude Opus 5.6 of pi's bundled catalog", async () => {
   const agentDir = mkdtempSync(join(tmpdir(), "omfp-default-model-"));
   try {
     expect(DEFAULT_MODEL).toEqual({ provider: "anthropic", id: "claude-opus-5-6" });

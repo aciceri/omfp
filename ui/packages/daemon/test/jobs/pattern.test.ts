@@ -3,7 +3,23 @@
 // keeps running.
 
 import { expect, test } from "bun:test";
-import { LinePattern } from "../../src/features/jobs/pattern.ts";
+import { LinePattern, type PatternSetup } from "../../src/features/jobs/pattern.ts";
+
+// spec: AGT-460, AGT-462
+test("the matcher reports a late result even when the kernel could not check its timer", async () => {
+  // There is no timer here. Wait for the worker itself to finish the line.
+  const worker = new Worker(new URL("../../src/features/jobs/pattern-worker.ts", import.meta.url));
+  try {
+    const answer = Promise.withResolvers<unknown>();
+    worker.onmessage = ({ data }: MessageEvent<unknown>) => answer.resolve(data);
+    worker.onerror = () => answer.reject(new Error("The pattern worker failed before answering the line."));
+    worker.postMessage({ source: "^(a+)+$", shared: new SharedArrayBuffer(16), deadlineMs: 20 } satisfies PatternSetup);
+    worker.postMessage(`${"a".repeat(40)}!`);
+    expect(await answer.promise).toBe("slow");
+  } finally {
+    worker.terminate();
+  }
+});
 
 // spec: AGT-462
 test("lines are answered in order; a line over the deadline gives the pattern up without blocking the loop", async () => {

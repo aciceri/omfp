@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fauxProvider, type OAuthAuth, type Provider } from "@earendil-works/pi-ai";
+import { envApiKeyAuth, fauxProvider, type OAuthAuth, type Provider } from "@earendil-works/pi-ai";
 import type { ServerFrame } from "@omfp/protocol";
 import { createModelRuntime, extraProviders } from "../../src/pi/models.ts";
 import { RawSocket, removeDir, resultOf, type TestDaemon, testDaemon } from "../kernel/support.ts";
@@ -63,6 +63,19 @@ const oauth: OAuthAuth = {
 };
 
 const faux = fauxProvider({ provider: PROVIDER, models: [{ id: "fake-1", name: "Fake 1" }] });
+/** A provider without OAuth: pi asks for its API key. */
+const KEYED = "fake-keyed";
+const keyedFaux = fauxProvider({ provider: KEYED, models: [{ id: "keyed-1", name: "Keyed 1" }] });
+const keyed: Provider = Object.assign(Object.create(keyedFaux.provider) as Provider, {
+  name: "Keyed",
+  auth: { apiKey: envApiKeyAuth("Keyed API key", ["OMFP_TEST_KEYED_API_KEY"]) },
+});
+/** A provider whose key pi cannot ask for (only an environment variable gives it). */
+const UNASKED = "fake-unasked";
+const unaskedFaux = fauxProvider({ provider: UNASKED, models: [{ id: "unasked-1", name: "Unasked 1" }] });
+const unasked: Provider = Object.assign(Object.create(unaskedFaux.provider) as Provider, {
+  auth: { apiKey: { name: "Unasked API key", resolve: async () => undefined } },
+});
 /** The faux provider, with OAuth as its only auth: its model is usable only after a login. */
 const fake: Provider = Object.assign(Object.create(faux.provider) as Provider, { auth: { oauth } });
 
@@ -72,7 +85,7 @@ const savedHome = process.env.HOME;
 
 beforeEach(async () => {
   flow = {};
-  extraProviders.add(fake);
+  for (const provider of [fake, keyed, unasked]) extraProviders.add(provider);
   daemon = await testDaemon();
   process.env.HOME = join(daemon.dir, "home");
   socket = await RawSocket.ready(daemon.daemon);
@@ -85,7 +98,7 @@ afterEach(async () => {
   socket.close();
   await daemon.stop();
   removeDir(daemon);
-  extraProviders.delete(fake);
+  for (const provider of [fake, keyed, unasked]) extraProviders.delete(provider);
   if (savedHome === undefined) delete process.env.HOME;
   else process.env.HOME = savedHome;
 });
@@ -101,7 +114,7 @@ function indexEvents(kind: string): unknown[] {
   );
 }
 
-// spec: DMN-940, PRT-129, PRT-140
+// spec: DMN-940, PRT-633, PRT-140
 test("a fresh data dir has no credentials: providers list logins, no model is usable", async () => {
   const { providers } = resultOf(await socket.request("auth.providers", {})) as {
     providers: { id: string; name: string; available: boolean; authenticated: boolean }[];
@@ -116,7 +129,7 @@ test("a fresh data dir has no credentials: providers list logins, no model is us
   expect(existsSync(join(process.env.HOME ?? "", ".pi"))).toBe(false);
 });
 
-// spec: PRT-129
+// spec: PRT-633
 test("Pi's Google AI Ultra subscription provider is offered before sign-in", async () => {
   const runtime = await createModelRuntime(join(daemon.dataDir, "pi-agent"));
   const provider = runtime.getProvider("google-ai-ultra");
@@ -128,7 +141,7 @@ test("Pi's Google AI Ultra subscription provider is offered before sign-in", asy
   expect(providers).toContainEqual(expect.objectContaining({ id: "google-ai-ultra", authenticated: false }));
 });
 
-// spec: DMN-220, DMN-221, DMN-223, DMN-290, DMN-236, PRT-130, PRT-131, PRT-133, DMN-940
+// spec: DMN-1714, DMN-221, DMN-223, DMN-290, DMN-236, PRT-130, PRT-131, PRT-133, DMN-940
 test("a login runs its flow in the calling window and stores the credential in omfp's auth.json", async () => {
   const before = (resultOf(await socket.request("auth.status", {})) as { models: number }).models;
   const login = socket.request("auth.login", { providerId: PROVIDER });
@@ -186,6 +199,60 @@ test("a login runs its flow in the calling window and stores the credential in o
     remainingSource: null,
   });
   expect(JSON.parse(readFileSync(authFile(), "utf8"))).not.toHaveProperty(PROVIDER);
+});
+
+// spec: PRT-633
+test("the providers list OAuth logins first, then the ones that take an API key, with the key's name", async () => {
+  const { providers } = resultOf(await socket.request("auth.providers", {})) as {
+    providers: { id: string; name: string; keyName?: string; available: boolean; authenticated: boolean }[];
+  };
+  expect(providers).toContainEqual({
+    id: KEYED,
+    name: "Keyed",
+    keyName: "Keyed API key",
+    available: true,
+    authenticated: false,
+  });
+  expect(providers).toContainEqual(
+    expect.objectContaining({ id: "google", name: "Google", keyName: "Gemini API key", available: true }),
+  );
+  expect(providers.map(({ id }) => id)).not.toContain(UNASKED);
+  const firstKeyed = providers.findIndex(({ keyName }) => keyName !== undefined);
+  expect(providers.slice(firstKeyed).every(({ keyName }) => keyName !== undefined)).toBe(true);
+  expect(providers.slice(0, firstKeyed).map(({ id }) => id)).toEqual(expect.arrayContaining([PROVIDER, "anthropic"]));
+});
+
+// spec: DMN-1714, PRT-634
+test("a login without OAuth asks the window for the API key and keeps it in omfp's auth.json alone", async () => {
+  const login = socket.request("auth.login", { providerId: KEYED });
+  const input = await socket.next(
+    "the key's input",
+    (frame) => frame.type === "window_request" && frame.request.kind === "login_input",
+  );
+  expect(input).toMatchObject({
+    request: {
+      kind: "login_input",
+      providerId: KEYED,
+      name: "Keyed",
+      message: "Enter Keyed API key",
+      placeholder: null,
+      secret: true,
+    },
+  });
+  const requestId = input.type === "window_request" ? input.id : "";
+  const key = "key-for-this-test";
+  resultOf(await socket.request("windows.answer", { requestId, answer: { kind: "login_input", value: key } }));
+  expect(resultOf(await login)).toEqual({ providerId: KEYED, name: "Keyed" });
+  expect(JSON.parse(readFileSync(authFile(), "utf8"))).toMatchObject({ [KEYED]: { type: "api_key", key } });
+  expect(resultOf(await socket.request("auth.models", {}))).toEqual({
+    models: expect.arrayContaining([{ id: "keyed-1", name: "Keyed 1", provider: KEYED }]),
+  });
+  expect(indexEvents("login_changed").at(-1)).toEqual({ kind: "login_changed", login: null });
+  expect(JSON.stringify(socket.frames)).not.toContain(key);
+
+  const refused = await socket.request("auth.login", { providerId: UNASKED });
+  expect(refused).toMatchObject({ ok: false, error: { code: "bad_request" } });
+  expect(JSON.stringify(refused)).toContain(KEYED);
 });
 
 // spec: DMN-1711

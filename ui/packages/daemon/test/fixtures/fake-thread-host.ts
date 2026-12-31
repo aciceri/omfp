@@ -1,12 +1,13 @@
 /**
  * A thread host for the kernel tests and the client transport suite: it implements the thread side of `contracts.ts`
- * without pi. At `init` it sends a `history` event (an empty transcript, so the thread's state has a session). Each
+ * and the conversation (`agent/conversation.ts`) without pi. At `init` it sends a `history` event (an empty transcript, so the thread's state has a session). Each
  * prompt is accepted at once, then answered with a scripted run of pi events: `agent_start`, the user message, an
  * assistant message (`message_start`/`message_end`) and `agent_settled`. The assistant says `echo: <text>`, except:
  *
  * - `crash`: the host throws at its top level right after accepting, as a crashing worker does;
  * - `refuse`: the host refuses the prompt with `omp_error`;
- * - `hang`: the run starts (`agent_start`, the user message) and never settles, as a turn under way;
+ * - `hang`: the run starts (`agent_start`, the user message) and never settles, as a turn under way: until a `stop`,
+ *   what is said `alone` is refused and what is said for the turn waits, as the conversation's rules have it;
  * - `fail silently`: the reply is an empty assistant message that failed (`stopReason: "error"`), as a provider error
  *   before any text;
  * - `eval <code>`: the host runs `<code>` through the kernel's `kernel.workspace_eval` and says its output;
@@ -22,18 +23,20 @@
  */
 
 import type { PiEvent, ThreadEvent } from "@omfp/core";
+import { Conversation, type Said } from "../../src/agent/conversation.ts";
+import { readyWithOperations } from "../../src/agent/offer.ts";
+import { Jobs, Sessions, Voice } from "../../src/agent/operations.ts";
+import { serve } from "../../src/capability.ts";
 import {
   type EvalResult,
   type KernelCall,
   KernelMethodsForThreads,
-  type PromptAccepted,
-  type PromptParams,
   type ThreadInit,
-  ThreadMethods,
   ThreadNotices,
   type ThreadReady,
 } from "../../src/contracts.ts";
-import { sessionHistory } from "../../src/kernel/history.ts";
+import { JOB_MESSAGE } from "../../src/features/jobs/contract.ts";
+import { sessionHistory } from "../../src/pi/history.ts";
 import { RpcFailure } from "../../src/rpc.ts";
 import { serveHost } from "../../src/supervisor.ts";
 
@@ -61,7 +64,11 @@ const endpoint = serveHost<ThreadInit>(async (endpoint, init): Promise<ThreadRea
     const history = await sessionHistory(init.sessionDir);
     if (history !== undefined) {
       endpoint.notify(ThreadNotices.event, history);
-      return { sessionId: history.session.session_id, sessionFile: history.session.session_file ?? "", resumed: true };
+      return readyWithOperations(endpoint, {
+        sessionId: history.session.session_id,
+        sessionFile: history.session.session_file ?? "",
+        resumed: true,
+      });
     }
   }
   const ready: ThreadReady = {
@@ -75,7 +82,7 @@ const endpoint = serveHost<ThreadInit>(async (endpoint, init): Promise<ThreadRea
     messages: [],
   };
   endpoint.notify(ThreadNotices.event, history);
-  return ready;
+  return readyWithOperations(endpoint, ready);
 });
 
 function pi(event: PiEvent): void {
@@ -89,10 +96,12 @@ async function reply(text: string): Promise<string> {
     const result = (await endpoint.call(KernelMethodsForThreads.eval, { code: text.slice(5) })) as EvalResult;
     return result.output;
   }
+  const raw = /^raw (kernel\.call|kernel\.workspace_eval) (.*)$/s.exec(text);
   const call = /^call (\S+) (.*)$/s.exec(text);
-  if (call !== null) {
-    const request: KernelCall = { method: call[1] ?? "", params: JSON.parse(call[2] ?? "null") };
+  if (call || raw) {
     try {
+      if (raw) return JSON.stringify(await endpoint.call(raw[1] ?? "", JSON.parse(raw[2] ?? "null")));
+      const request: KernelCall = { method: call?.[1] ?? "", params: JSON.parse(call?.[2] ?? "null") };
       return JSON.stringify(await endpoint.call(KernelMethodsForThreads.call, request));
     } catch (error) {
       if (!(error instanceof RpcFailure)) return String(error);
@@ -132,16 +141,51 @@ async function run(text: string): Promise<void> {
   pi({ type: "agent_settled", aborted: false });
 }
 
-endpoint.handle(ThreadMethods.recordVoiceLog, () => null);
-endpoint.handle(ThreadMethods.prompt, (params): PromptAccepted => {
-  const { text } = params as PromptParams;
+serve(endpoint, Voice, { recordVoiceLog: () => null });
+// Exercise the title policy's allocation and disposal without calling a model.
+serve(endpoint, { title: Sessions.title }, { title: () => ({ title: null }) });
+// Make real delivery observable to the reaper test, including its job identity.
+serve(
+  endpoint,
+  { ended: Jobs.ended },
+  {
+    ended: ({ jobId }) => {
+      pi({
+        type: "message_end",
+        message: {
+          role: "custom",
+          customType: JOB_MESSAGE,
+          display: true,
+          content: `job ended ${jobId}`,
+          details: { jobId },
+          timestamp: 3,
+        },
+      });
+      return null;
+    },
+  },
+);
+/** Whether a `hang` is under way: the fake's turn that stays open, until a `stop`. */
+let running = false;
+/** What was said for that turn, as a `stop` gives it back. */
+const waiting: Record<"soon" | "after", { text: string }[]> = { soon: [], after: [] };
+
+/** The fake agent's turn of the conversation: what it says to `text`, or the failure `text` asks for. */
+async function say({ text, when }: Said) {
+  if (when === "into-turn" && !running) throw new RpcFailure("conflict", "thread is not running");
+  if (running && when === "alone") throw new RpcFailure("omp_error", "the fake is in a turn");
   prompts++;
+  if (running) {
+    waiting[when === "after" ? "after" : "soon"].push({ text });
+    return { promptId: `prompt-${prompts}` };
+  }
   if (text === "refuse") throw new RpcFailure("omp_error", "the fake refuses this prompt");
   if (text === "crash") {
     setTimeout(() => {
       throw new Error("the fake thread host crashed");
     }, 0);
   } else if (text === "hang") {
+    running = true;
     setTimeout(() => {
       const user = { role: "user" as const, content: [{ type: "text" as const, text }], timestamp: 1 };
       pi({ type: "agent_start" });
@@ -152,9 +196,17 @@ endpoint.handle(ThreadMethods.prompt, (params): PromptAccepted => {
     setTimeout(() => void run(text), 0);
   }
   return { promptId: `prompt-${prompts}` };
-});
+}
 
-endpoint.handle(ThreadMethods.abort, () => null);
+serve(endpoint, Conversation, {
+  say,
+  stop: async () => {
+    if (running) pi({ type: "agent_settled", aborted: true });
+    running = false;
+    return { soon: waiting.soon.splice(0), after: waiting.after.splice(0) };
+  },
+  answer: async () => null,
+});
 
 // A call that stays in flight until `test.release`, as a long `thread.bash` does.
 let held = Promise.withResolvers<null>();

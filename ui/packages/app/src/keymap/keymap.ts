@@ -43,7 +43,7 @@ export function bindingsIn(bindings: readonly Binding[], mode: WindowMode): Bind
  * workspace's `ctx.keys.bind` (`workspace`, UI-210), or an init file's `bind` (`init:user`, `init:workspace`,
  * UI-262).
  */
-export type BindingSource = "config" | "workspace" | "init:user" | "init:workspace";
+export type BindingSource = "config" | "workspace" | "init:user" | "init:workspace" | "palette";
 
 export interface Binding {
   readonly mode: Mode;
@@ -63,12 +63,23 @@ export interface Binding {
  * binds them from the user's init file, `Settings.keymap`); the threads picker stays at `:threads`.
  */
 export const CORE_BINDINGS: readonly Binding[] = [
+  // Ctrl-k belongs to line editing while typing, even before a flavor has loaded.
+  { mode: "normal", keys: "Ctrl-k", command: "palette.open" },
+  ...(["normal", "insert"] as const).flatMap((mode) =>
+    ["Meta-k", "Meta-Shift-p", "Ctrl-Shift-p"].map((keys) => ({ mode, keys, command: "palette.open" })),
+  ),
   { mode: "normal", keys: ":", command: "cmdline.open" },
   { mode: "normal", keys: "?", command: "help.open" },
   { mode: "normal", keys: "i", command: "composer.focus" },
   { mode: "view", keys: "Esc", command: "view.leave" },
   { mode: "insert", keys: "Esc", command: "focus.leave" },
   { mode: "insert", keys: "Ctrl-c", command: "composer.interrupt" },
+  { mode: "insert", keys: "Enter", command: "composer.send" },
+  { mode: "insert", keys: "Ctrl-Enter", command: "composer.queue" },
+  { mode: "insert", keys: "Meta-Enter", command: "composer.queue" },
+  { mode: "insert", keys: "Shift-Enter", command: "composer.queue" },
+  { mode: "insert", keys: "Ctrl-q", command: "composer.queue" },
+  { mode: "insert", keys: "Alt-Enter", command: "composer.newline" },
   { mode: "normal", keys: "Ctrl-c", command: "thread.abort" },
 ];
 
@@ -114,9 +125,9 @@ export function keyToken(event: KeyInput): string | undefined {
   const printable = [...name].length === 1;
   const prefix = `${event.ctrlKey ? "Ctrl-" : ""}${event.altKey ? "Alt-" : ""}${event.metaKey ? "Meta-" : ""}`;
   // Ctrl/Alt chords on letters are written in lower case (`Ctrl-d`), whatever Caps Lock did to the key; Shift counts
-  // on Ctrl chords only (`Ctrl-Shift-a`, UI-760), so macOS's Option-Shift letters stay the Alt chord (UI-021).
+  // on Ctrl and Meta chords (UI-760, UI-1772), so macOS's Option-Shift letters stay the Alt chord (UI-021).
   const base = printable && prefix !== "" ? name.toLowerCase() : name;
-  const shifted = event.shiftKey && (!printable || (event.ctrlKey && base !== base.toUpperCase()));
+  const shifted = event.shiftKey && (!printable || ((event.ctrlKey || event.metaKey) && base !== base.toUpperCase()));
   return `${prefix}${shifted ? "Shift-" : ""}${base}`;
 }
 
@@ -233,7 +244,7 @@ export const MAC = typeof navigator !== "undefined" && navigator.platform.starts
 /**
  * The key chip label of a key sequence (UI-148): lowercase words (`spc`, `esc`, `enter`, `alt+enter`, `ctrl+c`),
  * printable keys as typed (`G`, `:`), tokens separated by a space (`spc n`, `d d`); never symbol glyphs. On macOS
- * (`mac`) Alt is the Option key: `opt+a` (UI-280).
+ * (`mac`) Alt is Option and Meta is Command (`opt+a`, `cmd+k`, UI-280, UI-1776).
  */
 export function keyLabel(keys: string, mac = MAC): string {
   return normalizeKeys(keys)
@@ -243,7 +254,7 @@ export function keyLabel(keys: string, mac = MAC): string {
       let rest = token;
       for (let match = MODIFIER.exec(rest); match !== null; match = MODIFIER.exec(rest)) {
         const modifier = (match[1] ?? "").toLowerCase();
-        modifiers.push(mac && modifier === "alt" ? "opt" : modifier);
+        modifiers.push(mac && modifier === "alt" ? "opt" : mac && modifier === "meta" ? "cmd" : modifier);
         rest = rest.slice(match[0].length);
       }
       const base = CHIP_NAMES[rest] ?? ([...rest].length === 1 ? rest : rest.toLowerCase());

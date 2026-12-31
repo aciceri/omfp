@@ -11,11 +11,12 @@ import { copyFile, cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { build } from "astro";
+import { adapters } from "../../daemon/src/adapters.ts";
 import { METHODS_URL, notForAgents } from "../../daemon/src/features/agents/catalog.ts";
 import { BUILTIN_URL, DOCS_URL, KEYMAP_URL, readUri, VIEWS_SCHEMA_URL } from "../../daemon/src/features/agents/uris.ts";
 import { FEATURES } from "../../daemon/src/features/index.ts";
-import { daemonVersions } from "../../daemon/src/kernel/daemon.ts";
 import { Kernel } from "../../daemon/src/kernel/kernel.ts";
+import { daemonVersions } from "../../daemon/src/versions.ts";
 import { METHODS } from "../../protocol/src/index.ts";
 
 const root = import.meta.dir;
@@ -32,8 +33,7 @@ async function definedMethods(): Promise<Set<string>> {
     versions,
     paths: { dataDir, home: undefined, userInit: undefined, configDir: undefined },
     workspaces: [],
-    model: undefined,
-    threadHost: new URL("../../daemon/src/hosts/thread.ts", import.meta.url),
+    agents: adapters,
     workspaceHost: new URL("../../daemon/src/hosts/workspace.ts", import.meta.url),
     userHost: new URL("../../daemon/src/hosts/user.ts", import.meta.url),
     timing: { deadlineMs: 10_000, heartbeatMs: 2_000, maxRestarts: 0, restartWindowMs: 60_000 },

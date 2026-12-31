@@ -217,6 +217,100 @@ describe("reducer", () => {
     expect(interactionIds(restarting)).toEqual(["ui-1"]);
   });
 
+  // spec: TST-010, DMN-035
+  test("leaving running interrupts in-flight tool runs and cancels running background jobs; agent_settled keeps background jobs alive", () => {
+    const startedEdit = pi({
+      type: "tool_execution_start",
+      toolCallId: "e1",
+      toolName: "edit",
+      args: { path: "a.ts" },
+    });
+    const editPreview = pi({
+      type: "tool_execution_update",
+      toolCallId: "e1",
+      toolName: "edit",
+      args: { path: "a.ts" },
+      partialResult: { details: { editPreview: { diff: "+1" } } },
+    });
+    const doneRun = [
+      pi({ type: "tool_execution_start", toolCallId: "ok", toolName: "bash", args: { command: "true" } }),
+      pi({
+        type: "tool_execution_end",
+        toolCallId: "ok",
+        toolName: "bash",
+        result: { content: [] },
+        isError: false,
+      }),
+    ];
+    const bgRun = [
+      pi({ type: "tool_execution_start", toolCallId: "bg", toolName: "job_start", args: { command: "make" } }),
+      pi({
+        type: "tool_execution_end",
+        toolCallId: "bg",
+        toolName: "job_start",
+        isError: false,
+        result: {
+          content: [{ type: "text", text: "started" }],
+          details: { async: { state: "running", jobId: "j1" } },
+        },
+      }),
+    ];
+    const live = replay([
+      processEvent({ state: "running" }),
+      pi({ type: "agent_start" }),
+      ...doneRun,
+      ...bgRun,
+      startedEdit,
+      editPreview,
+    ]);
+    expect(live.tools.map((run) => [run.tool_call_id, run.status, run.background?.state ?? null])).toEqual([
+      ["ok", "succeeded", null],
+      ["bg", "succeeded", "running"],
+      ["e1", "running", null],
+    ]);
+    expect(live.tools[2]?.preview).not.toBeNull();
+
+    // Settling interrupts any unanswered foreground tool run, clears its preview, and lets background jobs keep running.
+    const settled = reduce(live, pi({ type: "agent_settled", aborted: true }));
+    expect(settled.tools.map((run) => [run.tool_call_id, run.status, run.background?.state ?? null])).toEqual([
+      ["ok", "succeeded", null],
+      ["bg", "succeeded", "running"],
+      ["e1", "interrupted", null],
+    ]);
+    expect(settled.tools[2]?.preview).toBeNull();
+    // Settling again when nothing foreground is in flight preserves the tools array identity.
+    expect(reduce(settled, pi({ type: "agent_settled", aborted: false })).tools).toBe(settled.tools);
+
+    // Stopping or failing the process also cancels running background jobs and interrupts pending runs.
+    const withPending: ThreadState = {
+      ...live,
+      tools: [
+        ...live.tools,
+        {
+          tool_call_id: "p1",
+          tool_name: "bash",
+          args: null,
+          intent: null,
+          status: "pending",
+          partial_result: null,
+          preview: null,
+          result: null,
+          background: null,
+        },
+      ],
+    };
+    const stopped = reduce(withPending, processEvent({ state: "stopped" }));
+    expect(stopped.tools.map((run) => [run.tool_call_id, run.status, run.background?.state ?? null])).toEqual([
+      ["ok", "succeeded", null],
+      ["bg", "succeeded", "cancelled"],
+      ["e1", "interrupted", null],
+      ["p1", "interrupted", null],
+    ]);
+    expect(stopped.tools[2]?.preview).toBeNull();
+    // Stopping again when nothing is running preserves the tools array identity.
+    expect(reduce(stopped, processEvent({ state: "failed", message: "gone" })).tools).toBe(stopped.tools);
+  });
+
   // spec: TST-010, DMN-043
   test("message_end appends every finished message", () => {
     const state = replay([

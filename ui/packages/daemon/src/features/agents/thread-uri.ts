@@ -11,7 +11,6 @@
 import type { AgentMessage, ThreadState, ToolResultMessage, UserContent } from "@omfp/core";
 import type { KernelContext } from "../../kernel/context.ts";
 import type { ThreadRuntime } from "../../kernel/threads.ts";
-import { type SessionFacts, SessionOps } from "../../pi/features/session-ops/api.ts";
 import { childRun, toolIntent, usage } from "../subagents.ts";
 import { THREAD_SCHEME, type UriContent } from "./contract.ts";
 
@@ -49,18 +48,15 @@ function header(thread: ThreadRuntime, parts: string[]): string {
 /**
  * What the kernel knows of the thread: its state with how long it has run (or since its run ended), its parent when
  * `withParent`, its model requests, its cost, its context use and window, `read-only`. Only a running host is asked
- * (`SessionOps.facts`); a stopped one is never started.
+ * (`session.facts`); a stopped one is never started.
  */
 async function facts(k: KernelContext, thread: ThreadRuntime, withParent: boolean): Promise<string[]> {
   const { row, state } = thread;
   const run = childRun(k, thread.id);
   const now = Date.now();
   const live =
-    thread.hostState === "running"
-      ? await thread.call(SessionOps.facts, null).then(
-          (answer) => answer as SessionFacts,
-          () => undefined,
-        )
+    thread.hostState === "running" && thread.offers("facts")
+      ? await thread.agent.facts(null).catch(() => undefined)
       : undefined;
   const replies = state.transcript.filter((entry) => entry.message.role === "assistant").length;
   const requests = run?.requests ?? (replies > 0 ? replies : undefined);
@@ -182,7 +178,7 @@ function paragraph(message: AgentMessage, results: Map<string, ToolResultMessage
   }
 }
 
-type UserMessageContent = string | UserContent[] | undefined;
+type UserMessageContent = string | readonly UserContent[] | undefined;
 
 function contentText(content: UserMessageContent): string {
   if (typeof content === "string") return content;

@@ -7,6 +7,7 @@
 
 import { type ViewsState, viewsTopic, type WidgetInfo, type WidgetReportState } from "@omfp/protocol";
 import { Component, type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import { useDoor } from "../sdk/door.tsx";
 import {
   type LoadedWidget,
   SlotReport,
@@ -18,6 +19,7 @@ import {
   WidgetScope,
 } from "../sdk/index.ts";
 import { indexLive } from "../sdk/launch-cache.ts";
+import { liveModulesBlocked, usePageMark, useReleaseGate } from "../sdk/release.tsx";
 import { strings } from "../strings/index.ts";
 import { resolveWidget, type WidgetRegistry, widgetModulePath, widgetScope, widgetUrl } from "./resolve.ts";
 
@@ -64,9 +66,25 @@ export function useWidgetBase(): string | undefined {
   return latest.current;
 }
 
+/** Increments whenever the document returns to the foreground, so deferred imports can retry (UI-1982). */
+function useVisibleTick(): number {
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") setTick((count) => count + 1);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
+  return tick;
+}
+
 /**
  * The module of `widget`: imported once per URL; while a new version loads, the previous one of the same folder stays
- * shown, so a reload replaces the widget without a placeholder flash (AGT-013). `undefined` while nothing is loaded.
+ * shown, so a reload replaces the widget without a placeholder flash (AGT-013). Live imports wait while disconnected
+ * or while sign-in is expired, and suppress transient import rejections caused by disconnects, suspension or an
+ * expired sign-in, retrying on recovery (UI-1982). `undefined` while nothing is loaded.
  */
 function useWidgetModule(
   widget: WidgetInfo | undefined,
@@ -75,7 +93,17 @@ function useWidgetModule(
   liveBase: string | undefined,
   alias: string | undefined,
 ): Shown | undefined {
-  const { modules } = useHost();
+  const host = useHost();
+  const { modules } = host;
+  const door = useDoor();
+  const pageMark = usePageMark();
+  const { blocked } = useReleaseGate();
+  const hello = useSnapshot((snapshot) =>
+    snapshot.connection.kind === "connected" ? snapshot.connection.hello : undefined,
+  );
+  const connected = hello !== undefined;
+  const doorExpired = door?.expired === true;
+  const visibleTick = useVisibleTick();
   const offline = liveBase === undefined && alias !== undefined;
   const base = liveBase ?? alias;
   const folder = widget === undefined ? undefined : `${widget.source}/${widget.name}`;
@@ -87,20 +115,72 @@ function useWidgetModule(
       ? undefined
       : widgetUrl(base, scope, widget, entry);
   const [shown, setShown] = useState<Shown | undefined>(undefined);
+  const previousHello = useRef(hello);
+  if (hello !== undefined && hello !== previousHello.current) {
+    previousHello.current = hello;
+    modules.forgetImportFailures();
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `hello` and `visibleTick` trigger retries after reconnect or foreground resume
   useEffect(() => {
     if (url === undefined || folder === undefined || version === undefined || modules.get(url) !== undefined) {
       return;
     }
+    if (!offline && (!connected || doorExpired || blocked)) {
+      return;
+    }
     let live = true;
-    void modules.load(url).then((loaded) => {
-      if (live) {
+    const loadOptions = offline
+      ? { retryable: false }
+      : {
+          suppressImportError: async () => {
+            if (
+              host.frames.getSnapshot().connection.kind !== "connected" ||
+              host.client.model.connection.kind !== "connected"
+            ) {
+              return true;
+            }
+            if (
+              liveModulesBlocked(pageMark, host.frames.getSnapshot()) ||
+              liveModulesBlocked(pageMark, host.client.model)
+            ) {
+              return true;
+            }
+            if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+              return true;
+            }
+            if (door !== undefined) {
+              if (door.expired) return true;
+              if (await door.signInNeeded()) {
+                door.reportSignInNeeded();
+                return true;
+              }
+            }
+            return false;
+          },
+        };
+    void modules.load(url, loadOptions).then((loaded) => {
+      if (live && loaded !== undefined) {
         setShown({ folder, version, loaded, offline });
       }
     });
     return () => {
       live = false;
     };
-  }, [modules, url, folder, version, offline]);
+  }, [
+    host,
+    modules,
+    door,
+    pageMark,
+    url,
+    folder,
+    version,
+    offline,
+    connected,
+    doorExpired,
+    blocked,
+    hello,
+    visibleTick,
+  ]);
 
   if (folder === undefined || version === undefined) {
     return undefined;
@@ -110,9 +190,26 @@ function useWidgetModule(
   }
   const settled = url === undefined ? undefined : modules.get(url);
   if (settled !== undefined) {
+    if (!offline && (!connected || doorExpired || blocked) && settled.kind === "error" && settled.error.importFailed) {
+      return shown?.folder === folder && shown.loaded.kind === "component" ? shown : undefined;
+    }
     return { folder, version, loaded: settled, offline };
   }
-  return shown?.folder === folder ? shown : undefined;
+  if (shown?.folder !== folder) {
+    return undefined;
+  }
+  if (!offline && shown.offline === true && shown.loaded.kind === "error") {
+    return undefined;
+  }
+  if (
+    !offline &&
+    (!connected || doorExpired || blocked) &&
+    shown.loaded.kind === "error" &&
+    shown.loaded.error.importFailed
+  ) {
+    return undefined;
+  }
+  return shown;
 }
 
 /** A module widget's load as reported (PRT-043): `loading` while the shown version is not the folder's current one. */
@@ -250,6 +347,7 @@ export function WidgetSlot({
   const liveBase = useWidgetBase();
   const alias = usingCache ? chrome.widgetAlias : undefined;
   const base = usingCache ? undefined : liveBase;
+  const { outdated } = useReleaseGate();
   const module = useWidgetModule(widget, workspaceId, user, base, alias);
   const element = useRef<HTMLDivElement>(null);
   const report = useModuleReport(widget, module, reference, instance, workspaceId, element, reporter, user, base);
@@ -273,9 +371,11 @@ export function WidgetSlot({
       break;
     case "module": {
       const Builtin = registry.get(reference);
+      const offlineMiss = module?.offline === true && module.loaded.kind === "error";
       if (
         Builtin !== undefined &&
-        ((module?.offline === true && module.loaded.kind === "error") ||
+        (offlineMiss ||
+          (module === undefined && outdated) ||
           (base === undefined && chrome !== undefined && alias === undefined))
       ) {
         body = (
@@ -285,9 +385,10 @@ export function WidgetSlot({
         );
         break;
       }
+      // An offline alias miss is not a broken widget: keep waiting quietly for the live connection (UI-1981).
       // A new version is a new boundary: a render error of the previous one does not stick (AGT-014).
       body =
-        module === undefined ? (
+        module === undefined || offlineMiss ? (
           <WidgetLoading reference={reference} />
         ) : (
           loadedBody(reference, props, module.loaded, module.version, report)
@@ -388,9 +489,10 @@ export function SourceSlot({ code, props, path, workspaceId }: SourceSlotProps):
 /** The module of the card source `code`, compiled and imported once per source; `undefined` while it loads. */
 function useSourceModule(code: string): LoadedWidget | undefined {
   const { client, modules } = useHost();
+  const { blocked } = useReleaseGate();
   const [shown, setShown] = useState<{ code: string; loaded: LoadedWidget } | undefined>(undefined);
   useEffect(() => {
-    if (modules.getSource(code) !== undefined) {
+    if (modules.getSource(code) !== undefined || blocked) {
       return;
     }
     let live = true;
@@ -404,7 +506,7 @@ function useSourceModule(code: string): LoadedWidget | undefined {
     return () => {
       live = false;
     };
-  }, [client, modules, code]);
+  }, [client, modules, code, blocked]);
   return modules.getSource(code) ?? (shown?.code === code ? shown.loaded : undefined);
 }
 

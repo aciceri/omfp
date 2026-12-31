@@ -6,8 +6,8 @@
 import { describe, expect, test } from "bun:test";
 import { emptyThreadState, type ThreadState } from "@omfp/core";
 import { INDEX_TOPIC, jobTopic, PROTOCOL_VERSION, type Topic, threadTopic, viewsTopic } from "@omfp/protocol";
-import type { ConnectionStatus, TopicSync } from "../src/index.ts";
-import { SUBSCRIBE_PROBE_MS } from "../src/session.ts";
+import { type ConnectionStatus, MOBILE_LIVENESS, type TopicSync } from "../src/index.ts";
+import { effectUnknown, SUBSCRIBE_PROBE_MS } from "../src/session.ts";
 import { type CallCell, type Frame, flush, hello, Rig, type ServerEnd, TOKEN } from "./fake.ts";
 import { summary } from "./support.ts";
 
@@ -93,6 +93,64 @@ function reconnect(rig: Rig, server: ServerEnd): [ServerEnd, Frame[]] {
 }
 
 describe("session", () => {
+  // spec: PRT-753, PRT-010
+  test("a private thread start names one pending create and never settles it", async () => {
+    const rig = new Rig();
+    const [server] = rig.connect();
+    const seen: string[] = [];
+    const params = { workspace: { id: "w" }, prompt: "same" };
+    const first = rig.client.call("threads.create", params, (id) => seen.push(`pi/${id}`));
+    const second = rig.client.call(
+      "harnesses.create",
+      { workspaceId: "w", offer: "a".repeat(64), access: "full", prompt: "same" },
+      (id) => seen.push(`native/${id}`),
+    );
+    const old = rig.client.call("threads.create", params);
+    const [pi, native, legacy] = server.frames();
+    expect(pi?.notifyThreadStart).toBe(true);
+    expect(native?.notifyThreadStart).toBe(true);
+    expect(legacy?.notifyThreadStart).toBeUndefined();
+    expect(pi?.params).toEqual(params);
+    const start = (id: unknown, threadId: unknown) => server.send({ type: "thread_starting", id, threadId });
+    start(pi?.id, "../bad");
+    start(1, "other");
+    start("unknown", "other");
+    start(legacy?.id, "unasked");
+    start(native?.id, "n");
+    start(native?.id, "duplicate");
+    start(pi?.id, "p");
+    expect(seen).toEqual(["native/n", "pi/p"]);
+    server.respond(native?.id, summary("n", "native"));
+    server.respond(legacy?.id, summary("l", "legacy"));
+    server.fail(pi?.id, { code: "thread_failed", message: "not started" });
+    start(pi?.id, "late");
+    await expect(first).rejects.toMatchObject({ failure: { error: { code: "thread_failed" } } });
+    expect((await second).id).toBe("n");
+    expect((await old).id).toBe("l");
+    expect(seen).toEqual(["native/n", "pi/p"]);
+    rig.client.close();
+  });
+
+  // spec: PRT-753, PRT-635
+  test("a start on a lost connection cannot follow a reused call ID or replace a legacy reply", async () => {
+    const rig = new Rig();
+    const [server] = rig.connect();
+    const seen: string[] = [];
+    const create = () => rig.client.call("threads.create", { workspace: { id: "w" } }, (id) => seen.push(id));
+    const first = create();
+    const id = server.frames()[0]?.id;
+    server.send({ type: "thread_starting", id, threadId: "early" });
+    const [other] = reconnect(rig, server);
+    await expect(first).rejects.toMatchObject({ failure: { kind: "connection_lost" } });
+    const second = create();
+    expect(other.frames()[0]?.id).toBe(id);
+    server.send({ type: "thread_starting", id, threadId: "obsolete" });
+    other.respond(id, summary("legacy", ""));
+    expect((await second).id).toBe("legacy");
+    expect(seen).toEqual(["early"]);
+    rig.client.close();
+  });
+
   // spec: PRT-001, PRT-002
   test("the first frame is hello with the token and its answer connects", () => {
     const rig = new Rig();
@@ -105,7 +163,7 @@ describe("session", () => {
         type: "request",
         id: frames[0]?.id,
         method: "system.hello",
-        params: { token: TOKEN, protocol: PROTOCOL_VERSION, client: "test/l1", imageUrls: true },
+        params: { token: TOKEN, protocol: PROTOCOL_VERSION, client: "test/l1", imageUrls: true, agentVersion: 1 },
       },
     ]);
     expect(rig.status).toEqual({ kind: "connecting" });
@@ -129,6 +187,101 @@ describe("session", () => {
 
     expect(rig.timer.requested).toEqual(expected);
     expect(rig.net.attempts).toBe(expected.length + 1);
+  });
+
+  // spec: UI-1850
+  test("a connection that went silent is asked for a sign of life, then replaced", () => {
+    const { quietMs, answerMs } = MOBILE_LIVENESS;
+    const rig = new Rig({ liveness: MOBILE_LIVENESS });
+    const [server] = rig.connect();
+    rig.timer.advance(quietMs - 1);
+    expect(server.frames()).toEqual([]);
+    rig.timer.advance(1);
+    const [asked] = server.frames();
+    expect(asked?.method).toBe("subscribe.pending");
+    // Any daemon answers, even one that refuses the question, and the quiet time starts over.
+    server.fail(asked?.id, { code: "bad_request", message: "unknown method" });
+    rig.timer.advance(quietMs);
+    expect(methods(server.frames())).toEqual(["subscribe.pending"]);
+
+    rig.timer.advance(answerMs - 1);
+    expect(rig.status.kind).toBe("connected");
+    rig.timer.advance(1);
+    expect(server.closedByClient).toBe(true);
+    expect(reconnecting(rig)).toMatchObject({ attempt: 1, error: "the connection went silent" });
+  });
+
+  // spec: UI-1850
+  test("a connection busy with frames is never asked", () => {
+    const rig = new Rig({ liveness: MOBILE_LIVENESS });
+    rig.client.subscribe(INDEX_TOPIC);
+    const [server, frames] = rig.connect();
+    server.respond(find(frames, "index").id, snapshot("i1", 2, emptyIndex()));
+    for (let seq = 3; seq < 13; seq += 1) {
+      rig.timer.advance(MOBILE_LIVENESS.quietMs - 1);
+      server.send(indexEvent("i1", seq, `01T${seq}`));
+    }
+    expect(server.frames()).toEqual([]);
+  });
+
+  // spec: UI-1850
+  test("a slow answer gets longer: hanging up would start it over", () => {
+    const { quietMs, answerMs, busyMs } = MOBILE_LIVENESS;
+    const rig = new Rig({ liveness: MOBILE_LIVENESS });
+    rig.client.subscribe(INDEX_TOPIC);
+    const [server, frames] = rig.connect();
+    rig.timer.advance(quietMs);
+    rig.timer.advance(answerMs);
+    expect(rig.status.kind).toBe("connected");
+    server.respond(find(frames, "index").id, snapshot("i1", 2, emptyIndex()));
+    expect(sync(rig, INDEX_TOPIC)).toEqual({ kind: "live", mode: "snapshot" });
+
+    // Not for ever.
+    const stuck = new Rig({ liveness: MOBILE_LIVENESS });
+    stuck.client.subscribe(INDEX_TOPIC);
+    stuck.connect();
+    stuck.timer.advance(quietMs);
+    stuck.timer.advance(busyMs - 1);
+    expect(stuck.status.kind).toBe("connected");
+    stuck.timer.advance(1);
+    expect(stuck.status.kind).toBe("reconnecting");
+  });
+
+  // spec: UI-1850
+  test("a connection that never gets to its hello is given up", () => {
+    const rig = new Rig({ liveness: MOBILE_LIVENESS });
+    rig.timer.advance(MOBILE_LIVENESS.openMs - 1);
+    expect(rig.status).toEqual({ kind: "connecting" });
+    rig.timer.advance(1);
+    expect(reconnecting(rig).error).toBe("the daemon did not answer while connecting");
+  });
+
+  // spec: UI-1850
+  test("waking retries at once, or asks an open connection at once", () => {
+    const rig = new Rig({ liveness: MOBILE_LIVENESS });
+    for (let failures = 0; failures < 6; failures += 1) {
+      rig.net.takeAttempt().refuse("offline");
+      if (failures < 5) rig.timer.fire();
+    }
+    const { attempts } = rig.net;
+    rig.client.wake();
+    expect(rig.status).toEqual({ kind: "connecting" });
+    expect(rig.net.attempts).toBe(attempts + 1);
+    // Already on its way: no second attempt beside it.
+    rig.client.wake();
+    expect(rig.net.attempts).toBe(attempts + 1);
+
+    const [server] = rig.connect();
+    rig.client.wake();
+    expect(methods(server.frames())).toEqual(["subscribe.pending"]);
+    rig.timer.advance(MOBILE_LIVENESS.answerMs);
+    // The delays start over too.
+    expect(reconnecting(rig)).toMatchObject({ attempt: 1, retryInMs: 500 });
+
+    rig.client.close();
+    rig.client.wake();
+    expect(rig.status).toEqual({ kind: "closed" });
+    expect(rig.net.attempts).toBe(attempts + 1);
   });
 
   // spec: UI-003
@@ -391,6 +544,10 @@ describe("session", () => {
       id: "l5",
       request: { kind: "login_input", ...login, message: "Code", placeholder: "code#state" },
     });
+    const key = { kind: "login_input", ...login, message: "Enter Gemini API key", placeholder: null, secret: true };
+    server.send({ type: "window_request", id: "k1", request: key });
+    // Anything but `true` is no secret.
+    server.send({ type: "window_request", id: "k2", request: { ...key, secret: "yes" } });
     const closed = { type: "window_request", id: "l6", request: { kind: "login_input_closed", requestId: "l5" } };
     server.send(closed);
     // Invalid: no URL, a number message, no request ID.
@@ -419,6 +576,12 @@ describe("session", () => {
         type: "window_request",
         id: "l5",
         request: { kind: "login_input", ...login, message: "Code", placeholder: "code#state" },
+      },
+      { type: "window_request", id: "k1", request: key },
+      {
+        type: "window_request",
+        id: "k2",
+        request: { kind: "login_input", ...login, message: "Enter Gemini API key", placeholder: null },
       },
       closed,
     ]);
@@ -834,4 +997,16 @@ describe("session", () => {
     rig.timer.fire();
     expect(rig.net.attempts).toBe(2);
   });
+});
+
+// spec: PRT-635
+test("a call's effect is unknown when its answer was lost or its error says so, and known otherwise", () => {
+  const daemon = (details?: unknown) =>
+    ({ kind: "daemon", error: { code: "thread_failed", message: "no answer", details } }) as const;
+  expect(effectUnknown({ kind: "connection_lost" })).toBe(true);
+  expect(effectUnknown(daemon({ effect: "unknown" }))).toBe(true);
+  for (const known of [daemon(), daemon({ effect: "applied" }), daemon("unknown"), { kind: "closed" } as const]) {
+    expect(effectUnknown(known)).toBe(false);
+  }
+  expect(effectUnknown({ kind: "unsupported", method: "thread.prompt" })).toBe(false);
 });

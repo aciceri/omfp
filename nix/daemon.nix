@@ -73,7 +73,7 @@ stdenvNoCC.mkDerivation {
     rm -rf "$out/lib/omfp/ui/packages/"*/test "$out/lib/omfp/ui/packages/app/dist" \
       "$out/lib/omfp/ui/packages/desktop/node_modules"
     makeWrapper ${lib.getExe bun} "$out/bin/omfp-daemon" \
-      --add-flags "$out/lib/omfp/ui/packages/daemon/src/main.ts --web ${web}" \
+      --add-flags "$out/lib/omfp/ui/packages/daemon/src/launch.ts --web ${web}" \
       --prefix PATH : ${
         lib.makeBinPath [
           fd

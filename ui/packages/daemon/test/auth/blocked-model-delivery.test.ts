@@ -3,17 +3,13 @@
 import { expect, spyOn, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
-import {
-  BACKGROUND_ENDED,
-  BACKGROUND_NOTICE,
-  type BackgroundEnded,
-  type BackgroundNotice,
-  JOB_MESSAGE,
-} from "../../src/features/jobs/contract.ts";
+import { MODEL_APPLIED_NOTICE, STORED_CHOICE_METHOD } from "../../src/agent/model-choice.ts";
+import { Children, Jobs, Models } from "../../src/agent/operations.ts";
+import type { Delivery } from "../../src/agent/subagents.ts";
+import { type BackgroundEnded, type BackgroundNotice, JOB_MESSAGE } from "../../src/features/jobs/contract.ts";
 import type { ThreadHostContext } from "../../src/pi/feature.ts";
 import { backgroundFeature } from "../../src/pi/features/background.ts";
-import { MODEL_APPLIED_NOTICE, ModelHostMethods, models, STORED_CHOICE_METHOD } from "../../src/pi/features/models.ts";
-import { type Delivery, SubagentHostMethods } from "../../src/pi/features/subagents/contract.ts";
+import { models } from "../../src/pi/features/models.ts";
 import { subagentsFeature } from "../../src/pi/features/subagents.ts";
 import { bindThreadSession, createThreadSession } from "../../src/pi/session.ts";
 import { Endpoint } from "../../src/rpc.ts";
@@ -31,9 +27,9 @@ const JOB_END = {
   output: "result",
 } satisfies BackgroundEnded;
 const REJECTED_DELIVERIES = [
-  [SubagentHostMethods.deliver, { text: "Child result", details: {} } satisfies Delivery],
+  [Children.deliver.name, { text: "Child result", details: {} } satisfies Delivery],
   [
-    BACKGROUND_NOTICE,
+    Jobs.notice.name,
     { jobId: "running-job", command: "echo progress", lines: ["progress"], stopped: false } satisfies BackgroundNotice,
   ],
 ] as const;
@@ -82,7 +78,7 @@ test.each([
         stream.mockClear();
 
         for (const feature of features) await feature.attach?.(host);
-        const blockedState = await kernel.call(ModelHostMethods.current, null);
+        const blockedState = await kernel.call(Models.current.name, null);
         expect(blockedState).toMatchObject({ model: null });
         const history = [...session.messages];
         let turns = 0;
@@ -90,12 +86,12 @@ test.each([
           if (event.type === "agent_start") turns++;
         });
         const blocked = { code: "omp_error", message: expect.stringContaining(`${stored.provider}/${stored.modelId}`) };
-        expect(await kernel.call(BACKGROUND_ENDED, JOB_END)).toBeNull();
+        expect(await kernel.call(Jobs.ended.name, JOB_END)).toBeNull();
         for (const [method, payload] of REJECTED_DELIVERIES) {
           await expect(kernel.call(method, payload)).rejects.toMatchObject(blocked);
         }
-        await expect(kernel.call(ModelHostMethods.setThinking, { level: "low" })).rejects.toMatchObject(blocked);
-        expect(await kernel.call(ModelHostMethods.current, null)).toEqual(blockedState);
+        await expect(kernel.call(Models.setThinking.name, { level: "low" })).rejects.toMatchObject(blocked);
+        expect(await kernel.call(Models.current.name, null)).toEqual(blockedState);
         // A delivery can answer before Pi finishes the resulting turn; check once Pi has settled.
         await session.waitForIdle();
         expect(turns).toBe(0);
@@ -122,14 +118,14 @@ test.each([
         });
         faux.setResponses([fauxAssistantMessage("Received the job result.")]);
         session.modelRuntime.registerNativeProvider(faux.provider);
-        expect(await kernel.call(ModelHostMethods.set, replacement)).toMatchObject({
+        expect(await kernel.call(Models.set.name, replacement)).toMatchObject({
           model: { provider: replacement.provider, id: replacement.modelId },
           thinkingLevel: "high",
         });
         expect(session.thinkingLevel).toBe("high");
         const laterEnd = { ...JOB_END, jobId: "later-job", command: "echo later", output: "later" };
         // A completion arriving after the worker applies the model still waits for the kernel to save it.
-        expect(await kernel.call(BACKGROUND_ENDED, laterEnd)).toBeNull();
+        expect(await kernel.call(Jobs.ended.name, laterEnd)).toBeNull();
         await session.waitForIdle();
         expect(turns).toBe(0);
         expect(session.messages).toEqual(historyBeforeRecovery);
@@ -137,7 +133,7 @@ test.each([
 
         // Simulate the kernel acknowledging persistence. A subsequent RPC drains the notice before waiting for Pi.
         kernel.notify(MODEL_APPLIED_NOTICE, null);
-        await kernel.call(ModelHostMethods.current, null);
+        await kernel.call(Models.current.name, null);
         await session.waitForIdle();
         expect(turns).toBe(1);
         expect(stream).toHaveBeenCalledTimes(1);
@@ -159,7 +155,7 @@ test.each([
         ]);
 
         kernel.notify(MODEL_APPLIED_NOTICE, null);
-        await kernel.call(ModelHostMethods.current, null);
+        await kernel.call(Models.current.name, null);
         await session.waitForIdle();
         expect(jobMessages()).toHaveLength(1);
         expect(turns).toBe(1);

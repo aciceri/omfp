@@ -7,10 +7,10 @@
  * `job_wait` result) or its host stopped, the end is unread: on its way to the agent.
  */
 
-import { isObject, type PiEvent } from "@omfp/core";
+import { type AgentEvent, activity, isObject, wireEvent } from "@omfp/core";
 import type { JobOutput } from "@omfp/protocol";
 import type { KernelContext } from "../../kernel/context.ts";
-import { BACKGROUND_ENDED, type BackgroundEnded, JOB_MESSAGE, JOB_WAIT_TOOL, RESULT_CHARS } from "./contract.ts";
+import { type BackgroundEnded, JOB_MESSAGE, JOB_WAIT_TOOL, RESULT_CHARS } from "./contract.ts";
 import type { Job, JobEngine } from "./engine.ts";
 
 /** How often a running job's tool run is updated at most. */
@@ -75,7 +75,7 @@ export function followAgentJobs(
     const thread = k.threads.get(job.startedBy);
     if (thread === undefined) return;
     const view = backgroundJob(job, UPDATE_CHARS);
-    const event: PiEvent = {
+    const event: AgentEvent = {
       type: "tool_execution_update",
       toolCallId: job.toolCallId,
       toolName: JOB_START_TOOL,
@@ -87,7 +87,7 @@ export function followAgentJobs(
         },
       },
     };
-    thread.push({ kind: "pi", event });
+    thread.push(wireEvent(event));
   };
   engine.onOutput((job) => {
     if (job.toolCallId === undefined || pending.has(job.id)) return;
@@ -104,7 +104,7 @@ export function followAgentJobs(
     pending.delete(job.id);
     const thread = job.startedBy === undefined ? undefined : k.threads.get(job.startedBy);
     // A thread whose host does not run is not started for it: its agent reads the job when it asks.
-    const told = thread !== undefined && thread.hostState === "running";
+    const told = thread !== undefined && thread.hostState === "running" && thread.offers("ended");
     // Unread before its tool run's update: whoever that update wakes sees the end on its way.
     if (told) unread.set(thread.id, (unread.get(thread.id) ?? new Set()).add(job.id));
     update(job);
@@ -113,7 +113,7 @@ export function followAgentJobs(
     const tell = () => {
       // Its host stopped or another one runs since (a stop drops the unread ends): the agent reads it when it asks.
       if (thread.hostState !== "running" || unread.get(thread.id)?.has(job.id) !== true) return;
-      thread.call(BACKGROUND_ENDED, ended).catch((error: unknown) => {
+      thread.agent.ended(ended).catch((error: unknown) => {
         k.log(`thread ${thread.id}: cannot tell its agent job ${job.id} ended: ${String(error)}`);
         read(thread.id, [job.id]);
       });
@@ -125,17 +125,17 @@ export function followAgentJobs(
   k.threads.onEvent((thread, event) => {
     if (!unread.has(thread.id)) return;
     if (event.kind === "process" && event.state.state !== "running") unread.delete(thread.id);
-    if (event.kind !== "pi") return;
-    const pi = event.event;
-    if (pi.type === "message_end" && pi.message.role === "custom" && pi.message.customType === JOB_MESSAGE) {
-      read(thread.id, endedIds(pi.message.details));
+    const step = activity(event);
+    if (!step) return;
+    if (step.type === "message_end" && step.message.role === "custom" && step.message.customType === JOB_MESSAGE) {
+      read(thread.id, endedIds(step.message.details));
     } else if (
-      pi.type === "tool_execution_end" &&
-      (pi.toolName === JOB_WAIT_TOOL || pi.toolName === JOB_START_TOOL) &&
-      isObject(pi.result)
+      step.type === "tool_execution_end" &&
+      (step.toolName === JOB_WAIT_TOOL || step.toolName === JOB_START_TOOL) &&
+      isObject(step.result)
     ) {
       // `job_start` carries the end of a job that never got ready (AGT-461).
-      read(thread.id, endedIds(pi.result.details));
+      read(thread.id, endedIds(step.result.details));
     }
   });
   k.onStop(() => {

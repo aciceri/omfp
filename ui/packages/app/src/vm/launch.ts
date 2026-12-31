@@ -1,7 +1,8 @@
 /**
  * What a window opens on, from its address bar (`omfp desktop --thread/--workspace/--view/--prompt`, UI-214, UI-218):
  * `#thread=<id>` an existing thread; `#workspace=<id, name or folder>` the draft thread of a workspace, with
- * `#prompt=<text>` in its composer; `#view=<id>` the view shown with either. Read once, then removed from the address
+ * `#prompt=<text>` in its composer; `#view=<id>` the view shown with either; `#modus=<id>` the window's modus
+ * (UI-1884). Read once, then removed from the address
  * bar (`history.replaceState`) so a reload keeps the window's own selection. A view installed as an app has its own
  * path instead, `/app/<workspace>/<view>` (UI-1008), which stays: every load of the app opens on it. Pure functions,
  * unit tested.
@@ -16,9 +17,11 @@ export interface Launch {
   readonly workspace?: string;
   readonly view?: string;
   readonly prompt?: string;
+  /** The modus the window opens in (UI-1884). */
+  readonly modus?: string;
 }
 
-const KEYS = ["thread", "workspace", "view", "prompt"] as const;
+const KEYS = ["thread", "workspace", "view", "prompt", "modus"] as const;
 type Key = (typeof KEYS)[number];
 
 function launchKey(parameter: string): Key | undefined {

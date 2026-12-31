@@ -1,4 +1,4 @@
-/** L4: the frame (banner, views, keymap, `:` line, theme, live region, notifications, dialogs) over a fake client. */
+/** L4: the frame (banner, views, keymap, `:` line, theme, live region, notifications, dialogs) and live choice changes (UI-1977) over a fake client. */
 
 import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from "bun:test";
 import type { CallMethod } from "@omfp/client";
@@ -116,6 +116,7 @@ function setup(props: FrameProps = {}, connect = true, options: { storage?: KeyV
   ] as const satisfies readonly CallMethod[]) {
     base.client.answers.set(method, () => ({}));
   }
+  base.client.answers.set("harnesses.list", () => ({ profiles: [] }));
   let clock = 0;
   const test = renderWithHost(<Frame registry={registry} now={() => clock} {...props} />, base);
   if (connect) {
@@ -332,8 +333,8 @@ describe("frame", () => {
     expect(edges()).toEqual([true, false]);
   });
 
-  // spec: UI-024, UI-100, UI-303, UI-301
-  test("the left column is the frame's; the default view renders its widgets; even one view has its tab", () => {
+  // spec: UI-024, UI-100, UI-303, UI-301, UI-1985
+  test("the left column is the frame's; the default view renders its widgets; a lone view hides redundant tabs", () => {
     const { client, flush, host } = setup();
     const left = screen.getByTestId("left-column");
     expect(within(left).getByTestId("sidebar")).toBeDefined();
@@ -345,9 +346,7 @@ describe("frame", () => {
     client.views("w1");
     flush();
     expect(shownWidgets()).toEqual(["omfp:header", "omfp:chat", "omfp:canvas"]);
-    expect(screen.getAllByTestId("mode-view").map((tab) => [tab.textContent, tab.dataset.current])).toEqual([
-      ["Default", "true"],
-    ]);
+    expect(screen.queryAllByTestId("mode-view").length).toBe(0);
     expect(screen.queryByTestId("layout-edit")).toBeNull();
     expect(screen.queryByTestId("view-switcher")).toBeNull();
     expect(screen.queryByTestId("safety-net")).toBeNull();
@@ -380,6 +379,20 @@ describe("frame", () => {
     flush();
     expect(screen.getByTestId("add-workspace")).toBeDefined();
     expect(document.activeElement?.getAttribute("data-testid")).toBe("command-line-input");
+  });
+
+  // spec: UI-2115
+  test("the `:` line keeps an on-screen keyboard from capitalising or correcting a command", () => {
+    const { client, flush } = setup({}, false);
+    client.connected();
+    flush();
+    press(":");
+    const input = screen.getByTestId("command-line-input");
+    expect(["autocapitalize", "autocorrect", "spellcheck"].map((name) => input.getAttribute(name))).toEqual([
+      "none",
+      "off",
+      "false",
+    ]);
   });
 
   // spec: UI-095, UI-091, UI-094, UI-097
@@ -600,6 +613,109 @@ describe("frame", () => {
     press(":");
     await user.type(screen.getByTestId("command-line-input"), "nope{Enter}");
     expect(screen.getByTestId("command-line-error").textContent).toBe("Unknown command: nope");
+  });
+
+  // spec: UI-095, UI-1977
+  test("a highlighted command cannot silently change owners before the next render", async () => {
+    const { host, user } = setup();
+    const ran: string[] = [];
+    const register = (id: string) =>
+      host.commands.register({
+        id,
+        title: "Test alias",
+        aliases: ["zreplacement"],
+        run: () => {
+          ran.push(id);
+        },
+      });
+    const remove = register("initial.command");
+    press(":");
+    const input = screen.getByTestId("command-line-input") as HTMLInputElement;
+    await user.type(input, "zrep{ArrowDown}");
+    act(() => {
+      remove();
+      register("next.command");
+      fireEvent.keyDown(input, { key: "Enter" });
+    });
+    expect(ran).toEqual([]);
+    expect(input.value).toBe("zrep");
+    expect(screen.getByTestId("command-line-error").textContent).toContain("Choose again");
+    await user.keyboard("{ArrowDown}{Tab}");
+    expect(input.value).toBe("zreplacement ");
+    await user.keyboard("{Enter}");
+    expect(ran).toEqual(["next.command"]);
+  });
+
+  // spec: UI-095, UI-1977
+  test("returning focus cannot dispatch to a replacement command or an argument withdrawn during focus", async () => {
+    for (const change of ["registration", "argument"] as const) {
+      const { host, user } = setup();
+      const ran: string[] = [];
+      let choices: readonly string[] = ["planned"];
+      const register = (owner: string) =>
+        host.commands.register({
+          id: "zfocus",
+          title: "Focus change",
+          args: () => choices,
+          run: () => {
+            ran.push(owner);
+          },
+        });
+      const remove = register("initial");
+      const row = screen.getAllByTestId("thread-row")[0];
+      row?.focus();
+      press(":");
+      const field = screen.getByTestId("command-line-input");
+      await user.type(field, "zfocus {ArrowDown}");
+      row?.addEventListener(
+        "focus",
+        () => {
+          if (change === "registration") {
+            remove();
+            register("replacement");
+          } else {
+            choices = ["different"];
+          }
+        },
+        { once: true },
+      );
+      await user.keyboard("{Enter}");
+      expect(ran).toEqual([]);
+      expect(document.activeElement === row).toBe(true);
+      expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual([
+        "The choice changed while returning focus. Nothing ran. Open the command line and choose again.",
+      ]);
+      cleanup();
+    }
+  });
+
+  // spec: UI-095, UI-1977
+  test("a removed argument is checked again for both Tab and Enter before a repaint", async () => {
+    const { host, user } = setup();
+    const ran: string[] = [];
+    let choices: readonly string[] = ["first"];
+    host.commands.register({
+      id: "ztest",
+      title: "Changing arguments",
+      args: () => choices,
+      run: (args) => {
+        ran.push(...args);
+      },
+    });
+    press(":");
+    const input = screen.getByTestId("command-line-input") as HTMLInputElement;
+    await user.type(input, "ztest {ArrowDown}");
+    choices = ["second"];
+    fireEvent.keyDown(input, { key: "Tab" });
+    expect(input.value).toBe("ztest ");
+    expect(screen.getByTestId("command-line-error").textContent).toContain("Choose again");
+    await user.keyboard("{ArrowDown}");
+    choices = ["third"];
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(ran).toEqual([]);
+    expect(document.activeElement === input).toBe(true);
+    await user.keyboard("third{Enter}");
+    expect(ran).toEqual(["third"]);
   });
 
   // spec: UI-095, UI-407
@@ -1392,7 +1508,6 @@ describe("views of the current workspace", () => {
       flush();
       const slots = () => [screen.getByTestId("shell-modeLine"), screen.getByTestId("shell-phoneBar")];
       await waitFor(() => {
-        expect(within(screen.getByTestId("shell-modeLine")).queryAllByTestId("mode-view-pick").length).toBe(1);
         expect(within(screen.getByTestId("shell-phoneBar")).queryAllByTestId("area-bar").length).toBe(1);
         expect(slots().map((slot) => within(slot).getByTestId("widget").dataset.source)).toEqual(["user", "user"]);
       });
@@ -1410,6 +1525,43 @@ describe("views of the current workspace", () => {
     } finally {
       stop();
     }
+  });
+
+  // spec: UI-431, UI-1110, UI-1977
+  test("a highlighted view follows its name when the view list changes order", async () => {
+    const { client, flush, user } = inWorkspace({ manifest: MANIFEST });
+    press(":");
+    const input = screen.getByTestId("command-line-input");
+    await user.type(input, "view {ArrowDown}");
+    const highlighted = () => document.getElementById(input.getAttribute("aria-activedescendant") ?? "")?.dataset.value;
+    expect(highlighted()).toBe("view lean");
+    const { lean, review, work } = MANIFEST.views;
+    client.viewsEvents("w1", { kind: "views_manifest", manifest: { ...MANIFEST, views: { review, work, lean } } });
+    flush();
+    expect(highlighted()).toBe("view lean");
+    await user.keyboard("{Enter}");
+    expect(screen.getByTestId("view").dataset.view).toBe("lean");
+  });
+
+  // spec: UI-431, UI-1110, UI-1977
+  test("removing a highlighted view leaves the typed line for a fresh choice on Enter or Tab", async () => {
+    const { client, flush, user } = inWorkspace({ manifest: MANIFEST });
+    press(":");
+    const input = screen.getByTestId("command-line-input") as HTMLInputElement;
+    await user.type(input, "view {ArrowDown}");
+    const { review, work } = MANIFEST.views;
+    client.viewsEvents("w1", { kind: "views_manifest", manifest: { ...MANIFEST, views: { review, work } } });
+    flush();
+    await user.keyboard("{Enter}{Tab}");
+    expect(screen.getByTestId("view").dataset.view).toBe("work");
+    expect(input.value).toBe("view ");
+    expect(input.getAttribute("aria-activedescendant")).toBeNull();
+    expect(document.activeElement === input).toBe(true);
+    expect(screen.getByTestId("command-line-error").textContent).toContain("Choose again");
+    await user.keyboard("{ArrowDown}");
+    expect(screen.queryAllByTestId("command-line-error")).toHaveLength(0);
+    await user.keyboard("{Enter}");
+    expect(screen.getByTestId("view").dataset.view).toBe("review");
   });
 
   // spec: UI-1110, UI-301
@@ -1589,7 +1741,7 @@ describe("views of the current workspace", () => {
     flush();
     expect(shownView()).toBe("lean");
     let sent: Promise<boolean> = Promise.resolve(false);
-    act(() => {
+    await act(async () => {
       sent = threadActions(host).sendDraft();
     });
     // Reopening the draft while it is being created keeps its view for the created thread.
@@ -2162,52 +2314,55 @@ describe("responsive frame", () => {
     }
   });
 
-  // spec: UI-1001, UI-1105
-  test("the mode line ends with Hide panel, which hides the view's side panel and its splitter, then Show panel", async () => {
-    const { host, user } = inWorkspace();
-    const toggle = () => screen.getByTestId("side-toggle");
+  // spec: UI-1001, UI-1105, UI-1985
+  test("side.toggle hides the view's side panel and its splitter via the command palette, then shows it again", () => {
+    const { host } = inWorkspace();
+    expect(screen.queryAllByTestId("side-toggle").length).toBe(0);
     const state = () => [
-      toggle().getAttribute("aria-label"),
+      host.commands.resolve("side")?.title,
       shownWidgets().includes("omfp:canvas"),
       screen.queryAllByTestId("splitter").length,
     ];
     expect(state()).toEqual(["Hide panel", true, 1]);
-    await user.click(toggle());
+    act(() => {
+      expect(host.commands.run("side.toggle")).toBe(true);
+    });
     expect(state()).toEqual(["Show panel", false, 0]);
     expect(host.window.get(SIDE_COLLAPSED)).toEqual(["w1/default"]);
     // Kept mounted while hidden.
     expect(screen.getAllByTestId("widget").filter((widget) => widget.dataset.widget === "omfp:canvas").length).toBe(1);
-    await user.click(toggle());
+    act(() => {
+      expect(host.commands.run("side.toggle")).toBe(true);
+    });
     expect(state()).toEqual(["Hide panel", true, 1]);
     expect(host.window.get(SIDE_COLLAPSED)).toEqual([]);
     // A reveal of a widget the hidden panel holds shows the panel; of another instance of it (UI-1105), it does not.
-    await user.click(toggle());
+    act(() => {
+      expect(host.commands.run("side.toggle")).toBe(true);
+    });
     act(() => host.window.set(REVEAL_WIDGET, { reference: "omfp:canvas", nonce: 1, instance: "elsewhere" }));
     expect(host.window.get(SIDE_COLLAPSED)).toEqual(["w1/default"]);
     act(() => host.window.set(REVEAL_WIDGET, { reference: "omfp:canvas", nonce: 2 }));
     expect(state()).toEqual(["Hide panel", true, 1]);
-    // A view without a side panel has no toggle; neither has a phone.
+    // A view without a side panel disables side.toggle; so does a phone.
     cleanup();
-    inWorkspace({ manifest: { default: "work", views: { work: MANIFEST.views.work } } });
-    expect(screen.queryAllByTestId("side-toggle").length).toBe(0);
+    const noSide = inWorkspace({ manifest: { default: "work", views: { work: MANIFEST.views.work } } });
+    expect(noSide.host.commands.run("side.toggle")).toBe(false);
     cleanup();
-    setup();
+    const phone = setup();
     resize(screen.getByTestId("app"), 390);
-    expect(screen.queryAllByTestId("side-toggle").length).toBe(0);
+    expect(phone.host.commands.run("side.toggle")).toBe(false);
   });
 
-  // spec: UI-1003
-  test("on a phone the mode line shows the current view's title, a button opening the view picker, not the tabs", async () => {
-    const { user } = setup();
-    expect(screen.queryAllByTestId("mode-view-pick").length).toBe(0);
+  // spec: UI-1003, UI-1985
+  test("on a phone view switching is tucked into the command palette instead of cluttering the top mode bar", () => {
+    const { host } = setup();
     resize(screen.getByTestId("app"), 390);
     expect(screen.queryAllByTestId("mode-view").length).toBe(0);
-    const pick = screen.getByTestId("mode-view-pick");
-    expect([pick.textContent, pick.getAttribute("aria-label")]).toEqual([
-      "Default",
-      "View: Default. Pick another view",
-    ]);
-    await user.click(pick);
+    expect(screen.queryAllByTestId("mode-view-pick").length).toBe(0);
+    act(() => {
+      expect(host.commands.run("view.pick")).toBe(true);
+    });
     expect(screen.getAllByTestId("view-picker-option").map((option) => option.dataset.id)).toEqual(["default"]);
   });
 });

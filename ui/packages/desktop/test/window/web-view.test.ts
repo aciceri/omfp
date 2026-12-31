@@ -1,8 +1,8 @@
 /**
- * The widgets' web pages in the Electron window (UI-682..UI-698, UI-1007, UI-791): a widget (`fixtures/
- * web-view-widget.tsx`) shows a local test page through the kit's `WebView`, and the test drives the window's page and
- * the widget's page over CDP (Chromium's `--remote-debugging-port=0`, a test-only switch), and the agents' relay
- * through the daemon (`@omfp/browser`, `connect: "desktop"`).
+ * The widgets' web pages and the text menu in Electron (UI-682..UI-698, UI-1006, UI-1007, UI-2161, UI-791).
+ * A widget (`fixtures/web-view-widget.tsx`) shows a local test page through the kit's `WebView`.
+ * The test drives the window's page and the widget's page over CDP (Chromium's `--remote-debugging-port=0`,
+ * a test-only switch), and the agents' relay through the daemon (`@omfp/browser`, `connect: "desktop"`).
  */
 
 import { afterAll, beforeAll, expect, test } from "bun:test";
@@ -110,7 +110,9 @@ beforeAll(async () => {
     fetch(request) {
       const { pathname } = new URL(request.url);
       const port = pages.port ?? 0;
-      if (pathname === "/") {
+      // Going back can fetch the pushState URL. The next Back may restore "/" in that same
+      // document, so both URLs must serve the page with the cross-origin frame and the video.
+      if (pathname === "/" || pathname === "/pushed") {
         return page(
           port,
           "Test page",
@@ -340,13 +342,7 @@ async function exitNativeFullscreen(): Promise<void> {
 }
 
 async function enterVideoFullscreen(page: Cdp): Promise<void> {
-  const at = await page.evaluate<{ x: number; y: number }>(
-    `(() => { const b = document.getElementById("fullscreen").getBoundingClientRect();
-      return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })()`,
-  );
-  for (const type of ["mousePressed", "mouseReleased"]) {
-    await page.send("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 });
-  }
+  await userClick(page, "#fullscreen");
   expect(await page.evaluate("window.fullscreenClick")).toEqual({ trusted: true, active: true });
   expect(
     await until(
@@ -708,6 +704,15 @@ test("the window's title follows its thread's, and the window reports it to the 
 
 // spec: UI-685, UI-670
 test("the widget follows the page's navigations and loads, and moves it back and forward", async () => {
+  const loaded = (path: string) =>
+    until(`the page loaded on ${path}`, async () => {
+      const current = await guest();
+      try {
+        return (await current.evaluate<string>('document.readyState + " " + location.pathname')) === `complete ${path}`;
+      } finally {
+        current.close();
+      }
+    });
   const page = await guest();
   await logged("load");
   await page.evaluate(`document.getElementById("push").click()`, true);
@@ -725,31 +730,32 @@ test("the widget follows the page's navigations and loads, and moves it back and
   expect(await page.evaluate("location.pathname")).toBe("/two");
   page.close();
   await press("back");
-  await until(
-    "the page back on /pushed",
-    async () => (await guest().then((p) => p.evaluate<string>("location.pathname"))) === "/pushed",
-  );
+  await loaded("/pushed");
   await press("forward");
-  await until(
-    "the page forward on /two",
-    async () => (await guest().then((p) => p.evaluate<string>("location.pathname"))) === "/two",
-  );
+  await loaded("/two");
   // The daemon's own pages never show in a widget (UI-671): the page's navigation there is cancelled, its loading over
   // with the page where it was.
   const now = await guest();
   await now.send("Page.enable");
-  const stopped = now.next("Page.frameStoppedLoading");
-  await now.evaluate(`location.href = ${JSON.stringify(daemon.url.replace(/^ws:/, "http:").replace(/api\/ws$/, ""))}`);
-  await stopped;
+  await Promise.all([
+    now.next("Page.frameStoppedLoading"),
+    now.evaluate(`location.href = ${JSON.stringify(daemon.url.replace(/^ws:/, "http:").replace(/api\/ws$/, ""))}`),
+  ]);
   expect(await now.evaluate("location.pathname")).toBe("/two");
   now.close();
   await press("back");
+  await loaded("/pushed");
   await press("back");
-  await until(
-    "the first page again, loaded",
-    async () =>
-      (await guest().then((p) => p.evaluate<string>(`document.readyState + " " + location.pathname`))) === "complete /",
-  );
+  await loaded("/");
+  const restored = await guest();
+  try {
+    expect(await restored.evaluate("document.querySelector('iframe#frame')?.getAttribute('src')")).toBe(
+      `http://localhost:${pages.port}/frame`,
+    );
+    expect(await restored.evaluate("!!document.querySelector('video#video')")).toBe(true);
+  } finally {
+    restored.close();
+  }
 }, 60_000);
 
 // spec: UI-696, UI-698, UI-1610, UI-1611
@@ -792,14 +798,12 @@ test("new windows go to the widget, and a popup keeps its opener in a view the w
   const frame = await attach((target) => target.type === "iframe" && target.url.endsWith("/frame"), "the frame");
   try {
     // The frame large enough for its button, in view, its button in view inside it, both laid out anew.
-    const [left, top] = await page.evaluate<[number, number]>(`(async () => {
+    await page.evaluate(`(async () => {
       const box = document.getElementById("frame");
       box.style.width = "400px";
       box.style.height = "300px";
       box.scrollIntoView({ block: "center" });
       await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
-      const rect = box.getBoundingClientRect();
-      return [rect.left + box.clientLeft, rect.top + box.clientTop];
     })()`);
     const [x, y] = await frame.evaluate<[number, number]>(`(async () => {
       const button = document.getElementById("popup");
@@ -807,6 +811,12 @@ test("new windows go to the widget, and a popup keeps its opener in a view the w
       await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
       const box = button.getBoundingClientRect();
       return [box.left + box.width / 2, box.top + box.height / 2];
+    })()`);
+    // Scrolling the child can also scroll its parent. Read the frame's position last.
+    const [left, top] = await page.evaluate<[number, number]>(`(() => {
+      const box = document.getElementById("frame");
+      const rect = box.getBoundingClientRect();
+      return [rect.left + box.clientLeft, rect.top + box.clientTop];
     })()`);
     const framed = (await log()).length;
     for (const type of ["mousePressed", "mouseReleased"])
@@ -987,7 +997,7 @@ test("the widget finds text in the page and restyles it", async () => {
   page.close();
 }, 60_000);
 
-// spec: UI-1006
+// spec: UI-1006, UI-2161
 // spec-platform: linux
 // Use the real clipboard only on the test's private X server, not on the user's macOS session.
 test.skipIf(!LINUX)(
@@ -998,14 +1008,20 @@ test.skipIf(!LINUX)(
     const fixture = document.createElement('div');
     fixture.id = 'text-menu-fixture';
     fixture.style.cssText = 'position:fixed;left:8px;top:8px;z-index:10000;background:white';
-    fixture.innerHTML = '<p>before selected words after</p><textarea>keep replace end</textarea>';
+    fixture.innerHTML = '<p data-omfp-message="0">before selected words after</p><textarea>keep replace end</textarea>';
     document.body.append(fixture);
   })()`);
     const choose = async (selector: string, title: string) => {
       await window.evaluate(`(() => {
       const target = document.querySelector('#text-menu-fixture ${selector}');
-      const { left, bottom } = target.getBoundingClientRect();
-      target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: left, clientY: bottom }));
+      const field = target instanceof HTMLTextAreaElement;
+      const box = (field ? target : getSelection().getRangeAt(0)).getBoundingClientRect();
+      target.dispatchEvent(new MouseEvent('contextmenu', {
+        bubbles: true, cancelable: true, button: 2,
+        clientX: box.left + box.width / 2, clientY: box.top + box.height / 2
+      }));
+      // A streaming reply can replace the selected text before the menu item runs.
+      if (!field) target.replaceChildren("redrawn");
     })()`);
       // Use CDP's user gesture with the item's virtual click: the system clipboard is real, but this test does
       // not depend on native pointer routing between the window and the embedded web view.
@@ -1137,6 +1153,12 @@ test("guest media requests open omfp's modal, remember Allow, and obey an explic
       const target = [...(${modal}?.querySelectorAll('button,label') ?? [])].find(
         (element) => element.textContent.trim() === ${JSON.stringify(label)});
       if (!target || target.disabled) return false;
+      // Electron can report a DOM hit while the dialog is still entering after
+      // fullscreen video. Wait for finite transitions on the button and its ancestors.
+      for (let el = target; el; el = el.parentElement) {
+        if (el.getAnimations().some(a => a.playState === "running" &&
+            Number.isFinite(a.effect?.getComputedTiming().endTime))) return false;
+      }
       const box = target.getBoundingClientRect();
       const x = box.x + box.width / 2;
       const y = box.y + box.height / 2;
@@ -1157,6 +1179,10 @@ test("guest media requests open omfp's modal, remember Allow, and obey an explic
     await startCapture("video");
     await open("camera");
     expect(await window.evaluate("document.fullscreenElement")).toBeNull();
+    await until("the native window to leave video fullscreen", () => nativeFullscreenIs(false));
+    await until("the guest to leave video fullscreen", () =>
+      page.evaluate<boolean>("document.fullscreenElement === null"),
+    );
     expect(await window.evaluate<string>(`${modal}.textContent`)).toContain(origin);
     expect(await window.evaluate<boolean>(`${modal}.querySelector('input[type="checkbox"]').checked`)).toBe(false);
     await click("Block");

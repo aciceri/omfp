@@ -3,6 +3,8 @@
 // the tools an eval takes with it when it is replaced.
 
 import { expect, test } from "bun:test";
+import { existsSync, statSync, unlinkSync, utimesSync } from "node:fs";
+import { join } from "node:path";
 import type { ToolRun } from "../../src/contracts.ts";
 import { rejection, useWorkspaces, type Workspace } from "./harness.ts";
 
@@ -64,6 +66,65 @@ async function declared(ws: Workspace): Promise<void> {
   expect((await ws.start()).errors).toEqual([]);
   await ws.registry.when((registry) => registry.tools.length === 5);
 }
+
+// spec: DMN-1739
+test("only a successful staged plugin with the current activation can replace live handlers", async () => {
+  const ws = workspace();
+  await declared(ws);
+  const initial = (await ws.toolCatalog()).activation;
+  const board = (v: number) =>
+    `ctx.methods.define("board",()=>${v});ctx.agents.tool({name:"recheck",description:"Recheck",parameters:{type:"object"},run:()=>({content:[]})});`;
+  const install = await ws.stage("panel", board(1), initial);
+  expect((await rejection(ws.call("board"))).code).toBe("not_found");
+  expect((await ws.toolCatalog()).activation).toBe(initial);
+  const first = await ws.activate(install);
+  expect(first.activation).not.toBe(initial);
+  expect(await ws.call("board")).toBe(1);
+  expect((await rejection(ws.activate(install))).code).toBe("conflict");
+  for (const bad of [
+    `${board(2)}throw new Error("broken");`,
+    `${board(2)}await ctx.call("workspace.call",{});`,
+    `${board(2)}ctx.agents.tool({name:"bad tool"});`,
+  ]) {
+    expect((await rejection(ws.stage("panel", bad, first.activation))).code).toBe("eval_failed");
+    expect(await ws.call("board")).toBe(1);
+    expect((await ws.toolCatalog()).activation).toBe(first.activation);
+  }
+  const left = await ws.stage("panel", board(3), first.activation);
+  const right = await ws.stage("panel", board(4), first.activation);
+  const winner = await ws.activate(right);
+  expect((await rejection(ws.activate(left))).code).toBe("conflict");
+  expect(await ws.call("board")).toBe(4);
+  const empty = await ws.stage("panel", "return 0", winner.activation);
+  await ws.activate(empty);
+  expect((await rejection(ws.call("board"))).code).toBe("not_found");
+  expect((await ws.toolCatalog()).tools.some((t) => t.name === "recheck")).toBe(false);
+});
+
+// spec: DMN-1736
+test("tool discovery, schema and activation survive a live edit, including replacing the same body twice", async () => {
+  const ws = workspace();
+  await declared(ws);
+  const { activation, tools } = await ws.toolCatalog();
+  expect(tools.find((t) => t.name === "greet")?.parameters).toHaveProperty("required", ["who"]);
+  const request = { ...run("greet", "first", { who: "Ada" }), activation };
+  expect(await ws.toolRun(request)).toMatchObject({ details: { who: "Ada" } });
+  expect((await rejection(ws.toolRun({ ...request, args: { who: 1 } }))).code).toBe("bad_request");
+  const change =
+    'ctx.agents.tool({name:"greet",description:"new",parameters:{type:"object"},run(){globalThis.called=true;return {content:[]}}})';
+  await ws.eval(change, "rule");
+  const next = await ws.toolCatalog();
+  expect(next.activation).not.toBe(activation);
+  expect((await rejection(ws.toolRun(request))).code).toBe("conflict");
+  await ws.eval(change, "rule");
+  expect((await rejection(ws.toolRun({ ...request, activation: next.activation }))).code).toBe("conflict");
+  await ws.eval("return 1", "rule");
+  expect((await rejection(ws.toolRun(request))).code).toBe("conflict");
+  expect(await ws.eval("return globalThis.called??false")).toMatchObject({ output: "false" });
+  expect(await ws.toolRun({ ...request, activation: (await ws.toolCatalog()).activation })).toMatchObject({
+    details: { who: "Ada" },
+  });
+});
 
 // spec: DMN-1210
 test("the registry lists each tool's declaration, without its code", async () => {
@@ -176,4 +237,90 @@ test("replacing an eval removes its tool and aborts its running calls", async ()
   expect((await running).code).toBe("aborted");
   expect((await ws.registry.when((registry) => registry.tools.length === 0)).tools).toEqual([]);
   expect((await rejection(ws.toolRun(run("live", "r2")))).code).toBe("not_found");
+});
+
+// spec: DMN-1798
+test("a broken staged widget cannot replace a working board or any of its handlers", async () => {
+  const ws = workspace();
+  ws.write(join(ws.root, "widget-exports.json"), JSON.stringify({ "omfp/sdk": ["useCall"] }));
+  await ws.start({ webDir: ws.root });
+  const board = (version: number) =>
+    `ctx.methods.define("board",()=>${version});ctx.widgets.define("review","./board${version}.tsx")`;
+  const start = (await ws.toolCatalog()).activation;
+  ws.write(join(ws.path, "board1.tsx"), "export default () => <b>First</b>");
+  const first = await ws.activate(await ws.stage("panel", board(1), start));
+  const entry = join(ws.path, "board2.tsx");
+  const dependency = join(ws.path, "rows.ts");
+  const check = async (reason: string) => {
+    const error = await rejection(ws.stage("panel", board(2), first.activation));
+    expect(error.code).toBe("eval_failed");
+    expect(error.details).toMatchObject({ stage: "widget", reason });
+    expect(JSON.stringify(error)).not.toContain(ws.path);
+    expect(await ws.call("board")).toBe(1);
+    expect((await ws.toolCatalog()).activation).toBe(first.activation);
+  };
+  await check("missing");
+  ws.write(entry, "export const NoComponent = 42");
+  await check("default");
+  ws.write(entry, "export default () => <b>");
+  await check("compile");
+  ws.write(entry, 'import {noSuchExport} from "omfp/sdk";export default ()=><b>{noSuchExport()}</b>');
+  await check("compile");
+  ws.write(entry, 'import {count} from "./rows";export default ()=><b>{count}</b>');
+  await check("compile");
+  ws.write(dependency, "export const count = ;");
+  await check("compile");
+  ws.write(dependency, "x".repeat(1024 * 1024));
+  await check("limit");
+  const sentinel = join(ws.path, "should-never-run");
+  ws.write(dependency, `Bun.write(${JSON.stringify(sentinel)},"ran"); export const count=3`);
+  const proposal = await ws.stage("panel", board(2), first.activation);
+  expect(await ws.call("board")).toBe(1);
+  await ws.activate(proposal);
+  expect(await ws.call("board")).toBe(2);
+  expect(existsSync(sentinel)).toBe(false);
+});
+
+// spec: DMN-1798
+test("the staged graph covers cycles, equal-size edits, import precedence, and deleted modules", async () => {
+  const ws = workspace();
+  await ws.start();
+  const first = (await ws.toolCatalog()).activation;
+  const entry = join(ws.path, "board.tsx");
+  const rows = join(ws.path, "rows.ts");
+  const original = 'import "./board"; export const count=1';
+  ws.write(entry, 'import {count} from "./rows";export default ()=><b>{count}</b>');
+  ws.write(rows, original);
+  const stage = () =>
+    ws.stage("board", 'ctx.methods.define("board",()=>1);ctx.widgets.define("review","board.tsx")', first);
+  const edited = await stage();
+  const before = statSync(rows);
+  ws.write(rows, original.replace("1", "2"));
+  utimesSync(rows, before.atime, before.mtime);
+  expect((await rejection(ws.activate(edited))).code).toBe("conflict");
+  const shadowed = await stage();
+  ws.write(join(ws.path, "rows.tsx"), original);
+  expect((await rejection(ws.activate(shadowed))).code).toBe("conflict");
+  const deleted = await stage();
+  unlinkSync(entry);
+  expect((await rejection(ws.activate(deleted))).code).toBe("conflict");
+  expect((await ws.toolCatalog()).activation).toBe(first);
+  expect((await rejection(ws.call("board"))).code).toBe("not_found");
+});
+
+// spec: DMN-1798
+test("only retained registrations consume the staged widget preview budget", async () => {
+  const ws = workspace();
+  await ws.start();
+  const first = (await ws.toolCatalog()).activation;
+  const stage = (body: string) => ws.stage("test", body, first);
+  const limit = await rejection(stage('for(let i=0;i<65;i++)ctx.widgets.define("board"+i,"board"+i+".ts")'));
+  expect(limit.details).toMatchObject({ stage: "widget", reason: "limit" });
+  ws.write(join(ws.path, "board.ts"), `${'import "./row";'.repeat(1025)}export default ()=>null`);
+  ws.write(join(ws.path, "row.ts"), 'export const row="done"');
+  const imports = await rejection(stage('ctx.widgets.define("board","board.ts")'));
+  expect(imports.details).toMatchObject({ stage: "widget", reason: "limit" });
+  const proposal = await stage('await ctx.widgets.define("board","missing.ts")();ctx.methods.define("check",()=>true)');
+  await ws.activate(proposal);
+  expect(await ws.call("check")).toBe(true);
 });

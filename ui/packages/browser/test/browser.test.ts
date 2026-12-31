@@ -8,17 +8,21 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { withBrowserFonts } from "../../../test/browser-fonts.ts";
 import type { AgentToolDefinition, ToolResult, ToolRunCall } from "../../daemon/src/workspace/api.ts";
 import { agents, callTool, newThread, stateOf } from "../../daemon/test/agents/support.ts";
 import { within } from "../../daemon/test/kernel/support.ts";
 import browser, { type BrowserOptions, NO_CHROMIUM } from "../src/index.ts";
-import { findChromium } from "../src/launch.ts";
+import { failedStart, findChromium } from "../src/launch.ts";
 import { ACTIONS } from "../src/tool.ts";
 import type { TabInfo } from "../src/widget/tab.ts";
 
 const chromium = findChromium();
 /** Off Linux the dev shell has no Chromium: the tests needing one skip there without one. On Linux they always run. */
 const noChromium = chromium === undefined && process.platform !== "linux";
+
+// Include the workspace worker that runs the plugin and the separate browser we attach to.
+withBrowserFonts();
 
 const PAGES: Record<string, string> = {
   "/": `<!doctype html><title>Fixture</title><h1>Hello</h1><a href="/next">Next page</a>
@@ -52,21 +56,29 @@ interface Applied {
   tool: AgentToolDefinition | undefined;
   methods: Map<string, (params: unknown) => unknown>;
   widgets: Map<string, string>;
+  stopping(): Promise<void>;
   dispose(): Promise<void>;
 }
 
 /** Applies the plugin with `options` to a context recording its declarations. */
 function applied(options: BrowserOptions): Applied {
   const disposers: (() => unknown)[] = [];
+  const stopping: (() => void | Promise<void>)[] = [];
   const result: Applied = {
     tool: undefined,
     methods: new Map(),
     widgets: new Map(),
+    async stopping() {
+      await Promise.all(stopping.map((listener) => listener()));
+    },
     async dispose() {
       for (const dispose of disposers.splice(0)) await dispose();
     },
   };
   const ctx = {
+    on: (event: string, listener: () => void | Promise<void>) => {
+      if (event === "daemon/stopping") stopping.push(listener);
+    },
     effect: (execute: () => () => unknown) => disposers.push(execute()),
     agents: {
       tool: (definition: AgentToolDefinition) => {
@@ -92,15 +104,13 @@ function textOf(result: ToolResult): string {
 }
 
 /** The pids of the Chromium processes this plugin started (their profile is one of its temporary folders). */
-function startedChromiums(): number[] {
+function startedChromiums(only: "group" | "watchdog" = "group"): number[] {
   return readdirSync("/proc").flatMap((entry) => {
     if (!/^\d+$/.test(entry)) return [];
     try {
-      return /\0--user-data-dir=[^\0]*\/omfp-browser-[A-Za-z0-9]{6}\0/.test(
-        readFileSync(`/proc/${entry}/cmdline`, "utf8"),
-      )
-        ? [Number(entry)]
-        : [];
+      const arguments_ = readFileSync(`/proc/${entry}/cmdline`, "utf8");
+      if (only === "watchdog" && !arguments_.includes("\0omfp-browser\0")) return [];
+      return /\0--user-data-dir=[^\0]*\/omfp-browser-[A-Za-z0-9]{6}\0/.test(arguments_) ? [Number(entry)] : [];
     } catch {
       return [];
     }
@@ -144,6 +154,61 @@ test("without a Chromium the plugin declares nothing and logs one warning", () =
     warn.mockRestore();
   }
 });
+
+// spec: AGT-419
+test("a failed browser start retains the cause even if cleanup also fails", async () => {
+  const start = new Error("no endpoint");
+  const cleanup = new Error("profile still busy");
+  await expect(failedStart(start, async () => {})).rejects.toBe(start);
+  const failure = await failedStart(start, async () => {
+    throw cleanup;
+  }).catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(AggregateError);
+  if (!(failure instanceof AggregateError)) throw failure;
+  expect(failure.errors[0]).toBe(start);
+  expect(failure.errors[1]).toBe(cleanup);
+  expect(failure.message).toContain("cleanup");
+});
+
+// spec: AGT-419, DMN-1227
+test("stopping during discovery or handshake ends the call and a stale tool cannot reconnect", async () => {
+  for (const [protocol, end] of [
+    ["http:", "stopping"],
+    ["ws:", "dispose"],
+  ] as const) {
+    const request = Promise.withResolvers<void>();
+    const reply = Promise.withResolvers<Response>();
+    let requests = 0;
+    const endpoint = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch() {
+        requests++;
+        request.resolve();
+        return reply.promise;
+      },
+    });
+    const url = new URL(endpoint.url);
+    url.protocol = protocol;
+    const plugin = applied({ connect: url.origin });
+    const open = () => act(plugin, { action: "open", url: "about:blank" });
+    try {
+      const opening = open().catch((error: unknown) => error);
+      await within("the plugin to ask for the DevTools endpoint", request.promise);
+      await within("the plugin to stop", plugin[end]());
+      // Still no reply. The plugin has to cancel its own request.
+      const failure = await within("the pending call to end with the plugin", opening, () => end, 2_000);
+      expect(failure instanceof Error ? failure.message : undefined).toContain("browser plugin");
+      reply.resolve(new Response(null, { status: 503 }));
+      await expect(open()).rejects.toThrow("browser plugin");
+      expect(requests).toBe(1);
+    } finally {
+      reply.resolve(new Response(null, { status: 503 }));
+      await plugin.dispose();
+      await endpoint.stop(true);
+    }
+  }
+}, 12_000);
 
 describe.skipIf(noChromium)("with Chromium", () => {
   // spec: AGT-417, AGT-418, AGT-419
@@ -241,6 +306,7 @@ describe.skipIf(noChromium)("with Chromium", () => {
       const pages = async () =>
         ((await (await fetch(`${address}/json/list`)).json()) as { url: string }[]).map((page) => page.url);
       expect(await pages()).toContain(`${origin}/next`);
+      await plugin.stopping();
       await plugin.dispose();
       await within(
         "the plugin's tab to close",
@@ -260,6 +326,8 @@ describe.skipIf(noChromium)("with Chromium", () => {
   // spec-platform: linux
   test("a thread's agent drives the browser of an init file's plugin; the daemon's stop ends it", async () => {
     const before = startedChromiums();
+    let started: number[];
+    let watchdogs: number[];
     const a = await agents({
       ".omfp/init.ts": `import browser from "@omfp/browser";\nexport default (ctx) => {\n  ctx.plugin(browser, { headless: true });\n};\n`,
     });
@@ -279,11 +347,14 @@ describe.skipIf(noChromium)("with Chromium", () => {
       expect(tabs.map(({ title, lastAction }) => ({ title, lastAction }))).toEqual([
         { title: "Fixture", lastAction: "screenshot" },
       ]);
+      started = startedChromiums().filter((pid) => !before.includes(pid));
+      watchdogs = startedChromiums("watchdog").filter((pid) => started.includes(pid));
     } finally {
-      const started = startedChromiums().filter((pid) => !before.includes(pid));
       await a.cleanup();
-      expect(started.length).toBeGreaterThan(0);
-      await gone(started);
     }
+    // The daemon waits for the watchdog. Descendants can still be finishing their exit.
+    expect(watchdogs).toHaveLength(1);
+    expect(startedChromiums("watchdog").filter((pid) => watchdogs.includes(pid))).toEqual([]);
+    await gone(started);
   }, 60_000);
 });

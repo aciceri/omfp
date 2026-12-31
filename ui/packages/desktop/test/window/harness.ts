@@ -13,6 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type Subprocess, spawn } from "bun";
+import { withBrowserFonts } from "../../../../test/browser-fonts.ts";
 import { parseReady } from "../../src/daemon.ts";
 import { Bus } from "../../src/dbus.ts";
 import { Connection } from "../../src/remote.ts";
@@ -79,6 +80,7 @@ let display: string | undefined;
  */
 export function onVirtualDisplay(): void {
   if (!LINUX) return;
+  withBrowserFonts();
   let started: { display: string; stop(): Promise<void> } | undefined;
   beforeAll(async () => {
     started = await startDisplay();
@@ -149,7 +151,10 @@ export async function until<T>(
   for (;;) {
     const value = await Promise.resolve()
       .then(attempt)
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        if (error instanceof CdpClosed) throw error;
+        return undefined;
+      });
     if (value !== undefined && value !== false) return value as T;
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
     await Bun.sleep(100);
@@ -322,12 +327,52 @@ export function shellPid(root: number): number | undefined {
   )?.pid;
 }
 
+/** A page can close itself before the debugger answers the command that closed it. */
+export class CdpClosed extends Error {
+  override name = "CdpClosed";
+  constructor(
+    readonly operation: string,
+    readonly code: number,
+  ) {
+    super(`DevTools closed during ${operation} (WebSocket code ${code}). Check the target before trying again.`);
+  }
+}
+
 export async function cdp(url: string): Promise<Cdp> {
   const socket = new WebSocket(url);
+  let closed: number | undefined;
+  const pending = new Set<(code: number) => void>();
+  const end = (code: number) => {
+    if (closed !== undefined) return;
+    closed = code;
+    for (const fail of pending) fail(code);
+    pending.clear();
+  };
+  socket.onclose = (event) => end(event.code);
+  const wait = async <T>(operation: string, reply: ReturnType<typeof Promise.withResolvers<T>>): Promise<T> => {
+    if (closed !== undefined) throw new CdpClosed(operation, closed);
+    const fail = (code: number) => reply.reject(new CdpClosed(operation, code));
+    pending.add(fail);
+    const timer = setTimeout(
+      () => reply.reject(new Error(`DevTools did not answer ${operation} within 30 seconds`)),
+      30_000,
+    );
+    try {
+      return await reply.promise;
+    } finally {
+      clearTimeout(timer);
+      pending.delete(fail);
+    }
+  };
   const opened = Promise.withResolvers<void>();
   socket.onopen = () => opened.resolve();
-  socket.onerror = () => opened.reject(new Error(`CDP ${url}`));
-  await opened.promise;
+  socket.onerror = () => opened.reject(new Error("Could not open the target's DevTools connection"));
+  try {
+    await wait("connection", opened);
+  } catch (error) {
+    socket.close();
+    throw error;
+  }
   let next = 0;
   const waiting = new Map<number, (frame: { result?: unknown; error?: { message: string } }) => void>();
   const listeners = new Set<(method: string, params: unknown) => boolean>();
@@ -345,13 +390,18 @@ export async function cdp(url: string): Promise<Cdp> {
     }
   };
   const send = async <T = Record<string, unknown>>(method: string, params: unknown = {}): Promise<T> => {
+    if (closed !== undefined) throw new CdpClosed(method, closed);
     const id = ++next;
     const answer = Promise.withResolvers<{ result?: unknown; error?: { message: string } }>();
     waiting.set(id, answer.resolve);
-    socket.send(JSON.stringify({ id, method, params }));
-    const frame = await answer.promise;
-    if (frame.error) throw new Error(`${method}: ${frame.error.message}`);
-    return frame.result as T;
+    try {
+      socket.send(JSON.stringify({ id, method, params }));
+      const frame = await wait(method, answer);
+      if (frame.error) throw new Error(`${method}: ${frame.error.message}`);
+      return frame.result as T;
+    } finally {
+      waiting.delete(id);
+    }
   };
   return {
     send,
@@ -365,16 +415,24 @@ export async function cdp(url: string): Promise<Cdp> {
       if (result.exceptionDetails) throw new Error(`evaluate: ${JSON.stringify(result.exceptionDetails)}`);
       return result.result.value;
     },
-    next<T = Record<string, unknown>>(method: string, match: (params: T) => boolean = () => true): Promise<T> {
+    async next<T = Record<string, unknown>>(method: string, match: (params: T) => boolean = () => true): Promise<T> {
       const heard = Promise.withResolvers<T>();
-      listeners.add((name, params) => {
+      const listener = (name: string, params: unknown) => {
         if (name !== method || !match(params as T)) return false;
         heard.resolve(params as T);
         return true;
-      });
-      return heard.promise;
+      };
+      listeners.add(listener);
+      try {
+        return await wait(method, heard);
+      } finally {
+        listeners.delete(listener);
+      }
     },
-    close: () => socket.close(),
+    close: () => {
+      end(1000);
+      socket.close();
+    },
   };
 }
 

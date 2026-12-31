@@ -1561,3 +1561,74 @@ function GrowingReply({ first, second }: { first: ToolCard; second: ToolCard }) 
     </>
   );
 }
+
+// spec: UI-1782
+test.each(["antigravity.read", "antigravity.execute", "codex.command", "claude.Bash"])(
+  "a failed %s distinguishes missing arguments from an actual empty object on replay",
+  async (name) => {
+    for (const supplied of [false, true]) {
+      const state = replay([
+        {
+          kind: "history",
+          session: { session_id: "local", resumed: true },
+          messages: [
+            {
+              role: "assistant",
+              stopReason: "toolUse",
+              content: [{ type: "toolCall", id: "a1", name, ...(supplied ? { arguments: {} } : {}) }],
+            },
+            {
+              role: "toolResult",
+              toolName: name,
+              toolCallId: "a1",
+              isError: true,
+              content: [{ type: "text", text: "failed" }],
+            },
+          ],
+        },
+      ]);
+      const [call] = cards(state);
+      if (!call) throw new Error("Missing failed tool card");
+      expect(call.status).toBe("failed");
+      const row = await open(call);
+      expect(row.textContent?.includes("Arguments weren’t recorded")).toBe(!supplied);
+      expect(within(row).queryByTestId("tool-args")?.textContent).toBe(supplied ? "{}" : undefined);
+      expect(within(row).getByTestId("tool-result").textContent).toContain("failed");
+      cleanup();
+    }
+  },
+);
+
+// spec: DMN-1776
+test.each(["claude.Agent", "codex.spawnAgent"])(
+  "a reopened %s stays one native card without managed child actions",
+  async (name) => {
+    const state = replay([
+      {
+        kind: "history",
+        session: { session_id: "local", resumed: true },
+        messages: [
+          { role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id: "a1", name }] },
+          {
+            role: "toolResult",
+            toolName: name,
+            toolCallId: "a1",
+            isError: false,
+            content: [{ type: "text", text: "completed" }],
+          },
+          { role: "assistant", content: [{ type: "text", text: "Ready" }] },
+        ],
+      },
+    ]);
+    const all = cards(state);
+    expect(all).toHaveLength(1);
+    const [call] = all;
+    if (!call) throw new Error("Missing the native tool card.");
+    expect(call.status).toBe("succeeded");
+    expect(call.view.kind).toBe("generic");
+    const element = await open(call);
+    expect(element.textContent).toContain(name);
+    expect(element.textContent).toContain("completed");
+    expect(within(element).queryByRole("button", { name: /Stop branch/ })).toBeNull();
+  },
+);

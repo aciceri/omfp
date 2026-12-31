@@ -380,6 +380,8 @@ export function install(k: KernelContext): void {
     }
   });
 
+  k.busy.add(() => [...sessions.values()].some(isRunning));
+
   // Each program and what it started (its process group) gets SIGTERM, then SIGKILL after a grace period; the stop
   // resolves once every program exited and every PTY is closed.
   k.onStop(async () => {

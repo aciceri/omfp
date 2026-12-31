@@ -743,9 +743,10 @@ test("the widget follows the page's navigations and loads, and moves it back and
   // with the page where it was.
   const now = await guest();
   await now.send("Page.enable");
-  const stopped = now.next("Page.frameStoppedLoading");
-  await now.evaluate(`location.href = ${JSON.stringify(daemon.url.replace(/^ws:/, "http:").replace(/api\/ws$/, ""))}`);
-  await stopped;
+  await Promise.all([
+    now.next("Page.frameStoppedLoading"),
+    now.evaluate(`location.href = ${JSON.stringify(daemon.url.replace(/^ws:/, "http:").replace(/api\/ws$/, ""))}`),
+  ]);
   expect(await now.evaluate("location.pathname")).toBe("/two");
   now.close();
   await press("back");

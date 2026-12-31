@@ -96,6 +96,49 @@ test("the kernel answers while a search reads; a newer search of the same caller
   expect((await elsewhere).results).toEqual([{ threadId: small.id, snippet: "the needle is here" }]);
 });
 
+// spec: DMN-076, DMN-2112
+test("replayed text is indexed once per thread and the first snippet survives a fresh lookup", async () => {
+  const { test: daemon, kernel } = await started();
+  const user = client(daemon);
+  const [workspaceId] = await workspaceIds(user);
+  if (workspaceId === undefined) throw new Error("no workspace");
+  const first = "First comet";
+  const second = "Second comet";
+  const owners = [];
+  for (const title of ["one", "two"]) {
+    const thread = await user.call("threads.create", { workspace: { id: workspaceId }, title });
+    const owner = { sessionDir: kernel.threads.require(thread.id).sessionDir, threadId: thread.id, revision: "rev-1" };
+    owners.push(thread.id);
+    writeSession(owner.sessionDir, "2026-01-01_p.jsonl", "p", [
+      messageEntry("u1", null, { role: "user", content: first }),
+      messageEntry("u2", "u1", { role: "user", content: second }),
+      messageEntry("u3", "u2", { role: "user", content: first }),
+    ]);
+    createJournal(owner);
+    using journal = openJournal(owner);
+    await journal.run("native-session-1", async () => {
+      for (const text of [second, first, "First COMET", "Telescope", "Telescope"]) {
+        journal.note({
+          kind: "pi",
+          event: { type: "message_end", message: { role: "assistant", content: [{ type: "text", text }] } },
+        });
+      }
+    });
+  }
+  for (const query of ["comet", "comet", "comet telescope"]) {
+    const { results } = await user.call("threads.search", { query });
+    expect(results.map((hit) => hit.threadId).sort()).toEqual([...owners].sort());
+    expect(results.map((hit) => hit.snippet)).toEqual([first, first]);
+  }
+  using db = new Database(join(kernel.paths.dataDir, INDEX_FILENAME), { readonly: true, strict: true });
+  const indexed = db.query<{ text: string }, [string]>(
+    "SELECT text FROM indexed_messages WHERE thread_id = ? ORDER BY seq",
+  );
+  for (const id of owners) {
+    expect(indexed.all(id).map((row) => row.text)).toEqual([first, second, "First COMET", "Telescope"]);
+  }
+});
+
 // spec: DMN-2112
 test("persistent SQLite FTS5 index searches native journals and Pi sessions, supports multi-term full-text queries, and prunes deleted threads", async () => {
   const { test: daemon, kernel } = await started();

@@ -80,25 +80,32 @@ export async function fingerprintThread(thread: SearchThread): Promise<ThreadFin
   return { fingerprint: parts.join("\0"), modified, jsonlFiles, nativeDb };
 }
 
-/** Reads all user and assistant text chunks from a thread's Pi session files and/or native journal. */
-export async function readThreadTexts(jsonlFiles: readonly string[], nativeDb: string | undefined): Promise<string[]> {
-  const texts: string[] = [];
+/**
+ * Search returns one snippet per thread. Keep the first occurrence of each exact text in reading order.
+ * Replayed blocks cannot improve a match or win a tie. Indexing them repeatedly can hold the SQLite
+ * writer for the duration of a search. Preserve spelling, case and every original journal entry.
+ */
+export async function readThreadTexts(
+  jsonlFiles: readonly string[],
+  nativeDb: string | undefined,
+): Promise<readonly string[]> {
+  const texts = new Set<string>();
   for (const file of jsonlFiles) {
     for await (const entry of entries(file)) {
       if (entry.type !== "message" || typeof entry.message !== "object" || entry.message === null) continue;
       for (const text of extractMessageTexts(entry.message as Record<string, unknown>)) {
-        if (text !== "") texts.push(text);
+        if (text !== "") texts.add(text);
       }
     }
   }
   if (nativeDb !== undefined) {
     readNativeTexts(nativeDb, texts);
   }
-  return texts;
+  return Object.freeze([...texts]);
 }
 
 /** Reads user and assistant text blocks from `<sessionDir>/native.sqlite` (`messages` table), if readable. */
-function readNativeTexts(file: string, out: string[]): void {
+function readNativeTexts(file: string, out: Set<string>): void {
   let db: Database | undefined;
   try {
     db = new Database(file, { readonly: true, strict: true });
@@ -115,7 +122,7 @@ function readNativeTexts(file: string, out: string[]): void {
       }
       if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) continue;
       for (const text of extractMessageTexts(parsed as Record<string, unknown>)) {
-        if (text !== "") out.push(text);
+        if (text !== "") out.add(text);
       }
     }
   } catch {

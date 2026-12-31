@@ -75,8 +75,16 @@ export function install(k: KernelContext): void {
     },
   };
   states.set(k, state);
-  k.workspaces.onRemoved(() => {
-    if (state.sidebarOrder.length) state.publish();
+  // The registry can arrive before the user's declared folders join the native index.
+  k.workspaces.onAdded(({ id }) => {
+    if (state.sidebarOrder.includes(id)) state.publish();
+  });
+  k.workspaces.onRemoved(({ id }) => {
+    if (state.sidebarOrder.includes(id))
+      saveSidebarOrder(
+        k,
+        state.sidebarOrder.filter((key) => key !== id),
+      );
   });
   k.user.onChange(() => state.publish());
 

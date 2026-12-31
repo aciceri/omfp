@@ -69,20 +69,21 @@ test("offline imports and local workspaces share a persistent order without beco
   writeFileSync(tokenFile, "test");
   writeFileSync(
     userInit,
-    `export default ctx=>{for(const name of ["docs","tasks"])ctx.workspaces.remote(name,{machine:"peer",origin:"http://127.0.0.1:1",tokenFile:${JSON.stringify(tokenFile)}});}`,
+    `export default ctx=>{ctx.workspaces.local(${JSON.stringify(join(paths.dir, "outside"))}); for(const name of ["docs","tasks"])ctx.workspaces.remote(name,{machine:"peer",origin:"http://127.0.0.1:1",tokenFile:${JSON.stringify(tokenFile)}});}`,
   );
   const options = { userInit, workspaceHost: new URL("../../src/hosts/workspace.ts", import.meta.url) };
   const first = await started(options, paths);
   const user = client(first);
   const [one, two] = (await user.call("settings.get", {})).remoteIndexes ?? [];
-  const [alpha, beta] = (await user.call("workspaces.list", {})).workspaces;
-  if (!one || !two || !alpha || !beta) throw new Error("Missing sections");
+  const [alpha, beta, outside] = (await user.call("workspaces.list", {})).workspaces;
+  if (!one || !two || !alpha || !beta || !outside) throw new Error("Missing sections");
   await user.call("workspaces.reorder", { workspaceId: two, beforeId: beta.id });
-  expect((await user.call("settings.get", {})).remotePositions).toEqual({ [two]: 1, [one]: 3 });
+  expect((await user.call("settings.get", {})).remotePositions).toEqual({ [two]: 1, [one]: 4 });
   await user.call("workspaces.reorder", { workspaceId: beta.id, beforeId: two });
   await user.call("workspaces.reorder", { workspaceId: alpha.id, beforeId: one });
-  expect(await names(user)).toEqual(["beta", "alpha"]);
-  expect((await user.call("settings.get", {})).remotePositions).toEqual({ [two]: 1, [one]: 3 });
+  await user.call("workspaces.reorder", { workspaceId: outside.id, beforeId: beta.id });
+  expect(await names(user)).toEqual(["outside", "beta", "alpha"]);
+  expect((await user.call("settings.get", {})).remotePositions).toEqual({ [two]: 2, [one]: 4 });
   expect(
     await failure(user.call("workspaces.reorder", { workspaceId: one, beforeId: "remote.index.unknown" })),
   ).toMatchObject({ error: { code: "not_found" } });
@@ -93,10 +94,15 @@ test("offline imports and local workspaces share a persistent order without beco
   await first.stop();
   running.splice(running.indexOf(first), 1);
   const again = client(await started(options, paths));
+  expect(await names(again)).toEqual(["outside", "beta", "alpha"]);
+  again.subscribe(INDEX_TOPIC);
+  await until(again, "the index", (model) => model.topic(INDEX_TOPIC)?.sync.kind === "live");
+  expect(again.model.index.settings.remotePositions).toEqual({ [two]: 2, [one]: 4 });
+  await again.call("workspaces.remove", { workspaceId: outside.id });
+  expect(again.model.index.settings.remotePositions).toEqual({ [two]: 1, [one]: 3 });
+  await again.call("workspaces.reload_init", {});
+  expect(await names(again)).toEqual(["beta", "alpha", "outside"]);
   expect((await again.call("settings.get", {})).remotePositions).toEqual({ [two]: 1, [one]: 3 });
-  expect(await names(again)).toEqual(["beta", "alpha"]);
-  await again.call("workspaces.remove", { workspaceId: beta.id });
-  expect((await again.call("settings.get", {})).remotePositions).toEqual({ [two]: 0, [one]: 2 });
 }, 15000);
 
 async function names(user: Client): Promise<string[]> {

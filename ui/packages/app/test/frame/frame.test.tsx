@@ -789,7 +789,7 @@ test("an offline imported header moves among local workspaces with keys without 
   client.indexEvents({ kind: "settings_changed", settings: { ...settings, remotePositions: { [method]: 0 } } });
   flush();
   expect(order()).toEqual([method, "w1", "w2"]);
-  expect(document.activeElement).toBe(header);
+  expect(document.activeElement === header).toBe(true);
   expect(client.callsTo("threads.reorder")).toHaveLength(0);
 });
 

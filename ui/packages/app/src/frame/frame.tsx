@@ -246,7 +246,7 @@ export function Frame({
     peer ? { ...init.bindings, user: peer.user } : init.bindings,
   );
   const [whichKey] = useState(() => new WhichKeyState());
-  useKeymap(bindings, now, keyTimers, whichKey, remote !== undefined || peer?.offline === true);
+  useKeymap(bindings, now, keyTimers, whichKey, peer ? "peer" : remote ? "local" : "only", peer?.offline === true);
   const [selectedThread] = useWindowState(SELECTED_THREAD);
   const welcome = useWelcome(selectedThread, !standalone);
   const focused = useWindowFocus(hasFocus);
@@ -263,10 +263,7 @@ export function Frame({
   });
   // The page's title names the thread, else the view shown (UI-1230): the desktop shell titles its window with it.
   const selectedSummary = useThreadSummary(selectedThread);
-  useDocumentTitle(
-    remote?.name ?? (selectedSummary === undefined ? undefined : displayTitle(selectedSummary)),
-    workspaceId === undefined ? undefined : view?.title,
-  );
+
   const appRef = useRef<HTMLDivElement>(null);
   const asideRef = useRef<HTMLElement>(null);
   // The frame's own width picks the layout (UI-200); a short touch screen is a phone (UI-414).
@@ -276,7 +273,6 @@ export function Frame({
   const [, setLayout] = useWindowState(FRAME_LAYOUT);
   useLayoutEffect(() => setLayout(breakpoint), [breakpoint, setLayout]);
   const revealColumn = useRevealColumn(breakpoint);
-  useVisualViewport(breakpoint);
   const [leftOpen] = useWindowState(LEFT_OPEN);
   // A view's app (UI-1009) shows its view alone: no left column, no view tabs, no thread in the mode line; a full one
   // (UI-1021) shows all of them.
@@ -329,7 +325,13 @@ export function Frame({
             data-layout={breakpoint}
             data-launching={(launching && !launched) || undefined}
           >
-            {!peer && <DocumentTheme />}
+            {!peer && (
+              <DocumentTheme
+                breakpoint={breakpoint}
+                thread={remote?.name ?? (selectedSummary === undefined ? undefined : displayTitle(selectedSummary))}
+                view={workspaceId === undefined || remote ? undefined : view?.title}
+              />
+            )}
             <ConnectionBanner />
             {standalone && (
               <nav className="omfp-banner" aria-label={strings.shell.standalone.navigation}>
@@ -521,7 +523,7 @@ export function Frame({
             />
             {!peer && <ViewAppCommand view={view} />}
             <PaneCommands />
-            {!remote && <ContextMenuLayer />}
+            <ContextMenuLayer peer={!!peer} />
             <Notifier port={notifications} hasFocus={hasFocus} focusWindow={focusWindow} />
             <PushCommand push={push} />
             {!standalone && <AgentFiles />}
@@ -536,7 +538,17 @@ export function Frame({
   );
 }
 
-function DocumentTheme() {
+function DocumentTheme({
+  breakpoint,
+  thread,
+  view,
+}: {
+  breakpoint: ReturnType<typeof useFrameBreakpoint>;
+  thread: string | undefined;
+  view: string | undefined;
+}) {
+  useDocumentTitle(thread, view);
+  useVisualViewport(breakpoint);
   useAppearance();
   useUserTheme();
   return null;
@@ -803,6 +815,7 @@ function useKeymap(
   now: () => number,
   timers: KeyTimers,
   whichKey: WhichKeyState,
+  scope: "peer" | "local" | "only",
   disabled: boolean,
 ): void {
   const { commands } = useHost();
@@ -815,16 +828,26 @@ function useKeymap(
       whichKey: { timers, show: (pending) => whichKey.set(pending) },
     });
     const { cancel } = handler;
-    document.addEventListener("keydown", handler);
+    const keydown = (event: KeyboardEvent) => {
+      // With no focused element, chords belong to the visible conversation.
+      const target = event.target;
+      const inPeer =
+        target === document.body ||
+        target === document ||
+        (target instanceof Element && !!target.closest(".omfp-peer"));
+      if (scope === "only" || (scope === "peer") === inPeer) handler(event);
+      else cancel();
+    };
+    document.addEventListener("keydown", keydown);
     document.addEventListener("pointerdown", cancel, true);
     window.addEventListener("blur", cancel);
     return () => {
-      document.removeEventListener("keydown", handler);
+      document.removeEventListener("keydown", keydown);
       document.removeEventListener("pointerdown", cancel, true);
       window.removeEventListener("blur", cancel);
       cancel();
     };
-  }, [bindings, commands, now, timers, whichKey, disabled]);
+  }, [bindings, commands, now, timers, whichKey, scope, disabled]);
 }
 
 interface SafetyNetProps {

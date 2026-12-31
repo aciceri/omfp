@@ -35,13 +35,9 @@ function snapshot(method: string, row: RemoteWorkspaceIndex, previous?: ImportRo
   }
   const url = new URL(row.origin);
   const loopback = /^(localhost|127(?:\.\d{1,3}){3}|\[::1\])$/.test(url.hostname);
-  if (
-    url.origin !== row.origin ||
-    url.origin === location.origin ||
-    !(url.protocol === "https:" || (url.protocol === "http:" && loopback))
-  )
+  if (url.origin !== row.origin || !(url.protocol === "https:" || (url.protocol === "http:" && loopback)))
     return undefined;
-  // A reloaded declaration starts with an empty index. Keep the frame inert while it reconnects,
+  // A reloaded declaration starts with an empty index. Retain the last sidebar list while it reconnects,
   // but not after the peer confirms that the workspace is gone or access was refused.
   if (previous && !row.online && !row.workspaceId && !row.reason)
     return { ...previous, machine: row.machine, online: false };
@@ -110,9 +106,7 @@ export function useRemoteWorkspaces(enabled: boolean) {
     if (target && !current) setTarget(undefined);
   }, [target, current, setTarget]);
   const states = useRef(new Map<string, WindowStore>());
-  useEffect(() => {
-    for (const method of states.current.keys()) if (!methods?.includes(method)) states.current.delete(method);
-  }, [methods]);
+  // A temporary loss of the user registry must not erase drafts during this window's lifetime.
   return { imports, current, states: states.current };
 }
 
@@ -134,6 +128,7 @@ export function RemotePanel({
   const [target, setTarget] = useWindowState(REMOTE_TARGET);
   const [, setOpen] = useWindowState(LEFT_OPEN);
   const [peer, setPeer] = useState<OmfpHost>();
+  const connected = useConnection().kind === "connected";
   const method = row.method;
   useLayoutEffect(() => {
     if (!openPeer) return;
@@ -171,7 +166,7 @@ export function RemotePanel({
       </div>
       {peer ? (
         <OmfpProvider host={peer}>
-          <PeerView online={row.online}>{children}</PeerView>
+          <PeerView online={connected}>{children}</PeerView>
         </OmfpProvider>
       ) : (
         <div data-testid="remote-workspace" inert={!row.online} />
@@ -182,6 +177,7 @@ export function RemotePanel({
 
 function PeerView({ online, children }: { online: boolean; children: (offline: boolean) => ReactNode }) {
   const live = useSnapshot((s) => s.connection.kind === "connected" && indexLive(s));
+  // The sidebar projection may restart on reload while this session remains live.
   const offline = !online || !live;
   return (
     <div className="omfp-peer" data-testid="remote-workspace" inert={offline}>

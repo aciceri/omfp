@@ -234,6 +234,73 @@ function select(test: { host: OmfpHost; flush: () => void }, threadId: string | 
   test.flush();
 }
 
+// spec: UI-1727, UI-1728
+test("a local row keeps its own menu and keys while a peer with matching ids is open", async () => {
+  const peer = testHost();
+  peer.client.connected();
+  peer.client.index({ workspaces: [workspace("w1")], threads });
+  peer.client.views("w1", {});
+  peer.flush();
+  const { client, flush, host } = inWorkspace({}, { openPeer: () => ({ host: peer.host, close: () => {} }) });
+  client.answers.set("user.call", () => imported);
+  client.index({
+    workspaces: [workspace("w1")],
+    threads,
+    settings: { ...FLAVOR_SETTINGS, remoteIndexes: ["remote.index.example"] },
+  });
+  flush();
+  fireEvent.click(await screen.findByText("Publish"));
+  const row = screen.getAllByTestId("thread-row")[0];
+  if (!row) throw new Error("Missing local thread");
+  fireEvent.contextMenu(row, { clientX: 5, clientY: 5 });
+  await userEvent.setup().click(within(screen.getByTestId("context-menu")).getByText("Archive"));
+  await waitFor(() => expect(client.callsTo("threads.archive")).toHaveLength(1));
+  expect(peer.client.callsTo("threads.archive")).toHaveLength(0);
+  expect(screen.getByTestId("remote-workspace")).toBeDefined();
+  await act(async () => {
+    row.focus();
+    fireEvent.keyDown(row, { key: "j", code: "KeyJ", altKey: true });
+  });
+  expect(host.window.get(SELECTED_THREAD)).toBeDefined();
+  expect(screen.queryByTestId("remote-workspace")).toBeNull();
+});
+
+// spec: UI-1728
+test("a live native session stays interactive while the import index reloads", async () => {
+  const peer = testHost();
+  peer.client.connected();
+  peer.client.index({ workspaces: [workspace("w1")], threads });
+  peer.client.views("w1", {});
+  peer.flush();
+  let poll!: () => void;
+  const { client, flush } = inWorkspace(
+    {},
+    { openPeer: () => ({ host: peer.host, close: () => {} }) },
+    {
+      filePoll: (cb) => {
+        poll = cb;
+        return () => {};
+      },
+    },
+  );
+  client.answers.set("user.call", () => imported);
+  client.index({
+    workspaces: [workspace("w1")],
+    threads,
+    settings: { ...FLAVOR_SETTINGS, remoteIndexes: ["remote.index.example"] },
+  });
+  flush();
+  fireEvent.click(await screen.findByText("Publish"));
+  const panel = screen.getByTestId("remote-workspace");
+  client.answers.set("user.call", () => ({ ...imported, online: false, threads: [] }));
+  await act(async () => poll());
+  expect(panel.hasAttribute("inert")).toBe(false);
+  peer.client.model.setConnection({ kind: "reconnecting", attempt: 1, retryInMs: 1000, error: "lost" });
+  peer.client.notify();
+  peer.flush();
+  expect(panel.hasAttribute("inert")).toBe(true);
+});
+
 // spec: UI-1727
 test("a remote workspace has a native host even for a colliding thread id", async () => {
   const events: string[] = [];

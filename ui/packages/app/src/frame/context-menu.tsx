@@ -147,7 +147,7 @@ function elementPoint(element: Element): { x: number; y: number } {
 }
 
 /** The window's context menu: listens to the page, holds the open menu and registers `menu.open`. */
-export function ContextMenuLayer(): ReactNode {
+export function ContextMenuLayer({ peer = false }: { peer?: boolean }): ReactNode {
   const host = useHost();
   const urls = useUrlActions();
   const [open, setOpen] = useState<OpenMenu | undefined>(undefined);
@@ -187,7 +187,9 @@ export function ContextMenuLayer(): ReactNode {
   useEffect(() => {
     /** The pointer of the last press, for engines whose `contextmenu` is no `PointerEvent` (Firefox). */
     let lastPointer = "";
+    const owns = (event: Event) => peer === (event.target instanceof Element && !!event.target.closest(".omfp-peer"));
     const onContextMenu = (event: MouseEvent) => {
+      if (!owns(event)) return;
       if (event.defaultPrevented || !(event.target instanceof Element)) {
         return;
       }
@@ -228,6 +230,7 @@ export function ContextMenuLayer(): ReactNode {
     };
     // A right click in a native web view's page (UI-1007): the window's script dispatches it on the placeholder.
     const onPageMenu = (event: Event) => {
+      if (!owns(event)) return;
       const menu = webViewMenuOf(event);
       if (menu !== undefined) {
         place(pageItems(urls, menu), menu.x, menu.y);
@@ -241,7 +244,7 @@ export function ContextMenuLayer(): ReactNode {
       document.removeEventListener("pointerdown", onPointerDown, { capture: true });
       document.removeEventListener(WEB_VIEW_MENU_EVENT, onPageMenu);
     };
-  }, [host, urls, place, show]);
+  }, [host, urls, place, show, peer]);
 
   useCommand({
     id: "menu.open",

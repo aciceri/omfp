@@ -815,24 +815,79 @@ export type ReleaseStatus = {
   web: string | null;
 };
 
+/** Where a release's program came from, as `omfp evolve` established it (PRT-758). */
+export type ReleaseSource = {
+  /** The commit the release was made from; `null` for a folder that was no checkout. */
+  commit: string | null;
+  /** Whether the installation's trunk contained that commit, with nothing edited beside it. `false` is a trial. */
+  landed: boolean;
+};
+
 /** A version of omfp made over the installed one (D-41). */
 export type ReleaseInfo = {
   /** ISO 8601. */
   createdAt: string;
   id: string;
+  /** Absent for a release made where no trunk is named, and for one made before releases said it (PRT-758). */
+  source?: ReleaseSource;
   title: string;
 };
 
-/** Result of `releases.list`, `releases.apply` and `releases.undo` (PRT-671). */
+/** What became of a head of the trunk on this installation (PRT-756). */
+export type TrunkOutcome =
+  /** The release holding the head's program was applied: it runs, or waits for its restart. */
+  | { kind: "applied"; release: string }
+  /** The installed version is that head. */
+  | { kind: "installation" }
+  /** The head makes no release over this installation: a full install is due, or its sources do not pass. */
+  | { kind: "blocked"; reason: string }
+  /** It failed otherwise; after three attempts it is left until the head or the installation changes. */
+  | { kind: "failed"; attempts: number; reason: string };
+
+/** How the daemon follows the trunk its installation names (D-43, PRT-756). */
+export type TrunkStatus =
+  | {
+      kind: "following";
+      /** When `head` was dealt with, ISO 8601; `null` before the first. */
+      at: string | null;
+      /** Why the trunk could not be read at the last look; `null` when it could, and before the first look. */
+      error: string | null;
+      /** The last head of the trunk dealt with, a commit; `null` before the first. */
+      head: string | null;
+      outcome: TrunkOutcome | null;
+      ref: string;
+      /** The trunk's address, without a name or password it may hold. */
+      url: string;
+    }
+  /** `installation.json` does not fit: nothing is followed until it is corrected. */
+  | { kind: "misconfigured"; problem: string };
+
+/** The installed version beside the one that runs, as the last look found it (PRT-757). */
+export type InstallationStatus = {
+  /** The digest of the installation the installed command names; `null` when it did not say. */
+  installed: string | null;
+  /** The digest of the installation this daemon was started from. */
+  launched: string;
+  /** Whether the daemon leaves for the installed one once nothing runs. */
+  pending: boolean;
+  /** Why nothing is adopted, in words; `null` when nothing stands in the way. */
+  problem: string | null;
+};
+
+/** Result of `releases.list`, `releases.apply`, `releases.undo` and `releases.follow` (PRT-671). */
 export type ReleasesState = {
   /** The release chosen; `null` is the installed version. */
   current: string | null;
+  /** Present once a daemon run as a service has asked its installed command (PRT-757). */
+  installation?: InstallationStatus;
   /** Where `releases.undo` goes; `null` is the installed version. */
   previous: string | null;
   /** The release last taken back because it did not run. */
   problem: { message: string; release: string } | null;
   /** The newest first. */
   releases: ReleaseInfo[];
+  /** Present where the installation's own daemon finds an `installation.json` (PRT-756). */
+  trunk?: TrunkStatus;
   /** Whether `current` still waits for the daemon's restart. */
   waiting: boolean;
 };

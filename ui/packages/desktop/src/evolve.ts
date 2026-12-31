@@ -8,8 +8,9 @@
  */
 
 import { join, resolve } from "node:path";
-import type { ReleasesState } from "@omfp/protocol";
+import type { InstallationStatus, ReleasesState, TrunkStatus } from "@omfp/protocol";
 import { checkoutAt, evolve, NotReleased } from "../../daemon/src/releases/evolve.ts";
+import { ATTEMPTS } from "../../daemon/src/releases/follow.ts";
 import { type ManifestRead, readManifest, shown, type Trunk } from "../../daemon/src/releases/installation.ts";
 import type { Source } from "../../daemon/src/releases/store.ts";
 import { treeDigest } from "../../daemon/src/releases/tree.ts";
@@ -134,6 +135,37 @@ async function nameOf(checkout: string): Promise<string> {
   return "Local changes";
 }
 
+/** How the daemon follows its trunk, for `--list` (DMN-2144): one line, and one more when the trunk was not read. */
+export function describeTrunk(trunk: TrunkStatus): string[] {
+  if (trunk.kind === "misconfigured") return [trunk.problem];
+  const follows = `It follows the trunk ${trunk.url} ${trunk.ref}`;
+  const head = trunk.head === null ? "" : `its head ${short(trunk.head)}`;
+  const unread = trunk.error === null ? [] : [`The trunk could not be read at the last look: ${trunk.error}`];
+  if (trunk.outcome === null) return [`${follows}, which it has not looked at yet.`, ...unread];
+  switch (trunk.outcome.kind) {
+    case "applied":
+      return [`${follows}: ${head} is release ${trunk.outcome.release}.`, ...unread];
+    case "installation":
+      return [`${follows}: ${head} is the installed version.`, ...unread];
+    case "blocked":
+      return [`${follows}: ${head} makes no release here. ${trunk.outcome.reason}`, ...unread];
+    case "failed":
+      return [
+        `${follows}: ${head} failed ${trunk.outcome.attempts} of ${ATTEMPTS} times. ${trunk.outcome.reason}`,
+        ...unread,
+      ];
+  }
+}
+
+/** What the installed version is to the daemon, for `--list` (DMN-2144): a line only when there is something to say. */
+export function describeInstallation(installation: InstallationStatus): string[] {
+  if (installation.problem !== null) return [installation.problem];
+  if (!installation.pending || installation.installed === null) return [];
+  return [
+    `Another installation is installed (${short(installation.installed)} beside ${short(installation.launched)}): omfp moves to it once nothing is running.`,
+  ];
+}
+
 function describe(state: ReleasesState): string {
   const named = (id: string | null) =>
     id === null
@@ -169,9 +201,17 @@ export async function runEvolve(command: EvolveCommand): Promise<number> {
   }
   if (command.mode === "list") {
     const state = await call("releases.list", {});
-    for (const { id, title } of state.releases) console.log(`${id === state.current ? "*" : " "} ${id}  ${title}`);
+    for (const { id, title, source } of state.releases) {
+      // A release of code that is on no trunk is a trial (DMN-2139).
+      const trial = source?.landed === false ? "  (unlanded: a trial)" : "";
+      console.log(`${id === state.current ? "*" : " "} ${id}  ${title}${trial}`);
+    }
     console.log(describe(state));
     if (state.problem !== null) console.log(`${state.problem.release} was taken back: ${state.problem.message}`);
+    for (const line of state.trunk === undefined ? [] : describeTrunk(state.trunk)) console.log(line);
+    for (const line of state.installation === undefined ? [] : describeInstallation(state.installation)) {
+      console.log(line);
+    }
     return 0;
   }
   const checkout = await checkoutAt(command.checkout ?? process.cwd());

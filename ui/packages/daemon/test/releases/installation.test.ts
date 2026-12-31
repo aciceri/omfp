@@ -135,7 +135,7 @@ test("a host is known by its short lower-case name, and ~/ is the home folder", 
   expect(installedFor(manifest({ installed: {} }), "constructor", "/home/me")).toBeUndefined();
 });
 
-// spec: DMN-2134
+// spec: DMN-2134, PRT-756
 test("an address is shown without the name and password it may hold", () => {
   expect(shown("https://someone:hunter2@example.com/omfp.git")).toBe("https://example.com/omfp.git");
   expect(shown("ssh://git@example.com:2222/omfp.git")).toBe("ssh://example.com:2222/omfp.git");

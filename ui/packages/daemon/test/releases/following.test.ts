@@ -22,6 +22,7 @@ import {
   type Source,
 } from "../../src/releases/store.ts";
 import { logicDigest, treeDigest } from "../../src/releases/tree.ts";
+import type { TrunkRepository } from "../../src/releases/trunk.ts";
 import { removeDir, type TestDaemon, testDaemon, within } from "../kernel/support.ts";
 import { clone, commit, git, push, trunk } from "./repo.ts";
 import { type Installation, installation, page } from "./support.ts";
@@ -64,7 +65,7 @@ async function staged(
 }
 
 /** An installation whose config folder names a trunk, and a daemon of it. */
-async function start(options: { own?: boolean; manifest?: string | null } = {}) {
+async function start(options: { own?: boolean; manifest?: string | null; trunk?: TrunkRepository } = {}) {
   const at = installation();
   const from = trunk();
   made.push(from.dir);
@@ -118,7 +119,11 @@ async function start(options: { own?: boolean; manifest?: string | null } = {}) 
       releases: {
         launched: { baseUi: at.ui, baseWeb: at.web, base: await treeDigest(at.ui), release: null },
         restart: () => restarts++,
-        following: { own: options.own ?? true, evolve: make },
+        following: {
+          own: options.own ?? true,
+          evolve: make,
+          ...(options.trunk === undefined ? {} : { trunk: () => options.trunk as TrunkRepository }),
+        },
       },
     },
     { dir: at.dir, dataDir: at.dataDir, workspaces: [] },
@@ -452,4 +457,97 @@ test("`releases.follow` answers as `releases.list` once the head was dealt with,
   expect(first).toEqual(second);
   expect(first).toEqual(await daemon.call("releases.list"));
   expect(first).toMatchObject({ current: daemon.state().current, waiting: false, problem: null });
+});
+
+// spec: PRT-756, PRT-758
+test("`releases.list` says how the trunk is followed, and where each release came from", async () => {
+  const daemon = await start();
+  const head = git(daemon.from.checkout, "rev-parse", "HEAD");
+  const following = { kind: "following", url: daemon.from.url, ref: "main" };
+  expect(await daemon.call("releases.list")).toMatchObject({
+    trunk: { ...following, head: null, at: null, outcome: null, error: null },
+  });
+
+  daemon.clock.advance(1_000);
+  await daemon.call("releases.follow");
+  const one = daemon.state().current ?? "";
+  expect(await daemon.call("releases.list")).toMatchObject({
+    releases: [{ id: one, source: { commit: head, landed: true } }],
+    trunk: {
+      ...following,
+      head,
+      at: "1970-01-01T00:00:01.000Z",
+      outcome: { kind: "applied", release: one },
+      error: null,
+    },
+  });
+
+  // A trial beside it says that it is one; a release nobody measured says nothing.
+  const plain = join(daemon.from.dir, "plain");
+  cpSync(join(daemon.from.checkout, "ui"), join(plain, "ui"), { recursive: true });
+  writeFileSync(join(plain, "ui/packages/app/index-html.ts"), "// edited");
+  const trial = await staged(daemon.at, plain, "a trial", 2_000, { commit: null, landed: false });
+  writeFileSync(join(plain, "ui/packages/app/index-html.ts"), "// edited again");
+  const unmeasured = await staged(daemon.at, plain, "unmeasured", 3_000);
+  const listed = (await daemon.call("releases.list")) as { releases: { id: string; source?: unknown }[] };
+  expect(listed.releases.find(({ id }) => id === trial.id)?.source).toEqual({ commit: null, landed: false });
+  const bare = listed.releases.find(({ id }) => id === unmeasured.id);
+  expect(bare !== undefined && "source" in bare).toBe(false);
+
+  // The trunk goes away: the last head stays what it was, and the reason is told until the trunk answers again.
+  const hidden = `${daemon.from.url}.hidden`;
+  cpSync(daemon.from.url, hidden, { recursive: true });
+  rmSync(daemon.from.url, { recursive: true });
+  const unread = (await daemon.call("releases.follow")) as { trunk: { head: string; error: string } };
+  expect(unread.trunk.head).toBe(head);
+  expect(unread.trunk.error).toContain("trunk.git");
+  cpSync(hidden, daemon.from.url, { recursive: true });
+  expect(await daemon.call("releases.follow")).toMatchObject({ trunk: { head, error: null } });
+});
+
+// spec: PRT-756
+test("`releases.list` tells a head that makes no release, one that fails, and a manifest that does not fit", async () => {
+  const daemon = await start();
+  daemon.making.fails = new NotReleased("These sources need other dependencies.");
+  expect(await daemon.call("releases.follow")).toMatchObject({
+    trunk: { kind: "following", outcome: { kind: "blocked", reason: "These sources need other dependencies." } },
+  });
+  daemon.land(WINDOWS_ONLY, "new windows");
+  daemon.making.fails = new Error("the disk is full");
+  await daemon.call("releases.follow");
+  expect(await daemon.call("releases.follow")).toMatchObject({
+    trunk: { kind: "following", outcome: { kind: "failed", reason: "the disk is full", attempts: 2 } },
+  });
+
+  writeFileSync(join(daemon.configDir, MANIFEST), "{");
+  expect(await daemon.call("releases.list")).toMatchObject({
+    trunk: { kind: "misconfigured", problem: `${MANIFEST} is not followed: it is not valid JSON.` },
+  });
+
+  for (const silent of [await start({ own: false }), await start({ manifest: null })]) {
+    const listed = (await silent.call("releases.list")) as object;
+    expect("trunk" in listed).toBe(false);
+    expect("installation" in listed).toBe(false);
+  }
+});
+
+// spec: PRT-756
+test("the trunk's address is told without the name and password it holds", async () => {
+  const never: TrunkRepository = {
+    head: async () => ({ kind: "unreachable", detail: "not asked here" }),
+    checkout: async () => undefined,
+    subject: async () => "",
+  };
+  const manifest = JSON.stringify({
+    version: 1,
+    trunk: { url: "https://someone:hunter2@example.com/omfp.git", ref: "main" },
+  });
+  const daemon = await start({ manifest, trunk: never });
+  const listed = await daemon.call("releases.follow");
+  expect(listed).toMatchObject({ trunk: { url: "https://example.com/omfp.git", error: "not asked here" } });
+  expect(JSON.stringify(listed)).not.toContain("hunter2");
+  expect(daemon.lines.join("\n")).not.toContain("hunter2");
+  expect(daemon.lines.at(-1)).toBe(
+    "releases: the trunk https://example.com/omfp.git main could not be read, nothing changed: not asked here",
+  );
 });

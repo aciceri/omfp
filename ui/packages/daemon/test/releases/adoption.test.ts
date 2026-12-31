@@ -160,6 +160,7 @@ test("another installed version waits for the running work, then the daemon ends
   const said = daemon.lines.length;
   await daemon.look();
   daemon.clock.advance(10_000);
+  expect(await daemon.call("releases.list")).toMatchObject({ installation: { pending: true, problem: null } });
   await stage(daemon.at, ID(1), "one");
   await daemon.call("releases.apply", { id: ID(1) });
   daemon.clock.advance(10_000);
@@ -167,12 +168,14 @@ test("another installed version waits for the running work, then the daemon ends
   expect(daemon.lines.slice(said).filter((line) => /install/.test(line))).toEqual([]);
 });
 
-// spec: DMN-2141
+// spec: DMN-2141, PRT-757
 test("a daemon with no way to be started as the installed version says so and stays", async () => {
   const daemon = await start({ relaunch: false });
   const problem =
     "Another installation is installed (bbbbbbbb at /store/new/bin/omfp), but this daemon has no way to be started as it. Nothing is adopted.";
-  await daemon.look();
+  expect(await daemon.look()).toMatchObject({
+    installation: { launched: daemon.base, installed: null, pending: false, problem },
+  });
   await daemon.look();
   expect(daemon.pending()).toBeNull();
   expect(daemon.installedLines()).toEqual([`releases: ${problem}`]);
@@ -338,4 +341,55 @@ test("two starts in a row: a daemon that left and was started as itself again st
   expect(third.pending()).toBeNull();
   expect(readLeft(at.dataDir)).toBeNull();
   expect(third.installedLines()).toEqual([]);
+});
+
+// spec: PRT-757
+test("`releases.list` says what the installed version is to the daemon that runs", async () => {
+  const at = installation();
+  made.push(at);
+  const daemon = await start({ at });
+  // Before the first look nothing was asked.
+  expect("installation" in ((await daemon.call("releases.list")) as object)).toBe(false);
+  const found = { launched: daemon.base, installed: NEW, pending: true, problem: null };
+  expect(await daemon.look()).toMatchObject({ installation: found });
+
+  daemon.command.digest = daemon.base;
+  expect(await daemon.look()).toMatchObject({ installation: { ...found, installed: daemon.base, pending: false } });
+  daemon.command.digest = undefined;
+  expect(await daemon.look()).toMatchObject({
+    installation: {
+      launched: daemon.base,
+      installed: null,
+      pending: false,
+      problem:
+        "The installed command /profile/bin/omfp did not say which installation it is (`evolve --base`), so nothing is adopted. It may be older than this daemon.",
+    },
+  });
+
+  // It leaves for another one, is started as itself again, and says so for as long as that holds.
+  daemon.command.digest = NEW;
+  await daemon.look();
+  daemon.clock.advance(2_000);
+  expect(daemon.counts.relaunches).toBe(1);
+  await daemon.test.stop();
+  running.splice(running.indexOf(daemon.test), 1);
+  const again = await start({ at });
+  const stuck = (await again.look()) as { installation: { installed: string; pending: boolean; problem: string } };
+  expect(stuck.installation).toMatchObject({ launched: again.base, installed: NEW, pending: false });
+  expect(stuck.installation.problem).toStartWith(
+    `The service starts another installation than the one the installed command names. /profile/bin/omfp leads to /store/new/bin/omfp and names ${NEW}.`,
+  );
+  expect(stuck.installation.problem).toContain(`was started as ${again.base} again, so it stays.`);
+
+  const unnamed = await start({ installed: undefined });
+  expect("installation" in ((await unnamed.look()) as object)).toBe(false);
+  const unserved = await start({ service: false });
+  expect(await unserved.look()).toMatchObject({
+    installation: {
+      installed: null,
+      pending: false,
+      problem:
+        "This daemon is not run as a service, so nothing would start the installed command /profile/bin/omfp in its place. Nothing is adopted.",
+    },
+  });
 });

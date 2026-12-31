@@ -19,7 +19,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { ReleaseInfo, ReleasesState } from "@omfp/protocol";
+import type { InstallationStatus, ReleaseInfo, ReleasesState, TrunkStatus } from "@omfp/protocol";
 import type { KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
 import { evolve } from "../releases/evolve.ts";
@@ -78,7 +78,12 @@ export interface FollowingOptions {
   readonly probe?: Probe;
 }
 
-const info = ({ id, title, createdAt }: Release): ReleaseInfo => ({ id, title, createdAt });
+const info = ({ id, title, createdAt, source }: Release): ReleaseInfo => ({
+  id,
+  title,
+  createdAt,
+  ...(source === undefined ? {} : { source }),
+});
 
 export function install(k: KernelContext): void {
   const options = k.options.releases;
@@ -142,15 +147,47 @@ export function install(k: KernelContext): void {
     return awaited() === undefined ? null : { title: null };
   };
   const publish = () => k.index.push({ kind: "release_changed", release: { web: k.web.mark, pending: pending() } });
-  const describe = (): ReleasesState => ({
-    releases: listReleases(dataDir)
-      .filter((release) => release.base === launched.base)
-      .map(info),
-    current: state.current,
-    previous: state.previous,
-    waiting,
-    problem: state.problem,
-  });
+  /** Why the trunk could not be read at the last look; `null` when it could. */
+  let unread: string | null = null;
+  /** How this daemon follows its trunk (PRT-756): nothing to say where no manifest speaks to it. */
+  const trunkStatus = (): TrunkStatus | undefined => {
+    const read = manifest();
+    if (read.kind === "absent") return undefined;
+    if (read.kind === "problem") return { kind: "misconfigured", problem: read.problem };
+    const followed = readFollowed(dataDir);
+    return {
+      kind: "following",
+      url: shown(read.manifest.trunk.url),
+      ref: read.manifest.trunk.ref,
+      head: followed?.head ?? null,
+      at: followed?.at ?? null,
+      outcome: followed?.outcome ?? null,
+      error: unread,
+    };
+  };
+  /** The installed version as the last look found it (PRT-757). */
+  const installationStatus = (): InstallationStatus | undefined => {
+    if (installed === undefined) return undefined;
+    const found = { launched: launched.base, installed: null, pending: false, problem: null };
+    if (installed.kind === "unknown") return { ...found, problem: installed.problem };
+    if (installed.kind === "stuck") return { ...found, installed: installed.digest, problem: installed.problem };
+    return { ...found, installed: installed.digest, pending: awaited() !== undefined };
+  };
+  const describe = (): ReleasesState => {
+    const trunk = trunkStatus();
+    const installation = installationStatus();
+    return {
+      releases: listReleases(dataDir)
+        .filter((release) => release.base === launched.base)
+        .map(info),
+      current: state.current,
+      previous: state.previous,
+      waiting,
+      problem: state.problem,
+      ...(trunk === undefined ? {} : { trunk }),
+      ...(installation === undefined ? {} : { installation }),
+    };
+  };
 
   /**
    * Leaves for the installed version `to`, once what it leaves for is written down: a daemon that cannot keep that
@@ -329,6 +366,7 @@ export function install(k: KernelContext): void {
         }
       },
     });
+    unread = looked.kind === "unreachable" ? looked.detail : null;
     switch (looked.kind) {
       case "unreachable":
         return sayOnce("trunk", `releases: the trunk ${where} could not be read, nothing changed: ${looked.detail}`);
@@ -360,7 +398,8 @@ export function install(k: KernelContext): void {
       await lookAtInstalled(read);
       if (read.kind === "manifest") await lookAt(read.manifest.trunk, read.manifest.trialHours);
     } catch (error) {
-      sayOnce("trunk", `releases: the look failed: ${error instanceof Error ? error.message : String(error)}`);
+      unread = `The look failed: ${error instanceof Error ? error.message : String(error)}`;
+      sayOnce("trunk", `releases: ${unread}`);
     }
   };
   const follow = (): Promise<void> => {

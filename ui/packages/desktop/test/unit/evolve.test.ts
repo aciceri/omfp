@@ -4,17 +4,28 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import type { Feature } from "../../../daemon/src/index.ts";
+import type { KernelContext } from "../../../daemon/src/kernel/context.ts";
+import { writeFollowed } from "../../../daemon/src/releases/follow.ts";
 import { MANIFEST } from "../../../daemon/src/releases/installation.ts";
+import { readRelease, releaseDir, writeState } from "../../../daemon/src/releases/store.ts";
 import { treeDigest } from "../../../daemon/src/releases/tree.ts";
+import { removeDir, type TestDaemon, testDaemon } from "../../../daemon/test/kernel/support.ts";
 import { commit, git, program, type Trunk, trunk, write } from "../../../daemon/test/releases/repo.ts";
-import { refusal } from "../../src/evolve.ts";
+import { ID, installation as madeUp, stage } from "../../../daemon/test/releases/support.ts";
+import { describeInstallation, describeTrunk, refusal } from "../../src/evolve.ts";
 
 const CLI = resolve(import.meta.dir, "../../src/cli.ts");
 const UI = resolve(import.meta.dir, "../../../..");
 
 const made: Trunk[] = [];
-afterEach(() => {
+const daemons: TestDaemon[] = [];
+afterEach(async () => {
   for (const { dir } of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+  for (const daemon of daemons.splice(0)) {
+    await daemon.stop();
+    removeDir(daemon);
+  }
 });
 
 /** A trunk, its checkout, and an installation's places whose manifest names that trunk. */
@@ -193,4 +204,144 @@ test("a folder that is no checkout is refused where a trunk is named", async () 
   const refused = await evolve(at, plain, "--check");
   expect(refused.code).toBe(1);
   expect(refused.err).toContain("This folder is no git checkout whose commit holds its ui folder");
+});
+
+// spec: DMN-2144
+test("how the trunk is followed is said in one line, with the reason when it stands still", () => {
+  const head = "c".repeat(40);
+  const following = {
+    kind: "following",
+    url: "https://example.com/omfp.git",
+    ref: "main",
+    head,
+    at: "t",
+    error: null,
+  } as const;
+  const follows = "It follows the trunk https://example.com/omfp.git main";
+  expect(describeTrunk({ ...following, head: null, at: null, outcome: null } as const)).toEqual([
+    `${follows}, which it has not looked at yet.`,
+  ]);
+  expect(
+    describeTrunk({ ...following, outcome: { kind: "applied", release: "20261231-030000-0123abcd" } } as const),
+  ).toEqual([`${follows}: its head cccccccc is release 20261231-030000-0123abcd.`]);
+  expect(describeTrunk({ ...following, outcome: { kind: "installation" } } as const)).toEqual([
+    `${follows}: its head cccccccc is the installed version.`,
+  ]);
+  expect(
+    describeTrunk({
+      ...following,
+      outcome: {
+        kind: "blocked",
+        reason: "These sources need other dependencies. Install this version in full instead.",
+      },
+    } as const),
+  ).toEqual([
+    `${follows}: its head cccccccc makes no release here. These sources need other dependencies. Install this version in full instead.`,
+  ]);
+  expect(
+    describeTrunk({ ...following, outcome: { kind: "failed", reason: "the disk is full", attempts: 2 } } as const),
+  ).toEqual([`${follows}: its head cccccccc failed 2 of 3 times. the disk is full`]);
+  expect(
+    describeTrunk({ ...following, error: "no route to host", outcome: { kind: "installation" } } as const),
+  ).toEqual([
+    `${follows}: its head cccccccc is the installed version.`,
+    "The trunk could not be read at the last look: no route to host",
+  ]);
+  expect(
+    describeTrunk({ kind: "misconfigured", problem: `${MANIFEST} is not followed: it is not valid JSON.` }),
+  ).toEqual([`${MANIFEST} is not followed: it is not valid JSON.`]);
+});
+
+// spec: DMN-2144
+test("the installed version is mentioned when it waits or cannot be adopted, and not otherwise", () => {
+  const a = "a".repeat(64);
+  const b = "b".repeat(64);
+  expect(describeInstallation({ launched: a, installed: b, pending: true, problem: null })).toEqual([
+    "Another installation is installed (bbbbbbbb beside aaaaaaaa): omfp moves to it once nothing is running.",
+  ]);
+  expect(describeInstallation({ launched: a, installed: a, pending: false, problem: null })).toEqual([]);
+  expect(describeInstallation({ launched: a, installed: null, pending: false, problem: "It did not say." })).toEqual([
+    "It did not say.",
+  ]);
+  expect(describeInstallation({ launched: a, installed: b, pending: false, problem: "It stays." })).toEqual([
+    "It stays.",
+  ]);
+});
+
+// spec: DMN-2144, PRT-756, PRT-757, PRT-758
+test("`omfp evolve --list` tells a running daemon's trial, its trunk and the installed version that waits", async () => {
+  const at = madeUp();
+  const configDir = join(at.dir, "config");
+  mkdirSync(configDir);
+  writeFileSync(join(configDir, MANIFEST), JSON.stringify({ version: 1, trunk: { url: "/nowhere.git", ref: "main" } }));
+  // A trial runs, and the trunk's last head gave it.
+  await stage(at, ID(1), "one");
+  const release = readRelease(at.dataDir, ID(1));
+  writeFileSync(
+    join(releaseDir(at.dataDir, ID(1)), "release.json"),
+    JSON.stringify({ ...release, source: { commit: null, landed: false } }),
+  );
+  writeState(at.dataDir, { current: ID(1), previous: null, trial: false, problem: null });
+  const base = await treeDigest(at.ui);
+  writeFollowed(at.dataDir, {
+    head: "c".repeat(40),
+    base,
+    outcome: { kind: "applied", release: ID(1) },
+    at: "2026-12-31T03:00:00.000Z",
+  });
+  let k: KernelContext | undefined;
+  const probe: Feature = {
+    install: (kernel) => {
+      k = kernel;
+      // Something runs, so the installed version keeps waiting.
+      kernel.busy.add(() => true);
+    },
+  };
+  const daemon = await testDaemon(
+    {
+      idleTimeoutMs: 0,
+      webDir: at.web,
+      configDir,
+      features: [probe],
+      releases: {
+        launched: { baseUi: at.ui, baseWeb: at.web, base, release: ID(1) },
+        restart: () => undefined,
+        relaunch: () => undefined,
+        following: {
+          own: true,
+          service: true,
+          installed: "/profile/bin/omfp",
+          trunk: () => ({
+            head: async () => ({ kind: "unreachable", detail: "no route to host" }),
+            checkout: async () => undefined,
+            subject: async () => "",
+          }),
+          probe: { resolve: async () => "/store/new/bin/omfp", base: async () => "b".repeat(64) },
+        },
+      },
+    },
+    { dir: at.dir, dataDir: at.dataDir, workspaces: [] },
+  );
+  daemons.push(daemon);
+  const window = { client: "test", connection: 1, principal: { kind: "window", connection: 1 } } as const;
+  await k?.methods.call("releases.follow", {}, window);
+
+  const run = Bun.spawn(
+    [process.execPath, CLI, "evolve", "--list", "--daemon", daemon.daemon.url, "--token", daemon.daemon.token],
+    { stdin: "ignore", stdout: "pipe", stderr: "pipe" },
+  );
+  const [out, err, code] = await Promise.all([
+    new Response(run.stdout).text(),
+    new Response(run.stderr).text(),
+    run.exited,
+  ]);
+  expect({ code, err }).toEqual({ code: 0, err: "" });
+  expect(out.split("\n")).toEqual([
+    `* ${ID(1)}  one  (unlanded: a trial)`,
+    `omfp runs ${ID(1)} “one”.`,
+    `It follows the trunk /nowhere.git main: its head cccccccc is release ${ID(1)}.`,
+    "The trunk could not be read at the last look: no route to host",
+    `Another installation is installed (bbbbbbbb beside ${base.slice(0, 8)}): omfp moves to it once nothing is running.`,
+    "",
+  ]);
 });

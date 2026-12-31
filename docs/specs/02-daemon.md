@@ -512,6 +512,7 @@ this section applies.
 | DMN-2141 | A daemon run as a service (`OMFP_SYSTEMD_SERVICE=1`) MUST ask its installed command, at every look, which installation it is (`evolve --base`): the command its unit names as `OMFP_INSTALLED`, else `installed` of `installation.json` for its host. When that is another installation than the one running, it MUST wait as for a release, then end with status 76, which the launcher passes on, so that the service starts the installed command. It MUST NOT leave while the running release is on trial, nor for a command that does not answer with one digest in time. |
 | DMN-2142 | Before it leaves for an installed version the daemon MUST record where the command led and what it named. A daemon that starts, finds both unchanged and is itself another installation MUST NOT leave again, and MUST say that the service starts another installation than the command names, until the command leads elsewhere, names another installation or names the one running. |
 | DMN-2143 | `OMFP_INSTALLED` MUST NOT reach the commands of jobs, terminals and agents: a daemon started from one of them is nobody's service. |
+| DMN-2144 | `omfp evolve --list` MUST mark a release made with `--unlanded` as a trial, say which trunk the daemon follows with its last head and what became of it, say when the trunk was not read at the last look, and say when an installed version waits or cannot be adopted. |
 
 ## Modi
 

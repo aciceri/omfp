@@ -18,6 +18,7 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 *AI-assisted hidden chat fix note by Claude (Fable 5.2, `claude-fable-5-2`). Reasoning effort 80.*
 *AI-assisted notes on busy icon buttons and composer parts' draft panels by Claude (Opus 5.6, `claude-opus-5-6`). Reasoning effort max.*
 *AI-assisted note on views as Android apps by Claude (Fable 5.2, `claude-fable-5-2`). Reasoning effort max.*
+*AI-assisted notes on following a trunk by Claude (Fable 5.2, `claude-fable-5-2`). Reasoning effort max.*
 *AI-assisted note on keeping loaded modules in outdated windows by Antigravity (Gemini).*
 
 ### Added
@@ -106,6 +107,19 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
   SystemL, `services.omfp.enable` on macOS now fails with an explanation instead of silently installing no service.
 - On macOS the home-manager module also copies `omfp.app` to `~/Applications`, so that Spotlight lists it. An
   `omfp.app` you put there yourself stays. The Nix package seals the app with an ad-hoc signature before copying it.
+- Draft: an installation can name the trunk it belongs to, and its daemon then keeps itself on it. Put
+  `{ "version": 1, "trunk": { "url": "https://example.com/omfp.git", "ref": "main" } }` into `installation.json` in the
+  config folder. The daemon looks at that branch every five minutes, makes a release of its head and applies it like
+  any release: windows at once, the daemon when nothing is running, the version before back if it does not start. Land
+  a change and every machine that follows the trunk takes it, also one that was off meanwhile. Without the file
+  nothing changes.
+- `omfp evolve` measures the checkout against the trunk first, where one is named. It refuses a checkout that is not
+  clean or whose commit the trunk does not contain, and says what it found. `--unlanded` makes the release as a trial,
+  which the daemon takes back when the trunk moves or after `trialHours` (four by default). Each release records the
+  commit it was made from, and `omfp evolve --list` shows trials, the trunk's last head and why a head made no release.
+- A daemon run as a service moves to a newly installed version by itself once nothing is running. Set `OMFP_INSTALLED`
+  in the service's unit to the `omfp` command the service starts, or name it per host under `installed` in
+  `installation.json`. `omfp call releases.follow` looks at the trunk and the installed version now.
 
 ### Changed
 
@@ -145,6 +159,9 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
   readable but does not send anything to a model until a replacement is selected. Update defaults that name retired
   models, including the daemon's `--model`. A model saved from `agents.model` at thread creation is eligible for this
   migration, but the setting itself is not rewritten. A replacement keeps the saved thinking level where supported.
+- The home-manager module no longer restarts the daemon at a switch, which cut every running chat. The unit carries
+  `X-SwitchMethod=keep-old` and names the profile's `omfp` as `OMFP_INSTALLED`; the daemon moves to the new package by
+  itself once nothing is running. To move at once, press Restart now in a window or restart `omfp.service`.
 
 ### Fixed
 

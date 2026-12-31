@@ -22,3 +22,24 @@ What happens then:
 It refuses changed dependencies and changed storage of existing data (`package.json`, a new migration of an existing
 feature). Those need a full install; tell the user so. The next full install replaces every release, so a change that is
 not in the installed source is gone then.
+
+## Where the installation names a trunk
+
+`installation.json` in the config folder may name the branch this installation belongs to:
+`{ "version": 1, "trunk": { "url": "https://example.com/omfp.git", "ref": "main" } }`. The daemon then keeps itself on
+that branch. It looks at the branch every five minutes and takes its head by itself, on every machine that follows it.
+
+So with a trunk, the way to change omfp is to land the change:
+
+1. Make the change in a checkout and commit it. Run the project's checks.
+2. Push the commit to the trunk's branch. Do not run `omfp evolve`: the daemon makes the release itself.
+3. `omfp call releases.follow` makes the daemon look now. `omfp evolve --list` says which head it is on and, when a
+   head makes no release here, why. "Other dependencies" means a full install is due: tell the user.
+
+`omfp evolve` refuses a checkout that is not clean or whose commit the trunk does not contain, and says what it found.
+`omfp evolve --unlanded` makes the release all the same, as a trial: the daemon goes back to the trunk when the trunk
+moves, or after the hours `trialHours` allows (four unless the file says otherwise). Try a change for longer on a
+daemon of its own, started with another `--data` and `--config`.
+
+A full install no longer needs a restart by hand: a daemon run as a service notices the newly installed version and
+moves to it once nothing is running.

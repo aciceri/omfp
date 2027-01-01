@@ -39,6 +39,7 @@ export const shell = {
     /** A workspace's declared jobs behind their toggle (UI-740). */
     jobs: (count: number) => `Jobs (${count})`,
     unarchive: "Unarchive",
+    peerOffline: (name: string, machine: string) => `${name} on ${machine} is offline`,
     unarchiveThread: (title: string) => `Unarchive \u201c${title}\u201d`,
     archiveThread: (title: string) => `Archive \u201c${title}\u201d`,
     deleteThread: (title: string) => `Delete \u201c${title}\u201d`,

@@ -191,6 +191,10 @@ export const SIDEBAR_COMMANDS: readonly string[] = [
   "workspace.new",
   "thread.next",
   "thread.prev",
+  "thread.first",
+  "thread.last",
+  "thread.halfDown",
+  "thread.halfUp",
 ];
 
 /** Offers {@link SIDEBAR_COMMANDS} on a peer's `:` line and commands sheet, where the sidebar itself does. */

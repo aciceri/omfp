@@ -4,6 +4,7 @@ import { afterEach, expect, test } from "bun:test";
 import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DRAFT_MESSAGE, DRAFT_THREAD, NOTICES, SELECTED_THREAD, useHost, usePhoneAreas } from "../../src/sdk/index.ts";
+import { REMOTE_TARGET } from "../../src/sdk/keys.ts";
 import { FLAVOR_SETTINGS, thread, workspace } from "../support/fixtures.ts";
 import { Frame } from "../support/flavor-frame.tsx";
 import { ManualTimers, renderWithHost, testHost } from "../support/host.tsx";
@@ -447,4 +448,55 @@ test("New workspace from a peer's commands sheet returns to the field already op
   } finally {
     restore();
   }
+});
+
+// spec: UI-1735, UI-989, UI-991
+test("thread steps walk local and imported threads in the order shown, whatever their ids", async () => {
+  const imported = (id: string, title: string) => ({
+    id,
+    title,
+    updatedAt: 1,
+    needsAttention: false,
+    settled: true,
+  });
+  const { user, host, client, flush, peer } = await openPeerDraft(false, [
+    imported("t1", "Publish"),
+    imported("r2", "Review"),
+  ]);
+  for (const id of ["t1", "r2"]) {
+    peer.client.indexEvents({ kind: "thread_upserted", thread: thread(id, id, "w1") });
+  }
+  client.indexEvents({ kind: "thread_upserted", thread: thread("t9", "last", "w1", { position: 9 }) });
+  flush();
+  const shown = () => {
+    const target = host.window.get(REMOTE_TARGET);
+    return target === undefined ? `local ${host.window.get(SELECTED_THREAD)}` : `peer ${target.threadId}`;
+  };
+  const press = async (key: string) => {
+    const from = screen.queryByTestId("peer-view") ?? screen.getByTestId("app");
+    await act(async () => {
+      fireEvent.keyDown(from, { key, code: `Key${key.toUpperCase()}`, altKey: true });
+    });
+    return shown();
+  };
+  await user.click(screen.getByText("Publish"));
+  expect(shown()).toBe("peer t1");
+  const walked = [await press("j"), await press("j"), await press("j"), await press("j")];
+  expect(walked[0]).toBe("peer r2");
+  expect(new Set(walked)).toEqual(new Set(["peer r2", "local t1", "local t9", "peer t1"]));
+  expect(walked[3]).toBe("peer t1");
+  expect(await press("k")).toBe(walked[2] as string);
+  act(() => void host.commands.run("thread.first"));
+  const first = shown();
+  act(() => void host.commands.run("thread.last"));
+  expect([first, shown()]).toEqual(["local t1", "peer r2"]);
+});
+
+// spec: UI-1735, UI-092
+test("losing the peer is announced outside its inert view", async () => {
+  const { peer } = await openPeerDraft();
+  act(() => peer.client.model.setConnection({ kind: "reconnecting", attempt: 1, retryInMs: 1000, error: "lost" }));
+  peer.flush();
+  const region = screen.getAllByTestId("live-region").find((element) => element.closest("[inert]") === null);
+  expect(region?.textContent).toBe("docs on build is offline");
 });

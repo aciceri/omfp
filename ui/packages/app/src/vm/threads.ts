@@ -469,6 +469,9 @@ export class ConversationSearch {
   }
 }
 
+/** What the moves read of a section; an imported workspace has one too (UI-1735). */
+export type StepSection = Pick<Section, "threadIds" | "archivedIds"> & { readonly workspace: { readonly id: string } };
+
 /** A move through the threads: by `delta` threads, or to one end. */
 export type Move = number | "top" | "bottom";
 
@@ -479,7 +482,7 @@ export type Move = number | "top" | "bottom";
  * the column does not list, the first step is {@link adjacentThread}'s.
  */
 export function steppedThread(
-  sections: readonly Section[],
+  sections: readonly StepSection[],
   collapsed: readonly string[],
   filter: ThreadFilter,
   current: string | undefined,
@@ -523,7 +526,7 @@ interface ColumnPlace {
  * only one.
  */
 export function adjacentThread(
-  sections: readonly Section[],
+  sections: readonly StepSection[],
   collapsed: readonly string[],
   filter: ThreadFilter,
   current: string | undefined,

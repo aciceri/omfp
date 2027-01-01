@@ -21,6 +21,8 @@ export interface ThreadHostContext {
   callKernel(method: string, params: unknown): Promise<unknown>;
   /** The thread's pi session; throws before it exists (inside `extension`, use `ctx` of pi's callbacks instead). */
   session(): AgentSession;
+  /** Whether the host is currently stopping a turn (`thread.abort`), so features do not start a new one. */
+  isStopping?(): boolean;
   /** The agent's spans: tools run in their call's span, approvals are spans of their own. */
   readonly telemetry: AgentTelemetry;
 }

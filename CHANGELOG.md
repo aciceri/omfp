@@ -165,6 +165,10 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Fixed
 
+- Stopping a Pi turn (`thread.abort`) no longer loses queued steering or follow-up drafts when a background job or
+  subagent finished during the turn, or when an abort races with an in-flight steer. Aborted settlements record held
+  job completions without launching a follow-up turn, defer pending subagent deliveries, drain drafts queued during
+  teardown, and disable the Stop button while the abort is in flight.
 - `omfp evolve` no longer fails its type check ("Subsequent property declarations must have the same type") when the
   data directory is reached through a symbolic link, as anything under `/tmp` is on macOS.
 - Starting a chat now shows one row throughout startup. Your first message and attachments stay visible while the

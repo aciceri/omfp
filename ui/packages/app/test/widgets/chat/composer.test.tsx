@@ -1065,6 +1065,22 @@ describe("composer", () => {
     expect(input().value).toBe("later please");
   });
 
+  // spec: UI-063
+  test("Abort disables while in flight, ignores duplicate presses, and preserves trailing whitespace on empty restore", async () => {
+    const { client } = renderThread(<ChatWidget />, queuedEvents());
+    await userEvent.click(input());
+    await userEvent.keyboard("typing ");
+    const button = screen.getByTestId("abort") as HTMLButtonElement;
+    expect(button.disabled).toBe(false);
+    await userEvent.click(button);
+    expect(button.disabled).toBe(true);
+    await userEvent.click(button);
+    expect(client.callsTo("thread.abort")).toHaveLength(1);
+    await act(async () => client.callsTo("thread.abort")[0]?.resolve({ steering: [], followUp: [] }));
+    expect(button.disabled).toBe(false);
+    expect(input().value).toBe("typing ");
+  });
+
   // spec: UI-368, UI-063
   test("Ctrl-C in normal mode aborts the busy thread and restores its queue; with text selected it copies", async () => {
     const clock = new ManualClock(0);

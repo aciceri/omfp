@@ -10,7 +10,7 @@ import type { AvailableSlashCommand, ThreadEvent } from "@omfp/core";
 import { Sessions } from "../../src/agent/operations.ts";
 import { asking } from "../../src/capability.ts";
 import type { ThreadHostContext } from "../../src/pi/feature.ts";
-import { sessionOps } from "../../src/pi/features/session-ops.ts";
+import { noteQueued, sessionOps, stop } from "../../src/pi/features/session-ops.ts";
 import { bindThreadSession, createThreadSession } from "../../src/pi/session.ts";
 import { Endpoint } from "../../src/rpc.ts";
 import { AgentTelemetry } from "../../src/telemetry/agent.ts";
@@ -198,4 +198,38 @@ test("startup and host calls discover Pi's extension commands, prompt templates 
   expect(await call.commands(null)).toEqual({
     commands: expect.arrayContaining([...expected, { name: "next", source: "prompt", description: "Another prompt" }]),
   });
+});
+
+// spec: DMN-2145, DMN-1068
+test("stop drains a steer that finished preflight while abort was unwinding", async () => {
+  const { session } = await start();
+  const aborting = Promise.withResolvers<void>();
+  const releaseSteer = Promise.withResolvers<void>();
+  const origAbort = session.abort.bind(session);
+  const abortSpy = spyOn(session, "abort").mockImplementation(async () => {
+    aborting.resolve();
+    await releaseSteer.promise;
+    await origAbort();
+  });
+  try {
+    // Begin an abort first; while abort() unwinds, simulate a pre-stop `say()` finishing preflight and queueing a steer.
+    const stopping = stop(session);
+    await aborting.promise;
+    const png = {
+      type: "image" as const,
+      mimeType: "image/png",
+      data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    };
+    await session.steer("late steer", [png]);
+    noteQueued(session, "steering", [png]);
+    releaseSteer.resolve();
+    expect(await stopping).toEqual({
+      soon: [{ text: "late steer", images: [png] }],
+      after: [],
+    });
+    expect(session.pendingMessageCount).toBe(0);
+    expect(session.isIdle).toBe(true);
+  } finally {
+    abortSpy.mockRestore();
+  }
 });

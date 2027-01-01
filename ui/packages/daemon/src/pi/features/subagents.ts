@@ -8,6 +8,7 @@
 import { Children } from "../../agent/operations.ts";
 import { RESULT_MESSAGE } from "../../agent/subagents.ts";
 import { serve } from "../../capability.ts";
+import { RpcFailure } from "../../rpc.ts";
 import { promptFailureEvent } from "../adapter.ts";
 import type { ThreadFeature } from "../feature.ts";
 import { requireUsableModel } from "./models.ts";
@@ -21,6 +22,9 @@ export const subagentsFeature: ThreadFeature = {
   attach(host) {
     serve(host.endpoint, Children, {
       deliver: ({ text, details }) => {
+        if (host.isStopping?.() === true) {
+          throw new RpcFailure("conflict", "This thread is stopping. Subagent results will wait until it settles.");
+        }
         requireUsableModel(host);
         // Answered at once: the promise settles only once the turn the message starts ended.
         host

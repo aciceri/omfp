@@ -309,6 +309,19 @@ const reply: FauxResponseFactory = (context) => {
     }
     case "spawn ghost":
       return parent(context, { tasks: [{ agent: "ghost", task: "boo" }] });
+    case "abort with finished child": {
+      const results = deliveredResults(context);
+      if (results.length > 0) return fauxAssistantMessage(`parent saw ${results.length}: ${results.join(" | ")}`);
+      if (last?.role === "user" && text(last) === "after abort") return fauxAssistantMessage("continued");
+      if (lastTool === "task") {
+        return call(
+          "bash",
+          { command: "while [ ! -e go-parent-abort ]; do sleep 0.05; done; echo released" },
+          "call_hold",
+        );
+      }
+      return call("task", { tasks: [{ name: "Fast", task: "say alpha" }] }, "call_spawn");
+    }
     case "spawn builder":
       return parent(context, { tasks: [{ name: "Builder", task: "build in background" }] });
     case "build then ask via hook":

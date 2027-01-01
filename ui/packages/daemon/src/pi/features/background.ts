@@ -101,7 +101,7 @@ class Background {
         display: true,
         details: { notice },
       },
-      { triggerTurn: true, deliverAs: "steer" },
+      this.host.isStopping?.() === true ? { triggerTurn: false } : { triggerTurn: true, deliverAs: "steer" },
     );
   }
 
@@ -114,14 +114,14 @@ class Background {
     return tracked;
   }
 
-  /** The session's run settled: the ends held for it are delivered. */
-  settled(): void {
+  /** The session's run settled: the ends held for it are delivered, without starting a turn when aborted (DMN-2145). */
+  settled(aborted = false): void {
     this.busy = false;
-    this.flush();
+    this.flush(!aborted && this.host.isStopping?.() !== true);
   }
 
   /** Sends unread job ends as one message once idle with a usable model (DMN-1694, DMN-1699). */
-  flush(): void {
+  flush(triggerTurn = this.host.isStopping?.() !== true): void {
     if (this.busy || this.awaitingModelCommit || isModelBlocked(this.host)) return;
     const ends = [...this.jobs.values()].flatMap((tracked) => {
       if (tracked.reported || tracked.ended === undefined) return [];
@@ -131,6 +131,8 @@ class Background {
     const [first] = ends;
     if (first === undefined) return;
     // pi reports a failed delivery itself (the session going away): the agent reads the job with `jobs.output`.
+    // When settling from an abort or while stopping, record the finished jobs without triggering a new turn so
+    // `session.abort()` settles idle immediately and returns withdrawn drafts instead of hanging on a fresh turn.
     this.pi?.sendMessage(
       {
         customType: JOB_MESSAGE,
@@ -138,7 +140,7 @@ class Background {
         display: true,
         details: ends.length === 1 ? first : { jobs: ends },
       },
-      { triggerTurn: true, deliverAs: "followUp" },
+      triggerTurn ? { triggerTurn: true, deliverAs: "followUp" } : { triggerTurn: false },
     );
   }
 
@@ -461,7 +463,7 @@ export const backgroundFeature: ThreadFeature = {
     pi.on("agent_start", () => {
       background.busy = true;
     });
-    pi.on("agent_settled", () => background.settled());
+    pi.on("agent_settled", (event) => background.settled(event.aborted));
   },
   attach(host) {
     const background = backgroundOf(host);

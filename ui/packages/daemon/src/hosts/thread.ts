@@ -13,7 +13,7 @@
 
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import type { ThreadEvent } from "@omfp/core";
-import { Conversation, type Said, type Taken } from "../agent/conversation.ts";
+import { Conversation, type Said, type Taken, type Withdrawn } from "../agent/conversation.ts";
 import { readyWithOperations } from "../agent/offer.ts";
 import { Voice } from "../agent/operations.ts";
 import { serve } from "../capability.ts";
@@ -46,6 +46,7 @@ serveHost<ThreadInit>(async (endpoint, init): Promise<ThreadReady> => {
   process.env.PI_CODING_AGENT_DIR = init.agentDir;
   const send = (event: ThreadEventNotice) => endpoint.notify(ThreadNotices.event, event);
   let current: AgentSession | undefined;
+  let stopping: Promise<Withdrawn> | undefined;
   const telemetry = new AgentTelemetry(
     init,
     () => (current?.model === undefined ? undefined : { provider: current.model.provider, id: current.model.id }),
@@ -61,6 +62,7 @@ serveHost<ThreadInit>(async (endpoint, init): Promise<ThreadReady> => {
       if (current === undefined) throw new Error("the thread's pi session does not exist yet");
       return current;
     },
+    isStopping: () => stopping !== undefined,
     telemetry,
   };
   const { session, ready } = await createThreadSession(host, THREAD_FEATURES);
@@ -79,10 +81,27 @@ serveHost<ThreadInit>(async (endpoint, init): Promise<ThreadReady> => {
   }
   serve(endpoint, Conversation, {
     say: async (said) => {
+      if (stopping) {
+        throw new RpcFailure(
+          "conflict",
+          "This thread is stopping. Nothing was sent. Wait for it to stop and try again.",
+        );
+      }
       requireUsableModel(host);
       return say(session, said, send, telemetry);
     },
-    stop: () => stop(session),
+    stop: async () => {
+      if (stopping) {
+        await stopping;
+        return { soon: [], after: [] };
+      }
+      stopping = stop(session);
+      try {
+        return await stopping;
+      } finally {
+        stopping = undefined;
+      }
+    },
     answer: async (answered) => answer(host, answered),
   });
   // Accept every finalized call into this worker before waiting for pi to settle. The drain can then persist

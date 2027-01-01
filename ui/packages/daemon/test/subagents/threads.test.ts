@@ -639,3 +639,52 @@ test("read thread:// lists the children and reads a child's transcript, paged, w
     "not_found",
   );
 });
+
+// spec: DMN-2145, AGT-382
+test("aborting a parent with a finished subagent returns its steered draft without launching a delivery turn", async () => {
+  const { user, workspaceId, kernel } = await daemon();
+  const parent = await user.call("threads.create", {
+    workspace: { id: workspaceId },
+    prompt: "abort with finished child",
+  });
+  user.subscribe(threadTopic(parent.id));
+  await until(user, "the child to finish and archive while the parent is still busy", (model) => {
+    const state = model.thread(parent.id)?.state;
+    const kids = children(model, parent.id);
+    return (
+      kids.length === 1 &&
+      typeof kids[0]?.archivedAt === "number" &&
+      state?.tools.some((run) => run.tool_call_id === "call_hold" && run.status === "running") === true
+    );
+  });
+  await user.call("thread.steer", { threadId: parent.id, text: "keep parent steer" });
+  await until(
+    user,
+    "the parent steer to be queued",
+    (model) => model.thread(parent.id)?.state.queue.steering.join(",") === "keep parent steer",
+  );
+
+  expect(await user.call("thread.abort", { threadId: parent.id })).toEqual({
+    steering: [{ text: "keep parent steer" }],
+    followUp: [],
+  });
+  await until(user, "the parent to settle aborted", (model) => model.thread(parent.id)?.state.settled === true);
+  // A round-trip to the host ensures any unwanted delivery triggered on aborted settlement would have run.
+  await user.call("thread.state", { threadId: parent.id });
+  const afterAbort = user.model.thread(parent.id)?.state;
+  expect(afterAbort?.settled).toBe(true);
+  expect(deliveries(afterAbort)).toBe(0);
+  expect(
+    kernel.store.db
+      .query<{ delivered: number }, [string]>("SELECT delivered FROM subagents WHERE parent_id = ?")
+      .all(parent.id),
+  ).toEqual([{ delivered: 0 }]);
+
+  // Continuing the parent later still delivers the finished child's result once that turn settles.
+  await user.call("thread.prompt", { threadId: parent.id, text: "after abort" });
+  await until(user, "the parent to receive the pending child result on continuation", (model) => {
+    const state = model.thread(parent.id)?.state;
+    return state?.settled === true && lastReply(state).startsWith("parent saw 1:");
+  });
+  expect(deliveries(user.model.thread(parent.id)?.state)).toBe(1);
+});

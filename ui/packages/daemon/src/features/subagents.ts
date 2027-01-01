@@ -528,7 +528,9 @@ class Subagents {
     if (settledNow || gone) this.#sending.delete(thread.id);
     // A host that went away takes its waiting `task_wait` calls with it.
     if (gone) for (const waiter of this.#waiters.get(thread.id) ?? []) waiter.resolve(undefined);
-    if (settledNow || (event.kind === "process" && event.state.state === "running")) this.#flush(thread);
+    if ((settledNow && !step.aborted) || (event.kind === "process" && event.state.state === "running")) {
+      this.#flush(thread);
+    }
     const child = this.children.get(thread.id);
     if (child === undefined || child.status !== null) return;
     if (step?.type === "tool_execution_start" && step.parentToolCallId === undefined) {

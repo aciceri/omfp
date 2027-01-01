@@ -138,7 +138,7 @@ import { testId, type WidgetProps } from "./props.ts";
 import { QueueChips } from "./queue.tsx";
 import { RunButton } from "./run.tsx";
 import { SendStatus, trackPrompt, useDelivery, useFirstReceipt, useResumeTyping } from "./sending.tsx";
-import { clearedDraftKey, useClock, useObservedElapsed, useSelectedThread } from "./state.ts";
+import { ABORTING, clearedDraftKey, useClock, useObservedElapsed, useSelectedThread } from "./state.ts";
 import { SwarmLaunch } from "./swarm.tsx";
 import { useCoarsePointer, useTouchTyping } from "./touch.ts";
 import { GhostText, useWordCompletion } from "./word-completion.tsx";
@@ -254,7 +254,7 @@ function ReadOnlyNote({
   parentId: string | undefined;
   abortable: boolean;
 }) {
-  const abort = useThreadAbort(threadId, abortable);
+  const { abort, aborting } = useThreadAbort(threadId, abortable);
   const actions = useThreadActions();
   const parent = useThreadSummary(parentId);
   return (
@@ -272,7 +272,7 @@ function ReadOnlyNote({
         )}
       </span>
       {abortable && (
-        <Button size="sm" data-testid="read-only-stop" onPress={abort}>
+        <Button size="sm" data-testid="read-only-stop" isDisabled={aborting} onPress={abort}>
           {text.stopReadOnly}
         </Button>
       )}
@@ -281,29 +281,45 @@ function ReadOnlyNote({
 }
 
 /**
- * Registers `thread.abort` (UI-368) on `threadId`, enabled while `abortable`, and returns it: `thread.abort`, then the
- * steering and follow-up messages omp gives back go into the thread's draft, their images too (UI-1082).
+ * Registers `thread.abort` (UI-368) on `threadId`, enabled while `abortable`, and returns it with its in-flight state:
+ * `thread.abort`, then the steering and follow-up messages omp gives back go into the thread's draft, their images too
+ * (UI-1082).
  */
-function useThreadAbort(threadId: string, abortable: boolean): () => void {
+function useThreadAbort(
+  threadId: string,
+  abortable: boolean,
+): { readonly abort: () => void; readonly aborting: boolean } {
+  const { window } = useHost();
   const call = useCall();
   const announce = useAnnounce();
   const [, setDraft] = useWindowState(draftKey(threadId));
+  const [abortingIds] = useWindowState(ABORTING);
+  const aborting = abortingIds.includes(threadId);
   const abort = useCallback(() => {
-    call("thread.abort", { threadId }).then(
-      (result) => {
-        const { steering, followUp } = restoredTexts(result);
-        setDraft((previous) => ({
-          ...previous,
-          text: restoreDraft(previous.text, steering, followUp),
-          images: [...restoredImages(result), ...previous.images],
-        }));
-        announce(strings.chat.announce.aborted);
-      },
-      () => announce(strings.chat.announce.abortFailed),
-    );
-  }, [call, threadId, setDraft, announce]);
-  useCommand({ id: "thread.abort", title: text.abortCommand, enabled: () => abortable, run: abort });
-  return abort;
+    if (window.get(ABORTING).includes(threadId)) return;
+    window.set(ABORTING, (previous) => (previous.includes(threadId) ? previous : [...previous, threadId]));
+    call("thread.abort", { threadId })
+      .then(
+        (result) => {
+          const { steering, followUp } = restoredTexts(result);
+          const images = restoredImages(result);
+          if (steering.length > 0 || followUp.length > 0 || images.length > 0) {
+            setDraft((previous) => ({
+              ...previous,
+              text: restoreDraft(previous.text, steering, followUp),
+              images: [...images, ...previous.images],
+            }));
+          }
+          announce(strings.chat.announce.aborted);
+        },
+        () => announce(strings.chat.announce.abortFailed),
+      )
+      .finally(() => {
+        window.set(ABORTING, (previous) => previous.filter((id) => id !== threadId));
+      });
+  }, [window, call, threadId, setDraft, announce]);
+  useCommand({ id: "thread.abort", title: text.abortCommand, enabled: () => abortable && !aborting, run: abort });
+  return { abort, aborting };
 }
 
 /**
@@ -1501,7 +1517,7 @@ export const Composer = memo(function Composer({
       },
     );
   };
-  const abort = useThreadAbort(threadId, abortable);
+  const { abort, aborting } = useThreadAbort(threadId, abortable);
   // The action bar gets one stable function that sends the latest draft.
   const latestSend = useRef(send);
   latestSend.current = send;
@@ -1627,6 +1643,7 @@ export const Composer = memo(function Composer({
           kind={row.kind}
           label={row.label}
           short={keyless || tight}
+          abortDisabled={aborting}
           onAbort={abort}
         />
       )}
@@ -1646,6 +1663,7 @@ export const Composer = memo(function Composer({
           threadId={threadId}
           abortable={abortable}
           showAbort={activityKey === undefined}
+          abortDisabled={aborting}
           keyless={keyless}
           tight={tight}
           interruptHint={interruptHint}
@@ -1697,6 +1715,7 @@ function ActivityRow({
   kind,
   label,
   short,
+  abortDisabled = false,
   onAbort,
 }: {
   threadId: string;
@@ -1704,6 +1723,7 @@ function ActivityRow({
   kind: ThreadActivity["kind"];
   label: string;
   short: boolean;
+  abortDisabled?: boolean;
   onAbort: () => void;
 }) {
   const elapsed = useObservedElapsed(`activity/${threadId}/${activityKey}`, true) ?? 0;
@@ -1725,17 +1745,40 @@ function ActivityRow({
           {label}
         </span>
       </div>
-      <AbortButton short={short} className="omfp-composer__activity-abort" onPress={onAbort} />
+      <AbortButton short={short} disabled={abortDisabled} className="omfp-composer__activity-abort" onPress={onAbort} />
     </div>
   );
 }
 
 /** Abort (UI-063): an icon in a short composer (UI-1273, UI-481), else a labelled button. */
-function AbortButton({ short, ...props }: { short: boolean; className?: string; onPress: () => void }) {
+function AbortButton({
+  short,
+  disabled = false,
+  ...props
+}: {
+  short: boolean;
+  disabled?: boolean;
+  className?: string;
+  onPress: () => void;
+}) {
   return short ? (
-    <IconButton {...props} variant="danger" label={text.abort} icon={<Icon name="square" />} data-testid="abort" />
+    <IconButton
+      {...props}
+      variant="danger"
+      label={text.abort}
+      icon={<Icon name="square" />}
+      data-testid="abort"
+      isDisabled={disabled}
+    />
   ) : (
-    <Button {...props} variant="danger" size="sm" icon={<Icon name="square" />} data-testid="abort">
+    <Button
+      {...props}
+      variant="danger"
+      size="sm"
+      icon={<Icon name="square" />}
+      data-testid="abort"
+      isDisabled={disabled}
+    >
       {text.abort}
     </Button>
   );
@@ -1755,6 +1798,7 @@ const ComposerActions = memo(function ComposerActions({
   threadId,
   abortable,
   showAbort,
+  abortDisabled = false,
   keyless,
   tight,
   interruptHint,
@@ -1772,6 +1816,7 @@ const ComposerActions = memo(function ComposerActions({
   threadId: string;
   abortable: boolean;
   showAbort: boolean;
+  abortDisabled?: boolean;
   keyless: boolean;
   tight: boolean;
   interruptHint: boolean;
@@ -1807,7 +1852,7 @@ const ComposerActions = memo(function ComposerActions({
     >
       <AttachmentPicker onFiles={onAttach} />
       <PartButtons threadId={threadId} />
-      {showAbort && abortable && <AbortButton short={short} onPress={onAbort} />}
+      {showAbort && abortable && <AbortButton short={short} disabled={abortDisabled} onPress={onAbort} />}
       {other !== undefined && (
         <Button
           size="sm"

@@ -159,12 +159,26 @@ export async function queueLiteralSteer(
   await queued;
 }
 
-/** A conversation's `stop` with pi: its queue cleared, its run and the user's own command aborted. */
+/** A conversation's `stop` with pi: its queue cleared, its run and the user's own command aborted (DMN-1068, DMN-2145). */
 export async function stop(session: AgentSession): Promise<Withdrawn> {
-  const { steering, followUp } = takeQueue(session);
+  const steering: Queued[] = [];
+  const followUp: Queued[] = [];
+  const drain = () => {
+    const taken = takeQueue(session);
+    steering.push(...taken.steering);
+    followUp.push(...taken.followUp);
+  };
+  drain();
   await session.abort();
   // The user's own `!command` is no run of the agent: pi aborts it apart (DMN-1190).
   session.abortBash();
+  // A `say()` that entered preflight right before `stopping` was set may finish while `abort()` unwinds,
+  // queueing a late draft or starting a turn. Drain and settle until idle and empty so nothing is stranded.
+  while (session.isStreaming || session.pendingMessageCount > 0) {
+    drain();
+    if (session.isStreaming) await session.abort();
+    session.abortBash();
+  }
   const restored = ({ text, images }: Queued) => (images === undefined ? { text } : { text, images });
   return { soon: steering.map(restored), after: followUp.map(restored) };
 }

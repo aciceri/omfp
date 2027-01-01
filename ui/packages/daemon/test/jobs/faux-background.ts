@@ -58,6 +58,21 @@ const reply: FauxResponseFactory = (context) => {
         stopReason: "toolUse",
       });
     }
+    if (asked === "abort-ended") {
+      // Polls until the short background job has ended (so its completion is held while this turn streams),
+      // then blocks in bash until `thread.abort` interrupts the turn.
+      const started = messages.find((message) => message.role === "toolResult" && message.toolName === "job_start");
+      const id = /job (\S+)\./.exec(textOf(started?.content))?.[1] ?? "";
+      if (last.toolName === "omfp_call" && !textOf(last.content).includes('"state": "running"')) {
+        return fauxAssistantMessage(
+          [fauxToolCall("bash", { command: gated("go-hold-abort", "never") }, { id: "call_hold_abort" })],
+          { stopReason: "toolUse" },
+        );
+      }
+      return fauxAssistantMessage([fauxToolCall("omfp_call", output(id), { id: `call_poll_${messages.length}` })], {
+        stopReason: "toolUse",
+      });
+    }
     if (asked === "inspect") {
       const started = messages.find((message) => message.role === "toolResult" && message.toolName === "job_start");
       const id = /job (\S+)\./.exec(textOf(started?.content))?.[1] ?? "";
@@ -86,11 +101,13 @@ const reply: FauxResponseFactory = (context) => {
       ? gated("go-wait", "waited-out")
       : asked === "fast"
         ? "echo fast-out"
-        : asked === "later"
-          ? gated("go-later", "later-out")
-          : asked === "inspect"
-            ? `echo ready; ${gated("go-never", "never")}`
-            : gated("go-wake", "late");
+        : asked === "abort-ended"
+          ? "echo done-before-abort"
+          : asked === "later"
+            ? gated("go-later", "later-out")
+            : asked === "inspect"
+              ? `echo ready; ${gated("go-never", "never")}`
+              : gated("go-wake", "late");
   return fauxAssistantMessage(
     [fauxText("Starting it."), fauxToolCall("job_start", { command, name: asked }, { id: `call_${asked}` })],
     { stopReason: "toolUse" },

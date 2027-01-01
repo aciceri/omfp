@@ -166,3 +166,46 @@ test("after a restart of its host, job_wait without ids waits for the thread's j
   expect((state()?.transcript ?? []).filter(({ message }) => message.role === "custom")).toEqual([]);
   expect(lastAnswer(state())).toStartWith("waited:");
 });
+
+const PNG = {
+  type: "image" as const,
+  mimeType: "image/png",
+  data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+};
+
+// spec: DMN-1068, DMN-1251, DMN-2145, AGT-327
+test("aborting a Pi turn with a held finished background job returns the steered draft and does not start a new turn", async () => {
+  const { c, workspaceId } = await setup();
+  const thread = await c.call("threads.create", { workspace: { id: workspaceId }, prompt: "abort-ended" });
+  c.subscribe(threadTopic(thread.id));
+  const state = () => c.model.thread(thread.id)?.state;
+  await untilHosted(
+    c,
+    "the finished job to be held while the turn blocks in bash",
+    () =>
+      state()?.tools.find((run) => run.tool_name === "job_start")?.background?.state === "completed" &&
+      state()?.tools.some((run) => run.tool_call_id === "call_hold_abort" && run.status === "running") === true,
+  );
+  await c.call("thread.steer", { threadId: thread.id, text: "keep my steer", images: [PNG] });
+  await untilHosted(c, "the steered draft to be queued", () => state()?.queue.steering.join(",") === "keep my steer");
+
+  expect(await c.call("thread.abort", { threadId: thread.id })).toEqual({
+    steering: [{ text: "keep my steer", images: [PNG] }],
+    followUp: [],
+  });
+  await untilHosted(c, "the aborted thread to settle idle", () => state()?.settled === true);
+  // A round-trip to the host ensures any unwanted turn started on settlement would have surfaced.
+  await c.call("thread.state", { threadId: thread.id });
+  expect(state()?.settled).toBe(true);
+  const transcript = state()?.transcript ?? [];
+  // The finished job's output was recorded in the transcript without triggering a `woken:` assistant turn.
+  expect(transcript.filter(({ message }) => message.role === "custom")).toHaveLength(1);
+  expect(
+    transcript.some(
+      ({ message }) => message.role === "assistant" && JSON.stringify(message.content).includes("woken:"),
+    ),
+  ).toBe(false);
+  // Because the job's end was recorded (unread cleared) and the host is idle, archiving and new prompts both work.
+  await c.call("thread.prompt", { threadId: thread.id, text: "after abort" });
+  await untilHosted(c, "a subsequent prompt to start and settle cleanly", () => lastAnswer(state()) === "started");
+});

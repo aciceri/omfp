@@ -25,6 +25,9 @@ export { type Clock, ClockContext, useClock } from "omfp/sdk";
 /** Queue actions sent and not yet answered (UI-062). */
 export const PENDING_QUEUE = windowKey<readonly PendingQueueOp[]>("chat/pendingQueue", []);
 
+/** Threads with an in-flight `thread.abort` call (UI-063). */
+export const ABORTING = windowKey<readonly string[]>("chat/aborting", []);
+
 /** `<threadId>/<interactionId>` of requests answered from this window (no "answered elsewhere" row, UI-072). */
 export const ANSWERED_HERE = windowKey<readonly string[]>("chat/answeredHere", []);
 

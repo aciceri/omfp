@@ -160,7 +160,7 @@ describe("window state", () => {
     ).toEqual({ threadId: null, focused: true, activeView: null, defaultView: null, views: [], commands: [] });
   });
 
-  // spec: UI-1706
+  // spec: UI-1733
   test("a standalone window reports workspace mode before resolving its destination", () => {
     expect(
       windowReport({

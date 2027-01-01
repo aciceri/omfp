@@ -20,6 +20,7 @@ import {
 } from "../../src/sdk/index.ts";
 import { HIDDEN_TABS } from "../../src/sdk/keys.ts";
 import type { WidgetRegistry } from "../../src/view/resolve.ts";
+import { SIDE_COLLAPSED } from "../../src/view/side.ts";
 import { hiddenIn } from "../../src/vm/hidden-tabs.ts";
 import { thread, workspace } from "../support/fixtures.ts";
 import { Frame } from "../support/flavor-frame.tsx";
@@ -338,6 +339,23 @@ describe("hidden tabs come back", () => {
     test.flush();
     expect(hidden(test)).toEqual(["Changes"]);
     expect(tabs()).toEqual(["Workspace", "Todos"]);
+  });
+
+  // spec: UI-741
+  test("a reveal for another workspace selects no tab of this one and leaves its side panel collapsed", () => {
+    const test = setup();
+    const reveal = (workspaceId: string, nonce: number) =>
+      act(() => test.host.window.set(REVEAL_WIDGET, { reference: "omfp:changes", nonce, workspaceId }));
+    const before = tab("Changes").getAttribute("aria-selected");
+    act(() => test.host.window.set(SIDE_COLLAPSED, ["w1/work"]));
+    reveal("w2", 1);
+    test.flush();
+    expect([before, tab("Changes").getAttribute("aria-selected")]).toEqual(["false", "false"]);
+    expect(test.host.window.get(SIDE_COLLAPSED)).toEqual(["w1/work"]);
+    reveal("w1", 2);
+    test.flush();
+    expect(tab("Changes").getAttribute("aria-selected")).toBe("true");
+    expect(test.host.window.get(SIDE_COLLAPSED)).toEqual([]);
   });
 
   // spec: UI-1132

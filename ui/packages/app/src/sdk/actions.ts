@@ -29,7 +29,9 @@ import {
   draftKey,
   ERRORS,
   FOCUS_COMPOSER,
+  LEFT_OPEN,
   LOGIN,
+  MOBILE_AREA,
   REMOTE_TARGET,
   RENAMING_THREAD,
   SELECTED_THREAD,
@@ -311,6 +313,7 @@ function openDraft(host: OmfpHost, workspaceId: string): void {
   // A new object each time: the draft's composer takes the focus again.
   window.set(DRAFT_THREAD, { ...current, workspaceId });
   window.set(SELECTED_THREAD, undefined);
+  window.set(MOBILE_AREA, "chat");
 }
 
 /**
@@ -490,6 +493,9 @@ export function threadActions(host: OmfpHost): ThreadActions {
         discardDraft(host);
       }
       window.set(SELECTED_THREAD, threadId);
+      // Also for the thread already selected, whose key does not change: its chat shows (UI-201, UI-1734).
+      window.set(MOBILE_AREA, "chat");
+      window.set(LEFT_OPEN, false);
     },
     openDraft: (workspaceId) => openDraft(host, workspaceId),
     discardDraft: () => discardDraft(host),

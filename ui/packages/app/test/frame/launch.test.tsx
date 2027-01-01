@@ -4,16 +4,22 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import type { ConnectionStatus } from "@omfp/client";
+import { INDEX_TOPIC, viewsTopic } from "@omfp/protocol";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { ViewAppCommand } from "../../src/frame/view-app.tsx";
-import { OPEN_FILES } from "../../src/sdk/files.ts";
+import { threadActions } from "../../src/sdk/actions.ts";
+import { chooseFile, FILE_PICKER, type FileTabsState, OPEN_FILES, openFile, useFileTabs } from "../../src/sdk/files.ts";
 import { DRAFT_MESSAGE, DRAFT_THREAD, SELECTED_THREAD, type WidgetComponent } from "../../src/sdk/index.ts";
-import { HIDDEN_TABS } from "../../src/sdk/keys.ts";
+import { HIDDEN_TABS, LEFT_OPEN, MOBILE_AREA, PENDING_TAB, REVEAL_WIDGET, WORKSPACE_APP } from "../../src/sdk/keys.ts";
 import { applyLaunch, openApp } from "../../src/sdk/launch.ts";
 import { followPlace, restorePlace } from "../../src/sdk/place.ts";
 import { chosenTabOf, selectTab } from "../../src/sdk/tab-choices.ts";
 import { offlineWidgetBase } from "../../src/view/offline-widget.ts";
 import type { WidgetRegistry } from "../../src/view/resolve.ts";
+import { SIDE_COLLAPSED } from "../../src/view/side.ts";
+import { fileTabId } from "../../src/vm/files.ts";
 import { thread, workspace } from "../support/fixtures.ts";
 import { Frame } from "../support/flavor-frame.tsx";
 import { ManualTimers, renderWithHost, testHost } from "../support/host.tsx";
@@ -31,6 +37,19 @@ afterEach(() => {
 const stub =
   (name: string): WidgetComponent =>
   () => <p data-testid={`stub-${name}`}>{name}</p>;
+
+/** What a widget beside the chat reads of w1's file tabs. */
+const probed: { files?: FileTabsState } = {};
+const FilesProbe = () => {
+  probed.files = useFileTabs("w1");
+  return null;
+};
+
+/** A widget with text not saved anywhere. */
+const Draft: WidgetComponent = () => {
+  const [text, setText] = useState("");
+  return <input data-testid="draft" value={text} onChange={(event) => setText(event.target.value)} />;
+};
 
 const registry: WidgetRegistry = new Map<string, WidgetComponent>([
   ["omfp:header", stub("header")],
@@ -78,7 +97,7 @@ describe("a window opened on a workspace's view", () => {
   });
 });
 
-// spec: UI-1703, UI-1706
+// spec: UI-1703, UI-1732, UI-1733
 test("a standalone app opens only its addressed workspace view without a draft or model login", () => {
   const reportTimers = new ManualTimers();
   const base = testHost(undefined, { reportTimers });
@@ -100,8 +119,7 @@ test("a standalone app opens only its addressed workspace view without a draft o
   });
   expect(base.host.window.get(DRAFT_THREAD)).toBeUndefined();
   expect(base.host.window.get(SELECTED_THREAD)).toBeUndefined();
-  expect(screen.getByRole("link", { name: "Back to threads" }).getAttribute("href")).toBe("/");
-  expect(screen.getByRole("link", { name: "New thread" }).getAttribute("href")).toBe("/#workspace=w1");
+  expect(screen.queryAllByRole("link")).toHaveLength(0);
   act(() => {
     base.host.commands.run("thread.new");
     base.host.commands.run("view.switch", ["chat"]);
@@ -113,7 +131,142 @@ test("a standalone app opens only its addressed workspace view without a draft o
   test.flush();
   expect(shownView()).toEqual([]);
   expect(screen.getByRole("link", { name: "Back to threads" }).getAttribute("href")).toBe("/");
+  expect(screen.getByRole("link", { name: "New thread" }).getAttribute("href")).toBe("/#workspace=w1");
   expect(screen.getByRole("alert").textContent).toContain("web");
+});
+
+// spec: UI-1733
+test.each<ConnectionStatus>([
+  { kind: "version_mismatch", supported: [], message: "too old" },
+  { kind: "reconnecting", attempt: 1, retryInMs: 1000, error: "503" },
+])("a standalone app offers the exit while $kind before its view shows, not after", (status) => {
+  const base = testHost();
+  openApp(base.host, { workspace: "w1", view: "web", standalone: true });
+  const test = renderWithHost(<Frame registry={registry} />, base);
+  test.flush();
+  expect(screen.queryAllByRole("link")).toHaveLength(0);
+  act(() => test.client.model.setConnection(status));
+  test.client.notify();
+  test.flush();
+  expect(screen.getByRole("link", { name: "Back to threads" }).getAttribute("href")).toBe("/");
+  test.client.connected();
+  test.client.index({ workspaces: [workspace("w1")] });
+  test.client.views("w1", { manifest: MANIFEST });
+  test.flush();
+  expect(shownView()).toEqual(["web"]);
+  expect(screen.queryAllByRole("link")).toHaveLength(0);
+});
+
+// spec: UI-1733
+test.each(["index", "views"])("a standalone app shows why its %s subscription failed, with the exit", (failed) => {
+  const base = testHost();
+  openApp(base.host, { workspace: "w1", view: "web", standalone: true });
+  const test = renderWithHost(<Frame registry={registry} />, base);
+  test.client.connected();
+  if (failed === "views") test.client.index({ workspaces: [workspace("w1")] });
+  test.flush();
+  expect(screen.queryAllByRole("link")).toHaveLength(0);
+  test.client.failTopic(failed === "views" ? viewsTopic("w1") : INDEX_TOPIC, {
+    code: "internal",
+    message: "the host crashed",
+  });
+  test.flush();
+  expect(screen.getByRole("alert").textContent).toContain("the host crashed");
+  expect(screen.getByRole("link", { name: "Back to threads" }).getAttribute("href")).toBe("/");
+});
+
+// spec: UI-1733
+test("a cached standalone view shows the exit once its views are refused, not while reconnecting", () => {
+  const items = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => items.get(key) ?? null,
+    setItem: (key: string, value: string) => void items.set(key, value),
+  };
+  const app = { workspace: "w1", view: "web", standalone: true as const };
+  const first = testHost(undefined, { storage, browserStartup: { app } });
+  openApp(first.host, app);
+  renderWithHost(<Frame registry={registry} />, first);
+  first.client.connected();
+  first.client.index({ workspaces: [workspace("w1")] });
+  first.client.views("w1", { manifest: MANIFEST });
+  first.flush();
+  cleanup();
+
+  const next = testHost(undefined, { storage, browserStartup: { app } });
+  openApp(next.host, app);
+  const test = renderWithHost(<Frame registry={registry} />, next);
+  act(() => test.client.model.setConnection({ kind: "reconnecting", attempt: 1, retryInMs: 1000, error: "closed" }));
+  test.client.notify();
+  test.flush();
+  expect([shownView(), screen.queryAllByRole("link").length]).toEqual([["web"], 0]);
+  test.client.connected();
+  test.client.index({ workspaces: [workspace("w1")] });
+  test.client.failTopic(viewsTopic("w1"), { code: "internal", message: "the host crashed" });
+  test.flush();
+  expect(screen.getByRole("alert").textContent).toContain("the host crashed");
+  expect(screen.getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual(["/", "/#workspace=w1"]);
+});
+
+describe("a standalone view without chrome", () => {
+  const SIDE = {
+    default: "web",
+    views: {
+      web: {
+        title: "Web",
+        layout: ["row", {}, ["tabs", { id: "main" }, "omfp:chat"], ["tabs", { id: "side" }, "omfp:workspace"]],
+      },
+    },
+  };
+
+  function open(width: number, manifest: unknown = MANIFEST) {
+    const base = testHost();
+    openApp(base.host, { workspace: "w1", view: "web", standalone: true });
+    base.host.window.set(SIDE_COLLAPSED, ["w1/web"]);
+    const test = renderWithHost(<Frame registry={registry} />, base);
+    test.client.connected();
+    test.client.index({ workspaces: [workspace("w1")] });
+    test.client.views("w1", { manifest });
+    test.flush();
+    resize(screen.getByTestId("app"), width);
+    return test;
+  }
+
+  // spec: UI-1732
+  test.each([1400, 900, 390])("at %d px shows only the view, and the : line only while it is open", (width) => {
+    const test = open(width);
+    expect(shownView()).toEqual(["web"]);
+    for (const id of ["mode-bar", "area-bar", "area-button", "left-column", "left-strip"]) {
+      expect(screen.queryAllByTestId(id)).toHaveLength(0);
+    }
+    expect(screen.queryAllByRole("navigation")).toHaveLength(0);
+    act(() => test.host.notices.notify({ title: "CI", body: "green" }));
+    expect(screen.queryAllByTestId("mode-notice")).toHaveLength(0);
+    // Empty, the overlay has no height.
+    const line = screen.getByTestId("standalone-line");
+    expect(line.childNodes.length).toBe(0);
+    act(() => {
+      test.host.commands.run("cmdline.open");
+    });
+    expect(line.contains(screen.getByTestId("command-line-input"))).toBe(true);
+    fireEvent.keyDown(screen.getByTestId("command-line-input"), { key: "Escape" });
+    expect(line.childNodes.length).toBe(0);
+  });
+
+  // spec: UI-1732
+  test("keeps a side panel in reach: shown although collapsed elsewhere, a tab on a phone", () => {
+    const wide = open(1400, SIDE);
+    expect(screen.getByTestId("stub-workspace").closest("[hidden]") === null).toBe(true);
+    act(() => wide.host.window.set(REVEAL_WIDGET, { reference: "omfp:workspace", workspaceId: "w1", nonce: 1 }));
+    expect(wide.host.window.get(SIDE_COLLAPSED)).toEqual(["w1/web"]);
+    cleanup();
+    open(390, SIDE);
+    expect(screen.queryAllByTestId("area-bar")).toHaveLength(0);
+    const shown = (stub: string) => screen.getByTestId(stub).closest("[hidden], [inert]") === null;
+    expect(screen.getAllByTestId("cell-tab")).toHaveLength(2);
+    expect([shown("stub-chat"), shown("stub-workspace")]).toEqual([true, false]);
+    fireEvent.click(screen.getAllByTestId("cell-tab")[1] as HTMLElement);
+    expect([shown("stub-chat"), shown("stub-workspace")]).toEqual([false, true]);
+  });
 });
 
 // spec: UI-1703
@@ -337,7 +490,7 @@ describe("browser startup layout", () => {
       test.client.views(id, { manifest: MANIFEST });
       test.flush();
       expect(shownView()).toEqual(["web"]);
-      expect(screen.getByRole("link", { name: "New thread" }).getAttribute("href")).toBe(`/#workspace=${id}`);
+      expect(test.host.window.get(WORKSPACE_APP)?.workspaceId).toBe(id);
       expect(test.host.window.get(DRAFT_THREAD)).toBeUndefined();
       cleanup();
     }
@@ -516,4 +669,151 @@ describe("a view's app", () => {
       ["/app/w1/web?name=Web+pages", "/app/w1/web?name=Web+pages&full=1", "/app/w1/web?name=Web+pages&standalone=1"],
     ]);
   });
+});
+
+// spec: UI-1734
+test("a phone without a bottom bar shows a row's cells as tabs; opening a thread returns to the chat's", () => {
+  const base = testHost();
+  const test = renderWithHost(<Frame registry={registry} />, base);
+  test.client.connected();
+  test.client.flavor = false;
+  test.client.index({
+    workspaces: [workspace("w1")],
+    threads: [thread("t1", "One", "w1"), thread("t2", "Two", "w1")],
+  });
+  act(() => test.host.window.set(SELECTED_THREAD, "t1"));
+  test.client.views("w1", {
+    manifest: {
+      default: "work",
+      views: {
+        work: { title: "Work", layout: ["row", {}, "omfp:workspace", ["tabs", { id: "main" }, "omfp:chat"]] },
+        other: { title: "Other", layout: ["row", {}, "omfp:chat", "omfp:header"] },
+      },
+    },
+  });
+  test.flush();
+  resize(screen.getByTestId("app"), 390);
+  const selected = () =>
+    screen
+      .getAllByTestId("cell-tab")
+      .filter((tab) => tab.getAttribute("aria-selected") === "true")
+      .map((tab) => tab.dataset.index);
+  expect(screen.queryAllByTestId("area-bar")).toHaveLength(0);
+  expect(screen.getAllByTestId("cell-tab")).toHaveLength(2);
+  expect(selected()).toEqual(["1"]);
+  fireEvent.click(screen.getAllByTestId("cell-tab")[0] as HTMLElement);
+  expect(selected()).toEqual(["0"]);
+  act(() => test.host.window.set(SELECTED_THREAD, "t2"));
+  expect(selected()).toEqual(["1"]);
+  // So does following a link to the thread already shown, and opening a file.
+  const side = () => fireEvent.click(screen.getAllByTestId("cell-tab")[0] as HTMLElement);
+  side();
+  expect(selected()).toEqual(["0"]);
+  act(() => test.host.window.set(LEFT_OPEN, true));
+  act(() => threadActions(test.host).select("t2"));
+  expect(selected()).toEqual(["1"]);
+  expect(test.host.window.get(LEFT_OPEN)).toBe(false);
+  side();
+  act(() => openFile(test.host, "a.ts"));
+  expect(selected()).toEqual(["1"]);
+  // Another workspace's widget floats: this view's tab stays.
+  act(() => test.host.window.set(REVEAL_WIDGET, { reference: "omfp:workspace", workspaceId: "w2", nonce: 1 }));
+  expect(selected()).toEqual(["1"]);
+  act(() => test.host.window.set(REVEAL_WIDGET, { reference: "omfp:workspace", workspaceId: "w1", nonce: 2 }));
+  expect(selected()).toEqual(["0"]);
+  // Another view opens on its own chat.
+  act(() => {
+    test.host.commands.run("view.switch", ["other"]);
+  });
+  expect(shownView()).toEqual(["other"]);
+  const other = within(screen.getByTestId("view")).getAllByTestId("cell-tab");
+  expect(other.map((tab) => tab.getAttribute("aria-selected"))).toEqual(["true", "false"]);
+});
+
+// spec: UI-1734
+test("a file opened before the views arrive, or selected by another cell's widget, shows its tab", () => {
+  const base = testHost();
+  const test = renderWithHost(
+    <>
+      <Frame registry={registry} />
+      <FilesProbe />
+    </>,
+    base,
+  );
+  test.client.connected();
+  test.client.flavor = false;
+  test.client.index({ workspaces: [workspace("w1")], threads: [thread("t1", "One", "w1")] });
+  act(() => test.host.window.set(SELECTED_THREAD, "t1"));
+  test.flush();
+  resize(screen.getByTestId("app"), 390);
+  // The view standing in has the id of the one that arrives, so nothing but the opened file returns to the chat's cell.
+  act(() => {
+    test.host.window.set(MOBILE_AREA, "side");
+    test.host.window.set(LEFT_OPEN, true);
+    openFile(test.host, "a.ts");
+  });
+  expect(test.host.window.get(PENDING_TAB)?.tabId).toBe(fileTabId("a.ts"));
+  test.client.views("w1", {
+    manifest: {
+      default: "default",
+      views: {
+        default: {
+          title: "Default",
+          layout: [
+            "row",
+            {},
+            ["tabs", { id: "main", title: "Files" }, "omfp:chat"],
+            ["tabs", { id: "side", title: "Tools" }, "omfp:workspace"],
+          ],
+        },
+      },
+    },
+  });
+  test.flush();
+  const tabs = () => screen.getAllByTestId("cell-tab");
+  const selected = () => tabs().map((tab) => tab.getAttribute("aria-selected"));
+  expect(tabs().map((tab) => tab.textContent)).toEqual(["Files", "Tools"]);
+  expect([selected(), probed.files?.active]).toEqual([["true", "false"], fileTabId("a.ts")]);
+  expect(test.host.window.get(LEFT_OPEN)).toBe(false);
+  fireEvent.click(tabs()[1] as HTMLElement);
+  expect(selected()).toEqual(["false", "true"]);
+  act(() => probed.files?.select(fileTabId("a.ts")));
+  expect(selected()).toEqual(["true", "false"]);
+  // A lookup's only match replaces the tab where it is; a choice in the picker shows it.
+  fireEvent.click(tabs()[1] as HTMLElement);
+  act(() => chooseFile(test.host, "w1", "a.ts", "lib/a.ts"));
+  expect(selected()).toEqual(["false", "true"]);
+  act(() => {
+    test.host.window.set(FILE_PICKER, { workspaceId: "w1", path: "lib/a.ts", options: {}, candidates: [] });
+    chooseFile(test.host, "w1", "lib/a.ts", "src/a.ts");
+  });
+  expect([selected(), probed.files?.active]).toEqual([["true", "false"], fileTabId("src/a.ts")]);
+});
+
+// spec: UI-1734
+test("a cell keeps its widget's state as the window becomes a phone and back, and across its tabs", () => {
+  const base = testHost();
+  openApp(base.host, { workspace: "w1", view: "web", standalone: true });
+  const test = renderWithHost(<Frame registry={new Map([...registry, ["omfp:chat", Draft]])} />, base);
+  test.client.connected();
+  test.client.index({ workspaces: [workspace("w1")] });
+  test.client.views("w1", {
+    manifest: { default: "web", views: { web: { title: "Web", layout: ["row", {}, "omfp:chat", "omfp:workspace"] } } },
+  });
+  test.flush();
+  const app = screen.getByTestId("app");
+  resize(app, 900);
+  fireEvent.change(screen.getByTestId("draft"), { target: { value: "unsaved" } });
+  const draft = () => screen.getByTestId<HTMLInputElement>("draft").value;
+  resize(app, 390);
+  expect([screen.getAllByTestId("cell-tab").length, draft()]).toEqual([2, "unsaved"]);
+  expect(screen.getAllByRole("tabpanel").map((panel) => panel.tabIndex)).toEqual([0]);
+  // No tab names a panel that is not there.
+  const controls = screen.getAllByTestId("cell-tab").flatMap((tab) => tab.getAttribute("aria-controls") ?? []);
+  expect(controls).toHaveLength(2);
+  expect(controls.filter((id) => document.getElementById(id) === null)).toEqual([]);
+  fireEvent.click(screen.getAllByTestId("cell-tab")[1] as HTMLElement);
+  expect(draft()).toBe("unsaved");
+  resize(app, 900);
+  expect([screen.queryAllByTestId("cell-tab").length, draft()]).toEqual([0, "unsaved"]);
 });

@@ -25,8 +25,8 @@ flowchart TB
 
 A dashboard or browser view can open without a conversation. Use `:app-standalone` on the view, or run
 `omfp desktop --workspace <workspace> --view <id> --standalone`. You can bookmark or install the browser app at
-`/app/<workspace-id>/<view>?standalone=1`. It keeps its own selected tabs, and **Back to threads** returns to the
-normal UI. Unlike `:app` and `:app-full`, this mode neither opens a draft nor needs an agent model.
+`/app/<workspace-id>/<view>?standalone=1`. The window shows only the view and keeps its own selected
+tabs; `:` still opens the command line over it. Unlike `:app` and `:app-full`, this mode neither opens a draft nor needs an agent model.
 
 ## Three ways a widget appears
 

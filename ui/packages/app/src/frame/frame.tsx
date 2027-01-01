@@ -11,7 +11,14 @@
  */
 
 import { Button } from "@omfp/kit";
-import { type FileErrorReport, type Settings, type SettingsView, type ViewsState, viewsTopic } from "@omfp/protocol";
+import {
+  type FileErrorReport,
+  INDEX_TOPIC,
+  type Settings,
+  type SettingsView,
+  type ViewsState,
+  viewsTopic,
+} from "@omfp/protocol";
 import {
   Activity,
   type ReactNode,
@@ -37,6 +44,7 @@ import {
   type ReportTimers,
   SELECTED_THREAD,
   useActiveView,
+  useConnection,
   useCurrentWorkspaceId,
   useHost,
   useSettings,
@@ -46,7 +54,7 @@ import {
   useViews,
   useWindowState,
 } from "../sdk/index.ts";
-import { WORKSPACE_APP } from "../sdk/keys.ts";
+import { MOBILE_AREA, WORKSPACE_APP } from "../sdk/keys.ts";
 import { APP_VIEW, LAUNCHING } from "../sdk/launch.ts";
 import { indexLive } from "../sdk/launch-cache.ts";
 import { type ShellViews, ShellViewsScope } from "../sdk/shell-controls.ts";
@@ -83,7 +91,7 @@ import { InitErrors, InitLoader, useInit } from "./init.tsx";
 import { useAddWidget, widgetReferences } from "./layout.tsx";
 import { Login } from "./login.tsx";
 import { Messages } from "./messages.tsx";
-import { RemoteNotice, useMode, WindowModeLine } from "./mode-line.tsx";
+import { RemoteNotice, StandaloneCommandLine, useMode, WindowModeLine } from "./mode-line.tsx";
 import type { NotificationPort } from "./notifications.ts";
 import { Notifier } from "./notifier.tsx";
 import { OpenedUrls } from "./opened-urls.tsx";
@@ -91,7 +99,7 @@ import { PaneCommands } from "./pane-commands.tsx";
 import type { PushBrowser } from "./push.ts";
 import { PushCommand } from "./push-command.tsx";
 import { type OpenPeer, peerNotifications, RemotePanel, useRemoteWorkspaces } from "./remote.tsx";
-import { LEFT_OPEN, MOBILE_AREA } from "./responsive.ts";
+import { LEFT_OPEN } from "./responsive.ts";
 import {
   DaemonVersion,
   HideThreadsButton,
@@ -225,7 +233,7 @@ export function Frame({
   // workspace's views, not the built-in view standing in while they load.
   // With the widgets of its layout, so `windows.run` finds a command's widget in a tab not selected (UI-1132).
   const shownWidgets = useMemo(() => (view === undefined ? [] : widgetsIn(view.tree)), [view]);
-  useShownView(view?.id, state !== undefined, shownWidgets);
+  useShownView(view?.id, state !== undefined, shownWidgets, view !== undefined && hasMainSlot(view.tree));
   // A window opened on a thread or workspace (UI-223) hides its shell until it shows that workspace's views, not the
   // built-in view standing in while the index and those views arrive.
   const [launching, setLaunching] = useWindowState(LAUNCHING);
@@ -303,9 +311,18 @@ export function Frame({
   // The left column, unless a view's app shows its view alone or no slot fills it.
   const left = !app && leftSlot !== undefined;
   const collapsed = breakpoint === "wide" && leftCollapsed && left;
-  const [area] = useWindowState(MOBILE_AREA);
+  const [area, setArea] = useWindowState(MOBILE_AREA);
   // A `main` slot (UI-905) replaces the view: its widget is the whole chat area, with no side area on a phone.
   const side = mainSlot === undefined && view !== undefined && chatCell(view.tree) !== undefined;
+  // Without a bar (a standalone view shows none, UI-1732) a phone's cells are tabs of the view itself (UI-1734).
+  const phoneBar = !standalone && phoneBarSlot !== undefined;
+  // There each view opens on its chat's cell, whatever tab the last one showed.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another view (or workspace) shown resets the area.
+  useLayoutEffect(() => {
+    if (!phoneBar) {
+      setArea("chat");
+    }
+  }, [view?.id, workspaceId, phoneBar, setArea]);
   // The view's side panel toggle (UI-1001); a phone shows the panel as its side area.
   const sidePanel =
     breakpoint !== "mobile" && view !== undefined && hasSideSlot(view.tree) ? sideKey(workspaceId, view.id) : undefined;
@@ -352,17 +369,8 @@ export function Frame({
               />
             )}
             <ConnectionBanner />
-            {standalone && (
-              <nav className="omfp-banner" aria-label={strings.shell.standalone.navigation}>
-                <a href="/">{strings.shell.standalone.back}</a>
-                {workspaceId !== undefined && (
-                  <>
-                    {" "}
-                    ·{" "}
-                    <a href={`/#workspace=${encodeURIComponent(workspaceId)}`}>{strings.shell.standalone.newThread}</a>
-                  </>
-                )}
-              </nav>
+            {standalone && (view === undefined || state === undefined) && (
+              <StandaloneExit launching={launching} cached={view !== undefined} workspaceId={workspaceId} />
             )}
             {standalone && !launching && view === undefined && views.error === undefined && (
               <div className="omfp-banner" data-tone="error" role="alert">
@@ -460,6 +468,7 @@ export function Frame({
                             workspaceId={workspaceId}
                             views={state}
                             area={breakpoint === "mobile" ? (side ? area : "chat") : undefined}
+                            onArea={phoneBar ? undefined : setArea}
                             shown={shown}
                           />
                         </Activity>
@@ -512,7 +521,7 @@ export function Frame({
                 </div>
               </Activity>
             </main>
-            {!remote && breakpoint === "mobile" && phoneBarSlot !== undefined && (
+            {!remote && breakpoint === "mobile" && phoneBar && (
               <PhoneBar key={phoneBarSlot} side={side} threads={left}>
                 <ShellSlot
                   slot="phoneBar"
@@ -524,7 +533,8 @@ export function Frame({
               </PhoneBar>
             )}
             {left && <LeftColumnCommands breakpoint={breakpoint} />}
-            {!remote && view !== undefined && (
+            {/* A standalone view has no thread whose approvals it could hide. */}
+            {!remote && !standalone && view !== undefined && (
               <SafetyNet view={view} workspaceId={workspaceId} views={state} registry={registry} />
             )}
             <Toasts />
@@ -574,6 +584,50 @@ function DocumentTheme({
   useAppearance();
   useUserTheme();
   return null;
+}
+
+/** The way to normal omfp from a standalone window without its view (UI-1733): its launch ended without one, or is
+ * stuck on a failed connection or a refused subscription (whose error it shows). A launch under way shows nothing; nor
+ * does a `cached` view waiting for the daemon to come back, only one the daemon refused. */
+function StandaloneExit({
+  launching,
+  cached,
+  workspaceId,
+}: {
+  launching: boolean;
+  cached: boolean;
+  workspaceId: string | undefined;
+}): ReactNode {
+  const { kind } = useConnection();
+  const failure = useSnapshot((snapshot) => {
+    const failed = (topic: string) => {
+      const sync = snapshot.topics.find((state) => state.topic === topic)?.sync;
+      return sync?.kind === "failed" ? sync.error.message : undefined;
+    };
+    return failed(INDEX_TOPIC) ?? (workspaceId === undefined ? undefined : failed(viewsTopic(workspaceId)));
+  });
+  const underWay = kind === "connecting" || kind === "connected" || (cached && kind === "reconnecting");
+  if ((launching || cached) && failure === undefined && underWay) {
+    return null;
+  }
+  return (
+    <>
+      {failure !== undefined && (
+        <div className="omfp-banner" data-tone="error" role="alert">
+          {failure}
+        </div>
+      )}
+      <nav className="omfp-banner" aria-label={strings.shell.standalone.navigation}>
+        <a href="/">{strings.shell.standalone.back}</a>
+        {workspaceId !== undefined && (
+          <>
+            {" "}
+            · <a href={`/#workspace=${encodeURIComponent(workspaceId)}`}>{strings.shell.standalone.newThread}</a>
+          </>
+        )}
+      </nav>
+    </>
+  );
 }
 
 /** A shell slot a workspace fills (UI-905): its widget in a widget slot, with its error boundary and report. */
@@ -716,7 +770,8 @@ function NoFlavorHint({ settings }: { settings: Settings }): ReactNode {
 /**
  * The mode line and the frame's `data-mode`: a mode change (focusing the composer) renders them, not the frame. While
  * the wide column is collapsed the line starts with Show threads (UI-986). The `modeLine` slot receives the
- * resolved views and may render a switcher; the command line, which-key and the pickers stay in the frame.
+ * resolved views and may render a switcher; the command line, which-key and the pickers stay in the frame. A
+ * standalone view shows only those, while open (UI-1732).
  */
 function FrameModeLine({
   appRef,
@@ -748,6 +803,19 @@ function FrameModeLine({
   useEffect(() => {
     appRef.current?.setAttribute("data-mode", mode);
   }, [appRef, mode]);
+  const lines = (
+    <>
+      <CommandLine bindings={bindings} />
+      <WhichKey state={whichKey} bindings={bindings} />
+      <FilePickerLine />
+      {!standalone && <ThreadPicker />}
+      {!standalone && <ViewPicker views={views} />}
+      <WorkspaceFilePicker />
+    </>
+  );
+  if (standalone) {
+    return <StandaloneCommandLine>{lines}</StandaloneCommandLine>;
+  }
   return (
     <WindowModeLine
       mode={mode}
@@ -772,12 +840,7 @@ function FrameModeLine({
       phone={phone}
       app={app}
     >
-      <CommandLine bindings={bindings} />
-      <WhichKey state={whichKey} bindings={bindings} />
-      <FilePickerLine />
-      {!standalone && <ThreadPicker />}
-      {!standalone && <ViewPicker views={views} />}
-      <WorkspaceFilePicker />
+      {lines}
     </WindowModeLine>
   );
 }

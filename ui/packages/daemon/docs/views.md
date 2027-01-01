@@ -53,10 +53,12 @@ its workspace directly, without a selected thread, a draft or an agent model. On
 The existing `:app` and `:app-full` commands still open a draft. An app can be installed from the browser.
 
 A standalone layout can omit the chat and header. Workspace services and file actions work in the view; widgets
-that use a conversation should handle having no thread (or be omitted). The **Back to threads** link returns to the
-normal UI without changing its saved selection; **New thread** opens the workspace's draft in the normal UI. Use
-`ThreadLink` for explicit links to existing conversations. `windows.state` can distinguish the app by
-`context: "workspace"` and `threadId: null`. Tab selections are saved for the app's address: use the workspace ID in
+that use a conversation should handle having no thread (or be omitted). The window shows only the view: no mode line,
+notices (`:messages` lists them), links or phone bar (on a phone, the cells of a root `row` are tabs at its top).
+`:` and the other keys still work, opening over the view. To offer a way to the normal UI, link to `/` or
+`/#workspace=<workspace-id>` (a new draft) in the view, and use `ThreadLink` for existing conversations. If the view
+or workspace is missing, the window shows the error with links to the normal UI. `windows.state` can distinguish the
+app by `context: "workspace"` and `threadId: null`. Tab selections are saved for the app's address: use the workspace ID in
 both web and desktop launches to reopen the same saved tabs.
 
 ## Live changes

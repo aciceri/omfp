@@ -8,7 +8,7 @@ import { chooseTab, chosenTab, type TabOwner } from "../vm/tab-choices.ts";
 import { currentWorkspaceId, useCurrentWorkspaceId } from "./actions.ts";
 import { useWindowState } from "./hooks.ts";
 import type { OmfpHost } from "./host.tsx";
-import { SELECTED_THREAD, TAB_CHOICES, WORKSPACE_APP } from "./keys.ts";
+import { LEFT_OPEN, MOBILE_AREA, SELECTED_THREAD, SHOWN_VIEW, TAB_CHOICES, WORKSPACE_APP } from "./keys.ts";
 
 /** Whose selections this window shows: the selected thread's, else the draft thread's of the current workspace;
  * `undefined` without either. */
@@ -38,6 +38,15 @@ export function selectTab(host: OmfpHost, viewId: string, container: string, tab
   const owner = windowOwner(host);
   if (owner !== undefined) {
     host.window.set(TAB_CHOICES, (choices) => chooseTab(choices, owner, viewId, container, tabId));
+  }
+}
+
+/** Brings the `main` slot into sight after a tab of it was opened or selected from elsewhere: closes the threads drawer
+ * and, on a phone showing the other cells, returns to the chat's (UI-1734). A view without the slot keeps its cell. */
+export function showMainSlot(host: OmfpHost): void {
+  host.window.set(LEFT_OPEN, false);
+  if (host.window.get(SHOWN_VIEW)?.main === true) {
+    host.window.set(MOBILE_AREA, "chat");
   }
 }
 

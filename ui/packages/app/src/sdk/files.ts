@@ -31,7 +31,7 @@ import { currentWorkspaceId, reportError } from "./actions.ts";
 import { useSnapshot, useWindowState } from "./hooks.ts";
 import { type OmfpHost, useHost } from "./host.tsx";
 import { PENDING_TAB, SELECTED_THREAD, SHOWN_VIEW, TAB_CHOICES } from "./keys.ts";
-import { chosenTabOf, selectTab, useChosenTab } from "./tab-choices.ts";
+import { chosenTabOf, selectTab, showMainSlot, useChosenTab } from "./tab-choices.ts";
 import { type WindowKey, windowKey } from "./window-store.ts";
 
 export {
@@ -138,6 +138,7 @@ export function selectOpenedTab(host: OmfpHost, workspaceId: string, tabId: stri
     host.window.set(PENDING_TAB, { threadId: host.window.get(SELECTED_THREAD), workspaceId, tabId });
   } else {
     selectTab(host, viewId, MAIN_SLOT, tabId);
+    showMainSlot(host);
   }
 }
 
@@ -234,6 +235,8 @@ export function chooseFile(
   chosen: string,
   options: OpenFileOptions = {},
 ): void {
+  // A lookup answering alone may be another thread's; a choice in the picker is the user's, who wants to see it.
+  const picked = host.window.get(FILE_PICKER) !== undefined;
   host.window.set(FILE_PICKER, undefined);
   const folder = folderOf(host, workspaceId);
   const from = workspaceTabPath(folder, path);
@@ -250,6 +253,10 @@ export function chooseFile(
         workspaceTabId(folder, kept),
       ),
     );
+    const viewId = workspaceId === currentWorkspaceId(host) ? shownViewId(host, false) : undefined;
+    if (picked && viewId !== undefined && chosenTabOf(host, viewId, MAIN_SLOT) === fileTabId(to)) {
+      showMainSlot(host);
+    }
   } else {
     selectOpenedTab(host, workspaceId, fileTabId(to));
   }
@@ -342,7 +349,10 @@ export function useFileTabs(workspaceId: string | undefined): FileTabsState {
     () => ({
       ...tabs,
       active,
-      select,
+      select: (id) => {
+        select(id);
+        showMainSlot(host);
+      },
       close: (path) => {
         if (workspaceId !== undefined) {
           closeOpened(host, workspaceId, fileTabId(path));

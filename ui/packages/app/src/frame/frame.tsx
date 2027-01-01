@@ -937,6 +937,10 @@ function useFileErrorReports(errors: readonly FileErrorReport[]): void {
   useEffect(() => reports.setFileErrors(errors), [reports, errors]);
 }
 
+/** What the sidebar section of the shown import passes on to its conversation (UI-1735). Only these: the same command
+ * on a local row, or on a peer no longer live, must not reach the peer. */
+const PEER_SECTION_COMMANDS: readonly string[] = ["cmdline.open", "thread.new"];
+
 /**
  * One global key handler for the window (UI-095), showing waiting sequences in the which-key panel (UI-320); a click
  * or the window losing the focus drops a waiting sequence (UI-322).
@@ -951,7 +955,7 @@ function useKeymap(
   sidebar?: CommandRegistry,
   sessions?: PeerSessions,
 ): void {
-  const { commands } = useHost();
+  const { client, commands } = useHost();
   useEffect(() => {
     const handler = createKeyHandler({
       bindings,
@@ -964,10 +968,13 @@ function useKeymap(
           }
         : {
             run(id, args, scopes) {
-              if (commands.run(id, args, scopes)) return true;
-              // From the sidebar, what the hidden local view would do (`:`, the composer) is the shown peer's (UI-1735).
-              const shown = sessions?.visible?.host;
-              return shown?.client.model.connection.kind === "connected" && shown.commands.run(id, args);
+              const shown = PEER_SECTION_COMMANDS.includes(id) ? sessions?.visible : undefined;
+              const section = document.activeElement?.closest<HTMLElement>("[data-imported]")?.dataset.workspaceId;
+              if (shown === undefined || section !== shown.method) return commands.run(id, args, scopes);
+              const live = [client.model, shown.host.client.model].every(
+                ({ connection }) => connection.kind === "connected",
+              );
+              return live && indexLive(shown.host.frames.getSnapshot()) && shown.host.commands.run(id, args);
             },
           },
       now,
@@ -994,7 +1001,7 @@ function useKeymap(
       window.removeEventListener("blur", cancel);
       cancel();
     };
-  }, [bindings, commands, now, timers, whichKey, scope, disabled, sidebar, sessions]);
+  }, [bindings, client, commands, now, timers, whichKey, scope, disabled, sidebar, sessions]);
 }
 
 interface SafetyNetProps {

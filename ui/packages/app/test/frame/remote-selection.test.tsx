@@ -538,3 +538,31 @@ test("stepping from a sidebar row moves the focus between local and imported row
   await act(async () => void fireEvent.keyDown(document.activeElement as Element, { key: "j", code: "KeyJ" }));
   expect(document.activeElement?.getAttribute("data-remote-thread")).toBe("r1");
 });
+
+// spec: UI-1735
+test("only the shown import's section passes keys on, and only to a live peer", async () => {
+  const { user, peer, client } = await openPeerDraft(false, [
+    { id: "r1", title: "Publish", updatedAt: 1, needsAttention: false, settled: true },
+  ]);
+  await user.click(screen.getByText("Publish"));
+  const ran: string[] = [];
+  const removals = ["cmdline.open", "thread.new", "test.destroy"].map((id) =>
+    peer.host.commands.register({ id, title: id, run: () => void ran.push(id) }),
+  );
+  const colon = (element: Element | null) => {
+    (element as HTMLElement).focus();
+    fireEvent.keyDown(element as Element, { key: ":", code: "Semicolon", shiftKey: true });
+  };
+  const imported = document.querySelector("[data-remote-thread=r1]");
+  const create = () => fireEvent.keyDown(imported as Element, { key: "n", code: "KeyN", altKey: true });
+  colon(imported);
+  create();
+  expect(ran).toEqual(["cmdline.open", "thread.new"]);
+  colon(screen.getByTestId("thread-row"));
+  expect(ran).toHaveLength(2);
+  act(() => client.model.setConnection({ kind: "reconnecting", attempt: 1, retryInMs: 1000, error: "lost" }));
+  colon(imported);
+  create();
+  expect(ran).toHaveLength(2);
+  for (const remove of removals) remove();
+});

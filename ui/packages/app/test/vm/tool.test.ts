@@ -244,6 +244,11 @@ describe("tool cards", () => {
   test("oneLine flattens whitespace and cuts with an ellipsis", () => {
     expect(oneLine("a\n  b\tc", 10)).toBe("a b c");
     expect(oneLine("abcdefghij", 5)).toBe("abcd…");
+    expect(oneLine("  🧵\n\t x   ", 3)).toBe("🧵 x");
+    expect(oneLine("🧵 x" + "word ".repeat(10000), 3)).toBe("🧵 …");
+    expect(oneLine("🧵🧵🧵", 2)).toBe("🧵…");
+    expect(oneLine("   ", 1)).toBe("");
+    expect(oneLine("ab", 1)).toBe("…");
   });
 
   // spec: AGT-388

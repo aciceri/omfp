@@ -37,12 +37,20 @@ const HEAD_CHARS = 64;
 
 /** `text` with whitespace runs collapsed to one space, cut to `max` characters with an ellipsis. */
 export function oneLine(text: string, max: number): string {
-  const flat = text.split(/\s+/).filter(Boolean).join(" ");
-  const chars = [...flat];
-  if (chars.length <= max) {
-    return flat;
+  // Stop at the first extra code point. A rail label can come from a whole pasted file.
+  const chars: string[] = [];
+  let space = false;
+  for (const char of text) {
+    if (/\s/.test(char)) {
+      space = chars.length > 0;
+      continue;
+    }
+    if (space) chars.push(" ");
+    if (chars.length >= max) return `${chars.slice(0, Math.max(0, max - 1)).join("")}…`;
+    chars.push(char);
+    space = false;
   }
-  return `${chars.slice(0, Math.max(0, max - 1)).join("")}…`;
+  return chars.join("");
 }
 
 /** Pretty-printed JSON. */

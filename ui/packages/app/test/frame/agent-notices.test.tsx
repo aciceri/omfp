@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { act, cleanup, screen } from "@testing-library/react";
 import { Frame, type FrameProps } from "../../src/frame/frame.tsx";
-import { WindowModeLine } from "../../src/frame/mode-line.tsx";
+import { StandaloneCommandLine } from "../../src/frame/mode-line.tsx";
 import type { NotificationPort } from "../../src/frame/notifications.ts";
 import { Notifier } from "../../src/frame/notifier.tsx";
 import { FOCUS_COMPOSER, NOTICES, type Notice, SELECTED_THREAD, type WidgetComponent } from "../../src/sdk/index.ts";
@@ -242,7 +242,7 @@ describe("notifications the agent sends", () => {
   });
 
   // spec: UI-1705
-  test.each(["mode-line", "system", "push"] as const)(
+  test.each(["command", "system", "push"] as const)(
     "only opening a %s thread notice leaves a standalone app for the normal app",
     (kind) => {
       const navigated: string[] = [];
@@ -268,12 +268,12 @@ describe("notifications the agent sends", () => {
         <>
           <Notifier
             port={port}
-            hasFocus={() => kind === "mode-line"}
+            hasFocus={() => kind === "command"}
             focusWindow={() => {
               focusedWindow += 1;
             }}
           />
-          <WindowModeLine mode="view" bindings={[]} app />
+          <StandaloneCommandLine />
         </>,
         test,
       );
@@ -288,8 +288,9 @@ describe("notifications the agent sends", () => {
       expect(test.host.window.get(WORKSPACE_APP)).toEqual(app);
 
       act(() => {
-        if (kind === "mode-line") {
-          screen.getByTestId("mode-notice").click();
+        if (kind === "command") {
+          expect(screen.queryAllByTestId("mode-notice")).toHaveLength(0);
+          test.host.commands.run("notice.open");
         } else if (kind === "system") {
           shown[0]?.click();
         } else {
@@ -300,7 +301,7 @@ describe("notifications the agent sends", () => {
       expect(test.host.window.get(SELECTED_THREAD)).toBeUndefined();
       expect(test.host.window.get(WORKSPACE_APP)).toEqual(app);
       expect(test.host.window.get(FOCUS_COMPOSER)).toBeUndefined();
-      expect(focusedWindow).toBe(kind === "mode-line" ? 0 : 1);
+      expect(focusedWindow).toBe(kind === "command" ? 0 : 1);
     },
   );
 

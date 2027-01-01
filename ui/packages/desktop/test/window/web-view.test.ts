@@ -1159,7 +1159,13 @@ test("guest media requests open omfp's modal, remember Allow, and obey an explic
     expect(await window.evaluate("document.fullscreenElement")).toBeNull();
     expect(await window.evaluate<string>(`${modal}.textContent`)).toContain(origin);
     expect(await window.evaluate<boolean>(`${modal}.querySelector('input[type="checkbox"]').checked`)).toBe(false);
-    await click("Block");
+    // Just after the fullscreen exit, on a busy machine, Chromium can still route a click to the guest under the modal,
+    // although the page already hit-tests the button there: click again until the modal takes it.
+    await until("Block to take the click", async () => {
+      if (await window.evaluate<boolean>(`!${modal}`)) return true;
+      await click("Block");
+      return until("the modal to close", () => window.evaluate<boolean>(`!${modal}`), 1000);
+    });
     expect(await captureResult()).toBe("NotAllowedError");
     await closed();
     await startCapture("video");

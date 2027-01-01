@@ -9,11 +9,14 @@
 import { Icon, Tab, TabList, TabPanel, Tabs } from "@omfp/kit";
 import type { ViewsState } from "@omfp/protocol";
 import {
+  Activity,
+  type ComponentProps,
   Fragment,
   memo,
   type ReactNode,
   type RefObject,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -23,7 +26,7 @@ import { focusPane, shownPanes, TAB_STEP_EVENT } from "../keymap/panes.ts";
 import { closeOpened, useWorkspaceFolder } from "../sdk/files.ts";
 import { type FileTabsState, REVEAL_WIDGET, useFileTabs, useHost, useWindowState, widgetTabId } from "../sdk/index.ts";
 import { sameJson } from "../sdk/json.ts";
-import { HIDDEN_TABS } from "../sdk/keys.ts";
+import { HIDDEN_TABS, WORKSPACE_APP } from "../sdk/keys.ts";
 import { useChosenTab } from "../sdk/tab-choices.ts";
 import { strings } from "../strings/index.ts";
 import { workspaceTabId } from "../vm/files.ts";
@@ -65,6 +68,8 @@ export interface ViewRendererProps {
   readonly views?: ViewsState | undefined;
   /** On a phone (UI-204): the area shown; absent on wider frames. */
   readonly area?: Area | undefined;
+  /** On a phone without a bar to switch areas (UI-1734): the root row shows all its cells as tabs, which set the area. */
+  readonly onArea?: ((area: Area) => void) | undefined;
   /** `false` for a view the frame keeps mounted hidden (UI-390): its root is a `kept-view`, not the `view`. */
   readonly shown?: boolean;
 }
@@ -77,6 +82,8 @@ interface Scope {
   readonly viewId: string;
   /** On a phone: the area shown. */
   readonly area: Area | undefined;
+  /** Set when the root row's tabs switch the area ({@link ViewRendererProps.onArea}). */
+  readonly onArea?: ((area: Area) => void) | undefined;
   /** The view's tree as `views.json` holds it, which closing a layout tab rewrites (UI-375); `undefined` for an init
    * file's view, a floating panel, or while the views topic has not answered or refuses the file. */
   readonly written: LayoutTree | undefined;
@@ -97,6 +104,7 @@ export const ViewRenderer = memo(function ViewRenderer({
   workspaceId,
   views,
   area,
+  onArea,
   shown = true,
 }: ViewRendererProps): ReactNode {
   const written = useMemo(
@@ -107,7 +115,17 @@ export const ViewRenderer = memo(function ViewRenderer({
     () => (views === undefined || view.init !== undefined ? undefined : declaredTree(views, view.id)),
     [views, view.id, view.init],
   );
-  const scope: Scope = { registry, workspaceId, views, viewId: view.id, area, written, declared, root: view.tree };
+  const scope: Scope = {
+    registry,
+    workspaceId,
+    views,
+    viewId: view.id,
+    area,
+    onArea,
+    written,
+    declared,
+    root: view.tree,
+  };
   const root = useRef<HTMLDivElement>(null);
   const focused = useRef<HTMLElement | null>(null);
   // Effects are cleaned up as `<Activity>` hides the view and run again as it shows it. The layout cleanup sees the
@@ -223,12 +241,12 @@ function useRevealTab<T extends { child: LayoutTree; id: string; hidden: boolean
   const innermost = request !== undefined && found !== undefined && !tabsHold(found.child, request, phone);
   useEffect(() => {
     const tab = latest.current.found;
-    if (request !== undefined && target !== undefined) {
-      if (hidden && ours && tab !== undefined) {
+    if (request !== undefined && ours && target !== undefined) {
+      if (hidden && tab !== undefined) {
         latest.current.show([tab]);
       }
       latest.current.select(target);
-      if (ours && innermost) {
+      if (innermost) {
         setRequest((current) => (current === request ? undefined : current));
       }
     }
@@ -260,7 +278,8 @@ function useRevealCell(
     if (request === undefined || index === -1) {
       return;
     }
-    if (target !== undefined) {
+    // Another workspace's request floats (UI-741): a cell here with the same widget is not what it asks for.
+    if (target !== undefined && ours) {
       latest.current(target);
     }
     if (ours && innermost) {
@@ -280,10 +299,14 @@ function useRevealSide(
 ): void {
   const [request] = useWindowState(REVEAL_WIDGET);
   const [, setSideCollapsed] = useWindowState(SIDE_COLLAPSED);
+  const [standalone] = useWindowState(WORKSPACE_APP);
+  // A standalone view always shows its panel (UI-1732): the ordinary window's choice stays as it is.
   const reveals =
+    standalone === undefined &&
     scope.area === undefined &&
     isSideSlot(tree) &&
     request !== undefined &&
+    (request.workspaceId === undefined || request.workspaceId === scope.workspaceId) &&
     tabs.some(({ child }) => containsReveal(child, request));
   const panel = sideKey(scope.workspaceId, scope.viewId);
   useEffect(() => {
@@ -652,6 +675,7 @@ function Cells({
   const key = sizesKey(scope.workspaceId, scope.viewId, path);
   const [own, setOwn] = useWindowState(PANE_SIZES);
   const [sideCollapsed] = useWindowState(SIDE_COLLAPSED);
+  const [standalone] = useWindowState(WORKSPACE_APP);
   const count = tree.children.length;
   const keys = childKeys(tree.children);
   const sizes = effectiveSizes(tree.props.sizes, own[key], count);
@@ -661,8 +685,10 @@ function Cells({
   const current = sizes ?? tree.children.map(() => 1);
   const phone = area !== undefined;
   const resizable = !phone && (tree.kind === "row" || tree.kind === "col");
-  // The view's side panel, collapsed by this window (UI-1001): kept mounted, hidden with its splitter.
-  const collapsedSide = !phone && sideCollapsed.includes(sideKey(scope.workspaceId, scope.viewId));
+  // The view's side panel, collapsed by this window (UI-1001): kept mounted, hidden with its splitter. A
+  // standalone view has no button to bring it back, so it always shows it (UI-1732).
+  const collapsedSide =
+    !phone && standalone === undefined && sideCollapsed.includes(sideKey(scope.workspaceId, scope.viewId));
   const gone = (index: number) => {
     const child = tree.children[index];
     return collapsedSide && child !== undefined && isSideSlot(child);
@@ -683,55 +709,28 @@ function Cells({
   const boxes = tree.kind === "col" && !holdsChat(tree);
   const tabbed = phone && tabbedOnPhone(tree);
   const chat = tabbed && path === "0" ? chatCell(tree) : undefined;
-  const choices = chat === undefined ? indices : area === "chat" ? [chat] : indices.filter((index) => index !== chat);
+  const areaCells = chat === undefined ? indices : area === "chat" ? [chat] : indices.filter((index) => index !== chat);
   const [picked, setPicked] = useState<number>();
-  const selected = picked !== undefined && choices.includes(picked) ? picked : (choices[0] ?? 0);
-  useRevealCell(tree, tabbed, choices, setPicked, scope.workspaceId);
+  const selected = picked !== undefined && areaCells.includes(picked) ? picked : (areaCells[0] ?? 0);
+  // Without a bar the tabs hold both areas: picking one sets the area, so a thread opened later shows the chat again.
+  const onArea = chat === undefined ? undefined : scope.onArea;
+  const choices = onArea === undefined ? areaCells : indices;
+  const pick = (index: number) => {
+    setPicked(index);
+    onArea?.(index === chat ? "chat" : "side");
+  };
+  useRevealCell(tree, tabbed, choices, pick, scope.workspaceId);
   // `g t` / `g T` step these tabs too (UI-095); the marker sits in the tabs container while there is one.
   const anchor = useRef<HTMLSpanElement>(null);
-  useTabSteps(anchor, choices.map(String), String(selected), (id) => setPicked(Number(id)));
+  useTabSteps(anchor, choices.map(String), String(selected), (id) => pick(Number(id)));
   const resize = (index: number, delta: number) => {
     setPreview(undefined);
     setOwn((previous) => withSizes(previous, key, resizeSizes(current, index, delta)));
   };
-  if (tabbed && choices.length > 1) {
-    // One tab per cell it may show, labelled like a `tabs` container's (UI-154); a cell it may not show (the other
-    // area's) stays mounted, hidden.
-    return (
-      <Tabs
-        className={`omfp-view__${tree.kind}`}
-        data-layout={tree.kind}
-        data-path={path}
-        data-tabbed
-        selectedKey={String(selected)}
-        onSelectionChange={(key) => setPicked(Number(key))}
-      >
-        <span ref={anchor} hidden />
-        <TabList className="omfp-view__celltabs" aria-label={strings.shell.responsive.tabs(tree.kind, path)}>
-          {choices.map((index) => {
-            const child = tree.children[index];
-            return (
-              <Tab key={index} id={String(index)} data-testid="cell-tab" data-index={index}>
-                {child === undefined ? `${path}.${index}` : nodeTitle(child)}
-              </Tab>
-            );
-          })}
-        </TabList>
-        {tree.children.map((child, index) => {
-          const id = `${path}.${index}`;
-          return choices.includes(index) ? (
-            <TabPanel key={keys[index]} id={String(index)} className="omfp-view__cell" keepMounted>
-              <Node tree={child} path={id} scope={scope} />
-            </TabPanel>
-          ) : (
-            <div key={keys[index]} className="omfp-view__cell" hidden>
-              <Node tree={child} path={id} scope={scope} />
-            </div>
-          );
-        })}
-      </Tabs>
-    );
-  }
+  // One tab per cell it may show (UI-154). The cells keep one place in the tree at every width and in every area, so
+  // no widget loses its state (an unsaved file) when the tabs come or go.
+  const strip = tabbed && choices.length > 1;
+  const panels = useId();
   return (
     <div
       className={`omfp-view__${tree.kind}`}
@@ -740,11 +739,32 @@ function Cells({
       data-tabbed={tabbed || undefined}
       data-boxes={(boxes && !tabbed) || undefined}
     >
+      {strip && (
+        <>
+          <span ref={anchor} hidden />
+          <CellTabs
+            label={strings.shell.responsive.tabs(tree.kind, path)}
+            cells={choices.map((index) => {
+              const child = tree.children[index];
+              return {
+                index,
+                title: child === undefined ? `${path}.${index}` : nodeTitle(child),
+                panel: `${panels}-${index}`,
+              };
+            })}
+            selected={selected}
+            pick={pick}
+          />
+        </>
+      )}
       {tree.children.map((child, index) => {
         const id = `${path}.${index}`;
         const before = shown?.[index - 1] ?? 1;
         const after = shown?.[index] ?? 1;
         const weight = tabbed ? undefined : grow(index);
+        const panel = strip && choices.includes(index);
+        // Tabs standing in for the areas keep their cells running, as the areas do.
+        const live = onArea !== undefined;
         return (
           <Fragment key={keys[index]}>
             {resizable && index > 0 && !fixed(index - 1) && !fixed(index) && !gone(index - 1) && !gone(index) && (
@@ -768,16 +788,60 @@ function Cells({
               />
             )}
             <div
-              className="omfp-view__cell"
+              className={panel ? "omfp-view__cell omfp-focus-inset" : "omfp-view__cell"}
               hidden={(tabbed && index !== selected) || gone(index)}
               style={weight === undefined ? undefined : { flexGrow: weight }}
+              {...(panel
+                ? {
+                    role: "tabpanel",
+                    tabIndex: index === selected ? 0 : -1,
+                    id: `${panels}-${index}`,
+                    "aria-label": nodeTitle(child),
+                  }
+                : {})}
             >
-              <Node tree={child} path={id} scope={scope} />
+              <Activity mode={panel && !live && index !== selected ? "hidden" : "visible"}>
+                <Node tree={child} path={id} scope={scope} />
+              </Activity>
             </div>
           </Fragment>
         );
       })}
     </div>
+  );
+}
+
+/** The tab bar of a phone's cells (UI-204, UI-1734), labelled like a `tabs` container's; the cells stay outside it. */
+function CellTabs({
+  label,
+  cells,
+  selected,
+  pick,
+}: {
+  label: string;
+  cells: readonly { readonly index: number; readonly title: string; readonly panel: string }[];
+  selected: number;
+  pick: (index: number) => void;
+}): ReactNode {
+  const bar = useTabBar(String(selected));
+  return (
+    <Tabs className="omfp-view__cellbar" selectedKey={String(selected)} onSelectionChange={(key) => pick(Number(key))}>
+      <div className="omfp-view__tabbar" ref={bar}>
+        <TabList aria-label={label}>
+          {cells.map(({ index, title, panel }) => (
+            <Tab
+              key={index}
+              id={String(index)}
+              data-testid="cell-tab"
+              data-index={index}
+              render={(props) => <div {...(props as ComponentProps<"div">)} aria-controls={panel} />}
+            >
+              {title}
+            </Tab>
+          ))}
+        </TabList>
+      </div>
+    </Tabs>
   );
 }
 
@@ -791,12 +855,12 @@ function treeAt(tree: LayoutTree | undefined, path: string): LayoutTree | undefi
   return node;
 }
 
-/** A tab's label: the widget's `title` prop, else {@link widgetTitle}; a container's kind. */
+/** A tab's label: the node's `title` prop, else a widget's {@link widgetTitle}, a container's kind. */
 function nodeTitle(tree: LayoutTree): string {
-  if (tree.kind !== "widget") {
-    return tree.kind;
+  if (typeof tree.props.title === "string") {
+    return tree.props.title;
   }
-  return typeof tree.props.title === "string" ? tree.props.title : widgetTitle(tree.name);
+  return tree.kind === "widget" ? widgetTitle(tree.name) : tree.kind;
 }
 
 /** A widget's title without a `title` prop: a built-in's own name, else its reference. */

@@ -306,6 +306,29 @@
     flex: 0 0 auto;
   }
 
+  /* A standalone view's command line (UI-1732) lies over the view. Empty or with which-key alone it has no height; only
+   * an open line or picker paints a bar. */
+  .omfp-frame__standalone {
+    position: absolute;
+    inset-block-end: 0;
+    inset-inline: 0;
+    z-index: 10;
+    font-size: var(--omfp-fs-2xs);
+    white-space: nowrap;
+    color: var(--omfp-on-surface-variant);
+  }
+
+  .omfp-frame__standalone > .omfp-cmdline {
+    padding-inline: var(--omfp-s3);
+    background: var(--omfp-bar-bg);
+    box-shadow: 0 0 0 1px var(--omfp-outline-variant);
+  }
+
+  /* No z-index of a widget reaches over that line. */
+  .omfp-view:has(~ .omfp-frame__standalone) {
+    isolation: isolate;
+  }
+
   /* Keep the mode-line widget's controls in the same flex row as the pill and thread segments. */
   .omfp-frame__slot[data-slot="modeLine"],
   .omfp-frame__slot[data-slot="modeLine"] > .omfp-widget {
@@ -540,6 +563,11 @@
     inset-block-end: 0;
   }
 
+  .omfp-app[data-layout="mobile"] .omfp-frame__standalone {
+    --omfp-status-h: var(--omfp-bar-h);
+    inset-block: 0 auto;
+  }
+
   /* Title and state stay on the line: the title gives way (scrolling, else its ellipsis), never the state. */
   .omfp-app[data-layout="mobile"] .omfp-frame__mode .omfp-modeline__segments {
     flex-wrap: nowrap;
@@ -672,11 +700,9 @@
     border-inline-start: 0;
   }
 
-  .omfp-view__celltabs {
+  .omfp-view__cellbar {
     flex: none;
-    min-block-size: var(--omfp-bar-h);
-    padding-inline: var(--omfp-s2);
-    overflow-x: auto;
+    min-inline-size: 0;
   }
 
   /* The chat header (UI-202): one row — title, state, model, `⋯` — and the popover of the rest. */

@@ -13,7 +13,7 @@ import { useCurrentWorkspaceId } from "./actions.ts";
 import { useWindowState } from "./hooks.ts";
 import { type OmfpHost, useHost } from "./host.tsx";
 import { PENDING_TAB, SELECTED_THREAD, SHOWN_VIEW, TAB_CHOICES, VIEW_CHOICES, WORKSPACE_APP } from "./keys.ts";
-import { selectTab } from "./tab-choices.ts";
+import { selectTab, showMainSlot } from "./tab-choices.ts";
 
 /** The id among `viewIds` (the current workspace's views) this window shows for the selected thread (else the draft
  * thread): the thread's view, else `undefined` (the workspace's default view). */
@@ -73,6 +73,7 @@ export function useShownView(
   viewId: string | undefined,
   ready: boolean,
   widgets: readonly string[] = NO_WIDGETS,
+  main = false,
 ): void {
   const host = useHost();
   const [threadId] = useWindowState(SELECTED_THREAD);
@@ -80,8 +81,11 @@ export function useShownView(
   const [pending] = useWindowState(PENDING_TAB);
   useLayoutEffect(
     () =>
-      host.window.set(SHOWN_VIEW, viewId === undefined ? undefined : { threadId, workspaceId, viewId, ready, widgets }),
-    [host, threadId, workspaceId, viewId, ready, widgets],
+      host.window.set(
+        SHOWN_VIEW,
+        viewId === undefined ? undefined : { threadId, workspaceId, viewId, ready, widgets, main },
+      ),
+    [host, threadId, workspaceId, viewId, ready, widgets, main],
   );
   useLayoutEffect(() => {
     if (
@@ -93,6 +97,7 @@ export function useShownView(
     ) {
       host.window.set(PENDING_TAB, undefined);
       selectTab(host, viewId, MAIN_SLOT, pending.tabId);
+      showMainSlot(host);
     }
   }, [host, ready, pending, threadId, workspaceId, viewId]);
 }

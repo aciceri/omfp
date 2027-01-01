@@ -2,6 +2,7 @@
 
 import type { ImageContent } from "@omfp/core";
 import type { CloseJobs, RunInfo } from "@omfp/protocol";
+import type { Area } from "../view/layout.ts";
 import { decodeHiddenTabs, type HiddenTabs, NO_HIDDEN_TABS } from "../vm/hidden-tabs.ts";
 import { decodeTabChoices, NO_TAB_CHOICES, type TabChoices } from "../vm/tab-choices.ts";
 import { decodeViewChoices, NO_VIEW_CHOICES, type ViewChoices } from "../vm/view-choices.ts";
@@ -99,7 +100,15 @@ export interface ShownView {
   readonly ready: boolean;
   /** The widget references of its layout, each once, its tabs not selected and hidden included (UI-1132). */
   readonly widgets?: readonly string[];
+  /** Whether it has the `main` slot, where opened files and widgets are tabs. */
+  readonly main?: boolean;
 }
+
+/** Whether the left column is open over the content (narrow) or as the threads area (mobile). */
+export const LEFT_OPEN = windowKey<boolean>("leftOpen", false);
+
+/** The area a phone shows when the threads are closed (UI-204): the chat's (the `main` slot's) or the other cells. */
+export const MOBILE_AREA = windowKey<Area>("mobileArea", "chat");
 
 /** Where opening a file or a widget tab selects it (UI-372); `undefined` before the frame rendered a view. */
 export const SHOWN_VIEW = windowKey<ShownView | undefined>("shownView", undefined);

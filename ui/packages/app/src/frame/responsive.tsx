@@ -20,7 +20,7 @@ import {
   useThreads,
   useWindowState,
 } from "../sdk/index.ts";
-import { SHOWN_VIEW, type ShownView } from "../sdk/keys.ts";
+import { MOBILE_AREA, SHOWN_VIEW, type ShownView } from "../sdk/keys.ts";
 import { PhoneAreasScope, type ShellArea } from "../sdk/shell-controls.ts";
 import { strings } from "../strings/index.ts";
 import { SIDE_COLLAPSED, withSide } from "../view/side.ts";
@@ -35,7 +35,6 @@ import {
   collapsedOn,
   LEFT_COLLAPSED,
   LEFT_OPEN,
-  MOBILE_AREA,
   SHORT_TOUCH_SCREEN,
   stripThreads,
   VIEW_COLUMNS,

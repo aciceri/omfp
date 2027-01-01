@@ -148,6 +148,19 @@ export function WindowModeLine({
   );
 }
 
+/**
+ * A standalone view's stand-in for the mode line (UI-1732): an overlay holding only `children` (the `:` line, a picker,
+ * which-key), so it takes no room and, while none is open, shows nothing. `notice.open` stays registered.
+ */
+export function StandaloneCommandLine({ children }: { children?: ReactNode }): ReactNode {
+  useOpenNotice();
+  return (
+    <div className="omfp-frame__standalone" data-testid="standalone-line">
+      {children}
+    </div>
+  );
+}
+
 const KIT_TONES: Readonly<Record<NoticeTone, KitTone>> = {
   attention: "attention",
   failed: "error",

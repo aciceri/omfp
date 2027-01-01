@@ -20,7 +20,8 @@ The version's section is also the source of the GitHub release notes.
 - Desktop `WebView` widgets can show one page in every window with `instanceKey`: the focused window shows it, moving it
   there without reloading (a video plays on), and the other windows show a live mirror of it. `close()` on the handle
   closes such a page at once.
-- Open a workspace view without a thread or draft with `:app-standalone` or `omfp desktop --standalone`.
+- Open a workspace view without a thread or draft with `:app-standalone` or `omfp desktop --standalone`. The window
+  shows only the view, with no mode line or navigation; `:` still opens the command line over it.
 - Set subagent thinking effort to `minimal`, `xhigh` or `max` with `task.effort`, subject to the model's supported levels.
 
 ### Changed
@@ -45,6 +46,7 @@ The version's section is also the source of the GitHub release notes.
 
 ### Fixed
 
+- On a phone without the bottom bar (`phoneBar: false`, or no flavor), the cells beside the chat are now reachable as tabs.
 - Desktop `WebView` pages report `userGesture: false` for windows a script opens without the user's input, and such
   a `window.open` no longer becomes a popup with its opener.
 - Stopping or restarting a thread while Pi refreshes an OAuth login no longer loses that login: the thread waits up

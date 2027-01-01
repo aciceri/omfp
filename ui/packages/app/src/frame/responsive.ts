@@ -7,7 +7,6 @@
 
 import type { ThreadSummary } from "@omfp/protocol";
 import { windowKey } from "../sdk/window-store.ts";
-import type { Area } from "../view/layout.ts";
 import { displayTitle, isArchived, type ThreadStatus, threadStatus } from "../vm/threads.ts";
 
 export type Breakpoint = "wide" | "narrow" | "mobile";
@@ -30,8 +29,7 @@ export const COARSE_POINTER = "(pointer: coarse)";
 /** A touch screen too short for the strip and the side column: a phone held sideways (UI-414). */
 export const SHORT_TOUCH_SCREEN = "(pointer: coarse) and (max-height: 500px)";
 
-/** Whether the left column is open over the content (narrow) or as the threads area (mobile). */
-export const LEFT_OPEN = windowKey<boolean>("leftOpen", false);
+export { LEFT_OPEN } from "../sdk/keys.ts";
 
 /**
  * Whether this window's wide left column is collapsed to nothing (UI-985); narrow and phone frames ignore it. The last
@@ -99,9 +97,6 @@ export function withViewColumn(
     { ...shown, collapsed },
   ].slice(-VIEW_COLUMNS_KEPT);
 }
-
-/** The area a phone shows when the threads are closed (UI-204). */
-export const MOBILE_AREA = windowKey<Area>("mobileArea", "chat");
 
 /** A thread the strip shows (UI-201). */
 export interface StripThread {

@@ -77,6 +77,7 @@ which remain in git history; a row kept its old ID when the behavior stayed the 
   (short GitHub URIs inferred a repository from top-level folders). DMN-021, DMN-255, DMN-311, DMN-1443,
   DMN-1444 and PRT-195 were the Git-specific file and completion contracts; DMN-1446 and UI-1254 used a core
   method for Git roots. UI-114, UI-553 and UI-704 compared to Git HEAD rather than a provider's base.
+  UI-1706 (a standalone view's permanent links to normal omfp; now it shows nothing but the view).
   DMN-1276 (one-time import of MCP sign-ins), PRT-352 (job declaration migration stubs), PRT-056 and UI-082
   (omp's session goal; the todo list remains), and UI-918 and UI-919 (omp's specialized `lsp` card) are
   retired. AGT-468 (the limited set of subagent effort levels) is retired. UI-423 and UI-693 are replaced by the composer requirements for phone actions, placeholders and

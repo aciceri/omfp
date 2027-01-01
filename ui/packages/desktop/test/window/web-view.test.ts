@@ -242,6 +242,16 @@ async function guest(): Promise<Cdp> {
   return cdp(found.webSocketDebuggerUrl);
 }
 
+/** Evaluates in the widget's page as it is now, on a session of its own. */
+async function inGuest<T>(expression: string): Promise<T> {
+  const page = await guest();
+  try {
+    return await page.evaluate<T>(expression);
+  } finally {
+    page.close();
+  }
+}
+
 /** The widget's log: one `{ kind, value }` per callback. */
 async function log(): Promise<{ kind: string; value: unknown }[]> {
   const text = await window.evaluate<string>(`document.querySelector("[data-test-log]")?.textContent ?? ""`);
@@ -712,9 +722,12 @@ test("the widget follows the page's navigations and loads, and moves it back and
   await logged("load");
   await page.evaluate(`document.getElementById("push").click()`, true);
   await logged("navigate", ends("url", "/pushed"));
+  const left = (await log()).length;
   await page.evaluate(`document.getElementById("link").click()`, true);
   const two = await logged("navigate", ends("url", "/two"));
   expect(field(two, "canGoBack")).toBe(true);
+  // Its load, reported apart, so that the next one is the reload's.
+  await logged("load", undefined, left);
   // The widget's URL is still `/`: a change elsewhere in omfp's page loads nothing. A reload, handed to the view after
   // whatever that change would have asked of it, shows where the page is.
   await press("tick");
@@ -725,14 +738,11 @@ test("the widget follows the page's navigations and loads, and moves it back and
   expect(await page.evaluate("location.pathname")).toBe("/two");
   page.close();
   await press("back");
-  await until(
-    "the page back on /pushed",
-    async () => (await guest().then((p) => p.evaluate<string>("location.pathname"))) === "/pushed",
-  );
+  await until("the page back on /pushed", async () => (await inGuest("location.pathname")) === "/pushed");
   await press("forward");
   await until(
     "the page forward on /two",
-    async () => (await guest().then((p) => p.evaluate<string>("location.pathname"))) === "/two",
+    async () => (await inGuest(`document.readyState + " " + location.pathname`)) === "complete /two",
   );
   // The daemon's own pages never show in a widget (UI-671): the page's navigation there is cancelled, its loading over
   // with the page where it was.
@@ -745,10 +755,19 @@ test("the widget follows the page's navigations and loads, and moves it back and
   now.close();
   await press("back");
   await press("back");
-  await until(
-    "the first page again, loaded",
-    async () =>
-      (await guest().then((p) => p.evaluate<string>(`document.readyState + " " + location.pathname`))) === "complete /",
+  await until("the first page's address again", () =>
+    inGuest<boolean>(`document.readyState === "complete" && location.pathname === "/"`),
+  );
+  // Only its address when the first step back was done before the second: that one loaded `/pushed` from the server, a
+  // page of its own, and the next only changed its URL. The tests after this one need the first page itself: a new
+  // document, told from this one by its mark (a load in the widget's log may still be the steps back's).
+  await inGuest("void (window.__beforeReload = true)");
+  await press("reload");
+  await until("the first page itself, loaded anew", () =>
+    inGuest<boolean>(
+      `!window.__beforeReload && document.readyState === "complete" && location.pathname === "/" &&
+        document.title === "Test page" && !!document.getElementById("frame")`,
+    ),
   );
 }, 60_000);
 
@@ -819,8 +838,9 @@ test("new windows go to the widget, and a popup keeps its opener in a view the w
   } finally {
     frame.close();
   }
+  const clicked = (await log()).length;
   await userClick(page, "#popup");
-  const request = await logged("open", (value) => typeof field(value, "popup") === "string");
+  const request = await logged("open", (value) => typeof field(value, "popup") === "string", clicked);
   expect(String(field(request, "url"))).toEndWith("/two");
   expect(await page.evaluate(`document.getElementById("out").textContent`)).toBe("popup returned a window");
   // The adopted popup: its opener kept, its opener's scripts run, posting to the adopting `WebView`.
@@ -828,8 +848,8 @@ test("new windows go to the widget, and a popup keeps its opener in a view the w
   expect(await popup.evaluate("!!window.opener")).toBe(true);
   // Its scripts run at its document's start, which may come after the target shows its URL.
   await until("the popup's scripts", () => popup.evaluate<boolean>("window.__testInjected?.top === true"));
-  await logged("popup-message", (value) => field(value, "type") === "hello");
-  await logged("popup-navigate", ends("url", "/two"));
+  await logged("popup-message", (value) => field(value, "type") === "hello", clicked);
+  await logged("popup-navigate", ends("url", "/two"), clicked);
   await until("the adopted popup shown", () => popup.evaluate(`document.visibilityState === "visible"`));
   const markShortcut = (await log()).length;
   await nextViewReport();
@@ -942,6 +962,29 @@ test("a popup taking the place of another shows there, and a new setup makes a n
 // spec: UI-1007, UI-688
 test("a right click in the page opens omfp's menu, and the widget hands the page the keys and takes them back", async () => {
   const page = await guest();
+  const hasKeys = () => window.evaluate<boolean>(`document.activeElement?.tagName === "WEBVIEW"`);
+  const reported = async () => (await log()).findLast((entry) => entry.kind === "focus")?.value === true;
+  await press("blur");
+  // Reported too (if the page ever had them): Electron drops the report of a focus lost and taken again before it.
+  await until("the keys out of the page", async () => !(await hasKeys()) && !(await reported()));
+  // To the page and back, each step reported anew, before a menu moves the focus on its own.
+  for (const [name, focused] of [
+    ["focus", true],
+    ["blur", false],
+  ] as const) {
+    const from = (await log()).length;
+    await press(name);
+    await logged("focus", (value) => value === focused, from);
+    expect(await hasKeys()).toBe(focused);
+  }
+  // So do a click in the page and one in omfp (UI-688).
+  const given = (await log()).length;
+  await userClick(page, "#out");
+  await logged("focus", (value) => value === true, given);
+  const taken = (await log()).length;
+  await userClick(window, '[data-test="tick"]');
+  await logged("focus", (value) => value === false, taken);
+  expect(await hasKeys()).toBe(false);
   const at = await page.evaluate<{ x: number; y: number }>(
     `(() => { const b = document.getElementById("link").getBoundingClientRect(); return { x: b.x + 5, y: b.y + 5 }; })()`,
   );
@@ -955,23 +998,15 @@ test("a right click in the page opens omfp's menu, and the widget hands the page
   // still in the page the right click focused, as they come from the page's process apart from its report).
   const menuElement = `document.querySelector('[data-testid="context-menu"][data-target="page"]')`;
   await until("omfp's page menu", () => window.evaluate<boolean>(`!!${menuElement}`));
-  const outside = await window.evaluate<{ x: number; y: number }>(
-    `(() => { const b = document.querySelector('[data-test="tick"]').getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })()`,
-  );
-  for (const type of ["mousePressed", "mouseReleased"]) {
-    await window.send("Input.dispatchMouseEvent", { type, ...outside, button: "left", clickCount: 1 });
-  }
+  await userClick(window, '[data-test="tick"]');
   await until("the menu closed", async () => !(await window.evaluate<boolean>(`!!${menuElement}`)));
-  // From wherever the keys are to omfp's page, to the page and back, each step once the widget heard the last (the
-  // page's focus is reported apart from omfp's page's own).
-  const focused = async () => (await log()).findLast((entry) => entry.kind === "focus")?.value;
+  // The next tests start without the keys in the page. The right click's focus and the closed menu's, a frame later, may
+  // still be on their way, or never reported: a last click in the page comes after both.
+  await nextViewReport();
+  await userClick(page, "#out");
+  await until("the keys in the page after the menu", async () => (await hasKeys()) && (await reported()));
   await press("blur");
-  await until("the keys in omfp's page", async () => (await focused()) === false);
-  await press("focus");
-  await until("the keys in the page", async () => (await focused()) === true);
-  expect(await window.evaluate(`document.activeElement?.tagName`)).toBe("WEBVIEW");
-  await press("blur");
-  await until("the keys in omfp's page again", async () => (await focused()) === false);
+  await until("the keys out of the page again", async () => !(await hasKeys()) && !(await reported()));
   page.close();
 }, 60_000);
 

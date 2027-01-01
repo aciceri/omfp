@@ -398,3 +398,53 @@ test("the peer's commands include the shared sidebar's", async () => {
   await act(async () => void peer.host.commands.run("workspace.new"));
   expect(screen.getByTestId("new-workspace-input")).toBeDefined();
 });
+
+// spec: UI-1735, UI-987
+test("the peer offers collapsing the sidebar only where the sidebar does", async () => {
+  const restore = installResizeObserver();
+  try {
+    const { peer } = await openPeerDraft();
+    for (const [width, offered] of [
+      [1200, true],
+      [900, false],
+      [390, false],
+    ] as const) {
+      resize(screen.getByTestId("app"), width);
+      expect(peer.host.commands.resolve("threads.collapse") !== undefined).toBe(offered);
+    }
+  } finally {
+    restore();
+  }
+});
+
+// spec: UI-1735
+test("the next thread key steps through the shared sidebar from a peer", async () => {
+  const { host } = await openPeerDraft();
+  await act(async () => {
+    fireEvent.keyDown(screen.getByTestId("peer-view"), { key: "j", code: "KeyJ", altKey: true });
+  });
+  expect(screen.queryByTestId("remote-workspace")).toBeNull();
+  expect(host.window.get(SELECTED_THREAD)).toBe("t1");
+});
+
+// spec: UI-1735
+test("New workspace from a peer's commands sheet returns to the field already open", async () => {
+  const restore = installResizeObserver();
+  try {
+    const { user, peer } = await openPeerDraft();
+    resize(screen.getByTestId("app"), 390);
+    resize(screen.getByTestId("peer-view"), 390);
+    await act(async () => void peer.host.commands.run("workspace.new"));
+    await user.type(screen.getByTestId("new-workspace-input"), "draft");
+    await user.click(within(screen.getByTestId("area-bar")).getByText("Chat"));
+    expect(screen.getByTestId("left-column").dataset.open).toBeUndefined();
+    await user.click(within(screen.getByTestId("area-bar")).getByText("Commands"));
+    await user.click(within(screen.getByTestId("commands-sheet")).getByText("New workspace"));
+    expect(screen.getByTestId("left-column").dataset.open).toBe("true");
+    const input = screen.getByTestId("new-workspace-input") as HTMLInputElement;
+    expect(document.activeElement === input).toBe(true);
+    expect(input.value).toBe("draft");
+  } finally {
+    restore();
+  }
+});

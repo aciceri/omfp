@@ -184,21 +184,35 @@ export function useRevealColumn(breakpoint: Breakpoint): () => void {
   };
 }
 
-/** The shared sidebar's commands on an imported conversation's `:` line and commands sheet (UI-1735). */
+/** The commands of the shared sidebar an imported conversation passes on (UI-1735), from its keys and its `:` line. */
+export const SIDEBAR_COMMANDS: readonly string[] = [
+  "threads.toggle",
+  "threads.collapse",
+  "workspace.new",
+  "thread.next",
+  "thread.prev",
+];
+
+/** Offers {@link SIDEBAR_COMMANDS} on a peer's `:` line and commands sheet, where the sidebar itself does. */
 export function PeerSidebarCommands({ sidebar }: { sidebar: CommandRegistry }): ReactNode {
-  const titles = strings.shell.commands;
-  useCommand({ id: "threads.toggle", title: titles.toggleThreads, run: () => void sidebar.run("threads.toggle") });
-  useCommand({
-    id: "threads.collapse",
-    title: titles.collapseThreads,
-    run: () => void sidebar.run("threads.collapse"),
-  });
-  useCommand({
-    id: "workspace.new",
-    title: titles.newWorkspace,
-    aliases: ["workspace"],
-    run: () => void sidebar.run("workspace.new"),
-  });
+  const { commands } = useHost();
+  useEffect(() => {
+    const removals = sidebar
+      .list()
+      .filter(({ id, scope }) => scope === undefined && SIDEBAR_COMMANDS.includes(id))
+      .map(({ id, title, aliases }) =>
+        commands.register({
+          id,
+          title,
+          ...(aliases === undefined ? {} : { aliases }),
+          enabled: () => sidebar.resolve(id) !== undefined,
+          run: (args) => void sidebar.run(id, args),
+        }),
+      );
+    return () => {
+      for (const remove of removals) remove();
+    };
+  }, [commands, sidebar]);
   return null;
 }
 

@@ -113,6 +113,7 @@ import {
   PhoneBar,
   PhoneThreadsButton,
   ShowThreadsButton,
+  SIDEBAR_COMMANDS,
   SidePanelButton,
   type ThreadsDrawer,
   useFrameBreakpoint,
@@ -954,8 +955,7 @@ function useKeymap(
       commands: sidebar
         ? {
             run(id, args, scopes) {
-              if (id === "threads.toggle" || id === "threads.collapse" || id === "workspace.new")
-                return sidebar.run(id, args);
+              if (SIDEBAR_COMMANDS.includes(id)) return sidebar.run(id, args);
               return !disabled && commands.run(id, args, scopes);
             },
           }

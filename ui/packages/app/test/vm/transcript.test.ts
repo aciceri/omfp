@@ -1480,6 +1480,56 @@ describe("interrupted replies", () => {
 });
 
 describe("transcript outline", () => {
+  // spec: UI-042, UI-1250, UI-2130
+  test("the rail reads narration and prompts without formatting offscreen tool payloads", () => {
+    let reads = 0;
+    const state: ThreadState = {
+      ...emptyThreadState(),
+      transcript: [
+        { message_id: null, message: { role: "user", content: [{ type: "text", text: "prompt" }] } },
+        {
+          message_id: "1",
+          message: {
+            role: "assistant",
+            content: [
+              { type: "thinking", thinking: "private" },
+              { type: "thinking", thinking: "progress", narration: true },
+              {
+                type: "toolCall",
+                id: "c",
+                name: "bash",
+                arguments: {
+                  get command() {
+                    reads++;
+                    return "ls";
+                  },
+                },
+              },
+            ],
+          },
+        },
+        {
+          message_id: "2",
+          message: {
+            role: "assistant",
+            content: [
+              { type: "text", text: " " },
+              { type: "text", text: "done" },
+            ],
+          },
+        },
+        { message_id: null, message: { role: "custom", display: false, content: "hidden" } },
+      ],
+    };
+    for (const detail of ["full", "squares"] as const) {
+      const outline = transcriptOutline(state, items(state, detail));
+      expect(outline.map((entry) => entry.text)).toEqual(["prompt", "progress", detail === "full" ? "" : "done"]);
+    }
+    expect(reads).toBe(0);
+    messageView(state, 1);
+    expect(reads).toBeGreaterThan(0);
+  });
+
   // spec: UI-1250
   test("the message rows in order: who, the first text on one line, when, steering", () => {
     const long = "word ".repeat(80);

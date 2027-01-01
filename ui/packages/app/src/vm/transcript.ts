@@ -1184,6 +1184,33 @@ export interface OutlineEntry {
 
 const OUTLINES = new WeakMap<readonly Item[], Derived<readonly OutlineEntry[]>>();
 
+/** Joined rows add work only. Read the leading message without constructing offscreen cards or images (UI-042). */
+function outlineText(message: AgentMessage, state: ThreadState, item: Item): string {
+  if (message.role === "user") {
+    const content = message.content;
+    return typeof content === "string" ? content : (content?.find((part) => part.type === "text")?.text ?? "");
+  }
+  if (message.role !== "assistant") return "";
+  let sawTool = false;
+  for (const block of message.content ?? []) {
+    if (block.type === "toolCall") sawTool = true;
+    const text =
+      block.type === "text"
+        ? (block.text ?? "")
+        : block.type === "thinking" && block.narration === true
+          ? (block.thinking ?? "")
+          : undefined;
+    if (text === undefined) continue;
+    if (text.trim() !== "") return text;
+    if (item.detail === "squares") continue;
+    if (!sawTool) return "";
+    // Full detail discards blanks between grouped cards only. Let the renderer settle this ambiguous case.
+    const content = rowContent(state, item);
+    return content?.type === "message" ? (content.view.blocks.find((part) => part.type === "text")?.text ?? "") : "";
+  }
+  return "";
+}
+
 /**
  * The message rows of `items` (`transcriptItems(state)`), in order; pi's bookkeeping rows and notices are left out. Kept
  * by the item list and the transcript, so a streamed delta gives the same outline.
@@ -1191,20 +1218,17 @@ const OUTLINES = new WeakMap<readonly Item[], Derived<readonly OutlineEntry[]>>(
 export function transcriptOutline(state: ThreadState, items: readonly Item[]): readonly OutlineEntry[] {
   return derive(OUTLINES, items, [state.transcript], () =>
     items.flatMap((item, row): OutlineEntry[] => {
-      const content = rowContent(state, item);
-      if (item.kind.type !== "message" || content?.type !== "message") {
-        return [];
-      }
+      if (item.kind.type !== "message") return [];
       const message = state.transcript[item.kind.index]?.message;
-      const first = content.view.blocks.find((block) => block.type === "text");
+      if (message === undefined || systemMessage(message) !== undefined) return [];
       return [
         {
           row,
           message: item.kind.index,
-          role: content.view.role,
-          text: first === undefined ? "" : oneLine(first.text, OUTLINE_TEXT),
-          at: message === undefined ? undefined : sentAt(message),
-          steering: content.view.steering,
+          role: message.role === "user" || message.role === "assistant" ? message.role : "record",
+          text: oneLine(outlineText(message, state, item), OUTLINE_TEXT),
+          at: sentAt(message),
+          steering: message.role === "user" && message.steering === true,
         },
       ];
     }),

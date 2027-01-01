@@ -605,7 +605,10 @@ test("a peer system notification reopens its peer, not the local thread of the s
   expect(shown).toHaveLength(1);
   expect(shown[0]?.notice.tag).toContain("remote.index.example");
   expect(shown[0]?.notice.threadId).toBeUndefined();
-  fireEvent.click(screen.getByText("Back to local"));
+  const local = screen.getAllByTestId("thread-row").find((row) => row.textContent?.includes("checkout"));
+  if (!local) throw new Error("Missing local thread");
+  fireEvent.click(local);
+  expect(screen.queryByTestId("remote-workspace")).toBeNull();
   act(() => shown[0]?.click());
   expect(focused).toBe(1);
   expect(screen.getByTestId("remote-workspace")).toBeDefined();

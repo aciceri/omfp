@@ -5,12 +5,13 @@
  * visual viewport's height that keeps the composer above a phone's keyboard.
  */
 
-import { ModeButton, type StripItem, ThreadStrip, useMediaQuery, useWidthClass } from "@omfp/kit";
+import { Button, ModeButton, type StripItem, ThreadStrip, useMediaQuery, useWidthClass } from "@omfp/kit";
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { flushSync } from "react-dom";
 import { THREADS_ATTRIBUTE } from "../keymap/handler.ts";
 import { useVisibleThreadId } from "../sdk/actions.ts";
 import {
+  type CommandRegistry,
   DRAFT_THREAD,
   REVEAL_WIDGET,
   useCommand,
@@ -58,6 +59,7 @@ function remPx(): number {
 /** Prefer the selected visible row; a collapsed or empty column still has a keyboard focus target. */
 function focusColumn(column: HTMLElement | null): void {
   for (const selector of [
+    '[data-remote-thread][aria-current="true"]:not(:disabled)',
     '[data-testid="thread-row"][aria-current="true"]',
     '[data-testid="thread-row"]',
     '[data-testid="workspace-collapse"]',
@@ -165,17 +167,39 @@ export function LeftColumnCommands({ breakpoint }: { breakpoint: Breakpoint }): 
 }
 
 /**
- * Shows the wide column at once when it is collapsed, so a command can focus inside it: `threads.toggle` and the
+ * Shows the wide column at once when it is collapsed, or the drawer of a narrower frame, so a command can focus inside
+ * it: `threads.toggle` and the
  * column's `workspace.new` (UI-987).
  */
 export function useRevealColumn(breakpoint: Breakpoint): () => void {
   const collapsed = useLeftCollapsed();
   const setCollapsed = useSetCollapsed();
+  const [, setOpen] = useWindowState(LEFT_OPEN);
   return () => {
-    if (breakpoint === "wide" && collapsed) {
+    if (breakpoint !== "wide") {
+      flushSync(() => setOpen(true));
+    } else if (collapsed) {
       setCollapsed(false);
     }
   };
+}
+
+/** The shared sidebar's commands on an imported conversation's `:` line and commands sheet (UI-1735). */
+export function PeerSidebarCommands({ sidebar }: { sidebar: CommandRegistry }): ReactNode {
+  const titles = strings.shell.commands;
+  useCommand({ id: "threads.toggle", title: titles.toggleThreads, run: () => void sidebar.run("threads.toggle") });
+  useCommand({
+    id: "threads.collapse",
+    title: titles.collapseThreads,
+    run: () => void sidebar.run("threads.collapse"),
+  });
+  useCommand({
+    id: "workspace.new",
+    title: titles.newWorkspace,
+    aliases: ["workspace"],
+    run: () => void sidebar.run("workspace.new"),
+  });
+  return null;
 }
 
 const COLLAPSE_BUTTON = "left-collapse";
@@ -252,12 +276,27 @@ export function DaemonVersion(): ReactNode {
   );
 }
 
+/** Whether a Show threads button just removed had the focus. */
+let expandFocus = false;
+
 /**
  * Show threads, at the mode line's start while the wide column is collapsed (UI-986). It stands for the column, so
  * its focus (where collapsing the column from inside it leaves the focus) keeps the window in Threads mode (UI-095).
  */
 export function ShowThreadsButton(): ReactNode {
   const setCollapsed = useSetCollapsed();
+  // A peer lost or back swaps this button for another in the same commit: the focus moves along (UI-1735).
+  useLayoutEffect(() => {
+    if (expandFocus) {
+      document.querySelector<HTMLElement>(`[data-testid="${EXPAND_BUTTON}"]`)?.focus();
+    }
+    return () => {
+      expandFocus = document.activeElement?.matches(`[data-testid="${EXPAND_BUTTON}"]`) ?? false;
+      queueMicrotask(() => {
+        expandFocus = false;
+      });
+    };
+  }, []);
   return (
     <ModeButton
       {...{ [THREADS_ATTRIBUTE]: "" }}
@@ -317,6 +356,27 @@ export function LeftStrip(): ReactNode {
   );
 }
 
+/** The phone's way to the threads under an unreachable peer (UI-1735): core only, since a bar's widget may not load
+ * while disconnected, and without commands, which would act on the hidden local conversation. */
+export function PhoneThreadsButton(): ReactNode {
+  const [open, setOpen] = useWindowState(LEFT_OPEN);
+  return (
+    <Button
+      {...{ [DRAWER_CONTROL]: "", [THREADS_ATTRIBUTE]: "" }}
+      aria-controls={LEFT_COLUMN_ID}
+      data-testid="phone-threads"
+      onPress={() => setOpen(!open)}
+    >
+      {open ? text.hideThreads : text.showThreads}
+    </Button>
+  );
+}
+
+export interface ThreadsDrawer {
+  readonly open: boolean;
+  readonly setOpen: (open: boolean) => void;
+}
+
 /**
  * The phone's bottom bar controls (UI-204, UI-460). The slot draws the buttons; the frame owns available areas,
  * drawer state and the commands sheet. A view's standalone app (UI-1009) has no Threads.
@@ -324,13 +384,17 @@ export function LeftStrip(): ReactNode {
 export function PhoneBar({
   side,
   threads,
+  drawer,
   children,
 }: {
   side: boolean;
   threads: boolean;
+  /** The drawer of the frame around a peer's (UI-1735); this window state's own by default. */
+  drawer?: ThreadsDrawer | undefined;
   children: ReactNode;
 }): ReactNode {
-  const [open, setOpen] = useWindowState(LEFT_OPEN);
+  const own = useWindowState(LEFT_OPEN);
+  const [open, setOpen] = drawer === undefined ? own : [drawer.open, drawer.setOpen];
   const [area, setArea] = useWindowState(MOBILE_AREA);
   const [commands, setCommands] = useState(false);
   const areas: ShellArea[] = threads ? ["threads", "chat"] : ["chat"];

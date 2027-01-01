@@ -32,13 +32,23 @@ import {
   WorkspaceSection,
 } from "@omfp/kit";
 import { INDEX_TOPIC, sidebarIds, type ThreadSummary, type Workspace } from "@omfp/protocol";
-import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { ImportRow } from "../../frame/remote.tsx";
 import { modeAt } from "../../keymap/handler.ts";
 import { useVisibleThreadId, visibleThreadId } from "../../sdk/actions.ts";
 import {
   currentWorkspaceId,
   DELETE_WORKSPACE,
+  DRAFT_MESSAGE,
   DRAFT_THREAD,
   FOCUS_COMPOSER,
   useCall,
@@ -651,7 +661,17 @@ function WorkspaceRows({
   const [draft] = useWindowState(DRAFT_THREAD);
   const showArchived = archivedOpen.includes(workspace.id);
   const [remote] = useWindowState(REMOTE_TARGET);
-  const draftHere = !remote && draft?.workspaceId === workspace.id && !isFiltering(filter);
+  const { window } = useHost();
+  // A boolean, so typing in the local draft doesn't render the rows.
+  const unsent = useSyncExternalStore(
+    (changed) => window.subscribe(DRAFT_MESSAGE, changed),
+    () => {
+      const { text, images } = window.get(DRAFT_MESSAGE);
+      return text.trim() !== "" || images.length > 0;
+    },
+  );
+  // Behind an imported conversation an unsent draft stays listed (UI-1735), an empty one doesn't.
+  const draftHere = draft?.workspaceId === workspace.id && !isFiltering(filter) && (!remote || unsent);
   const snippets = isFiltering(filter) ? filter.conversation : NO_SNIPPETS;
   const target = drag?.target?.kind === "thread" && drag.target.workspaceId === workspace.id ? drag.target : undefined;
   const row = (id: string, archived: boolean) => {
@@ -705,7 +725,7 @@ function WorkspaceRows({
             title={strings.shell.untitled}
             placeholder
             meta={text.draft}
-            selected={selected === undefined}
+            selected={selected === undefined && !remote}
             onSelect={() => actions.openDraft(workspace.id)}
             selectProps={{ "data-testid": "draft-thread", "data-workspace-id": workspace.id }}
           />

@@ -4,6 +4,10 @@
  * app takes the visual viewport's height, the page is put back at its top (UI-1863), and a drag that no scroll area
  * takes does not pan it (UI-1864). What the keyboard leaves room for is said on `<html>` as `data-keyboard`, for the
  * styles (UI-1867, UI-1868).
+ *
+ * In WebKit, a page that prevents a finger's move takes the whole touch from the browser: the tap, the selection of a
+ * word and the menu with Copy and Paste with it. So the styles keep the page still (`data-still`), moves are prevented
+ * only where those cannot, and nobody hears of the drift of a finger at rest (UI-2197).
  */
 
 /** An on-screen keyboard is at least this tall (px): browser bars and a hardware keyboard's shortcut bar are not. */
@@ -24,6 +28,8 @@ const IPAD_FROM = 700;
 const KEYBOARD_CLOSES = 500;
 /** A drag on a text field that begins this long (ms) after the press moves the caret. */
 const LONG_PRESS = 350;
+/** A finger this close (px) to where it went down is at rest. iOS itself lets one drift by 10 px before it drags. */
+const DRIFT = 6;
 
 export interface ViewportReading {
   /** The height the user sees (px), as if the page was not zoomed. */
@@ -85,8 +91,43 @@ export function scrollsFor(target: Element, dy: number): boolean {
 const isField = (element: Element | null) =>
   element?.matches("input, textarea, select, iframe, [contenteditable]:not([contenteditable=false])") === true;
 
-/** Keeps a drag that nothing scrolls from panning or bouncing the page (UI-1864). */
-function holdPage(zoomed: () => boolean, signal: AbortSignal): void {
+/** Whether words are selected on the page or in the field `target`: a drag may be one of their handles. */
+const selects = (target: Element) =>
+  document.getSelection()?.isCollapsed === false ||
+  ((target instanceof HTMLTextAreaElement || target instanceof HTMLInputElement) &&
+    target.selectionStart !== target.selectionEnd);
+
+/**
+ * Keeps the moves of a finger at rest from the page (UI-2197). Chrome does so by itself; WebKit sends each one, and a
+ * single one prevented, here or by React Aria behind a dialog, ends the tap or the long press. What holds a finger from
+ * its first move on, such as a dragged thread, listens on `window`, capturing.
+ */
+function ignoreDrift(signal: AbortSignal): void {
+  let rest: { readonly x: number; readonly y: number } | undefined;
+  const options = { capture: true, passive: true, signal };
+  window.addEventListener(
+    "touchstart",
+    ({ touches: [touch, second] }) => {
+      rest = touch !== undefined && second === undefined ? { x: touch.clientX, y: touch.clientY } : undefined;
+    },
+    options,
+  );
+  window.addEventListener(
+    "touchmove",
+    (event) => {
+      const [touch] = event.touches;
+      if (touch && rest && Math.hypot(touch.clientX - rest.x, touch.clientY - rest.y) < DRIFT) {
+        event.stopPropagation();
+      } else {
+        rest = undefined;
+      }
+    },
+    options,
+  );
+}
+
+/** Keeps a drag that nothing scrolls from panning the page (UI-1864) while it `pans`, which no style prevents. */
+function holdPage(pans: () => boolean, signal: AbortSignal): void {
   let start: { x: number; y: number; at: number } | undefined;
   let held = false;
   document.addEventListener(
@@ -106,16 +147,16 @@ function holdPage(zoomed: () => boolean, signal: AbortSignal): void {
     (event) => {
       const [touch] = event.touches;
       if (start !== undefined && touch !== undefined && event.target instanceof Element) {
-        // The browser takes a drag for good at its first move: so is this decided there.
+        // The browser takes a drag for good at its first moves: so is this decided at the first one heard of.
         const dx = touch.clientX - start.x;
         const dy = touch.clientY - start.y;
         const caret = isField(event.target) && event.timeStamp - start.at > LONG_PRESS;
         held =
           Math.abs(dy) > Math.abs(dx) &&
-          !zoomed() &&
+          pans() &&
           !caret &&
           !event.target.matches("input[type=range]") &&
-          document.getSelection()?.isCollapsed !== false &&
+          !selects(event.target) &&
           !scrollsFor(event.target, dy);
         start = undefined;
       }
@@ -134,11 +175,15 @@ export function followVisualViewport(viewport: VisualViewport): () => void {
   const { signal } = done;
   const tallest = new Map<number, number>();
   const zoomed = () => viewport.scale > ZOOMED;
+  /** Whether a keyboard hides the lower part of the page: iOS then lets a finger pan to it, whatever the styles say. */
+  let hidden = false;
   const ios = CSS.supports("-webkit-touch-callout", "none");
   const update = () => {
     const height = Math.round(viewport.height * (viewport.scale || 1));
     const full = Math.max(height, root.clientHeight, tallest.get(root.clientWidth) ?? 0);
     tallest.set(root.clientWidth, full);
+    hidden = full - height >= KEYBOARD_MIN;
+    root.toggleAttribute("data-still", !zoomed());
     const keyboard = keyboardState({
       height,
       full,
@@ -180,11 +225,13 @@ export function followVisualViewport(viewport: VisualViewport): () => void {
     },
     { signal },
   );
-  holdPage(zoomed, signal);
+  ignoreDrift(signal);
+  holdPage(() => hidden && !zoomed(), signal);
   return () => {
     done.abort();
     clearTimeout(closing);
     root.removeAttribute("data-keyboard");
+    root.removeAttribute("data-still");
     root.style.removeProperty("--vvh");
   };
 }

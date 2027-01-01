@@ -2907,6 +2907,13 @@
     html {
       touch-action: pan-x pan-y;
     }
+
+    /* Nor does a drag move it where the app fits what is seen (`data-still`, visual-viewport.ts, UI-1864). Scroll areas
+       keep their own drags. */
+    html[data-still] {
+      touch-action: pan-x;
+      overscroll-behavior: none;
+    }
   }
 
   /* Touch screens (UI-416, UI-1984): keep tab close buttons compact so tab strips stay slim. */

@@ -249,6 +249,7 @@ function follow(column: HTMLElement, source: ReorderSource, event: ReactPointerE
       stop();
     }
   };
+  /** Captures on `window`: the page does not hear of a finger's first few pixels (UI-2197). */
   const holdTouch = (moved: TouchEvent) => {
     if (started && moved.cancelable) {
       moved.preventDefault();
@@ -262,7 +263,7 @@ function follow(column: HTMLElement, source: ReorderSource, event: ReactPointerE
     window.removeEventListener("pointerup", up);
     window.removeEventListener("pointercancel", cancel);
     window.removeEventListener("keydown", giveUp, { capture: true });
-    window.removeEventListener("touchmove", holdTouch);
+    window.removeEventListener("touchmove", holdTouch, { capture: true });
     window.removeEventListener("contextmenu", noMenu, { capture: true });
     if (started) {
       started = false;
@@ -273,7 +274,7 @@ function follow(column: HTMLElement, source: ReorderSource, event: ReactPointerE
   window.addEventListener("pointerup", up);
   window.addEventListener("pointercancel", cancel);
   window.addEventListener("keydown", giveUp, { capture: true });
-  window.addEventListener("touchmove", holdTouch, { passive: false });
+  window.addEventListener("touchmove", holdTouch, { capture: true, passive: false });
   if (touch) {
     window.addEventListener("contextmenu", noMenu, { capture: true });
   }

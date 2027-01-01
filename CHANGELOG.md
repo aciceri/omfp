@@ -20,6 +20,7 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 *AI-assisted note on views as Android apps by Claude (Fable 5.2, `claude-fable-5-2`). Reasoning effort max.*
 *AI-assisted notes on following a trunk by Claude (Fable 5.2, `claude-fable-5-2`). Reasoning effort max.*
 *AI-assisted note on keeping loaded modules in outdated windows by Antigravity (Gemini).*
+*AI-assisted notes on selecting and copying on a phone by Claude (Opus 5.6, `claude-opus-5-6`). Reasoning effort max.*
 
 ### Added
 
@@ -168,6 +169,9 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Fixed
 
+- On an iPhone you can select text, copy and paste. Hold a word to select it and get the menu with Copy; hold the
+  message box or a field in a dialog to get Paste. omfp used to cancel a touch as soon as the finger drifted a fraction
+  of a pixel, which also lost some taps on the message box.
 - Stopping a Pi turn (`thread.abort`) no longer loses queued steering or follow-up drafts when a background job or
   subagent finished during the turn, or when an abort races with an in-flight steer. Aborted settlements record held
   job completions without launching a follow-up turn, defer pending subagent deliveries, drain drafts queued during

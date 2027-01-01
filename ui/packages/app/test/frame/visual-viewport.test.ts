@@ -9,6 +9,8 @@ class Viewport extends EventTarget {
 }
 
 const vvh = () => document.documentElement.style.getPropertyValue("--vvh");
+/** Whether the styles keep the page from following a finger. */
+const still = () => document.documentElement.hasAttribute("data-still");
 
 /** An element with `room` px to scroll, scrolled `top` px down. */
 function area(room: number, top: number, overflowY = "auto"): HTMLElement {
@@ -42,21 +44,29 @@ describe("the app in the visual viewport", () => {
     document.body.replaceChildren();
   });
 
+  /** Sends `target` a touch event with its fingers `dx`, `dy` from where the first went down; whether it was prevented. */
+  const touch = (target: Element, type: string, fingers: readonly (readonly [number, number])[], at = 1000) => {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperties(event, {
+      touches: { value: fingers.map(([dx, dy]) => ({ clientX: 200 + dx, clientY: 200 + dy })) },
+      timeStamp: { value: at },
+    });
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+
   /** A one-finger drag from the middle of `target` by `x`, `y`; whether the page was kept from following it. */
   const drag = (target: Element, x: number, y: number, held = 0): boolean => {
-    const send = (type: string, dx: number, dy: number, at: number) => {
-      const event = new Event(type, { bubbles: true, cancelable: true });
-      Object.defineProperties(event, {
-        touches: { value: [{ clientX: 200 + dx, clientY: 200 + dy }] },
-        timeStamp: { value: at },
-      });
-      target.dispatchEvent(event);
-      return event.defaultPrevented;
-    };
-    send("touchstart", 0, 0, 1000);
-    const first = send("touchmove", x / 2, y / 2, 1010 + held);
-    expect(send("touchmove", x, y, 1020 + held)).toBe(first);
+    touch(target, "touchstart", [[0, 0]]);
+    const first = touch(target, "touchmove", [[x / 2, y / 2]], 1010 + held);
+    expect(touch(target, "touchmove", [[x, y]], 1020 + held)).toBe(first);
     return first;
+  };
+
+  /** iOS's keyboard comes up over the lower part of the page. */
+  const openKeyboard = () => {
+    viewport.height = 363;
+    viewport.dispatchEvent(new Event("resize"));
   };
 
   // spec: UI-1863
@@ -85,21 +95,85 @@ describe("the app in the visual viewport", () => {
     viewport.dispatchEvent(new Event("scroll"));
     expect([vvh(), viewport.offsetTop, scrollTo.mock.calls.length]).toEqual(["654px", 200, 0]);
     document.body.append(area(0, 0));
-    expect(drag(document.body.children[0] as Element, 0, -80)).toBe(false);
+    expect([still(), drag(document.body.children[0] as Element, 0, -80)]).toEqual([false, false]);
   });
 
   // spec: UI-1864
-  test("a drag no scroll area takes holds the page; the areas' own, sideways and caret drags pass", () => {
+  test("the styles keep the page still: without a keyboard over it, no drag is taken from the browser", () => {
+    const end = area(500, 500);
+    document.body.append(end);
+    expect([still(), drag(document.body, 0, -80), drag(document.body, 0, 80), drag(end, 0, -80)]).toEqual([
+      true,
+      false,
+      false,
+      false,
+    ]);
+  });
+
+  // spec: UI-1864
+  test("behind a keyboard, a drag no scroll area takes holds the page; the areas' own, sideways and caret drags pass", () => {
     const middle = area(500, 200);
     const end = area(500, 500);
     const field = document.createElement("textarea");
     const range = Object.assign(document.createElement("input"), { type: "range" });
     document.body.append(middle, end, field, range);
+    openKeyboard();
     expect([drag(document.body, 0, -80), drag(document.body, 0, 80)]).toEqual([true, true]);
     expect([drag(middle, 0, -80), drag(middle, 0, 80)]).toEqual([false, false]);
     expect([drag(end, 0, -80), drag(end, 0, 80)]).toEqual([true, false]);
     expect([drag(document.body, 80, 10), drag(range, 0, 80)]).toEqual([false, false]);
     expect([drag(field, 0, 80), drag(field, 0, 80, 500)]).toEqual([true, false]);
+  });
+
+  // spec: UI-1864, UI-2197
+  test("behind a keyboard, the handles of words selected in a field move with the finger", () => {
+    const field = Object.assign(document.createElement("textarea"), { value: "some words" });
+    document.body.append(field);
+    openKeyboard();
+    field.setSelectionRange(0, 4);
+    expect(drag(field, 0, 80)).toBe(false);
+    field.setSelectionRange(4, 4);
+    expect(drag(field, 0, 80)).toBe(true);
+  });
+
+  describe("a finger at rest", () => {
+    /** What React Aria does behind a dialog: no finger moves the page. */
+    const lock = (event: Event) => event.preventDefault();
+    const capture = { capture: true, passive: false };
+
+    beforeEach(() => {
+      document.addEventListener("touchmove", lock, capture);
+      openKeyboard();
+    });
+
+    afterEach(() => document.removeEventListener("touchmove", lock, capture));
+
+    // spec: UI-2197
+    test("drifts unheard, so nothing on the page cancels its tap or its long press", () => {
+      for (const target of ["p", "textarea", "button"].map((name) => document.createElement(name))) {
+        document.body.append(target);
+        touch(target, "touchstart", [[0, 0]]);
+        const drift = [
+          [0, 0.3],
+          [2, -4],
+          [-5, 3],
+        ] as const;
+        expect(drift.map((finger) => touch(target, "touchmove", [finger]))).toEqual([false, false, false]);
+        // Once it left, it drags: also on its way back.
+        expect([touch(target, "touchmove", [[0, 40]]), touch(target, "touchmove", [[0, 2]])]).toEqual([true, true]);
+      }
+    });
+
+    // spec: UI-2197
+    test("is one finger: the first move of two is the page's", () => {
+      const fingers = [
+        [0, 0],
+        [0, 60],
+      ] as const;
+      touch(document.body, "touchstart", [fingers[0]]);
+      touch(document.body, "touchstart", fingers);
+      expect(touch(document.body, "touchmove", fingers)).toBe(true);
+    });
   });
 
   // spec: UI-1867
@@ -141,7 +215,7 @@ describe("the app in the visual viewport", () => {
     stop();
     viewport.offsetTop = 291;
     viewport.dispatchEvent(new Event("resize"));
-    expect([vvh(), viewport.offsetTop, drag(document.body, 0, -80)]).toEqual(["", 291, false]);
+    expect([vvh(), viewport.offsetTop, still(), drag(document.body, 0, -80)]).toEqual(["", 291, false, false]);
   });
 });
 

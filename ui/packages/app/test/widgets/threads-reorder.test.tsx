@@ -2,8 +2,9 @@
 
 import { afterEach, describe, expect, test } from "bun:test";
 import type { IndexSnapshot } from "@omfp/protocol";
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { followVisualViewport } from "../../src/frame/visual-viewport.ts";
 import { ERRORS } from "../../src/sdk/index.ts";
 import { ThreadsWidget } from "../../src/widgets/threads/index.ts";
 import { LONG_PRESS_MS } from "../../src/widgets/threads/reorder.ts";
@@ -216,6 +217,31 @@ describe("omfp:threads reordering", () => {
     fireEvent.pointerMove(window, pointer(25, "touch"));
     fireEvent.pointerUp(window, pointer(25, "touch"));
     expect(client.callsTo("threads.reorder").map((call) => call.params)).toEqual([{ threadId: "t4", beforeId: "t1" }]);
+  });
+
+  // spec: UI-623, UI-2197
+  test("a finger that drags a row holds the column from its first move, however small", async () => {
+    setup();
+    layout();
+    const viewport = Object.assign(new EventTarget(), { height: 700, offsetTop: 0, scale: 1 });
+    const stop = followVisualViewport(viewport as unknown as VisualViewport);
+    try {
+      const moveBy = (dy: number) => {
+        const moved = createEvent.touchMove(row("t4"), { touches: [{ clientX: 20, clientY: 50 + dy }] });
+        fireEvent(row("t4"), moved);
+        return moved.defaultPrevented;
+      };
+      fireEvent.pointerDown(row("t4"), pointer(50, "touch"));
+      fireEvent.touchStart(row("t4"), { touches: [{ clientX: 20, clientY: 50 }] });
+      expect(moveBy(1)).toBe(false);
+      await waitFor(() => expect(screen.getByTestId("sidebar").dataset.reordering).toBe("thread"), {
+        timeout: LONG_PRESS_MS * 3,
+      });
+      expect([moveBy(2), moveBy(30)]).toEqual([true, true]);
+      fireEvent.pointerUp(window, pointer(50, "touch"));
+    } finally {
+      stop();
+    }
   });
 
   // spec: UI-624, UI-625

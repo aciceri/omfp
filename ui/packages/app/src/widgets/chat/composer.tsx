@@ -339,6 +339,7 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
   const host = useHost();
   const parts = useComposerParts(host.composer);
   const held = useComposerHeld(host.composer, undefined);
+  const composing = useSyncExternalStore(host.composer.subscribe, host.composer.draftStartBlocked);
   const [creating] = useWindowState(DRAFT_CREATING);
   const destination = useSupports(draft.harness ? "harnesses.create" : "threads.create");
   const connected = useCanSendPrompt(draft.workspaceId);
@@ -347,11 +348,11 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
    * after the part gave up. It is read-only and takes no files meanwhile. */
   const locked = creating || held;
   const partProps: DraftPartProps = { disabled: !canSend || creating, ready: () => Promise.all(reads) };
-  useSwarmCommand(swarms && !locked, launch);
+  useSwarmCommand(swarms && !locked && !composing, launch);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const reading = reads.length > 0;
   const blank = isBlank(message) && !reading;
-  const disabled = !canSend || locked || blank;
+  const disabled = !canSend || locked || composing || blank;
   const touch = useTouchTyping();
   // A phone's composer shows no keys, even with a keyboard (UI-1273); Enter still follows the pointer (UI-421).
   const [layout] = useWindowState(FRAME_LAYOUT);
@@ -379,7 +380,7 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
   };
   // Esc: Insert → View (UI-095), where the view was focused last.
   const leave = () => {
-    if (isBlank(message)) {
+    if (isBlank(message) && !host.composer.draftStartBlocked()) {
       actions.discardDraft();
     }
     inputRef.current?.blur();

@@ -64,6 +64,32 @@ function testPart(id: string) {
 }
 
 describe("composer parts", () => {
+  // spec: UI-2196
+  test("a composing part can block Start and direct creation without locking edits", async () => {
+    const rendered = renderWithHost(<ChatWidget />);
+    rendered.client.connected();
+    rendered.client.index({ workspaces: [workspace("w1")], threads: [] });
+    rendered.flush();
+    const actions = threadActions(rendered.host);
+    const part = testPart("writing");
+    act(() => {
+      rendered.host.composer.add({
+        ...part.part,
+        blocksDraftStart: () => part.part.holds?.(THREAD) === true,
+      });
+      actions.openDraft("w1");
+    });
+    part.hold(THREAD);
+    await userEvent.setup().type(screen.getByTestId("composer-input"), "still writing{Enter}");
+    expect(rendered.host.window.get(DRAFT_MESSAGE).text).toBe("still writing");
+    expect(screen.getByTestId<HTMLButtonElement>("send").disabled).toBe(true);
+    expect(await actions.sendDraft()).toBe(false);
+    expect(await actions.createDraft()).toBeUndefined();
+    expect(rendered.client.callsTo("threads.create")).toEqual([]);
+    part.hold(null);
+    expect(screen.getByTestId<HTMLButtonElement>("send").disabled).toBe(false);
+  });
+
   // spec: UI-1078
   test("a part's panel and button join the thread's composer in the order added, until removed", () => {
     const rendered = renderThread(<ComposerWidget />, fixtureEvents("text_reply"));

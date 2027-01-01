@@ -36,6 +36,8 @@ export interface ComposerPart {
   readonly DraftButton?: ComponentType<DraftPartProps>;
   /** Whether the part holds the composer of `threadId` (`undefined`: the draft thread's) now. */
   holds?(threadId: string | undefined): boolean;
+  /** Keep the draft editable but prevent creation while a part is still composing its first message (UI-2196). */
+  blocksDraftStart?(): boolean;
   /** Calls `listener` whenever {@link ComposerPart.holds} may answer otherwise; returns its removal. */
   subscribe?(listener: () => void): () => void;
 }
@@ -66,6 +68,8 @@ export class ComposerParts {
   }
 
   readonly getSnapshot = (): readonly ComposerPart[] => this.#parts;
+
+  readonly draftStartBlocked = (): boolean => this.#parts.some((part) => part.blocksDraftStart?.() === true);
 
   readonly subscribe = (listener: () => void): (() => void) => {
     this.#listeners.add(listener);

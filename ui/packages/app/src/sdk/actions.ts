@@ -410,6 +410,7 @@ export function preparePaletteRequest(
   const message = window.get(DRAFT_MESSAGE);
   if (
     window.get(DRAFT_CREATING) ||
+    host.composer.draftStartBlocked() ||
     !isEmpty(message) ||
     message.pastes.length ||
     (existing &&
@@ -548,7 +549,11 @@ function openDraft(host: OmfpHost, workspaceId: string): void {
   const { window } = host;
   if (window.get(WORKSPACE_APP) !== undefined) return;
   const current = activeDraft(window);
-  if (window.get(DRAFT_CREATING) && current !== undefined && current.workspaceId !== workspaceId) {
+  if (
+    (window.get(DRAFT_CREATING) || host.composer.draftStartBlocked()) &&
+    current !== undefined &&
+    current.workspaceId !== workspaceId
+  ) {
     reportError(host, strings.shell.draft.wait);
     return;
   }
@@ -585,7 +590,7 @@ async function createFromDraft(
 ): Promise<string | undefined> {
   const { client, window } = host;
   const draft = window.get(DRAFT_THREAD);
-  if (draft === undefined || window.get(DRAFT_CREATING)) return;
+  if (draft === undefined || window.get(DRAFT_CREATING) || host.composer.draftStartBlocked()) return;
   let chosen = draft;
   const available = () =>
     client.model.supports(chosen.harness ? "harnesses.create" : "threads.create") &&
@@ -954,7 +959,12 @@ export function threadActions(host: OmfpHost): ThreadActions {
     select: (threadId) => {
       if (window.get(WORKSPACE_APP) !== undefined) return;
       const draft = window.get(DRAFT_MESSAGE);
-      if (threadId !== undefined && isBlank(draft) && window.get(DRAFT_READS).length === 0) {
+      if (
+        threadId !== undefined &&
+        isBlank(draft) &&
+        window.get(DRAFT_READS).length === 0 &&
+        !host.composer.draftStartBlocked()
+      ) {
         discardDraft(host);
       }
       window.set(SELECTED_THREAD, threadId);

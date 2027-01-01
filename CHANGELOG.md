@@ -23,6 +23,9 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Added
 
+- Search and jump to workspaces directly from the command palette (`Ctrl+K` / `Cmd+K`) by workspace name, folder name,
+  or `workspace` / `workspaces` / `ws` keywords, or browse them on the new **Workspaces** filter shelf. Choosing a
+  workspace opens its latest active chat, or starts a new draft in that workspace when it has no active chats.
 - A composer part can show a panel above the message of a new chat too: `DraftPanel` (`omfp.composer`).
 - Persistent SQLite FTS5 full-text search index for `threads.search` across both Pi sessions and native journals (skipping
   unchanged files and supporting multi-term queries across messages, titles and workspace names), paired with Command-K

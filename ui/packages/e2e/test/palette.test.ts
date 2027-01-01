@@ -175,7 +175,7 @@ test(
   JOURNEY_MS,
 );
 
-// spec: UI-1786, UI-1788
+// spec: UI-1786, UI-1788, UI-2195
 test(
   "320 CSS px: phone palette fits the filters and stays usable above the keyboard",
   async () => {
@@ -224,8 +224,10 @@ test(
           const foot = panel.querySelector(".omfp-palette__foot button");
           done({
             search: field.placeholder.length > 0 && ctx.measureText(field.placeholder).width <= field.clientWidth,
-            filters: buttons.length === 5 && tabs.scrollWidth <= tabs.clientWidth + 1 &&
-              buttons.every(b => b.offsetHeight >= 44 && b.offsetWidth >= 44),
+            filters: ["All", "Commands", "Threads", "Workspaces", "Views", "Archive"].every(
+              label => buttons.some(b => b.textContent.trim() === label)
+            ) && tabs.scrollWidth <= tabs.clientWidth + 1 && tabs.scrollHeight <= tabs.clientHeight + 1 &&
+              buttons.every(b => b.offsetHeight >= 44 && b.offsetWidth >= 44 && b.scrollWidth <= b.clientWidth + 1),
             results: list.clientHeight >= 44 && list.getBoundingClientRect().top + 44 <= height,
             customize: foot.getBoundingClientRect().bottom <= height
           });
@@ -266,6 +268,41 @@ test(
     } finally {
       touch.close();
     }
+  },
+  JOURNEY_MS,
+);
+
+// spec: UI-2195
+test(
+  "searching for a workspace in the command palette jumps to its latest active chat or a new draft when empty",
+  async () => {
+    const j = await start("palette-workspaces", {
+      folders: ["Maple", "Birch", "Okashi"],
+      size: { width: 1366, height: 900 },
+    });
+    const birchId = await j.workspaceId("Birch");
+    const olderBirch = await j.openThread("Birch", "Older birch chat");
+    const latestBirch = await j.openThread("Birch", "Latest birch chat");
+    await j.openThread("Maple", "Current maple chat");
+    await j.element("h1", "Current maple chat");
+
+    // Search by workspace name and confirm with Enter -> lands on Birch's latest active chat.
+    await j.click(openButton);
+    await j.type(search, "Birch");
+    await j.element(`[data-workspace="${birchId}"][aria-selected="true"]`, "Workspace · Latest birch chat");
+    await j.keys(Keys.enter);
+    await j.gone(sheet);
+    await j.element("h1", "Latest birch chat");
+    expect(latestBirch).not.toBe(olderBirch);
+
+    // Search with the "workspace" keyword for an empty workspace -> opens a new draft in Okashi.
+    const okashiId = await j.workspaceId("Okashi");
+    await j.click(openButton);
+    await j.type(search, "workspace okashi");
+    await j.element(`[data-workspace="${okashiId}"][aria-selected="true"]`, "Workspace · New chat");
+    await j.keys(Keys.enter);
+    await j.gone(sheet);
+    await j.element(`[data-testid=draft-thread][data-workspace-id="${okashiId}"][aria-current=true]`);
   },
   JOURNEY_MS,
 );

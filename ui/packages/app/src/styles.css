@@ -470,6 +470,10 @@
   .omfp-palette__body[data-phone] .omfp-palette__filters {
     padding-inline: var(--omfp-s1);
     gap: 0;
+    /* Leave room for results above the keyboard when the filter shelves wrap. */
+    flex-wrap: wrap;
+    max-block-size: calc(2 * var(--omfp-touch) + var(--omfp-s2) + var(--omfp-bw));
+    overflow: auto;
   }
 
   .omfp-palette__body[data-phone] .omfp-palette__filters .omfp-button {
@@ -477,6 +481,13 @@
     padding-inline: var(--omfp-s1);
   }
 
+  @media (max-width: 23rem) {
+    .omfp-palette__body[data-phone]
+      .omfp-palette__filters:has(button:nth-of-type(6)):not(:has(button:nth-of-type(7)))
+      .omfp-button {
+      min-inline-size: max(30%, var(--omfp-touch));
+    }
+  }
   .omfp-palette__body[data-phone] .omfp-sheet__label {
     display: -webkit-box;
     -webkit-line-clamp: 2;

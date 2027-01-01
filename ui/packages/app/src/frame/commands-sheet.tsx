@@ -1,5 +1,5 @@
 /**
- * The window's searchable palette for desktop and phone (UI-460..464, UI-1775..1779, UI-2158).
+ * The window's searchable palette for desktop and phone (UI-460..464, UI-1775..1779, UI-2158, UI-2195).
  * Selection stays local until a deliberate choice. A command runs against the original focus, after the modal closes.
  */
 import { Button, Dialog, Icon, IconButton, type IconName, Kbd, TextField } from "@omfp/kit";
@@ -40,6 +40,7 @@ import {
   buildChoices,
   type Choice,
   filterChoices,
+  latestWorkspaceThread,
   parsePaletteQuery,
   type Shelf,
 } from "./palette-model.ts";
@@ -68,6 +69,7 @@ const icons = new Map<string, IconName>([
   ["cmdline.open", "terminal"],
 ]);
 function choiceIcon(row: Choice): IconName {
+  if (row.kind === "workspace") return "folder";
   if (row.kind === "thread") return row.archived ? "archive" : "message-square";
   if (row.kind === "view") return "panel-right";
   return icons.get(row.id) ?? (row.custom ? "settings-2" : "command");
@@ -240,7 +242,7 @@ function CommandsSheet({
   const list = useRef<HTMLDivElement>(null);
   const listId = useId();
   const query = useMemo(() => parsePaletteQuery(value, shelf), [value, shelf]);
-  const threaded = !standalone && query.shelf !== "views" && query.shelf !== "commands";
+  const threaded = !standalone && query.shelf !== "views" && query.shelf !== "commands" && query.shelf !== "workspaces";
   const { snippets, status } = useConversationSearch(threaded && !manage ? query.words : "");
   const items = useMemo(
     () =>
@@ -249,7 +251,7 @@ function CommandsSheet({
         scopes: origin.scopes,
         bindings: state.bindings,
         threads: standalone ? [] : [...index.values()],
-        workspaces,
+        workspaces: standalone ? new Map() : workspaces,
         views: standalone ? [] : views.views,
         recent,
         phone,
@@ -279,6 +281,14 @@ function CommandsSheet({
     }
     chosen.current = () => {
       if (currentWorkspaceId(host) !== workspaceId || host.window.get(SELECTED_THREAD) !== origin.thread) return;
+      if (row.kind === "workspace") {
+        const snap = host.frames.getSnapshot().index;
+        if (!snap.workspaces.has(row.id)) return;
+        const latest = latestWorkspaceThread(snap.threads.values(), row.id);
+        if (latest !== undefined) actions.select(latest.id);
+        else actions.openDraft(row.id);
+        return;
+      }
       if (row.kind === "thread") {
         if (host.frames.getSnapshot().index.threads.has(row.id)) actions.select(row.id);
         return;
@@ -356,7 +366,9 @@ function CommandsSheet({
   };
   const [now] = useState(() => Date.now());
   let position = 0;
-  const shelves: readonly Shelf[] = standalone ? ["commands"] : ["all", "commands", "threads", "views", "archive"];
+  const shelves: readonly Shelf[] = standalone
+    ? ["commands"]
+    : ["all", "commands", "threads", "workspaces", "views", "archive"];
   const title = phone ? mobile.title : text.title;
   return (
     <Dialog
@@ -499,6 +511,7 @@ function CommandsSheet({
                           }
                           data-testid="commands-row"
                           data-command={row.kind === "command" ? row.id : undefined}
+                          data-workspace={row.kind === "workspace" ? row.id : undefined}
                           data-highlight={highlighted || undefined}
                           data-more={takesArgs || undefined}
                           tabIndex={-1}
@@ -528,6 +541,11 @@ function CommandsSheet({
                           </span>
                           {row.kind === "thread" && row.updatedAt > 0 && (
                             <span className="omfp-palette__age" data-testid="palette-thread-age">
+                              {relativeAge(row.updatedAt, now)}
+                            </span>
+                          )}
+                          {row.kind === "workspace" && row.updatedAt > 0 && (
+                            <span className="omfp-palette__age" data-testid="palette-workspace-age">
                               {relativeAge(row.updatedAt, now)}
                             </span>
                           )}

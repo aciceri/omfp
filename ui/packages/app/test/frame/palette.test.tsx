@@ -12,6 +12,7 @@ import {
   useCommand,
   type WidgetComponent,
 } from "../../src/sdk/index.ts";
+import { WORKSPACE_APP } from "../../src/sdk/keys.ts";
 import type { WidgetRegistry } from "../../src/view/resolve.ts";
 import { thread, workspace } from "../support/fixtures.ts";
 import { Frame } from "../support/flavor-frame.tsx";
@@ -460,4 +461,92 @@ test("palette retains workspace and relative age alongside conversation snippets
   );
   expect(dialog().textContent).toContain("Maple");
   expect(dialog().textContent).toContain("…checked kubernetes rollout…");
+});
+
+// spec: UI-2195
+test("searching and choosing a workspace in the palette opens its latest active chat or a new draft, and is hidden in standalone views", async () => {
+  const { host, client, flush, user } = setup();
+  const w1 = { ...workspace("w1"), name: "Maple", position: 0 };
+  const w2 = {
+    ...workspace("w2"),
+    name: "Birch",
+    position: 1,
+    folders: [{ name: "mobile-shell", path: "/work/w2/mobile-shell" }],
+  };
+  const w3 = { ...workspace("w3"), name: "Okashi Tech", position: 2 };
+  const w4 = { ...workspace("w4"), name: "Empty Lab", position: 3 };
+  act(() => {
+    client.index({
+      workspaces: [w1, w2, w3, w4],
+      threads: [
+        thread("t1", "First thread", "w1", { updatedAt: 100 }),
+        thread("t2", "Second maple chat", "w1", { updatedAt: 200 }),
+        thread("t3", "Latest birch chat", "w2", { updatedAt: 500 }),
+        thread("t4", "Older birch chat", "w2", { updatedAt: 300 }),
+        thread("t5", "Archived birch chat", "w2", { updatedAt: 900, archivedAt: 900 }),
+        thread("t6", "Silent helper", "w2", { updatedAt: 950, ephemeral: true }),
+        thread("t7", "Readonly subagent", "w2", { updatedAt: 980, readOnly: true, parentThreadId: "t3" }),
+        thread("t8", "Archived okashi chat", "w3", { updatedAt: 1000, archivedAt: 1000 }),
+      ],
+    });
+    flush();
+  });
+
+  // Searching a workspace name selects the workspace first and opens its latest active chat.
+  open();
+  type("Birch");
+  expect(dialog().textContent).toContain("Workspace · Latest birch chat");
+  expect(within(dialog()).getAllByTestId("palette-workspace-age").length).toBeGreaterThan(0);
+  enter();
+  expect(screen.queryByTestId("commands-sheet")).toBeNull();
+  expect(host.window.get(SELECTED_THREAD)).toBe("t3");
+
+  // Searching with the "workspace" keyword finds an archived-only workspace and opens a new draft in it.
+  open();
+  type("workspace okashi");
+  expect(dialog().textContent).toContain("Okashi Tech");
+  expect(dialog().textContent).toContain("Workspace · New chat");
+  enter();
+  expect(screen.queryByTestId("commands-sheet")).toBeNull();
+  expect(host.window.get(SELECTED_THREAD)).toBeUndefined();
+  expect(host.window.get(DRAFT_THREAD)?.workspaceId).toBe("w3");
+
+  // Clicking the Workspaces shelf lists all workspaces in recency/position order; choosing an empty one opens a draft.
+  open();
+  await user.click(within(dialog()).getByRole("button", { name: "Workspaces" }));
+  expect(
+    within(dialog())
+      .getAllByTestId("commands-row")
+      .map((row) => row.dataset.workspace),
+  ).toEqual(["w2", "w1", "w3", "w4"]);
+  await user.click(within(dialog()).getByText("Empty Lab"));
+  expect(screen.queryByTestId("commands-sheet")).toBeNull();
+  expect(host.window.get(SELECTED_THREAD)).toBeUndefined();
+  expect(host.window.get(DRAFT_THREAD)?.workspaceId).toBe("w4");
+
+  // Choosing a workspace checks the live index, so a chat arriving while the palette is open wins.
+  open();
+  type("Birch");
+  act(() => {
+    client.index({
+      workspaces: [w1, w2, w3, w4],
+      threads: [
+        thread("t1", "First thread", "w1", { updatedAt: 100 }),
+        thread("t3", "Latest birch chat", "w2", { updatedAt: 500 }),
+        thread("t9", "Brand new birch chat", "w2", { updatedAt: 2000 }),
+      ],
+    });
+    flush();
+  });
+  enter();
+  expect(host.window.get(SELECTED_THREAD)).toBe("t9");
+
+  // Standalone views stay within their context: no Workspaces shelf and no workspace results.
+  act(() => host.window.set(WORKSPACE_APP, { workspaceId: "w1", viewId: "default" }));
+  flush();
+  open();
+  expect(within(dialog()).queryByRole("button", { name: "Workspaces" })).toBeNull();
+  type("Birch");
+  expect(dialog().textContent).not.toContain("Workspace ·");
+  await user.keyboard("{Escape}");
 });

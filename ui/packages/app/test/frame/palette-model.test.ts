@@ -326,3 +326,106 @@ test("active threads stay strictly ordered by recency without archived chats cro
     ]);
   }
 });
+
+// spec: UI-2195
+test("workspaces are searchable by name, folder and workspace keywords, ranked by latest active chat, and stay off the empty All home", () => {
+  const registry = new CommandRegistry();
+  registry.register({ id: "workspace.new", title: "New workspace", aliases: ["workspace"], run: () => {} });
+  registry.register({ id: "overlay.history", title: "Workspace changes", aliases: ["changes"], run: () => {} });
+  const items = buildChoices({
+    commands: registry.list(),
+    scopes: [],
+    bindings: [],
+    workspaces: new Map([
+      ["w-empty", { name: "empty-lab", position: 1, folders: [{ name: "sandbox" }] }],
+      ["w-maple", { name: "Maple", position: 2, folders: [{ name: "payments-api" }] }],
+      ["w-ux", { name: "omfp-ux", position: 0, folders: [{ name: "mobile-shell" }] }],
+      ["w-ro", { name: "ReadOnlyOnly", position: 3 }],
+    ]),
+    threads: [
+      thread("t-maple-old", "Older maple chat", "w-maple", { updatedAt: 100 }),
+      thread("t-maple-new", "Latest maple chat", "w-maple", { updatedAt: 400 }),
+      thread("t-maple-arch", "Archived maple chat", "w-maple", { updatedAt: 900, archivedAt: 900 }),
+      thread("t-maple-eph", "Silent helper", "w-maple", { updatedAt: 950, ephemeral: true }),
+      thread("t-maple-ro", "Subagent worker", "w-maple", {
+        updatedAt: 980,
+        readOnly: true,
+        parentThreadId: "t-maple-new",
+      }),
+      thread("t-ux-only", "Palette polish", "w-ux", { updatedAt: 250 }),
+      thread("t-empty-arch", "Old archived", "w-empty", { updatedAt: 1000, archivedAt: 1000 }),
+      thread("t-ro-only", "Readonly chat", "w-ro", { updatedAt: 50, readOnly: true }),
+    ],
+    views: [],
+    recent: [],
+    phone: false,
+  });
+
+  const find = (text: string, shelf: "all" | "workspaces" = "all") =>
+    filterChoices(items, parsePaletteQuery(text, shelf), new Map());
+
+  // Empty All home page does not include workspace items.
+  expect(find("").some((c) => c.kind === "workspace")).toBe(false);
+
+  // Workspaces shelf lists every workspace ordered by latest active chat recency, then position.
+  const allWorkspaces = find("", "workspaces");
+  expect(allWorkspaces.map((c) => [c.kind, c.id])).toEqual([
+    ["workspace", "w-maple"],
+    ["workspace", "w-ux"],
+    ["workspace", "w-ro"],
+    ["workspace", "w-empty"],
+  ]);
+  const maple = allWorkspaces[0];
+  expect(maple?.kind).toBe("workspace");
+  if (maple?.kind === "workspace") {
+    expect([maple.latestThreadId, maple.latestTitle, maple.detail, maple.updatedAt]).toEqual([
+      "t-maple-new",
+      "Latest maple chat",
+      "Workspace · Latest maple chat",
+      400,
+    ]);
+  }
+  const ro = allWorkspaces[2];
+  if (ro?.kind === "workspace") {
+    expect([ro.latestThreadId, ro.detail]).toEqual(["t-ro-only", "Workspace · Readonly chat"]);
+  }
+  const empty = allWorkspaces[3];
+  if (empty?.kind === "workspace") {
+    expect([empty.latestThreadId, empty.detail, empty.updatedAt]).toEqual([undefined, "Workspace · New chat", 0]);
+  }
+
+  // Searching a workspace name in All ranks the workspace above threads in that workspace.
+  const mapleHits = find("maple");
+  expect([mapleHits[0]?.kind, mapleHits[0]?.id]).toEqual(["workspace", "w-maple"]);
+  expect(mapleHits.some((c) => c.kind === "thread" && c.id === "t-maple-new")).toBe(true);
+
+  // Hyphenated workspace names match space-separated queries too, and empty workspaces stay findable.
+  expect([find("omfp ux")[0]?.kind, find("omfp ux")[0]?.id]).toEqual(["workspace", "w-ux"]);
+  expect([find("empty-lab")[0]?.kind, find("empty-lab")[0]?.id]).toEqual(["workspace", "w-empty"]);
+  expect(find("sandbox").map((c) => [c.kind, c.id])).toEqual([["workspace", "w-empty"]]);
+
+  // Workspace keywords find workspaces alongside commands without hijacking "workspace changes" or "work".
+  const wsAll = find("workspace");
+  expect(wsAll.some((c) => c.kind === "command" && c.id === "workspace.new")).toBe(true);
+  expect(wsAll.filter((c) => c.kind === "workspace").map((c) => c.id)).toEqual(["w-maple", "w-ux", "w-ro", "w-empty"]);
+  expect(find("workspaces").map((c) => [c.kind, c.id])).toEqual([
+    ["workspace", "w-maple"],
+    ["workspace", "w-ux"],
+    ["workspace", "w-ro"],
+    ["workspace", "w-empty"],
+  ]);
+  expect(find("workspace maple").map((c) => [c.kind, c.id])).toEqual([["workspace", "w-maple"]]);
+  expect(find("ws omfp").map((c) => [c.kind, c.id])).toEqual([["workspace", "w-ux"]]);
+  expect([find("workspace changes")[0]?.kind, find("workspace changes")[0]?.id]).toEqual([
+    "command",
+    "overlay.history",
+  ]);
+  expect(find("work").some((c) => c.kind === "workspace")).toBe(false);
+
+  // Phone grouping keeps workspace recency order under the Workspaces heading.
+  const q = parsePaletteQuery("", "workspaces");
+  const phoneGroups = grouped(filterChoices(items, q, new Map()), true, q);
+  expect(phoneGroups.map((g) => [g.title, g.rows.map((r) => r.id)])).toEqual([
+    ["Workspaces", ["w-maple", "w-ux", "w-ro", "w-empty"]],
+  ]);
+});

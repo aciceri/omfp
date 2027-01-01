@@ -98,6 +98,7 @@ import type { NotificationPort } from "./notifications.ts";
 import { Notifier } from "./notifier.tsx";
 import { OpenedUrls } from "./opened-urls.tsx";
 import { PaneCommands } from "./pane-commands.tsx";
+import type { PeerSessions } from "./peer-actions.ts";
 import type { PushBrowser } from "./push.ts";
 import { PushCommand } from "./push-command.tsx";
 import { type OpenPeer, peerNotifications, RemotePanel, useRemoteWorkspaces } from "./remote.tsx";
@@ -288,6 +289,7 @@ export function Frame({
     peer ? "peer" : remote ? "local" : "only",
     peer?.offline === true,
     peer?.sidebar,
+    remote && sessions,
   );
   const [selectedThread] = useWindowState(SELECTED_THREAD);
   const welcome = useWelcome(selectedThread, !standalone);
@@ -947,6 +949,7 @@ function useKeymap(
   scope: "peer" | "local" | "only",
   disabled: boolean,
   sidebar?: CommandRegistry,
+  sessions?: PeerSessions,
 ): void {
   const { commands } = useHost();
   useEffect(() => {
@@ -959,7 +962,14 @@ function useKeymap(
               return !disabled && commands.run(id, args, scopes);
             },
           }
-        : commands,
+        : {
+            run(id, args, scopes) {
+              if (commands.run(id, args, scopes)) return true;
+              // From the sidebar, what the hidden local view would do (`:`, the composer) is the shown peer's (UI-1735).
+              const shown = sessions?.visible?.host;
+              return shown?.client.model.connection.kind === "connected" && shown.commands.run(id, args);
+            },
+          },
       now,
       whichKey: { timers, show: (pending) => whichKey.set(pending) },
     });
@@ -984,7 +994,7 @@ function useKeymap(
       window.removeEventListener("blur", cancel);
       cancel();
     };
-  }, [bindings, commands, now, timers, whichKey, scope, disabled, sidebar]);
+  }, [bindings, commands, now, timers, whichKey, scope, disabled, sidebar, sessions]);
 }
 
 interface SafetyNetProps {

@@ -500,3 +500,41 @@ test("losing the peer is announced outside its inert view", async () => {
   const region = screen.getAllByTestId("live-region").find((element) => element.closest("[inert]") === null);
   expect(region?.textContent).toBe("docs on build is offline");
 });
+
+// spec: UI-1735, UI-095
+test("the command line opens on the peer from its sidebar row, and no key moves the hidden local thread", async () => {
+  const { user, client, flush } = await openPeerDraft(false, [
+    { id: "r1", title: "Publish", updatedAt: 1, needsAttention: false, settled: true },
+  ]);
+  client.indexEvents({ kind: "thread_upserted", thread: thread("t2", "last", "w1", { position: 9 }) });
+  flush();
+  await user.click(screen.getByText("Publish"));
+  const row = document.querySelector<HTMLElement>("[data-remote-thread=r1]");
+  if (!row) throw new Error("Missing imported row");
+  row.focus();
+  await act(async () => {
+    fireEvent.keyDown(row, { key: ":", code: "Semicolon", shiftKey: true });
+  });
+  expect(screen.getByTestId("peer-view").querySelector("[data-omfp-cmdline]")).not.toBeNull();
+  fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
+  await user.click(screen.getByTestId("left-collapse"));
+  const show = within(screen.getByTestId("peer-view")).getByTestId("left-expand");
+  show.focus();
+  fireEvent.keyDown(show, { key: "ArrowDown", code: "ArrowDown", altKey: true });
+  fireEvent.keyDown(show, { key: "ArrowUp", code: "ArrowUp", altKey: true });
+  expect(client.callsTo("threads.reorder")).toHaveLength(0);
+});
+
+// spec: UI-1735, UI-991
+test("stepping from a sidebar row moves the focus between local and imported rows", async () => {
+  const { user } = await openPeerDraft(false, [
+    { id: "r1", title: "Publish", updatedAt: 1, needsAttention: false, settled: true },
+  ]);
+  await user.click(screen.getByText("Publish"));
+  const imported = document.querySelector<HTMLElement>("[data-remote-thread=r1]");
+  imported?.focus();
+  await act(async () => void fireEvent.keyDown(imported as Element, { key: "j", code: "KeyJ" }));
+  expect(document.activeElement?.getAttribute("data-thread-id")).toBe("t1");
+  await act(async () => void fireEvent.keyDown(document.activeElement as Element, { key: "j", code: "KeyJ" }));
+  expect(document.activeElement?.getAttribute("data-remote-thread")).toBe("r1");
+});

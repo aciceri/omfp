@@ -452,7 +452,8 @@ function useSectionCommands(root: RefObject<HTMLElement | null>): void {
     title: strings.shell.commands.toggleSection,
     run: () => {
       const element = inColumn();
-      const workspaceId = element === null ? currentWorkspaceId(host) : sectionOf(element);
+      const workspaceId =
+        element === null ? (host.window.get(REMOTE_TARGET)?.method ?? currentWorkspaceId(host)) : sectionOf(element);
       if (workspaceId === undefined) {
         return;
       }

@@ -5,7 +5,15 @@
  * arguments, its card is built from the arguments parsed so far (UI-054), re-parsed only once the text grew enough.
  */
 
-import type { JobState, JsonValue, ToolCall, ToolResultMessage, ToolRun, UserContent } from "@omfp/core";
+import {
+  type JobState,
+  type JsonValue,
+  type ToolCall,
+  type ToolResultMessage,
+  type ToolRun,
+  type UserContent,
+  userBlocks,
+} from "@omfp/core";
 import { isObject } from "../sdk/json.ts";
 import { strings } from "../strings/index.ts";
 import { parsePartialJson } from "./partial-json.ts";
@@ -226,7 +234,16 @@ export function toolCard(
         : (job.output ?? undefined),
     images: cardImages(output?.images ?? [], name, subjectOf(args) ?? summary),
     // omp's preview of the call (an `edit`'s diff) stands for its result until the call ends (UI-055).
-    view: toolView(name, args, output, status === "succeeded", job, ended, ended ? null : (run?.preview ?? null)),
+    view: toolView(
+      name,
+      args,
+      output,
+      status === "succeeded",
+      job,
+      ended,
+      ended ? null : (run?.preview ?? null),
+      status === "succeeded" || reportsWaiting(run),
+    ),
     nested:
       nested
         .get(toolCallId)
@@ -334,7 +351,17 @@ function resultOf(run: ToolRun | undefined, result: ToolResultMessage | undefine
   if (value !== null) {
     return resultText(value);
   }
-  return result?.content === undefined ? undefined : userContentText(result.content);
+  return result?.content === undefined ? undefined : userContentText(userBlocks(result.content));
+}
+
+/**
+ * Whether the tool itself said that its call waits for the user (an `omfp_card` with `wait`). A call runs only once it
+ * was allowed, and pi tells of its start before asking: so what the tool reports or a successful end says that it was,
+ * its being `running` does not, nor does a denied call's error (UI-1740).
+ */
+function reportsWaiting(run: ToolRun | undefined): boolean {
+  const partial = run?.partial_result;
+  return isObject(partial) && isObject(partial.details) && partial.details.status === "waiting";
 }
 
 /** `composing` while the model writes the arguments, even once omp sent a preview of the call (a pending run). */

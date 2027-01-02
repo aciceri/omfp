@@ -38,6 +38,7 @@ import { isObject, type JsonObject, type ThreadEvent, type ThreadState } from "@
 import type { ChildAgent } from "../contracts.ts";
 import type { CallContext, KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
+import type { Migrations } from "../kernel/store.ts";
 import { LONG_CALL_DEADLINE_MS, type ThreadRuntime } from "../kernel/threads.ts";
 import { SessionOps } from "../pi/features/session-ops/api.ts";
 import {
@@ -84,6 +85,9 @@ const MIGRATIONS = [
   "ALTER TABLE subagents ADD COLUMN effort TEXT",
   "ALTER TABLE subagents ADD COLUMN root_id TEXT",
 ];
+
+/** What the store runs for it (`Feature.migrations`). */
+export const migrations: Migrations = { subagents: MIGRATIONS };
 
 /** Without the workspace's `agents.subagents`: the share of a `budget` (%) at which a child is told to wrap up… */
 const DEFAULT_BUDGET_NOTICE_PERCENT = 100;

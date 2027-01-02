@@ -8,6 +8,7 @@
 import type { PromptHistory, PromptHistoryEntry } from "@omfp/protocol";
 import type { CallContext, KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
+import type { Migrations } from "../kernel/store.ts";
 import type { ThreadRuntime } from "../kernel/threads.ts";
 
 /** The newest prompts kept (DMN-216). */
@@ -24,6 +25,9 @@ const MIGRATIONS = [
     at INTEGER NOT NULL
   )`,
 ];
+
+/** What the store runs for it (`Feature.migrations`). */
+export const migrations: Migrations = { prompt_history: MIGRATIONS };
 
 const installed = new WeakSet<KernelContext>();
 

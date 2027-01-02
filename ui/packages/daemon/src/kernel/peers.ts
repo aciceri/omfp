@@ -1,12 +1,40 @@
 /** Native peer sessions (PRT-634). Only the user host supplies targets. Each browser socket has a
  * private upstream; this kernel never follows the peer's own imports or copies its model. */
+import { isObject } from "@omfp/core";
 import type { ServerWebSocket } from "bun";
 import { decodeHelloResult, decodeServerFrame } from "../../../client/src/decode.ts";
 import type { PeerTarget } from "../contracts.ts";
+import { RpcFailure } from "../rpc.ts";
 import { CLOSE_GOING_AWAY, CLOSE_TOO_SLOW, HELLO_TIMEOUT_MS, type SocketData } from "./connection.ts";
 
 export interface Peer extends PeerTarget {
   lifetime: AbortController;
+}
+
+/**
+ * The user host's `user.peers` as the kernel takes it (DMN-1717): a target nothing can connect to fails the host that
+ * sent it, not a window's later connection to it. The error names no value: one of them is a token.
+ */
+export function parsePeers(payload: unknown): PeerTarget[] {
+  const targets = Array.isArray(payload) ? payload : [undefined];
+  return targets.map((target: unknown) => {
+    const { method, origin, token } = isObject(target) ? target : {};
+    const url = typeof origin === "string" ? URL.parse(origin) : null;
+    if (
+      typeof method === "string" &&
+      typeof token === "string" &&
+      typeof origin === "string" &&
+      // An origin and nothing else: paths are appended to it, and credentials travel in the hello only.
+      url?.origin === origin &&
+      (url.protocol === "https:" || url.protocol === "http:")
+    ) {
+      return { method, origin, token };
+    }
+    throw new RpcFailure(
+      "bad_request",
+      "the host's peers need a list of `{ method, origin, token }` with HTTP origins",
+    );
+  });
 }
 
 /** A credentials-only change revokes old connections too, but a reload of identical declarations doesn't. */

@@ -337,9 +337,12 @@ export class ThreadRuntime {
     const host = this.#host ?? this.#createHost(model);
     this.#host = host;
     if (host.state === "running") return host;
-    if (host.state !== "starting") this.#process({ state: "starting" });
+    const alreadyStarting = host.state === "starting";
+    // A host left failed may refuse to start (DMN-1719): the thread then stays failed, and says so.
+    const starting = host.start();
+    if (!alreadyStarting && this.hostState === "starting") this.#process({ state: "starting" });
     try {
-      await host.start();
+      await starting;
     } catch (error) {
       throw new RpcFailure("thread_failed", error instanceof Error ? error.message : String(error));
     }
@@ -470,7 +473,8 @@ export class ThreadRuntime {
         },
         exited: (exit, willRestart) => {
           this.#process({ state: "failed", message: exit.message });
-          if (willRestart) this.#process({ state: "starting" });
+          // A listener of the failure may have cancelled this restart synchronously (DMN-1725).
+          if (willRestart && this.hostState === "starting") this.#process({ state: "starting" });
         },
       },
     );

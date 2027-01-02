@@ -22,6 +22,7 @@ import { applyStreamEvent, newStreamingMessage } from "./stream.ts";
 import {
   type AgentMessage,
   agentMessage,
+  assistantContent,
   autoRetryEndEvent,
   autoRetryStartEvent,
   availableSlashCommand,
@@ -422,9 +423,10 @@ export function reduce(state: ThreadState, event: ThreadEvent): ThreadState {
 function keptRuns(tools: ToolRun[], messages: readonly AgentMessage[]): ToolRun[] {
   const calls = new Set<string>();
   for (const message of messages) {
-    if (message.role !== "assistant") continue;
-    for (const block of message.content ?? []) {
-      if (block.type === "toolCall" && block.id !== undefined) calls.add(block.id);
+    // A message is taken on its role alone (`agentMessage`): its content is read as what it may be, block by block.
+    if (message.role !== "assistant" || !Array.isArray(message.content)) continue;
+    for (const block of message.content.map(assistantContent)) {
+      if (block?.type === "toolCall" && typeof block.id === "string") calls.add(block.id);
     }
   }
   // A nested call comes after the call that made it: one pass keeps every level.

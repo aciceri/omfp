@@ -159,6 +159,8 @@ export type ToolView =
       readonly title: string | undefined;
       readonly wait: boolean;
       readonly answer: CardAnswerView;
+      /** Whether the call was allowed, and so its `code` may run in this window (UI-1740). */
+      readonly allowed: boolean;
     }
   | {
       readonly kind: "mount";
@@ -540,6 +542,7 @@ export function toolView(
   job: BackgroundJob | null = null,
   ended = false,
   preview: unknown = null,
+  allowed = false,
 ): ToolView {
   const input = isRecord(args) ? args : {};
   const details = output?.details ?? {};
@@ -755,6 +758,7 @@ export function toolView(
         title: str(input.title),
         wait,
         answer: cardAnswer(wait, ended, succeeded, output?.text),
+        allowed,
       };
     }
     case "omfp_call": {

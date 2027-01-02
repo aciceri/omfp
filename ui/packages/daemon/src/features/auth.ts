@@ -16,6 +16,8 @@ import { RpcFailure } from "../rpc.ts";
 import { Logins, loginMethods } from "./auth/login.ts";
 import { installThreadModels, modelDeclarationsReady } from "./auth/models.ts";
 
+export { migrations } from "./auth/models.ts";
+
 export function install(k: KernelContext): void {
   const agentDir = join(k.paths.dataDir, "pi-agent");
   const runtime = () => createModelRuntime(agentDir, k.user.registry.modelProviders);

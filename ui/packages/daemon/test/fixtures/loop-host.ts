@@ -14,6 +14,14 @@ const endpoint = serveHost<{ tag: string }>((_endpoint, init) => {
 
 endpoint.handle("echo", (params) => params);
 
+endpoint.handle("nothing", () => {});
+
+// Posts `params` as it is, as code running in a host can.
+endpoint.handle("post", (params) => {
+  postMessage(params);
+  return null;
+});
+
 endpoint.handle("env", (params) => process.env[String(params)] ?? null);
 
 endpoint.handle("setEnv", (params) => {
@@ -21,6 +29,9 @@ endpoint.handle("setEnv", (params) => {
   process.env[name] = value;
   return null;
 });
+
+// Ends the worker at once, as a crash does.
+endpoint.handle("die", () => process.exit(1));
 
 endpoint.handle("spin", () => {
   for (;;) {

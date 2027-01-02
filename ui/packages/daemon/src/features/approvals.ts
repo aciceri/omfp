@@ -18,6 +18,7 @@ import type { ApprovalMode } from "@omfp/protocol";
 import { type ToolCall, type ToolDecision, WorkspaceMethods } from "../contracts.ts";
 import type { KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
+import type { Migrations } from "../kernel/store.ts";
 import { RpcFailure } from "../rpc.ts";
 
 /** Thread host → kernel: `{ threadId, tool, args }` → `ApprovalDecision`. */
@@ -36,6 +37,9 @@ export interface ApprovalDecision {
 export const APPROVAL_MODES: readonly ApprovalMode[] = ["yolo", "write", "always-ask", "always-ask-cached"];
 
 const MIGRATIONS = [`CREATE TABLE IF NOT EXISTS thread_approvals (thread_id TEXT PRIMARY KEY, mode TEXT NOT NULL)`];
+
+/** What the store runs for it (`Feature.migrations`). */
+export const migrations: Migrations = { approvals: MIGRATIONS };
 
 /** Whether `value` is an approval mode. */
 export function isApprovalMode(value: unknown): value is ApprovalMode {

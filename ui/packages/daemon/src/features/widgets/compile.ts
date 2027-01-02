@@ -8,7 +8,7 @@
  * as `card.tsx` under the same rules, without relative imports.
  */
 
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, type Stats, statSync } from "node:fs";
 import { dirname, extname, resolve } from "node:path";
 
 /** The specifiers the window's import map resolves (AGT-012). */
@@ -50,11 +50,18 @@ export function relativeCandidates(from: string, specifier: string): string[] {
   return extname(path) === "" ? [path, ...RESOLVE_EXTENSIONS.map((ext) => path + ext)] : [path];
 }
 
+/** `file` as it is now; `undefined` when it is missing or may not be looked at: its compile says which (DMN-1718). */
+export function statOf(file: string): Stats | undefined {
+  try {
+    return statSync(file, { throwIfNoEntry: false });
+  } catch {
+    return undefined;
+  }
+}
+
 /** The file a relative import `specifier` of `from` names: the first of its {@link relativeCandidates} that exists. */
 export function resolveRelative(from: string, specifier: string): string | undefined {
-  return relativeCandidates(from, specifier).find(
-    (candidate) => statSync(candidate, { throwIfNoEntry: false })?.isFile() === true,
-  );
+  return relativeCandidates(from, specifier).find((candidate) => statOf(candidate)?.isFile() === true);
 }
 
 /** Parses `widget-exports.json` (`{ "<specifier>": ["name", …] }`); `undefined` when absent or invalid. */

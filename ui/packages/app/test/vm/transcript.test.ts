@@ -9,6 +9,7 @@ import {
   type ThreadEvent,
   type ThreadState,
 } from "@omfp/core";
+import { ODD_CONTENTS } from "../../../core/test/contents.ts";
 import { expandedByDefault } from "../../src/vm/tool.ts";
 import {
   type Block,
@@ -35,6 +36,55 @@ function withMessage(message: AgentMessage): ThreadState {
 }
 
 describe("transcript items", () => {
+  // spec: ARC-011
+  test("a saved message of any content has its row, with the blocks that are blocks", () => {
+    for (const content of ODD_CONTENTS) {
+      for (const role of ["user", "assistant", "toolResult", "custom"]) {
+        const history = {
+          kind: "history",
+          session: { session_id: "s1", resumed: false },
+          messages: [{ role, content }],
+        };
+        const state = reduce(emptyThreadState(), history as unknown as ThreadEvent);
+        const rows = items(state);
+        expect(rows.length).toBe(1);
+        expect(rows.every((row) => rowContent(state, row) !== undefined)).toBe(true);
+        expect(transcriptOutline(state, rows).length).toBeLessThanOrEqual(1);
+      }
+    }
+    const texts = (content: unknown) =>
+      messageView(withMessage({ role: "assistant", content } as AgentMessage), 0).blocks.map((block) =>
+        block.type === "text" ? block.text : block.type,
+      );
+    expect(
+      texts([
+        { type: "text", text: 5 },
+        { type: "text", text: "kept" },
+      ]),
+    ).toEqual(["kept"]);
+    expect(texts("as it came")).toEqual(["as it came"]);
+    expect(texts(5)).toEqual([]);
+    // An error that is no text is not shown as one.
+    expect(messageView(withMessage({ role: "assistant", errorMessage: {} } as unknown as AgentMessage), 0).error).toBe(
+      undefined,
+    );
+  });
+
+  // spec: ARC-011
+  test("a call whose saved result holds anything keeps its card", () => {
+    for (const content of ODD_CONTENTS) {
+      const call = { role: "assistant", content: [{ type: "toolCall", id: "c1", name: "bash", arguments: {} }] };
+      const state = {
+        ...emptyThreadState(),
+        transcript: [call, { role: "toolResult", toolCallId: "c1", toolName: "bash", content }].map((message) => ({
+          message_id: null,
+          message: message as unknown as AgentMessage,
+        })),
+      };
+      expect(messageView(state, 0).blocks.map((block) => block.type)).toEqual(["tool"]);
+    }
+  });
+
   // spec: UI-040
   test("a text reply is a user message and an assistant text", () => {
     const state = fixture("text_reply");

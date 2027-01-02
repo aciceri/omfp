@@ -9,7 +9,8 @@ on the job itself (`job_progress`, omfp://docs/jobs) rather than drawing a secon
 
 - `widget` is a reference (a declared widget's name, `omfp:<name>`). `code` is the source of a one-file component
   (default export) compiled at the call; a compile error is the tool's error (`card.tsx:line:column: message`). It
-  imports only `react`, `react/jsx-runtime`, `react-dom`, `omfp/sdk` and `omfp/kit`, no relative file.
+  imports only `react`, `react/jsx-runtime`, `react-dom`, `omfp/sdk` and `omfp/kit`, no relative file. Outside `yolo`
+  the user is asked first and reads the source in the card; it runs in no window before they allow it.
 - Without `wait` the tool answers `{"status":"shown"}` at once and the card stays live: a terminal
   (`omfp:terminal { command }`), a file you made (`omfp:file { path }` shows an image or a PDF). It stays open after
   your reply until the user's next message, then collapses.

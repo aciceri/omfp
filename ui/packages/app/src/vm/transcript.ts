@@ -10,17 +10,18 @@
  * every finished message, so their (memoized) rows do not render again; only the streaming reply's row does.
  */
 
-import type {
-  AgentMessage,
-  AssistantContent,
-  AssistantMessage,
-  ImageContent,
-  Notice,
-  ThreadState,
-  ToolResultMessage,
-  ToolRun,
-  TranscriptEntry,
-  UserContent,
+import {
+  type AgentMessage,
+  type AssistantContent,
+  type AssistantMessage,
+  assistantBlocks,
+  type ImageContent,
+  type Notice,
+  type ThreadState,
+  type ToolResultMessage,
+  type ToolRun,
+  type TranscriptEntry,
+  userBlocks,
 } from "@omfp/core";
 import { isObject } from "../sdk/json.ts";
 import { strings } from "../strings/index.ts";
@@ -79,7 +80,7 @@ function transcriptIndex(transcript: readonly TranscriptEntry[]): TranscriptInde
     const results = new Map<string, ToolResultMessage>();
     for (const { message } of transcript) {
       if (message.role === "assistant") {
-        for (const block of message.content ?? []) {
+        for (const block of assistantBlocks(message.content)) {
           if (block.type === "toolCall" && block.id !== undefined) {
             called.add(block.id);
           }
@@ -179,7 +180,7 @@ function blankContent(block: AssistantContent): boolean {
 
 /** Whether `message` shows nothing but reads of files (at least one), so they join the reads before it (UI-765). */
 function onlyReads(message: AssistantMessage): boolean {
-  const content = message.content ?? [];
+  const content = assistantBlocks(message.content);
   return (
     message.errorMessage === undefined &&
     content.some(readsFile) &&
@@ -189,7 +190,7 @@ function onlyReads(message: AssistantMessage): boolean {
 
 /** Whether the last thing `message` shows is a read of a file, which reads in the next messages continue. */
 function endsWithRead(message: AssistantMessage): boolean {
-  const last = (message.content ?? []).findLast((block) => !blankContent(block));
+  const last = assistantBlocks(message.content).findLast((block) => !blankContent(block));
   return message.errorMessage === undefined && last !== undefined && readsFile(last);
 }
 
@@ -447,7 +448,9 @@ const JOINED = new WeakMap<AgentMessage, Derived<MessageView>>();
 /** The run and the result of each tool call of `message`: what its view depends on besides the message itself. */
 function toolInputs(state: ThreadState, message: AgentMessage): unknown[] {
   return message.role === "assistant"
-    ? (message.content ?? []).flatMap((block) => (block.type === "toolCall" ? callInputs(state, block.id ?? "") : []))
+    ? assistantBlocks(message.content).flatMap((block) =>
+        block.type === "toolCall" ? callInputs(state, block.id ?? "") : [],
+      )
     : [];
 }
 
@@ -582,17 +585,17 @@ function assistantView(state: ThreadState, message: AssistantMessage, messageId:
   return {
     role: "assistant",
     label: strings.chat.roleAssistant,
-    blocks: groupReads(assistantBlocks(state, message, messageId)),
+    blocks: groupReads(displayBlocks(state, message, messageId)),
     ...outcome([message]),
     steering: false,
   };
 }
 
 /** The display blocks of an assistant message's content, before its reads are grouped. */
-function assistantBlocks(state: ThreadState, message: AssistantMessage, messageId: string | null): Block[] {
+function displayBlocks(state: ThreadState, message: AssistantMessage, messageId: string | null): Block[] {
   const completedAt = typeof message.completedAt === "number" ? message.completedAt : undefined;
   const calledAt = completedAt ?? message.timestamp;
-  return (message.content ?? []).flatMap((block, index): Block[] => {
+  return assistantBlocks(message.content).flatMap((block, index): Block[] => {
     const thinkingKey = messageId === null ? {} : { key: `message/${messageId}/thinking/${index}` };
     switch (block.type) {
       case "text":
@@ -655,7 +658,7 @@ function joinedView(state: ThreadState, index: number, joined: readonly number[]
   return derive(JOINED, first.message, inputs, () => ({
     role: "assistant",
     label: strings.chat.roleAssistant,
-    blocks: groupReads(parts.flatMap(({ message, messageId }) => assistantBlocks(state, message, messageId))),
+    blocks: groupReads(parts.flatMap(({ message, messageId }) => displayBlocks(state, message, messageId))),
     ...outcome(parts.map(({ message }) => message)),
     steering: false,
   }));
@@ -668,7 +671,7 @@ function joinedView(state: ThreadState, index: number, joined: readonly number[]
 function outcome(messages: readonly AssistantMessage[]): Pick<MessageView, "error" | "interrupted"> {
   return messages.some((message) => message.stopReason === "aborted")
     ? { error: undefined, interrupted: true }
-    : { error: messages[0]?.errorMessage };
+    : { error: typeof messages[0]?.errorMessage === "string" ? messages[0].errorMessage : undefined };
 }
 
 type ToolBlock = Extract<Block, { type: "tool" }>;
@@ -804,14 +807,10 @@ export function rowContent(state: ThreadState, item: Item): RowContent | undefin
   }
 }
 
-function contentBlocks(content: string | readonly UserContent[] | undefined): Block[] {
-  if (content === undefined) {
-    return [];
-  }
-  if (typeof content === "string") {
-    return [{ type: "text", text: content }];
-  }
-  return content.map((part) => (part.type === "text" ? { type: "text", text: part.text ?? "" } : imageBlock(part)));
+function contentBlocks(content: unknown): Block[] {
+  return userBlocks(content).map((part) =>
+    part.type === "text" ? { type: "text", text: part.text ?? "" } : imageBlock(part),
+  );
 }
 
 /** The block of an image part, by its `url` or its base64 `data`. */

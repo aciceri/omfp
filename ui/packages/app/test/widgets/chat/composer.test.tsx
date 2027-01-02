@@ -1,6 +1,7 @@
 /** L4: `omfp:composer` (queue chips and composer) over recorded fixtures. */
 
 import { afterEach, describe, expect, test } from "bun:test";
+import { CallError } from "@omfp/client";
 import type { JsonObject, ThreadEvent } from "@omfp/core";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -292,6 +293,33 @@ describe("composer", () => {
     ]);
     expect(input().value).toBe("hello");
   });
+
+  // spec: UI-064, UI-1737
+  test.each(["hello", "/dirs"])(
+    "a lost reply for %s warns that it may have been sent and keeps both drafts",
+    async (message) => {
+      const { client, host } = renderThread(<ComposerWidget />, withCommands());
+      const unknown = {
+        code: "thread_failed",
+        message: "thread.prompt did not answer",
+        details: { effect: "unknown" },
+      } as const;
+      const failures = [new CallError({ kind: "connection_lost" }), new CallError({ kind: "daemon", error: unknown })];
+      for (const [index, failure] of failures.entries()) {
+        await userEvent.clear(input());
+        await userEvent.click(input());
+        await userEvent.keyboard(message === "/dirs" ? "/dirs{Tab}{Enter}" : "hello{Enter}");
+        await userEvent.keyboard("new text");
+        await act(async () => client.callsTo("thread.prompt")[index]?.reject(failure));
+        expect(input().value).toBe(`${message}\n\nnew text`);
+        expect(client.callsTo("thread.prompt")).toHaveLength(index + 1);
+      }
+      expect(host.window.get(ERRORS).map(({ text }) => text)).toEqual([
+        "Message may have been sent: the connection was lost before the response arrived. Look at the thread before you send it again.",
+        "Message may have been sent: thread.prompt did not answer (thread_failed). Look at the thread before you send it again.",
+      ]);
+    },
+  );
 
   // spec: UI-732, UI-1711
   test("`@` asks find_file fuzzily once typing pauses; Tab inserts the workspace-relative path", async () => {

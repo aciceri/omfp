@@ -9,6 +9,7 @@
 
 import { readdirSync, readlinkSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { isObject } from "@omfp/core";
 import type { Workspace, WorkspaceFolder } from "@omfp/protocol";
 import {
   type EvalParams,
@@ -77,6 +78,39 @@ export const EMPTY_REGISTRY: Registry = {
   errors: [],
 };
 
+/**
+ * A host's `workspace.registry` as the kernel takes it (DMN-1717): every list a list of records (the user host's
+ * workspaces a list of paths) and every method named, which is all the kernel itself reads of it. The fields of an entry
+ * stay as the host's registry wrote them: a feature that reads one in a message's handler fails at worst the host that
+ * sent it.
+ */
+export function parseRegistry(payload: unknown): Registry {
+  const registry = isObject(payload) ? payload : {};
+  const broken = Object.keys(EMPTY_REGISTRY).find((key) => {
+    const list = registry[key];
+    if (key === "agents") return false;
+    return !(
+      Array.isArray(list) &&
+      list.every((entry) => isObject(entry) && (key !== "methods" || typeof entry.name === "string"))
+    );
+  });
+  const { modelProviders, localWorkspaces } = registry;
+  if (modelProviders !== undefined && !(Array.isArray(modelProviders) && modelProviders.every(isObject))) {
+    throw new RpcFailure("bad_request", "the host's registry needs `modelProviders` as a list of records");
+  }
+  if (
+    localWorkspaces !== undefined &&
+    !(Array.isArray(localWorkspaces) && localWorkspaces.every((path) => typeof path === "string"))
+  ) {
+    throw new RpcFailure("bad_request", "the host's registry needs `localWorkspaces` as a list of paths");
+  }
+  if (broken === undefined) return registry as unknown as Registry;
+  throw new RpcFailure(
+    "bad_request",
+    `the host's registry needs \`${broken}\` as a list of records, methods with their names`,
+  );
+}
+
 /** One workspace and its host. */
 export class WorkspaceRuntime {
   readonly host: Host;
@@ -119,7 +153,7 @@ export class WorkspaceRuntime {
         attach: (endpoint) => {
           for (const name of Object.values(WorkspaceNotices)) {
             endpoint.onNotice(name, (payload) => {
-              if (name === WorkspaceNotices.registry) this.#setRegistry(payload as Registry);
+              if (name === WorkspaceNotices.registry) this.#setRegistry(parseRegistry(payload));
               notice(this, name, payload);
             });
           }

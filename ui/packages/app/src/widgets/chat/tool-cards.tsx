@@ -545,8 +545,9 @@ function ToolSection({
         />
       );
     case "card":
-      // The widget mounts once the call's arguments are complete; until then its code shows as it is written (UI-056).
-      return card.status === "composing" ? (
+      // The widget mounts once the call's arguments are complete, and its own code only once the call was allowed; until
+      // then, and when it never is, its code shows as it is written (UI-056, UI-1740).
+      return card.status === "composing" || (view.code !== undefined && !view.allowed) ? (
         view.code !== undefined && (
           <BoundedCode code={view.code} language="tsx" live={live} data-testid="tool-content" />
         )

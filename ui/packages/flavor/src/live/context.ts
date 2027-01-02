@@ -7,7 +7,7 @@
  */
 
 import { userInfo } from "node:os";
-import type { AgentMessage, ThreadState } from "@omfp/core";
+import { type AgentMessage, assistantBlocks, type ThreadState, userBlocks } from "@omfp/core";
 import { chunkContext } from "./protocol.ts";
 
 const PROMPT = `You are omfp's voice for {firstName} (OS account: {username}). {workspaceContext}The user is talking to one assistant: you speak for the thread, while the thread's backend has the repository, tools and conversation. Keep that split out of ordinary spoken replies.
@@ -116,14 +116,12 @@ function conversation(messages: readonly AgentMessage[]): string[] {
     let tools: string[] = [];
     if (message.role === "user") {
       speaker = "User: ";
-      texts =
-        typeof message.content === "string"
-          ? [message.content]
-          : (message.content ?? []).map((part) => (part.type === "text" ? (part.text ?? "") : "[image]"));
+      texts = userBlocks(message.content).map((part) => (part.type === "text" ? (part.text ?? "") : "[image]"));
     } else if (message.role === "assistant") {
       speaker = "Assistant: ";
-      texts = (message.content ?? []).flatMap((part) => (part.type === "text" ? [part.text ?? ""] : []));
-      tools = (message.content ?? []).flatMap((part) => {
+      const blocks = assistantBlocks(message.content);
+      texts = blocks.flatMap((part) => (part.type === "text" ? [part.text ?? ""] : []));
+      tools = blocks.flatMap((part) => {
         if (part.type !== "toolCall" || part.name === undefined) return [];
         const path = part.arguments?.path;
         return [typeof path === "string" ? `${part.name} ${path}` : part.name];

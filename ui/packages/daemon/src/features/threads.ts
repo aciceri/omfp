@@ -138,6 +138,8 @@ export async function promptThread(
   return accepted;
 }
 
+export { migrations } from "./threads/interrupted.ts";
+
 export function install(k: KernelContext): void {
   k.topics.define("thread", async (id) => {
     if (id === undefined) throw new RpcFailure("bad_request", "unknown topic `thread`");

@@ -17,6 +17,7 @@
 
 import { isObject } from "@omfp/core";
 import {
+  EFFECT_UNKNOWN,
   type ErrorBody,
   type HelloParams,
   type MethodName,
@@ -75,10 +76,22 @@ export type CallFailure =
   /** `system.hello`, `subscribe`, `unsubscribe` and `watch` belong to the session; use {@link Client.subscribe} and
    * {@link Client.watch}. */
   | { kind: "reserved"; method: string }
-  /** The params did not encode or the response did not decode. */
+  /** The params did not encode: nothing was sent. */
   | { kind: "codec"; message: string }
+  /** The daemon answered, with a response that does not decode: the request may or may not have run. */
+  | { kind: "bad_response"; message: string }
   /** The daemon's `system.hello` did not list the method (`HelloResult.methods`): it was not sent. */
   | { kind: "unsupported"; method: string };
+
+/**
+ * Whether what a failed call asked for may have been done all the same: its answer was lost, never came, or says
+ * nothing the client can read.
+ */
+export function effectUnknown(failure: CallFailure): boolean {
+  if (failure.kind !== "daemon") return failure.kind === "connection_lost" || failure.kind === "bad_response";
+  const { details } = failure.error;
+  return isObject(details) && details.effect === EFFECT_UNKNOWN.effect;
+}
 
 function describeFailure(failure: CallFailure): string {
   switch (failure.kind) {
@@ -91,6 +104,7 @@ function describeFailure(failure: CallFailure): string {
     case "reserved":
       return `\`${failure.method}\` is managed by the client session`;
     case "codec":
+    case "bad_response":
       return failure.message;
     case "unsupported":
       return `this daemon does not offer \`${failure.method}\``;
@@ -657,7 +671,7 @@ export class Client {
         case "hello":
           throw new TransportError(`invalid hello answer: ${error}`);
         case "call":
-          pending.call.reject(new CallError({ kind: "codec", message: `invalid response: ${error}` }));
+          pending.call.reject(new CallError({ kind: "bad_response", message: `invalid response: ${error}` }));
           break;
         case "subscribe":
           if (link.subscribing.get(pending.topic) === value.id) {

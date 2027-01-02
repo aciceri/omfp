@@ -5,7 +5,9 @@
  * work with it. A host that misses that ping or the heartbeat (its event loop is stuck), throws at its top level or
  * exits is terminated and started again with the same init data, so it rebuilds itself (a thread host resumes its
  * session file, a workspace host runs `init.ts` again). Calls in flight fail with `host_restarted`. A host that keeps
- * failing (`maxRestarts` within `restartWindowMs`) stays `failed` until `start` is called again.
+ * failing (`maxRestarts` within `restartWindowMs`) stays `failed`: its calls and starts are refused with why until the
+ * window has room again, so that using it never spends more starts than its budget (DMN-1719). The owner can join
+ * or cancel a restart from the exit hook, before it spends a restart (DMN-1725).
  *
  * A Bun worker's `process.env` is the process's environment as the OS started it, without what the kernel set since
  * (DMN-1274): each worker gets a copy of the kernel's `process.env` as it is at the worker's start, so pi in every host
@@ -57,6 +59,8 @@ export interface HostSpec {
   /** Restarts allowed within `restartWindowMs` before the host is left `failed`. */
   maxRestarts: number;
   restartWindowMs: number;
+  /** The clock of the restart window: the system's, unless a test moves its own. */
+  now?: () => number;
   /** The kernel's thread standby, not used by workspace or user hosts. */
   standby?: HostStandby;
   /** The kernel's telemetry, handed to the host before each `init`; none in tests of a host alone. */
@@ -91,6 +95,8 @@ export class Host {
   private endpoint: Endpoint | undefined;
   private heartbeat: ReturnType<typeof setInterval> | undefined;
   private restarts: number[] = [];
+  /** Why the host last went away. */
+  private exit: HostExit | undefined;
   private generation = 0;
   private current: HostState = "stopped";
   private starting: Promise<void> | undefined;
@@ -117,29 +123,44 @@ export class Host {
   start(): Promise<void> {
     if (this.current === "running") return Promise.resolve();
     if (this.starting) return this.starting;
-    this.restarts = [];
+    if (this.current === "failed" && !this.room()) {
+      const why = `${this.spec.name} keeps failing and is not started again yet: ${this.exit?.message}`;
+      return Promise.reject(new RpcFailure(HOST_RESTARTED, why));
+    }
+    // A start of a failed host is one of the restarts its window allows, whoever asks for it (DMN-1719).
+    return this.schedule({ counted: this.current === "failed" });
+  }
+
+  /**
+   * Lets a host left failed start once more when it is next used, whatever its window says and without
+   * spending a restart: its owner asks for it, as the user who reloads the init files they fixed (DMN-1719). Should it fail again, it is left failed again.
+   */
+  retry(): void {
+    if (this.current === "failed") this.current = "stopped";
+  }
+
+  /**
+   * Reserve one start synchronously; one that is `counted` spends a restart once it launches. A stop before launch
+   * cancels the reservation for every waiter.
+   */
+  private schedule({ counted, cause }: { counted: boolean; cause?: Link }): Promise<void> {
     this.current = "starting";
     const generation = this.generation;
-    return this.track(
-      this.drained.then(async () => {
-        if (generation !== this.generation) throw this.cancelled();
-        await this.spawn();
-      }),
-    );
-  }
-
-  /** The failure of a start a `stop` (or a newer start) took over. */
-  private cancelled(): RpcFailure {
-    return new RpcFailure(HOST_RESTARTED, `${this.spec.name} was stopped while starting`);
-  }
-
-  /** Makes `start` the one later calls wait for, until it settles or a newer start replaces it. */
-  private track(start: Promise<void>): Promise<void> {
+    const start = this.drained.then(() => {
+      if (generation !== this.generation) throw this.cancelled();
+      if (counted) this.restarts.push(this.now());
+      return this.spawn(cause);
+    });
     const tracked = start.finally(() => {
       if (this.starting === tracked) this.starting = undefined;
     });
     this.starting = tracked;
     return tracked;
+  }
+
+  /** The failure of a start a `stop` (or a newer start) took over. */
+  private cancelled(): RpcFailure {
+    return new RpcFailure(HOST_RESTARTED, `${this.spec.name} was stopped while starting`);
   }
 
   /**
@@ -232,7 +253,15 @@ export class Host {
     worker.addEventListener("message", (event) => {
       const frame: unknown = event.data;
       const drained = isObject(frame) && frame.rpc === "notice" && frame.name === DRAINED;
-      if (worker === this.worker || drained) endpoint.receive(frame);
+      if (worker !== this.worker && !drained) return;
+      try {
+        // Only frames cross this port: workers a host starts itself post to the host, not to the kernel.
+        if (!endpoint.receive(frame)) throw new RpcFailure("bad_request", "it is no frame of the host protocol");
+      } catch (error) {
+        // What a host sends is the host's own: a message the kernel cannot take ends that host, never the kernel.
+        if (generation !== this.generation) return;
+        this.fail({ reason: "error", message: `its message was refused: ${failureOf(error).message}` });
+      }
     });
     worker.addEventListener("error", (event) => {
       event.preventDefault();
@@ -265,7 +294,8 @@ export class Host {
       if (generation === this.generation) {
         this.fail({ reason: "error", message: error instanceof Error ? error.message : String(error) });
       }
-      throw error;
+      // Only `init` was sent: a call waiting for this start was not, so its effect is known (PRT-639).
+      throw error instanceof RpcFailure ? new RpcFailure(error.code, error.message) : error;
     }
     if (generation !== this.generation) {
       const cancelled = this.cancelled();
@@ -290,10 +320,10 @@ export class Host {
   private fail(exit: HostExit): void {
     this.generation++;
     this.teardown({ code: HOST_RESTARTED, message: `${this.spec.name}: ${exit.message}` });
-    const now = Date.now();
-    this.restarts = this.restarts.filter((at) => now - at < this.spec.restartWindowMs);
-    const willRestart = this.restarts.length < this.spec.maxRestarts;
-    this.current = willRestart ? "starting" : "failed";
+    this.exit = exit;
+    const willRestart = this.room();
+    this.current = "failed";
+    this.starting = undefined;
     const span = tracer().startSpan(
       "host.exit",
       {
@@ -307,12 +337,22 @@ export class Host {
     );
     countError("host", exit.reason);
     endSpan(span, { code: exit.reason, message: exit.message });
+    // Reserve before notifying the owner. Its hook may call or stop this very host.
+    // Waiters see the restart's outcome. Without a waiter, its own exit hook handles a failure.
+    if (willRestart) this.schedule({ counted: true, cause: { context: span.spanContext() } }).catch(() => {});
     // What the owner logs of the failure belongs to its span.
     context.with(trace.setSpan(ROOT_CONTEXT, span), () => this.hooks.exited?.(exit, willRestart));
-    if (!willRestart) return;
-    this.restarts.push(now);
-    // Whoever waits on `starting` sees this restart's outcome; nobody else has to: a failure is logged by `exited`.
-    this.track(this.spawn({ context: span.spanContext() })).catch(() => {});
+  }
+
+  private now(): number {
+    return (this.spec.now ?? Date.now)();
+  }
+
+  /** Whether the restarts within the window leave room for one more. */
+  private room(): boolean {
+    const now = this.now();
+    this.restarts = this.restarts.filter((at) => now - at < this.spec.restartWindowMs);
+    return this.restarts.length < this.spec.maxRestarts;
   }
 
   private teardown(error: { code: string; message: string }): void {

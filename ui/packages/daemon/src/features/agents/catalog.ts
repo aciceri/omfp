@@ -30,22 +30,37 @@ export const READS_OWN_THREAD: readonly string[] = [
   "thread.tree",
 ];
 
+/**
+ * Those of {@link READS_OWN_THREAD} the thread's host answers, started for it when it does not run, its MCP servers
+ * with it: approvals ask before one that names another thread than the caller's own (DMN-1720).
+ */
+export const STARTS_READ_THREAD: readonly string[] = [
+  "thread.state",
+  "thread.models",
+  "thread.thinking_levels",
+  "thread.tree",
+];
+
 /** Methods that only read one workspace: a missing `workspaceId` means the calling thread's workspace (AGT-041). */
 export const READS_OWN_WORKSPACE: readonly string[] = [
   "workspaces.read_file",
   "workspaces.find_file",
   "workspaces.mcp_servers",
-  "workspaces.check",
-  "mcp.test",
-  "mcp.tools",
   "jobs.list",
   "jobs.runs",
   "views.errors",
   "windows.check_widget",
 ];
 
-/** Methods that change one workspace's views or windows: a missing `workspaceId` means the caller's too (AGT-409). */
+/**
+ * Methods of one workspace that do more than read it: they change its views or windows, or start a process or load
+ * code to answer (an MCP server, the init files). A missing `workspaceId` means the caller's too (AGT-409), and
+ * approvals ask before them like before any other call (DMN-1720).
+ */
 export const ACTS_ON_OWN_WORKSPACE: readonly string[] = [
+  "workspaces.check",
+  "mcp.test",
+  "mcp.tools",
   "views.mount",
   "views.mount_update",
   "views.unmount",

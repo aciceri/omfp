@@ -16,8 +16,15 @@
  * denied or unanswered question blocks the call with the reason the agent reads.
  */
 
-import type { ExtensionContext, ToolCallEvent } from "@earendil-works/pi-coding-agent";
-import { CALL_TOOL, READS_OWN_THREAD, READS_OWN_WORKSPACE, UNASKED_METHODS } from "../../features/agents/catalog.ts";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { isObject } from "@omfp/core";
+import {
+  CALL_TOOL,
+  READS_OWN_THREAD,
+  READS_OWN_WORKSPACE,
+  STARTS_READ_THREAD,
+  UNASKED_METHODS,
+} from "../../features/agents/catalog.ts";
 import { type ApprovalDecision, DECIDE_METHOD } from "../../features/approvals.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
 import { readOnlyTool } from "./declared-tools.ts";
@@ -47,24 +54,30 @@ const FILE_TOOLS: Record<string, true> = { edit: true, write: true };
 const ALLOW = "Allow";
 const DENY = "Deny";
 
+/** The most of an `omfp_call`'s params a question shows. */
+const ASKED_PARAMS = 2_000;
+
 /**
- * What the call does, as the user reads it: the command, the path, or the code (a `codemode` script, an
- * `omfp_eval`), after the tool's name.
+ * What the call does, as the user reads it (DMN-1721): the command, the path, or the code (a `codemode` script, an
+ * `omfp_eval`, a card's), after the tool's name; a protocol call's method with its params. A tool takes properties its
+ * schema does not name, so a call may carry several of the three: each is then shown with its name, none hiding
+ * another.
  */
-function describe(event: ToolCallEvent): string {
-  const input = event.input;
-  const detail =
-    "command" in input && typeof input.command === "string"
-      ? input.command
-      : "path" in input && typeof input.path === "string"
-        ? input.path
-        : "code" in input && typeof input.code === "string"
-          ? input.code
-          : "";
-  if (event.toolName === CALL_TOOL && "method" in input && typeof input.method === "string") {
-    return `${event.toolName}: ${input.method}`;
+export function asked(tool: string, input: Record<string, unknown>): string {
+  if (tool === CALL_TOOL && "method" in input && typeof input.method === "string") {
+    const params = JSON.stringify(input.params ?? {});
+    const shown =
+      params.length > ASKED_PARAMS
+        ? `${params.slice(0, ASKED_PARAMS)}… (${params.length} characters of params)`
+        : params;
+    return `${tool}: ${input.method} ${shown}`;
   }
-  return detail === "" ? event.toolName : `${event.toolName}: ${detail}`;
+  const told = ["command", "path", "code"].flatMap((name) => {
+    const value = input[name];
+    return typeof value === "string" && value !== "" ? [{ name, value }] : [];
+  });
+  if (told.length > 1) return `${tool}:\n${told.map(({ name, value }) => `${name}: ${value}`).join("\n")}`;
+  return told[0] === undefined ? tool : `${tool}: ${told[0].value}`;
 }
 
 /** The method of an `omfp_call`; `undefined` for other tools. */
@@ -73,10 +86,20 @@ function calledMethod(tool: string, input: unknown): string | undefined {
   return typeof input.method === "string" ? input.method.trim() : undefined;
 }
 
-/** Whether `mode` asks before calling `tool` with `input`. */
-export function modeAsks(mode: ApprovalDecision["mode"], tool: string, input: unknown): boolean {
-  if (mode === "yolo" || Object.hasOwn(READ_ONLY_TOOLS, tool)) return false;
+/** Whether an `omfp_call` names another thread than `own`, the calling one. */
+function namesAnotherThread(input: unknown, own: string | undefined): boolean {
+  const params = isObject(input) && isObject(input.params) ? input.params : {};
+  return (params.threadId ?? own) !== own;
+}
+
+/** Whether `mode` asks before the thread `own` calls `tool` with `input`. */
+export function modeAsks(mode: ApprovalDecision["mode"], tool: string, input: unknown, own?: string): boolean {
+  if (mode === "yolo") return false;
+  // A card that brings its own code runs it in the user's window: that is no reading (DMN-1720).
+  if (Object.hasOwn(READ_ONLY_TOOLS, tool)) return tool === "omfp_card" && isObject(input) && input.code !== undefined;
   const method = calledMethod(tool, input);
+  // The calling thread's host runs; another thread's may be started to answer, which is no reading (DMN-1720).
+  if (method !== undefined && STARTS_READ_THREAD.includes(method) && namesAnotherThread(input, own)) return true;
   if (
     method !== undefined &&
     (READS_OWN_THREAD.includes(method) || READS_OWN_WORKSPACE.includes(method) || UNASKED_METHODS.includes(method))
@@ -112,14 +135,18 @@ export const approvals: ThreadFeature = {
             allowedIn = mode;
           }
           if (decision === "deny") return { block: true, reason: `Denied: ${reason ?? "refused"}.` };
-          const what = describe(event);
+          const what = asked(event.toolName, event.input);
           const dialog = ctx.signal === undefined ? {} : { signal: ctx.signal };
           if (typeof decision === "object") {
             record(mode, true);
             const confirmed = await ctx.ui.confirm("Allow this tool call?", `${decision.ask}\n\n${what}`, dialog);
             return confirmed ? undefined : { block: true, reason: "Denied: the user did not allow this tool call." };
           }
-          if (readOnly || !modeAsks(mode, event.toolName, event.input) || readOnlyTool(host, event.toolName)) {
+          if (
+            readOnly ||
+            !modeAsks(mode, event.toolName, event.input, host.init.threadId) ||
+            readOnlyTool(host, event.toolName)
+          ) {
             return undefined;
           }
           // An `omfp_call` is allowed per method: allowing `threads.list` must not allow `terminals.start`.

@@ -64,6 +64,7 @@ export {
   type ClientOptions,
   connect,
   DEFAULT_BACKOFF,
+  effectUnknown,
   type SessionMethod,
 } from "./session.ts";
 export { systemTimer, type Timer } from "./timer.ts";

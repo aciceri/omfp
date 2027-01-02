@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { emptyThreadState, type ThreadState } from "@omfp/core";
 import { INDEX_TOPIC, jobTopic, PROTOCOL_VERSION, type Topic, threadTopic, viewsTopic } from "@omfp/protocol";
 import type { ConnectionStatus, TopicSync } from "../src/index.ts";
-import { SUBSCRIBE_PROBE_MS } from "../src/session.ts";
+import { effectUnknown, SUBSCRIBE_PROBE_MS } from "../src/session.ts";
 import { type CallCell, type Frame, flush, hello, Rig, type ServerEnd, TOKEN } from "./fake.ts";
 import { summary } from "./support.ts";
 
@@ -662,7 +662,8 @@ describe("session", () => {
     expect(await settled(call)).toEqual({ ok: true, value: { workspaces: [] } });
   });
 
-  test("a malformed response fails its call", async () => {
+  // spec: PRT-639
+  test("a malformed response fails its call, whose effect is then unknown; params that do not encode are not sent", async () => {
     const rig = new Rig();
     const [server] = rig.connect();
     const call = rig.call("workspaces.list", {});
@@ -671,8 +672,16 @@ describe("session", () => {
     server.send({ type: "response", id, ok: true, error: { code: "internal", message: "both" } });
 
     const outcome = await settled(call);
-    expect(outcome?.ok === false && outcome.error.failure.kind).toBe("codec");
+    const failure = outcome?.ok === false ? outcome.error.failure : undefined;
+    expect(failure?.kind).toBe("bad_response");
+    expect(failure !== undefined && effectUnknown(failure)).toBe(true);
     expect(rig.status.kind).toBe("connected");
+
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    const unsent = await settled(rig.call("workspaces.list", cyclic as never));
+    const refused = unsent?.ok === false ? unsent.error.failure : undefined;
+    expect([refused?.kind, refused !== undefined && effectUnknown(refused)]).toEqual(["codec", false]);
   });
 
   // spec: UI-003
@@ -847,4 +856,19 @@ describe("session", () => {
     rig.timer.fire();
     expect(rig.net.attempts).toBe(2);
   });
+});
+
+// spec: PRT-639
+test("a call's effect is unknown when its answer was lost or its error says so, and known otherwise", () => {
+  const daemon = (details?: unknown) =>
+    ({ kind: "daemon", error: { code: "thread_failed", message: "no answer", details } }) as const;
+  expect(effectUnknown({ kind: "connection_lost" })).toBe(true);
+  expect(effectUnknown({ kind: "bad_response", message: "invalid response" })).toBe(true);
+  // Params that did not encode were never sent.
+  expect(effectUnknown({ kind: "codec", message: "cyclic structure" })).toBe(false);
+  expect(effectUnknown(daemon({ effect: "unknown" }))).toBe(true);
+  for (const known of [daemon(), daemon({ effect: "applied" }), daemon("unknown"), { kind: "closed" } as const]) {
+    expect(effectUnknown(known)).toBe(false);
+  }
+  expect(effectUnknown({ kind: "unsupported", method: "thread.prompt" })).toBe(false);
 });

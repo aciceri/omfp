@@ -146,6 +146,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   const versions = await daemonVersions();
   // One daemon per data directory (DMN-936): claimed before the store opens or any feature recovers state.
   const claim = claimDataDir(options.dataDir);
+  const features = [...FEATURES, ...(options.features ?? [])];
   let kernel: Kernel | undefined;
   try {
     kernel = new Kernel({
@@ -168,9 +169,10 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         // A caller's own deadline (a test's) bounds its drains too, unless it names a drain.
         drainMs: options.timing?.drainMs ?? options.timing?.deadlineMs ?? DRAIN_MS,
       },
+      migrations: Object.assign({}, ...features.map((feature) => feature.migrations)),
       log: options.log ?? (() => {}),
     });
-    kernel.install([...FEATURES, ...(options.features ?? [])]);
+    kernel.install(features);
     return serve(options, kernel, claim, token, versions);
   } catch (error) {
     try {

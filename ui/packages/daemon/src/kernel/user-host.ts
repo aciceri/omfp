@@ -11,7 +11,6 @@ import {
   KernelMethodsForHosts,
   type MethodCall,
   type MethodCaller,
-  type PeerTarget,
   type Registry,
   type UserInit,
   WorkspaceMethods,
@@ -23,8 +22,8 @@ import { Host } from "../supervisor.ts";
 import type { TelemetryHub } from "../telemetry/hosts.ts";
 import type { HostHandlers, UserHost } from "./context.ts";
 import { hostFailure } from "./errors.ts";
-import { Peers } from "./peers.ts";
-import { EMPTY_REGISTRY, type HostTiming } from "./workspaces.ts";
+import { Peers, parsePeers } from "./peers.ts";
+import { EMPTY_REGISTRY, type HostTiming, parseRegistry } from "./workspaces.ts";
 
 /** How the user host runs. */
 export interface UserHosting {
@@ -67,8 +66,8 @@ export class UserHostRuntime implements UserHost {
       { name: "user", entry, init, ...timing, telemetry },
       {
         attach: (endpoint) => {
-          endpoint.onNotice(WorkspaceNotices.peers, (payload) => this.peers.update(payload as PeerTarget[]));
-          endpoint.onNotice(WorkspaceNotices.registry, (payload) => this.#set(payload as Registry));
+          endpoint.onNotice(WorkspaceNotices.peers, (payload) => this.peers.update(parsePeers(payload)));
+          endpoint.onNotice(WorkspaceNotices.registry, (payload) => this.#set(parseRegistry(payload)));
           // Looked up at each call: a feature may answer a method after the host started (a feature's install can
           // start it).
           for (const method of Object.values(KernelMethodsForHosts)) {
@@ -118,6 +117,7 @@ export class UserHostRuntime implements UserHost {
 
   async reload(): Promise<WorkspaceReady | undefined> {
     if (this.#host === undefined || this.#stopped) return undefined;
+    this.#host.retry();
     try {
       const ready = (await this.#host.call(WorkspaceMethods.reload, null)) as WorkspaceReady;
       this.#loaded(this.#registry);
@@ -130,6 +130,12 @@ export class UserHostRuntime implements UserHost {
   async call(method: string, params: unknown, caller: MethodCaller): Promise<unknown> {
     await this.ready();
     const host = this.#host;
+    if (host?.state === "failed" && !this.#stopped) {
+      // As a workspace's: started again once its restarts' window has room, else refused with why (DMN-1719).
+      await host.start().catch((error: unknown) => {
+        throw hostFailure(error, "internal");
+      });
+    }
     if (host === undefined || this.#stopped || !this.#methods.has(method)) {
       throw new RpcFailure("not_found", `the user's init file defines no method \`${method}\``);
     }

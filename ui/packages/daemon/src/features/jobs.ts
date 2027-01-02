@@ -11,7 +11,7 @@
  */
 
 import type { CreatedBy, JobInfo, JobOutput, JobProgress, JobRuns, JobsState, JobView, RunInfo } from "@omfp/protocol";
-import { type Registry, WorkspaceNotices } from "../contracts.ts";
+import { WorkspaceNotices } from "../contracts.ts";
 import type { CallContext, KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
 import { LAUNCH_ENV } from "../kernel/script-env.ts";
@@ -62,6 +62,8 @@ const agentJobs = new WeakMap<KernelContext, AgentJobs>();
 export function agentJobsOf(k: KernelContext): AgentJobs | undefined {
   return agentJobs.get(k);
 }
+
+export { migrations } from "./jobs/store.ts";
 
 export function install(k: KernelContext): void {
   const clock = k.options.clock ?? systemClock;
@@ -117,7 +119,7 @@ export function install(k: KernelContext): void {
     if (workspace.registry.jobs.length > 0) declared.apply(workspace.id, workspace.registry);
   }
   k.workspaces.onNotice((workspace, name, payload) => {
-    if (name === WorkspaceNotices.registry) declared.apply(workspace.id, payload as Registry);
+    if (name === WorkspaceNotices.registry) declared.apply(workspace.id, workspace.registry);
     else declared.hostNotice(workspace.id, name, payload);
   });
   k.workspaces.onHostExited((workspace) => declared.hostExited(workspace.id));

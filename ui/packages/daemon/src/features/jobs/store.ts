@@ -7,6 +7,7 @@
 import type { Database } from "bun:sqlite";
 import type { CreatedBy, JobLine, JobRunStatus, RunInfo, RunTrigger } from "@omfp/protocol";
 import type { FeatureStore } from "../../kernel/context.ts";
+import type { Migrations } from "../../kernel/store.ts";
 
 /** Finished runs kept per job. */
 export const RUNS_KEPT = 50;
@@ -38,6 +39,9 @@ const MIGRATIONS = [
     PRIMARY KEY (workspace_id, job)
   )`,
 ];
+
+/** What the store runs for it (`Feature.migrations`). */
+export const migrations: Migrations = { jobs: MIGRATIONS };
 
 interface RunRow {
   id: string;

@@ -5,8 +5,8 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { CallError } from "@omfp/client";
-import type { ThreadEvent } from "@omfp/core";
-import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
+import { type JsonObject, replay, type ThreadEvent } from "@omfp/core";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type ReactNode, useState } from "react";
 import {
@@ -25,7 +25,7 @@ import type { WidgetRegistry } from "../../../src/view/resolve.ts";
 import type { Turn as CardTurn, ToolCard } from "../../../src/vm/tool.ts";
 import { TranscriptWidget } from "../../../src/widgets/chat/index.ts";
 import { ToolCardView } from "../../../src/widgets/chat/message.tsx";
-import { composingCard, omfpCard } from "../../support/cards.ts";
+import { cards, composingCard, omfpCard, waitingCard } from "../../support/cards.ts";
 import { thread, workspace } from "../../support/fixtures.ts";
 import { FakeClient, renderWithHost, type TestHost, testHost } from "../../support/host.tsx";
 import { fixtureEvents, isEvent } from "./fixtures.ts";
@@ -170,10 +170,14 @@ describe("cards in the chat", () => {
     const test = setup();
     test.client.answers.set("widgets.compile", () => ({ module: "export default function Card() { return null; }" }));
     const code = "export default function Card(props) { return props.who; }";
-    show(test, [
-      omfpCard({ code, props: { who: "a" } }, "running", undefined, "call_a"),
-      omfpCard({ code, props: { who: "b" } }, "running", undefined, "call_b"),
-    ]);
+    show(
+      test,
+      [
+        omfpCard({ code, props: { who: "a" } }, "succeeded", SHOWN, "call_a"),
+        waitingCard({ code, props: { who: "b" } }, "call_b"),
+      ],
+      "open",
+    );
     await waitFor(() =>
       expect(screen.getAllByTestId("compiled").map((node) => node.textContent)).toEqual([
         "card:call_a a",
@@ -187,7 +191,7 @@ describe("cards in the chat", () => {
   // spec: UI-920, PRT-225
   test("a refused compile shows the daemon's error in the card", async () => {
     const test = setup();
-    show(test, [omfpCard({ code: "export default (" }, "running")]);
+    show(test, [omfpCard({ code: "export default (" }, "succeeded", SHOWN)], "open");
     const [compile] = test.client.callsTo("widgets.compile");
     const refusal = { code: "bad_request" as const, message: "card.tsx:1:17: Unexpected end of file" };
     await act(async () => compile?.reject(new CallError({ kind: "daemon", error: refusal })));
@@ -198,6 +202,57 @@ describe("cards in the chat", () => {
     ]);
     expect(error.textContent).toContain("Unexpected end of file");
     expect(test.urls).toEqual([]);
+  });
+
+  /** What pi tells of a card's call: its message, its start, then `after`. */
+  function called(after: readonly JsonObject[]): ThreadEvent[] {
+    const call = { type: "toolCall", id: "c1", name: "omfp_card", arguments: { code: CODE, wait: true } };
+    const message = { role: "assistant", content: [call], timestamp: 1, stopReason: "toolUse" };
+    const start = { type: "tool_execution_start", toolCallId: "c1", toolName: "omfp_card", args: call.arguments };
+    return [{ type: "message_end", message }, start, ...after].map(
+      (event) => ({ kind: "pi", event }) as unknown as ThreadEvent,
+    );
+  }
+  const CODE = "export default function Card() { return null; }";
+  const DENIED = { content: [{ type: "text", text: "Denied: the user did not allow this tool call." }], details: {} };
+  const denied = { type: "tool_execution_end", toolCallId: "c1", toolName: "omfp_card", result: DENIED, isError: true };
+  const told = { role: "toolResult", toolCallId: "c1", toolName: "omfp_card", ...DENIED, isError: true };
+
+  // spec: UI-1740
+  test("a card's own code is not compiled nor imported before its call was allowed, nor when it never was", () => {
+    const question = { kind: "interaction", request: { id: "q1", method: "confirm", title: "Allow?", message: CODE } };
+    const pending = replay([...called([]), question as unknown as ThreadEvent]);
+    const live = replay([...called([denied, { type: "message_end", message: told }])]);
+    const session = { session_id: "s1", resumed: true };
+    const messages = live.transcript.map(({ message }) => message);
+    const history = replay([{ kind: "history", session, messages } as unknown as ThreadEvent]);
+    // A call whose end was never saved: its host went away while the question waited.
+    const cut = replay([{ kind: "history", session, messages: messages.slice(0, 1) } as unknown as ThreadEvent]);
+    for (const [what, state] of Object.entries({ pending, live, history, cut })) {
+      const test = setup();
+      show(test, cards(state), "open");
+      const open = within(toolCard()).queryByTestId("tool-content");
+      if (open === null) fireEvent.click(within(toolCard()).getByTestId("toggle"));
+      expect([what, within(toolCard()).getByTestId("tool-content").textContent]).toEqual([what, CODE]);
+      expect([what, within(toolCard()).queryAllByTestId("card-widget").length]).toEqual([what, 0]);
+      expect([what, test.client.callsTo("widgets.compile").length, test.urls]).toEqual([what, 0, []]);
+      cleanup();
+    }
+  });
+
+  // spec: UI-1740
+  test("an allowed card's code runs: at once once shown, while it waits, and still when the wait was aborted", async () => {
+    const shown = { type: "tool_execution_end", toolCallId: "c1", toolName: "omfp_card", isError: false };
+    const result = { content: [{ type: "text", text: SHOWN }], details: { status: "shown" } };
+    const waiting = { content: [{ type: "text", text: '{"status":"waiting"}' }], details: { status: "waiting" } };
+    const update = { type: "tool_execution_update", toolCallId: "c1", toolName: "omfp_card", partialResult: waiting };
+    for (const after of [[{ ...shown, result }], [update], [update, denied]] as JsonObject[][]) {
+      const test = setup();
+      test.client.answers.set("widgets.compile", () => ({ module: `${CODE} // ${after.length}` }));
+      show(test, cards(replay(called(after))), "open");
+      expect(await screen.findByTestId("compiled")).toBeDefined();
+      cleanup();
+    }
   });
 
   // spec: UI-054, UI-056, UI-920

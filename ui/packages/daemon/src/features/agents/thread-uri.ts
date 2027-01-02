@@ -8,7 +8,7 @@
  * out.
  */
 
-import type { AgentMessage, ThreadState, ToolResultMessage, UserContent } from "@omfp/core";
+import { type AgentMessage, assistantBlocks, type ThreadState, type ToolResultMessage, userBlocks } from "@omfp/core";
 import type { KernelContext } from "../../kernel/context.ts";
 import type { ThreadRuntime } from "../../kernel/threads.ts";
 import { type SessionFacts, SessionOps } from "../../pi/features/session-ops/api.ts";
@@ -143,11 +143,12 @@ function paragraph(message: AgentMessage, results: Map<string, ToolResultMessage
       return [`[user] ${contentText(message.content)}`];
     case "assistant": {
       const lines: string[] = [];
-      const text = (message.content ?? [])
+      const blocks = assistantBlocks(message.content);
+      const text = blocks
         .flatMap((block) => (block.type === "text" && block.text?.trim() ? [block.text.trim()] : []))
         .join("\n");
       if (text !== "") lines.push(`[assistant] ${text}`);
-      const calls = (message.content ?? []).flatMap((block) => (block.type === "toolCall" ? [block] : []));
+      const calls = blocks.flatMap((block) => (block.type === "toolCall" ? [block] : []));
       if (calls.length > 0) {
         lines.push(
           calls
@@ -172,7 +173,7 @@ function paragraph(message: AgentMessage, results: Map<string, ToolResultMessage
     }
     case "custom": {
       const kind = typeof fields.customType === "string" ? fields.customType : "custom";
-      return [`[${kind}] ${contentText(fields.content as UserMessageContent)}`];
+      return [`[${kind}] ${contentText(fields.content)}`];
     }
     case "compactionSummary":
     case "branchSummary":
@@ -182,11 +183,10 @@ function paragraph(message: AgentMessage, results: Map<string, ToolResultMessage
   }
 }
 
-type UserMessageContent = string | UserContent[] | undefined;
-
-function contentText(content: UserMessageContent): string {
-  if (typeof content === "string") return content;
-  return (content ?? []).map((block) => (block.type === "text" ? (block.text ?? "") : "[image]")).join("\n");
+function contentText(content: unknown): string {
+  return userBlocks(content)
+    .map((block) => (block.type === "text" ? (block.text ?? "") : "[image]"))
+    .join("\n");
 }
 
 /** How tool call `id` ended: its result's first line, cut, and how many lines follow. */

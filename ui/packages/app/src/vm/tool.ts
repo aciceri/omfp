@@ -5,7 +5,15 @@
  * arguments, its card is built from the arguments parsed so far (UI-054), re-parsed only once the text grew enough.
  */
 
-import type { JobState, JsonValue, ToolCall, ToolResultMessage, ToolRun, UserContent } from "@omfp/core";
+import {
+  type JobState,
+  type JsonValue,
+  type ToolCall,
+  type ToolResultMessage,
+  type ToolRun,
+  type UserContent,
+  userBlocks,
+} from "@omfp/core";
 import { isObject } from "../sdk/json.ts";
 import { strings } from "../strings/index.ts";
 import { parsePartialJson } from "./partial-json.ts";
@@ -334,7 +342,7 @@ function resultOf(run: ToolRun | undefined, result: ToolResultMessage | undefine
   if (value !== null) {
     return resultText(value);
   }
-  return result?.content === undefined ? undefined : userContentText(result.content);
+  return result?.content === undefined ? undefined : userContentText(userBlocks(result.content));
 }
 
 /** `composing` while the model writes the arguments, even once omp sent a preview of the call (a pending run). */

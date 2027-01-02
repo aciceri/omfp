@@ -10,6 +10,7 @@ import {
   type ThreadEvent,
   type ThreadState,
 } from "../src/index.ts";
+import { ODD_CONTENTS } from "./contents.ts";
 import { canonical, conversation, deepFreeze, event, pi, update, userMessage } from "./helpers.ts";
 
 const CASES = 256;
@@ -334,8 +335,7 @@ describe("properties", () => {
 
   // spec: ARC-011
   test("a history message whose content is no list of blocks is kept as it came, and nothing is thrown", () => {
-    const contents: JsonValue[] = [5, {}, [null], "text", [{ type: "toolCall" }], [{ type: "toolCall", id: 7 }]];
-    for (const content of contents) {
+    for (const content of ODD_CONTENTS) {
       const message: JsonValue = { role: "assistant", content };
       const history = event({ kind: "history", session: { session_id: "s1", resumed: false }, messages: [message] });
       expect(reduce(emptyThreadState(), history).transcript.map((entry) => entry.message as JsonValue)).toEqual([

@@ -8,7 +8,7 @@
  * card, DMN-911), failed or stopped, and after its timeout.
  */
 
-import type { AgentMessage, ThreadState } from "@omfp/core";
+import { assistantBlocks, type ThreadState } from "@omfp/core";
 import type { KernelContext } from "../../kernel/context.ts";
 import { Params } from "../../kernel/errors.ts";
 import type { ThreadRuntime } from "../../kernel/threads.ts";
@@ -244,12 +244,9 @@ function status(
 
 /** The text blocks of the transcript's last assistant message, `""` without one. */
 export function lastAssistantText(state: ThreadState): string {
-  const message: AgentMessage | undefined = state.transcript.findLast(
-    (entry) => entry.message.role === "assistant",
-  )?.message;
-  if (message === undefined || !Array.isArray(message.content)) return "";
-  return message.content
-    .flatMap((block) => (block.type === "text" ? [block.text.trim()] : []))
+  const message = state.transcript.findLast((entry) => entry.message.role === "assistant")?.message;
+  return assistantBlocks(message?.content)
+    .flatMap((block) => (block.type === "text" ? [(block.text ?? "").trim()] : []))
     .filter((text) => text !== "")
     .join("\n");
 }

@@ -10,7 +10,7 @@
  * {@link LiveSession} goes to `changed`, which the plugin signals to the windows.
  */
 
-import { reduce, type ThreadEvent, type ThreadState } from "@omfp/core";
+import { assistantBlocks, reduce, type ThreadEvent, type ThreadState } from "@omfp/core";
 import { withVoiceContext } from "./delegation.ts";
 import { chunkContext, delegationAppend, type LiveClientMessage, type LiveServerEvent } from "./protocol.ts";
 import { type LiveEndpoint, type LiveTimeouts, LiveTransport, STOPPED_WHILE_CONNECTING } from "./transport.ts";
@@ -337,9 +337,9 @@ export class LiveCall {
 }
 
 /** The visible text of an assistant message: its text blocks. */
-function assistantText(content: readonly { type: string; text?: string }[] | undefined): string {
-  return (content ?? [])
-    .flatMap((part) => (part.type === "text" && typeof part.text === "string" ? [part.text] : []))
+function assistantText(content: unknown): string {
+  return assistantBlocks(content)
+    .flatMap((part) => (part.type === "text" ? [part.text ?? ""] : []))
     .join("")
     .trim();
 }

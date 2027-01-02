@@ -4,6 +4,7 @@
  */
 
 export { validateAskAnswers } from "./ask.ts";
+export { assistantBlocks, userBlocks } from "./content.ts";
 export type {
   NotifyRequest,
   OpenFileRequest,

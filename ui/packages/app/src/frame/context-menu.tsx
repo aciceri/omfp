@@ -21,6 +21,7 @@ import {
   webViewMenuOf,
 } from "@omfp/kit";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { inPeer } from "../keymap/handler.ts";
 import {
   type ContextMenuEntry,
   type ContextTarget,
@@ -225,7 +226,7 @@ export function ContextMenuLayer({
   useEffect(() => {
     /** The pointer of the last press, for engines whose `contextmenu` is no `PointerEvent` (Firefox). */
     let lastPointer = "";
-    const owns = (event: Event) => peer === (event.target instanceof Element && !!event.target.closest(".omfp-peer"));
+    const owns = (event: Event) => peer === inPeer(event.target);
     const onContextMenu = (event: MouseEvent) => {
       if (!owns(event)) return;
       if (event.defaultPrevented || !(event.target instanceof Element)) {

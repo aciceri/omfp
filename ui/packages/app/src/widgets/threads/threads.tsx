@@ -32,13 +32,23 @@ import {
   WorkspaceSection,
 } from "@omfp/kit";
 import { INDEX_TOPIC, sidebarIds, type ThreadSummary, type Workspace } from "@omfp/protocol";
-import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { ImportRow } from "../../frame/remote.tsx";
 import { modeAt } from "../../keymap/handler.ts";
 import { useVisibleThreadId, visibleThreadId } from "../../sdk/actions.ts";
 import {
   currentWorkspaceId,
   DELETE_WORKSPACE,
+  DRAFT_MESSAGE,
   DRAFT_THREAD,
   FOCUS_COMPOSER,
   useCall,
@@ -53,7 +63,7 @@ import {
   useWorkspaces,
   type WidgetProps,
 } from "../../sdk/index.ts";
-import { REMOTE_TARGET } from "../../sdk/keys.ts";
+import { LEFT_OPEN, REMOTE_TARGET } from "../../sdk/keys.ts";
 import { strings } from "../../strings/index.ts";
 import type { ReorderSource } from "../../vm/order.ts";
 import {
@@ -67,6 +77,7 @@ import {
   type Move,
   type Section,
   type Seen,
+  type StepSection,
   sidebarSections,
   spawnedCounts,
   spawnedTree,
@@ -173,7 +184,20 @@ export function ThreadsWidget({
   const reorder = useReorder(order, nameOf);
   const { drag, start } = useReorderDrag(root, !filtering, reorder);
   useMoveCommands(order, filtering, reorder);
-  useStepCommands(sections, collapsed, filter, root);
+  // The same list as shown: an offline import keeps its place but has nothing to open.
+  const steps = ordered.map((item): StepSection & { row?: ImportRow } =>
+    "section" in item
+      ? item.section
+      : {
+          workspace: { id: item.row.method },
+          threadIds: item.row.online
+            ? item.row.threads.filter((t) => t.archivedAt == null).map((t) => importedStep(item.row.method, t.id))
+            : [],
+          archivedIds: [],
+          row: item.row,
+        },
+  );
+  useStepCommands(steps, collapsed, filter, root);
   useSectionCommands(root);
   useFocusAfterRemoval(sections, root);
   useCommand({
@@ -299,6 +323,11 @@ function useConversationMatches(query: string): ReadonlyMap<string, string> {
   return found.query === query ? found.snippets : NO_SNIPPETS;
 }
 
+/** The place of an imported thread among the steps: its id may equal a local thread's. */
+function importedStep(method: string, threadId: string): string {
+  return `${method}:${threadId}`;
+}
+
 /** Threads mode's moves besides `thread.next` / `thread.prev` (UI-095). */
 const MOVES: ReadonlyArray<readonly [string, string, Move, readonly string[]]> = [
   ["thread.first", strings.shell.commands.firstThread, "top", ["first-thread"]],
@@ -314,7 +343,7 @@ const MOVES: ReadonlyArray<readonly [string, string, Move, readonly string[]]> =
  * does; anywhere else the focus stays.
  */
 function useStepCommands(
-  sections: readonly Section[],
+  sections: readonly (StepSection & { row?: ImportRow })[],
   collapsed: readonly string[],
   filter: ThreadFilter,
   root: RefObject<HTMLElement | null>,
@@ -326,12 +355,13 @@ function useStepCommands(
   useEffect(() => {
     const step = (move: Move) => {
       const current = latest.current;
+      const remote = host.window.get(REMOTE_TARGET);
       const target = steppedThread(
         current.sections,
         current.collapsed,
         current.filter,
-        visibleThreadId(host),
-        currentWorkspaceId(host),
+        remote?.threadId === undefined ? visibleThreadId(host) : importedStep(remote.method, remote.threadId),
+        remote?.method ?? currentWorkspaceId(host),
         move,
       );
       if (target === undefined) {
@@ -339,14 +369,24 @@ function useStepCommands(
       }
       const focused = document.activeElement;
       const inColumn = root.current?.contains(focused) === true;
-      current.actions.select(target);
+      const imported = current.sections.find((section) => section.row && section.threadIds.includes(target))?.row;
+      const threadId = imported === undefined ? target : target.slice(importedStep(imported.method, "").length);
+      if (imported?.workspaceId === undefined) {
+        current.actions.select(target);
+      } else {
+        host.window.set(REMOTE_TARGET, { method: imported.method, workspaceId: imported.workspaceId, threadId });
+        host.window.set(LEFT_OPEN, false);
+      }
       const row = root.current?.querySelector<HTMLElement>(
-        `[data-testid="thread-row"][data-thread-id="${CSS.escape(target)}"]`,
+        imported === undefined
+          ? `[data-testid="thread-row"][data-thread-id="${CSS.escape(target)}"]`
+          : `[data-remote-method="${CSS.escape(imported.method)}"][data-remote-thread="${CSS.escape(threadId)}"]`,
       );
-      if (inColumn && focused?.closest("[data-thread-id]") !== null) {
+      if (inColumn && focused?.closest("[data-thread-id], [data-remote-thread]") !== null) {
         row?.focus();
       } else if (!inColumn && modeAt(focused) === "insert") {
-        host.window.set(FOCUS_COMPOSER, target);
+        if (imported === undefined) host.window.set(FOCUS_COMPOSER, target);
+        else imported.focusComposer?.(threadId);
       }
       row?.scrollIntoView?.({ block: "nearest" });
     };
@@ -412,7 +452,8 @@ function useSectionCommands(root: RefObject<HTMLElement | null>): void {
     title: strings.shell.commands.toggleSection,
     run: () => {
       const element = inColumn();
-      const workspaceId = element === null ? currentWorkspaceId(host) : sectionOf(element);
+      const workspaceId =
+        element === null ? (host.window.get(REMOTE_TARGET)?.method ?? currentWorkspaceId(host)) : sectionOf(element);
       if (workspaceId === undefined) {
         return;
       }
@@ -651,7 +692,17 @@ function WorkspaceRows({
   const [draft] = useWindowState(DRAFT_THREAD);
   const showArchived = archivedOpen.includes(workspace.id);
   const [remote] = useWindowState(REMOTE_TARGET);
-  const draftHere = !remote && draft?.workspaceId === workspace.id && !isFiltering(filter);
+  const { window } = useHost();
+  // A boolean, so typing in the local draft doesn't render the rows.
+  const unsent = useSyncExternalStore(
+    (changed) => window.subscribe(DRAFT_MESSAGE, changed),
+    () => {
+      const { text, images } = window.get(DRAFT_MESSAGE);
+      return text.trim() !== "" || images.length > 0;
+    },
+  );
+  // Behind an imported conversation an unsent draft stays listed (UI-1735), an empty one doesn't.
+  const draftHere = draft?.workspaceId === workspace.id && !isFiltering(filter) && (!remote || unsent);
   const snippets = isFiltering(filter) ? filter.conversation : NO_SNIPPETS;
   const target = drag?.target?.kind === "thread" && drag.target.workspaceId === workspace.id ? drag.target : undefined;
   const row = (id: string, archived: boolean) => {
@@ -705,7 +756,7 @@ function WorkspaceRows({
             title={strings.shell.untitled}
             placeholder
             meta={text.draft}
-            selected={selected === undefined}
+            selected={selected === undefined && !remote}
             onSelect={() => actions.openDraft(workspace.id)}
             selectProps={{ "data-testid": "draft-thread", "data-workspace-id": workspace.id }}
           />

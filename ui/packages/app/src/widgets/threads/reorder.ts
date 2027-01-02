@@ -13,7 +13,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { reportError, SELECTED_THREAD, useAnnounce, useHost } from "../../sdk/index.ts";
+import { visibleThreadId } from "../../sdk/actions.ts";
+import { reportError, useAnnounce, useHost } from "../../sdk/index.ts";
 import { strings } from "../../strings/index.ts";
 import type { OrderSection as Section } from "../../vm/order.ts";
 import {
@@ -373,9 +374,7 @@ export function useMoveCommands(sections: readonly Section[], filtering: boolean
           const element = document.activeElement;
           const section = element === null ? null : element.closest('[data-testid="workspace-section"]');
           const source =
-            section === null
-              ? selectedSource(current.sections, host.window.get(SELECTED_THREAD))
-              : focusedSource(element);
+            section === null ? selectedSource(current.sections, visibleThreadId(host)) : focusedSource(element);
           if (source === undefined) {
             return;
           }

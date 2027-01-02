@@ -18,6 +18,11 @@ export const CMDLINE_ATTRIBUTE = "data-omfp-cmdline";
 /** Marks the left column and the narrow frame's strip: the window is in `threads` mode while the focus is inside. */
 export const THREADS_ATTRIBUTE = "data-omfp-threads";
 
+/** Whether the focus or press is in an imported conversation: its view, or its phone bar outside it (UI-1735). */
+export function inPeer(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(".omfp-peer, .omfp-peer-bar") !== null;
+}
+
 /** The view the window shows (not one kept mounted hidden, UI-390). */
 export const SHOWN_VIEW = '.omfp-view[data-testid="view"]';
 

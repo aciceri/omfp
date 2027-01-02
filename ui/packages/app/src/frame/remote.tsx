@@ -1,16 +1,18 @@
 /**
  * Imported workspaces (UI-1726..1728). Keep sidebar projections on the local host.
  * The native view and its widgets run against the selected peer's own client and window state.
+ * The panel adds no bar of its own (UI-1735): the sidebar leads back to the local threads.
  */
-import { Button } from "@omfp/kit";
 import { type RemoteWorkspaceIndex, remoteThreads } from "@omfp/protocol";
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   callUser,
+  FOCUS_COMPOSER,
   type OmfpHost,
   OmfpProvider,
   SELECTED_THREAD,
   threadActions,
+  useAnnounce,
   useConnection,
   useHost,
   useSettings,
@@ -20,14 +22,15 @@ import {
 import { REMOTE_TARGET } from "../sdk/keys.ts";
 import { indexLive } from "../sdk/launch-cache.ts";
 import type { WindowStore } from "../sdk/window-store.ts";
+import { strings } from "../strings/index.ts";
 import { type NotificationPort, noticeTag } from "./notifications.ts";
 import { type PeerAction, PeerSessions, type PeerThread } from "./peer-actions.ts";
-import { LEFT_OPEN } from "./responsive.ts";
-import { ShowThreadsButton } from "./responsive.tsx";
 
 export type ImportRow = RemoteWorkspaceIndex & {
   method: string;
   run?: (thread: PeerThread, action: PeerAction) => void;
+  /** Gives the focus to the composer of one of its threads once shown (UI-991). */
+  focusComposer?: (threadId: string) => void;
 };
 
 export type OpenPeer = (method: string, state: WindowStore) => { host: OmfpHost; close(): void };
@@ -175,6 +178,7 @@ export function useRemoteWorkspaces(enabled: boolean, openPeer?: OpenPeer) {
         return [
           {
             ...row,
+            focusComposer: (threadId: string) => sessions.state(method).set(FOCUS_COMPOSER, threadId),
             run: (thread: PeerThread, action: PeerAction) =>
               void sessions.run(host, openPeer, row, thread, action, current),
           },
@@ -212,23 +216,22 @@ export function peerNotifications(
 
 export function RemotePanel({
   row,
-  collapsed,
-  phone,
+  offlineControls,
   openPeer,
   sessions,
   children,
 }: {
   row: ImportRow;
-  collapsed: boolean;
-  phone: boolean;
+  /** The local way to the threads, outside the peer's view while that is inert (UI-1735). */
+  offlineControls: ReactNode;
   openPeer: OpenPeer | undefined;
   sessions: PeerSessions;
   children: (offline: boolean) => ReactNode;
 }) {
   const [target, setTarget] = useWindowState(REMOTE_TARGET);
-  const [, setOpen] = useWindowState(LEFT_OPEN);
   const [peer, setPeer] = useState<OmfpHost>();
   const connected = useConnection().kind === "connected";
+  const announce = useAnnounce();
   const method = row.method;
   useLayoutEffect(() => {
     if (!openPeer) return;
@@ -261,35 +264,53 @@ export function RemotePanel({
       setTarget({ method, workspaceId, ...(id === undefined ? {} : { threadId: id }) });
     });
   }, [peer, target, setTarget, method]);
-  return (
+  return peer ? (
+    <OmfpProvider host={peer}>
+      <PeerView
+        online={connected}
+        offlineControls={offlineControls}
+        // The peer's own live region is inert by then.
+        onLost={() => announce(strings.shell.threads.peerOffline(row.name, row.machine))}
+      >
+        {children}
+      </PeerView>
+    </OmfpProvider>
+  ) : (
     <>
-      <div className="omfp-remote-bar">
-        {collapsed && <ShowThreadsButton />}
-        {phone && <Button onPress={() => setOpen(true)}>Threads</Button>}
-        <span>
-          {row.name} ↗ {row.machine}
-          {!row.online && " · offline"}
-        </span>
-        <Button onPress={() => setTarget(undefined)}>Back to local</Button>
-      </div>
-      {peer ? (
-        <OmfpProvider host={peer}>
-          <PeerView online={connected}>{children}</PeerView>
-        </OmfpProvider>
-      ) : (
-        <div data-testid="remote-workspace" inert={!row.online} />
-      )}
+      <div className="omfp-peer" data-testid="remote-workspace" inert={!row.online} />
+      {offlineControls}
     </>
   );
 }
 
-function PeerView({ online, children }: { online: boolean; children: (offline: boolean) => ReactNode }) {
+function PeerView({
+  online,
+  offlineControls,
+  onLost,
+  children,
+}: {
+  online: boolean;
+  offlineControls: ReactNode;
+  onLost: () => void;
+  children: (offline: boolean) => ReactNode;
+}) {
   const live = useSnapshot((s) => s.connection.kind === "connected" && indexLive(s));
   // The sidebar projection may restart on reload while this session remains live.
   const offline = !online || !live;
+  const lost = useRef(onLost);
+  lost.current = onLost;
+  const wasLive = useRef(false);
+  useEffect(() => {
+    // A lost local connection is announced by the local status.
+    if (wasLive.current && !live && online) lost.current();
+    wasLive.current = live;
+  }, [live, online]);
   return (
-    <div className="omfp-peer" data-testid="remote-workspace" inert={offline}>
-      {children(offline)}
-    </div>
+    <>
+      <div className="omfp-peer" data-testid="remote-workspace" inert={offline}>
+        {children(offline)}
+      </div>
+      {offline && offlineControls}
+    </>
   );
 }

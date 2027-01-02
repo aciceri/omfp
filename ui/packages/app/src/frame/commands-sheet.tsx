@@ -35,7 +35,9 @@ export function CommandsSheet({ onClose }: { onClose: () => void }): ReactNode {
       if (origin instanceof HTMLElement && origin.isConnected) {
         origin.focus();
       }
-      chosen.current?.();
+      // After React's commit, so a command can show the drawer and focus inside it at once (`workspace.new`).
+      const run = chosen.current;
+      if (run !== undefined) queueMicrotask(run);
     },
     [origin],
   );

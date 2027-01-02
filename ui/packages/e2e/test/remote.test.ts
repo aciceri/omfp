@@ -92,7 +92,7 @@ test(
       c.close();
       await peer.stop();
       stopped = true;
-      await j.element(".omfp-remote-bar", "offline");
+      await j.element(`${panel} [data-testid=connection-banner]`);
       await j.element("[data-testid=remote-workspace][inert]");
       await j.element(".omfp-thread-row:disabled", "Publish");
       await j.click("[data-testid=add-thread]");

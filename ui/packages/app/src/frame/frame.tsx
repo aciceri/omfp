@@ -30,7 +30,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { createKeyHandler, THREADS_ATTRIBUTE } from "../keymap/handler.ts";
+import { createPortal } from "react-dom";
+import { createKeyHandler, inPeer, THREADS_ATTRIBUTE } from "../keymap/handler.ts";
 import { type Binding, CORE_BINDINGS } from "../keymap/keymap.ts";
 import { globalKeyTimers, type KeyTimers, WhichKeyState } from "../keymap/which-key.ts";
 import { useBindings } from "../keymap/workspace.tsx";
@@ -41,6 +42,7 @@ import {
   chooseView,
   EDITOR_MODE,
   FRAME_LAYOUT,
+  OmfpProvider,
   type ReportTimers,
   SELECTED_THREAD,
   useActiveView,
@@ -96,6 +98,7 @@ import type { NotificationPort } from "./notifications.ts";
 import { Notifier } from "./notifier.tsx";
 import { OpenedUrls } from "./opened-urls.tsx";
 import { PaneCommands } from "./pane-commands.tsx";
+import type { PeerSessions } from "./peer-actions.ts";
 import type { PushBrowser } from "./push.ts";
 import { PushCommand } from "./push-command.tsx";
 import { type OpenPeer, peerNotifications, RemotePanel, useRemoteWorkspaces } from "./remote.tsx";
@@ -107,9 +110,13 @@ import {
   LeftColumnCommands,
   LeftSplitter,
   LeftStrip,
+  PeerSidebarCommands,
   PhoneBar,
+  PhoneThreadsButton,
   ShowThreadsButton,
+  SIDEBAR_COMMANDS,
   SidePanelButton,
+  type ThreadsDrawer,
   useFrameBreakpoint,
   useLeftCollapsed,
   useLeftDrawer,
@@ -139,6 +146,15 @@ export interface FrameProps {
     sidebar: CommandRegistry;
     keymap: Settings["keymap"];
     user: ReturnType<typeof useInit>["bindings"]["user"];
+    /** The outer frame's controls of the shared sidebar (UI-1735). */
+    showThreads: ReactNode;
+    drawer: ThreadsDrawer | undefined;
+    /** The phone bar's buttons, always the outer window's: a peer's own could fail to load or leave out Threads. */
+    phoneBar: ReactNode;
+    /** Whether those buttons choose the phone's areas; without them its cells are tabs (UI-1734). */
+    phoneAreas: boolean;
+    /** Where the bar goes unless the window is wide: outside the shell, which the open drawer covers. */
+    barHost: HTMLElement | null;
   };
   /** Built-in widgets by reference; {@link BUILTIN_WIDGETS} by default. */
   readonly registry?: WidgetRegistry;
@@ -273,6 +289,7 @@ export function Frame({
     peer ? "peer" : remote ? "local" : "only",
     peer?.offline === true,
     peer?.sidebar,
+    remote && sessions,
   );
   const [selectedThread] = useWindowState(SELECTED_THREAD);
   const welcome = useWelcome(selectedThread, !standalone);
@@ -300,7 +317,8 @@ export function Frame({
   const [, setLayout] = useWindowState(FRAME_LAYOUT);
   useLayoutEffect(() => setLayout(breakpoint), [breakpoint, setLayout]);
   const revealColumn = useRevealColumn(breakpoint);
-  const [leftOpen] = useWindowState(LEFT_OPEN);
+  const [barHost, setBarHost] = useState<HTMLElement | null>(null);
+  const [leftOpen, setLeftOpen] = useWindowState(LEFT_OPEN);
   // A view's app (UI-1009) shows its view alone: no left column, no view tabs, no thread in the mode line; a full one
   // (UI-1021) shows all of them.
   const [appView] = useWindowState(APP_VIEW);
@@ -315,7 +333,7 @@ export function Frame({
   // A `main` slot (UI-905) replaces the view: its widget is the whole chat area, with no side area on a phone.
   const side = mainSlot === undefined && view !== undefined && chatCell(view.tree) !== undefined;
   // Without a bar (a standalone view shows none, UI-1732) a phone's cells are tabs of the view itself (UI-1734).
-  const phoneBar = !standalone && phoneBarSlot !== undefined;
+  const phoneBar = !standalone && (peer ? peer.phoneAreas : phoneBarSlot !== undefined);
   // There each view opens on its chat's cell, whatever tab the last one showed.
   // biome-ignore lint/correctness/useExhaustiveDependencies: another view (or workspace) shown resets the area.
   useLayoutEffect(() => {
@@ -348,6 +366,23 @@ export function Frame({
     }),
     [views.views, view?.id, host, live],
   );
+  const phoneBarButtons = peer
+    ? peer.phoneBar
+    : phoneBarSlot !== undefined && (
+        <ShellSlot
+          slot="phoneBar"
+          reference={phoneBarSlot}
+          workspaceId={workspaceId}
+          views={state}
+          registry={registry}
+        />
+      );
+  const areaBar = !standalone && breakpoint === "mobile" && phoneBarButtons && !peer?.offline && (
+    <PhoneBar key={phoneBarSlot} side={side} threads={left || peer?.drawer !== undefined} drawer={peer?.drawer}>
+      {phoneBarButtons}
+    </PhoneBar>
+  );
+  const showThreads = collapsed ? <ShowThreadsButton /> : undefined;
   // Cards in the chat draw their widget with the view slot and resolve `omfp:<name>` references in the window's
   // registry (UI-920); so do the shell slots widgets draw, the chat's rail (UI-1250).
   return (
@@ -436,8 +471,13 @@ export function Frame({
                   <RemotePanel
                     key={remote.method}
                     row={remote}
-                    collapsed={collapsed}
-                    phone={breakpoint === "mobile"}
+                    offlineControls={
+                      <OmfpProvider host={host}>
+                        {breakpoint === "mobile"
+                          ? left && barHost && createPortal(<PhoneThreadsButton />, barHost)
+                          : showThreads}
+                      </OmfpProvider>
+                    }
                     openPeer={openPeer}
                     sessions={sessions}
                   >
@@ -448,7 +488,21 @@ export function Frame({
                         hasFocus={hasFocus}
                         focusWindow={focusWindow}
                         {...(peerPort && { notifications: peerPort })}
-                        peer={{ offline, sidebar: host.commands, keymap: settings.keymap, user: init.bindings.user }}
+                        peer={{
+                          offline,
+                          sidebar: host.commands,
+                          keymap: settings.keymap,
+                          user: init.bindings.user,
+                          showThreads: showThreads && !offline && (
+                            <OmfpProvider host={host}>{showThreads}</OmfpProvider>
+                          ),
+                          drawer: left && breakpoint !== "wide" ? { open: leftOpen, setOpen: setLeftOpen } : undefined,
+                          barHost,
+                          phoneAreas: phoneBar,
+                          phoneBar: (phoneBarButtons || (left && breakpoint !== "wide")) && (
+                            <OmfpProvider host={host}>{phoneBarButtons || <PhoneThreadsButton />}</OmfpProvider>
+                          ),
+                        }}
                       />
                     )}
                   </RemotePanel>
@@ -501,7 +555,7 @@ export function Frame({
                     bindings={bindings}
                     views={modeViews}
                     whichKey={whichKey}
-                    threadsCollapsed={collapsed}
+                    lead={peer ? peer.showThreads : showThreads}
                     trail={sidePanel === undefined ? undefined : <SidePanelButton panel={sidePanel} />}
                     phone={breakpoint === "mobile"}
                     app={app}
@@ -521,18 +575,10 @@ export function Frame({
                 </div>
               </Activity>
             </main>
-            {!remote && breakpoint === "mobile" && phoneBar && (
-              <PhoneBar key={phoneBarSlot} side={side} threads={left}>
-                <ShellSlot
-                  slot="phoneBar"
-                  reference={phoneBarSlot}
-                  workspaceId={workspaceId}
-                  views={state}
-                  registry={registry}
-                />
-              </PhoneBar>
-            )}
+            {!remote && (peer?.barHost ? createPortal(areaBar, peer.barHost) : areaBar)}
+            {remote && breakpoint !== "wide" && <div ref={setBarHost} className="omfp-peer-bar" />}
             {left && <LeftColumnCommands breakpoint={breakpoint} />}
+            {peer && <PeerSidebarCommands sidebar={peer.sidebar} />}
             {/* A standalone view has no thread whose approvals it could hide. */}
             {!remote && !standalone && view !== undefined && (
               <SafetyNet view={view} workspaceId={workspaceId} views={state} registry={registry} />
@@ -778,7 +824,7 @@ function FrameModeLine({
   bindings,
   views,
   whichKey,
-  threadsCollapsed,
+  lead,
   trail,
   phone,
   app,
@@ -789,7 +835,7 @@ function FrameModeLine({
   bindings: readonly Binding[];
   views: ShellViews;
   whichKey: WhichKeyState;
-  threadsCollapsed: boolean;
+  lead: ReactNode;
   trail: ReactNode;
   phone: boolean;
   app: boolean;
@@ -835,7 +881,7 @@ function FrameModeLine({
           </ShellViewsScope>
         )
       }
-      lead={threadsCollapsed ? <ShowThreadsButton /> : undefined}
+      lead={lead}
       trail={trail}
       phone={phone}
       app={app}
@@ -891,6 +937,10 @@ function useFileErrorReports(errors: readonly FileErrorReport[]): void {
   useEffect(() => reports.setFileErrors(errors), [reports, errors]);
 }
 
+/** What the sidebar section of the shown import passes on to its conversation (UI-1735). Only these: the same command
+ * on a local row, or on a peer no longer live, must not reach the peer. */
+const PEER_SECTION_COMMANDS: readonly string[] = ["cmdline.open", "thread.new"];
+
 /**
  * One global key handler for the window (UI-095), showing waiting sequences in the which-key panel (UI-320); a click
  * or the window losing the focus drops a waiting sequence (UI-322).
@@ -903,19 +953,30 @@ function useKeymap(
   scope: "peer" | "local" | "only",
   disabled: boolean,
   sidebar?: CommandRegistry,
+  sessions?: PeerSessions,
 ): void {
-  const { commands } = useHost();
+  const { client, commands } = useHost();
   useEffect(() => {
     const handler = createKeyHandler({
       bindings,
       commands: sidebar
         ? {
             run(id, args, scopes) {
-              if (id === "threads.toggle" || id === "threads.collapse") return sidebar.run(id, args);
+              if (SIDEBAR_COMMANDS.includes(id)) return sidebar.run(id, args);
               return !disabled && commands.run(id, args, scopes);
             },
           }
-        : commands,
+        : {
+            run(id, args, scopes) {
+              const shown = PEER_SECTION_COMMANDS.includes(id) ? sessions?.visible : undefined;
+              const section = document.activeElement?.closest<HTMLElement>("[data-imported]")?.dataset.workspaceId;
+              if (shown === undefined || section !== shown.method) return commands.run(id, args, scopes);
+              const live = [client.model, shown.host.client.model].every(
+                ({ connection }) => connection.kind === "connected",
+              );
+              return live && indexLive(shown.host.frames.getSnapshot()) && shown.host.commands.run(id, args);
+            },
+          },
       now,
       whichKey: { timers, show: (pending) => whichKey.set(pending) },
     });
@@ -923,11 +984,12 @@ function useKeymap(
     const keydown = (event: KeyboardEvent) => {
       // With no focused element, chords belong to the visible conversation.
       const target = event.target;
-      const inPeer =
+      const ofPeer =
         target === document.body ||
         target === document ||
-        (target instanceof Element && !!target.closest(".omfp-peer"));
-      if (scope === "only" || (scope === "peer") === inPeer) handler(event);
+        // Show threads stands for the shared sidebar, also on the peer's mode line (UI-986).
+        (inPeer(target) && target instanceof Element && !target.closest(`[${THREADS_ATTRIBUTE}]`));
+      if (scope === "only" || (scope === "peer") === ofPeer) handler(event);
       else cancel();
     };
     document.addEventListener("keydown", keydown);
@@ -939,7 +1001,7 @@ function useKeymap(
       window.removeEventListener("blur", cancel);
       cancel();
     };
-  }, [bindings, commands, now, timers, whichKey, scope, disabled, sidebar]);
+  }, [bindings, client, commands, now, timers, whichKey, scope, disabled, sidebar, sessions]);
 }
 
 interface SafetyNetProps {

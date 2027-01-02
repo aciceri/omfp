@@ -28,11 +28,11 @@ The version's section is also the source of the GitHub release notes.
 - Open a workspace view without a thread or draft with `:app-standalone` or `omfp desktop --standalone`. The window
   shows only the view, with no mode line or navigation; `:` still opens the command line over it.
 - Set subagent thinking effort to `minimal`, `xhigh` or `max` with `task.effort`, subject to the model's supported levels.
-
 - The home-manager module runs the daemon on macOS too, under [SystemL](https://github.com/cognivore/systeml). Without
   SystemL, `services.omfp.enable` on macOS now fails with an explanation instead of silently installing no service.
 - On macOS the home-manager module also copies `omfp.app` to `~/Applications`, so that Spotlight lists it. An
-  `omfp.app` you put there yourself stays.
+  `omfp.app` you put there yourself stays. An update while the app is open keeps the files it runs from until it quits,
+  and says to reopen it.
 
 ### Changed
 
@@ -57,9 +57,6 @@ The version's section is also the source of the GitHub release notes.
 ### Fixed
 
 - On a phone without the bottom bar (`phoneBar: false`, or no flavor), the cells beside the chat are now reachable as tabs.
-- On macOS, updating with Home Manager while the app is open no longer deletes the files it runs from. Window managers
-  and other Accessibility tools lost control of its windows a while after such an update. The update now says to reopen
-  the app, and a later one removes the old copy.
 - On macOS the Nix package's desktop app is named omfp in the Dock, the menu bar and permission dialogs, not Electron.
 - Desktop `WebView` pages report `userGesture: false` for windows a script opens without the user's input, and such
   a `window.open` no longer becomes a popup with its opener.

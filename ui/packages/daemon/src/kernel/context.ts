@@ -126,6 +126,8 @@ export interface WindowInfo {
   connection: number;
   /** Its `system.hello` client name. */
   client: string;
+  /** Whether it masks a secret it is asked for (PRT-642). */
+  secretInput: boolean;
   connectedAt: number;
   /** When it last sent a request or gained focus: the window the user used last has the greatest. */
   lastActiveAt: number;

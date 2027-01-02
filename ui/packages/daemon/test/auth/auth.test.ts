@@ -88,7 +88,7 @@ beforeEach(async () => {
   for (const provider of [fake, keyed, unasked]) extraProviders.add(provider);
   daemon = await testDaemon();
   process.env.HOME = join(daemon.dir, "home");
-  socket = await RawSocket.ready(daemon.daemon);
+  socket = await RawSocket.ready(daemon.daemon, { secretInput: true });
   resultOf(await socket.request("subscribe", { topic: "index" }));
   // The login's window: a connection that reported its state, as the app's windows do (DMN-1360).
   resultOf(await socket.request("widgets.report", { widgets: [] }));
@@ -322,6 +322,24 @@ test("a typed key reaches the provider as typed, and a missing one leaves the st
   for (const bad of ["  ", 5, { key: "x" }]) {
     expect((await answering(KEYED, () => bad)).response.ok).toBe(false);
     expect(await used()).toBe("!$");
+  }
+});
+
+// spec: PRT-642
+test("a window that would show the key is not asked for it, but still logs in with OAuth", async () => {
+  const old = await RawSocket.ready(daemon.daemon);
+  try {
+    resultOf(await old.request("widgets.report", { widgets: [] }));
+    const refused = await old.request("auth.login", { providerId: KEYED });
+    expect(refused).toMatchObject({ ok: false, error: { code: "conflict" } });
+    expect(JSON.stringify(refused)).toContain("reload it");
+    const login = old.request("auth.login", { providerId: PROVIDER });
+    await old.next("the code's input", ({ type }) => type === "window_request");
+    resultOf(await old.request("auth.login_cancel", {}));
+    expect((await login).ok).toBe(false);
+    expect(JSON.stringify(old.frames.filter(({ type }) => type === "window_request"))).not.toContain(KEYED);
+  } finally {
+    old.close();
   }
 });
 

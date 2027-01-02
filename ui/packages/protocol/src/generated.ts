@@ -721,6 +721,8 @@ export type HelloParams = {
   client: string;
   /** Protocol version the client speaks (PRT-004). */
   protocol: number;
+  /** The window masks a `login_input` marked `secret` (PRT-642); without it no login asks it for a key. */
+  secretInput?: boolean;
   /** The daemon's access token (PRT-002). */
   token: string;
 };

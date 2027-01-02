@@ -234,7 +234,13 @@ export class Client {
     this.#connector = options.connector;
     this.#timer = options.timer ?? systemTimer;
     this.#backoff = options.backoff ?? DEFAULT_BACKOFF;
-    this.#hello = { token: options.token, protocol: PROTOCOL_VERSION, client: options.client, imageUrls: true };
+    this.#hello = {
+      token: options.token,
+      protocol: PROTOCOL_VERSION,
+      client: options.client,
+      imageUrls: true,
+      secretInput: true,
+    };
     this.#done = new Promise((resolve) => {
       this.#finish = resolve;
     });

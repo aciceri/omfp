@@ -2,8 +2,8 @@
 // window. A fake OAuth provider runs the flow; nothing touches the network.
 
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { envApiKeyAuth, fauxProvider, type OAuthAuth, type Provider } from "@earendil-works/pi-ai";
 import type { ServerFrame } from "@omfp/protocol";
 import { createModelRuntime, extraProviders } from "../../src/pi/models.ts";
@@ -220,6 +220,15 @@ test("the providers list OAuth logins first, then the ones that take an API key,
   const firstKeyed = providers.findIndex(({ keyName }) => keyName !== undefined);
   expect(providers.slice(firstKeyed).every(({ keyName }) => keyName !== undefined)).toBe(true);
   expect(providers.slice(0, firstKeyed).map(({ id }) => id)).toEqual(expect.arrayContaining([PROVIDER, "anthropic"]));
+});
+
+// spec: PRT-637
+test("a stored key pi cannot read does not hide the other providers", async () => {
+  mkdirSync(dirname(authFile()), { recursive: true });
+  writeFileSync(authFile(), JSON.stringify({ google: { type: "api_key", key: 5 } }));
+  const { providers } = resultOf(await socket.request("auth.providers", {})) as { providers: { id: string }[] };
+  expect(providers.find(({ id }) => id === "google")).toMatchObject({ authenticated: false });
+  expect(providers.map(({ id }) => id)).toEqual(expect.arrayContaining([PROVIDER, KEYED]));
 });
 
 // spec: DMN-1716, PRT-638, PRT-641

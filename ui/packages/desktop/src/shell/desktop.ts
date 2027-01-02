@@ -153,7 +153,7 @@ class Windows {
       backgroundColor: nativeTheme.shouldUseDarkColors ? "#1e1f27" : "#ffffff",
       ...(process.platform === "linux" ? { icon: iconPath() } : {}),
       webPreferences: {
-        preload: new URL("./window-preload.cjs", import.meta.url).pathname,
+        preload: join(import.meta.dirname, "window-preload.cjs"),
         contextIsolation: true,
         sandbox: true,
         nodeIntegration: false,
@@ -328,7 +328,7 @@ class Windows {
 
 /** The 512 px icon (UI-222): the window's on Linux. */
 function iconPath(): string {
-  return new URL("../../icons/icon.png", import.meta.url).pathname;
+  return join(import.meta.dirname, "../../icons/icon.png");
 }
 
 /**

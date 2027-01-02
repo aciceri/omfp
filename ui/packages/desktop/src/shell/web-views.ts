@@ -22,6 +22,7 @@
  */
 
 import { randomBytes } from "node:crypto";
+import { join } from "node:path";
 import type { DesktopWindow } from "@omfp/protocol";
 import {
   webContents as allWebContents,
@@ -77,7 +78,7 @@ const MAX_HELD = 4 * MAX_MESSAGE;
 /** How many posts it may hold. */
 const MAX_HELD_POSTS = 1_000;
 
-const guestPreload = new URL("./guest-preload.cjs", import.meta.url).pathname;
+const guestPreload = join(import.meta.dirname, "guest-preload.cjs");
 
 /**
  * The preferences of every widget page, whoever made its `<webview>`, and of its popups. No partition: a `<webview>`

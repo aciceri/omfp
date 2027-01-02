@@ -63,11 +63,11 @@ export function isolated(home: string, extra: Record<string, string> = {}): Reco
 
 /**
  * `electron <shell switches> <app> <args>` on the display of its environment, killed after `limit` (90 s; a shell
- * that serves a whole file's tests needs more).
+ * that serves a whole file's tests needs more). `app` is the folder of the desktop package to run.
  */
-export function shellCommand(args: string[], switches: string[] = [], limit = "90s"): string[] {
+export function shellCommand(args: string[], switches: string[] = [], limit = "90s", app = APP): string[] {
   const platform = LINUX ? ["--ozone-platform=x11"] : [];
-  return ["timeout", "--kill-after=5s", limit, ELECTRON, ...platform, ...switches, APP, ...args];
+  return ["timeout", "--kill-after=5s", limit, ELECTRON, ...platform, ...switches, app, ...args];
 }
 
 /** The display of the file's tests ({@link onVirtualDisplay}). */

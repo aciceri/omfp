@@ -1,27 +1,18 @@
 /**
- * A workspace's declared jobs in the left column (UI-740, UI-741, UI-743, UI-992..UI-995): `Jobs (N)`, collapsed by
+ * A workspace's declared jobs in the left column (UI-740, UI-992..UI-995, UI-1780, UI-1781): `Jobs (N)`, collapsed by
  * default, with at its right end the running count with the running mark, the count of the job threads awaiting the
  * user with the awaiting mark, the failing count with the failed mark and the warn mark for a refused job declarations
  * (`job-counts`, spelled out in its tooltip and name). Expanded, one row per job, current while one of its threads is
  * selected: its state mark, name, and state or next time, which Open thread (while it has a thread) and Run (Start) or
- * Stop replace on hover and focus; pressing a row reveals `omfp:jobs` with that job's row open (`OPEN_JOB`).
+ * Stop replace on hover and focus; pressing a row selects its thread too. Why the declarations are refused shows above
+ * the rows.
  */
 
 import { HintRow, Icon, IconButton, NestedRow, RowList, StateMark, ToggleRow } from "@omfp/kit";
 import type { JobCounts, ThreadSummary } from "@omfp/protocol";
 import type { ReactNode } from "react";
 import { useVisibleThreadId } from "../../sdk/actions.ts";
-import {
-  OPEN_JOB,
-  REVEAL_WIDGET,
-  useHost,
-  useJobs,
-  useReportError,
-  useSnapshot,
-  useThreadActions,
-  useWindowState,
-} from "../../sdk/index.ts";
-import { REMOTE_TARGET } from "../../sdk/keys.ts";
+import { useJobs, useReportError, useSnapshot, useThreadActions, useWindowState } from "../../sdk/index.ts";
 import { strings } from "../../strings/index.ts";
 import { jobCountsView, jobSideRow } from "../../vm/jobs.ts";
 import { toggled } from "../../vm/threads.ts";
@@ -97,21 +88,19 @@ export function WorkspaceJobs({
 
 /** The workspace's jobs under the expanded `Jobs (N)`, from its `jobs/<id>` (`useJobs`). */
 function JobList({ workspaceId, threads }: { workspaceId: string; threads: readonly ThreadSummary[] }): ReactNode {
-  const host = useHost();
   const { jobs, error, loaded, run, kill } = useJobs(workspaceId);
   const actions = useThreadActions();
   const selected = useVisibleThreadId();
   const report = useReportError();
   const now = Date.now();
-  const reveal = (job: string) => {
-    const nonce = Date.now();
-    host.window.reset(REMOTE_TARGET);
-    host.window.set(OPEN_JOB, { workspaceId, job, nonce });
-    host.window.set(REVEAL_WIDGET, { reference: "omfp:jobs", nonce, workspaceId });
-  };
-  const hint = !loaded ? text.loading : jobs.length > 0 ? undefined : error !== null ? text.invalid(error) : text.none;
+  const hint = !loaded ? text.loading : error !== null ? text.invalid(error) : jobs.length > 0 ? undefined : text.none;
   return (
     <RowList data-testid="jobs-list">
+      {hint !== undefined && (
+        <li>
+          <HintRow>{hint}</HintRow>
+        </li>
+      )}
       {jobs.map((job) => {
         const row = jobSideRow(job, now, threads, selected);
         const { threadId } = row;
@@ -125,9 +114,11 @@ function JobList({ workspaceId, threads }: { workspaceId: string; threads: reado
             selected={row.current}
             data-testid="job-side-row"
             data-job={row.name}
-            onSelect={() => reveal(row.name)}
+            {...(threadId !== undefined && { onSelect: () => actions.select(threadId) })}
             selectProps={{
               "data-testid": "job-side-open",
+              // Still focusable: the keys reach the row's Run or Stop through it.
+              ...(threadId === undefined && { "aria-disabled": true }),
               ...(row.description !== undefined && { title: row.description }),
             }}
             actions={
@@ -161,11 +152,6 @@ function JobList({ workspaceId, threads }: { workspaceId: string; threads: reado
           />
         );
       })}
-      {hint !== undefined && (
-        <li>
-          <HintRow>{hint}</HintRow>
-        </li>
-      )}
     </RowList>
   );
 }

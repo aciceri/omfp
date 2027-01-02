@@ -5,13 +5,14 @@ sidebar:
   order: 4
 ---
 
-omfp runs two kinds of jobs, both as daemon processes you can watch in the `omfp:jobs` widget.
+omfp runs two kinds of jobs, both as daemon processes. The left column lists a workspace's declared jobs under
+`Jobs (N)`, with Run and Stop; the `omfp:background` widget shows the selected thread's background commands.
 
 | | Declared jobs | Agents' background commands |
 | --- | --- | --- |
 | Declared by | an init file, `ctx.jobs.define(name, spec)` | an agent, with the `job_start` tool |
 | Runs | a shell command, a prompt to a thread, or a function | a shell command in the workspace folder |
-| When | by hand (`:job-run`, a key), on a `schedule` (cron), or kept running as a `service` | once, at once |
+| When | by hand (the left column, or a command of your own), on a `schedule` (cron), or kept running as a `service` | once, at once |
 | Owned by | the workspace; each run is kept in the store | the thread that started it, killed with it |
 | Ends | in the run history | as a message that wakes the agent (or through `job_wait`) |
 

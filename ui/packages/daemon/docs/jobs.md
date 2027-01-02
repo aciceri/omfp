@@ -71,18 +71,70 @@ ctx.jobs.define("digest", { schedule: "@daily", run: async ({ signal, log }) => 
   a retained run keeps its original function and its `ctx.call` calls continue to work until it ends.
   A service stopped with `jobs.kill` stays stopped until run by hand,
   re-enabled, its execution settings change or the daemon restarts.
-- `jobs.enable` (`:job-enable`, `:job-disable`, the Enable/Disable of `omfp:jobs`) only overrides the declared
+- `jobs.enable` only overrides the declared
   `enabled` in the daemon's memory, writing nothing: the override lasts until the job's declaration changes (a reload
   or an eval with another definition) or the daemon restarts, then the declared `enabled` applies again. To keep a
   job off, declare it with `enabled: false`.
 - The daemon keeps each job's 50 newest finished runs (a command run with its last 200 lines). Deliberately stopped
   runs keep status `killed` and record their cause in `reason` (for example `daemon stopping` or `job removed`),
-  available in `jobs.runs` and shown in `omfp:jobs`. A code run whose host crashes is `failed`, with the host's exit
+  available in `jobs.runs`. A code run whose host crashes is `failed`, with the host's exit
   as its reason.
-- Methods: `jobs.list`, `jobs.runs`, `jobs.run`, `jobs.kill`, `jobs.enable` (omfp://protocol/methods). In the window:
-  `omfp:jobs`, `:job-run <name>`, `:jobs`; bind one with `ctx.keys.bind("spc d", "job.run", "deploy")`. A widget:
-  `useJobs()`. A window module may notify on `job_started` / `job_ended` / `job_failed` but must never start runs (two
-  windows would start them twice, a closed laptop never).
+- Methods: `jobs.list`, `jobs.runs`, `jobs.run`, `jobs.kill`, `jobs.enable` (omfp://protocol/methods). In the window,
+  the left column's `Jobs (N)` lists them with Run or Stop; pressing a job's row opens its newest thread. A window
+  module may notify on `job_started` / `job_ended` / `job_failed` but must never start runs by itself (two windows
+  would start them twice, a closed laptop never).
+
+## A jobs widget and commands of your own
+
+omfp ships no widget and no commands for declared jobs: declare the ones you want. `useJobs()` follows the jobs and
+acts on them; `jobRow` and `runRow` (`omfp/sdk`) put a job and a run in words; `useCall()("jobs.runs", { workspaceId,
+job })` answers a job's run history and `jobs.output` a command run's lines.
+
+```tsx
+// .omfp/widgets/jobs.tsx, with ctx.widgets.define("jobs", "./widgets/jobs.tsx") in init.ts
+import { Button } from "omfp/kit";
+import { jobRow, useJobs, useReportError } from "omfp/sdk";
+
+export default function Jobs() {
+  const { jobs, error, run, kill, enable } = useJobs();
+  const report = useReportError();
+  return (
+    <section>
+      {error !== null && <p role="alert">{error}</p>}
+      {jobs.map((job) => {
+        const row = jobRow(job, Date.now());
+        return (
+          <div key={row.name}>
+            <strong>{row.name}</strong> {row.trigger} · {row.statusText} {row.lastRun}
+            <Button onPress={() => void (row.run ? kill(row.name) : run(row.name)).catch(report)}>
+              {row.run ? "Stop" : "Run"}
+            </Button>
+            <Button onPress={() => void enable(row.name, !row.enabled).catch(report)}>
+              {row.enabled ? "Disable" : "Enable"}
+            </Button>
+          </div>
+        );
+      })}
+    </section>
+  );
+}
+```
+
+```ts
+// .omfp/window.ts, with ctx.window.load("./window.ts") in init.ts: `:job-run <name>`, bindable with
+// ctx.keys.bind("Space d", "job.run", "deploy"); omfp.jobs.kill and omfp.jobs.enable make the others.
+import { type InitApi, reportError } from "omfp/sdk";
+
+export default function init(omfp: InitApi) {
+  omfp.command({
+    id: "job.run",
+    title: "Run a job of the workspace",
+    aliases: ["job-run"],
+    args: (before) => (before.length > 0 ? [] : omfp.jobs.list().map((job) => job.name)),
+    run: ([name = ""]) => void omfp.jobs.run(name).catch((error) => reportError(omfp.host, error)),
+  });
+}
+```
 
 ## What a command runs in
 

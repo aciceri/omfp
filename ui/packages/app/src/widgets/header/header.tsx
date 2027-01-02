@@ -573,36 +573,24 @@ function Chips({ summary, onDone }: { summary: ThreadSummary; onDone?: () => voi
   return (
     <div className="omfp-thread-header__chips">
       <Lineage summary={summary} onDone={onDone} />
-      <MadeByJob summary={summary} onDone={onDone} />
+      <MadeByJob summary={summary} />
     </div>
   );
 }
 
-/** A thread a declared job made (UI-746): `job <name>` in the provenance place; pressing it shows `omfp:jobs`. */
-function MadeByJob({ summary, onDone }: { summary: ThreadSummary; onDone?: (() => void) | undefined }): ReactNode {
-  const [, reveal] = useWindowState(REVEAL_WIDGET);
+/** A thread a declared job made (UI-1784): `job <name>` in the provenance place. */
+function MadeByJob({ summary }: { summary: ThreadSummary }): ReactNode {
   const job = threadJob(summary);
   if (job === undefined) {
     return null;
   }
   return (
-    <Button
-      size="sm"
-      variant="quiet"
-      icon={<Icon name="clock" />}
-      className="omfp-thread-header__lineage"
-      data-testid="thread-job"
-      data-job={job}
-      aria-label={text.showJobs(job)}
-      onPress={() => {
-        onDone?.();
-        reveal({ reference: "omfp:jobs", nonce: Date.now(), workspaceId: summary.workspaceId });
-      }}
-    >
-      <span className="omfp-thread-header__lineage-label" title={text.showJobs(job)}>
+    <span className="omfp-thread-header__lineage" data-testid="thread-job" data-job={job}>
+      <Icon name="clock" />
+      <span className="omfp-thread-header__lineage-label" title={text.madeByJobTitle(job)}>
         {text.madeByJob(job)}
       </span>
-    </Button>
+    </span>
   );
 }
 

@@ -262,7 +262,7 @@ const FEATURES = [
   {
     icon: "panel-right" as const,
     title: "Start with a chat and a canvas",
-    body: "The default view has a chat and a side panel. Ask an agent to fill it, or open a ready-made widget for Git changes, a terminal, or jobs.",
+    body: "The default view has a chat and a side panel. Ask an agent to fill it, or open a ready-made widget for Git changes, a terminal, or todos.",
   },
   {
     icon: "globe" as const,

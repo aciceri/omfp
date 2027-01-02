@@ -134,7 +134,7 @@ describe("job rows in the left column", () => {
 });
 
 describe("job rows", () => {
-  // spec: UI-742
+  // spec: UI-1783
   test("a row says its trigger, action, state with its time, and last run", () => {
     const manual = jobRow(jobView("deploy", { description: "Ship it" }), NOON);
     expect(manual).toMatchObject({
@@ -201,7 +201,7 @@ describe("job rows", () => {
 });
 
 describe("runs", () => {
-  // spec: UI-743
+  // spec: UI-1783
   test("a run row says what started it, who asked, its times, how it ended and its thread", () => {
     const threads = new Map([["t1", thread("t1", "checkout", "w1")]]);
     const asked = runRow(
@@ -253,7 +253,7 @@ describe("runs", () => {
 });
 
 describe("provenance and run events", () => {
-  // spec: UI-746
+  // spec: UI-1784
   test("a thread a job made names the job", () => {
     expect(threadJob(thread("t1", "mail", "w1"))).toBeUndefined();
     const made = thread("t2", "mail", "w1", { provenance: { ...provenance, createdBy: { kind: "job", job: "mail" } } });

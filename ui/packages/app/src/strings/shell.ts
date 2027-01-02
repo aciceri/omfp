@@ -73,7 +73,7 @@ export const shell = {
     clearSpawned: "Show every thread",
     /** The notice of a stop with the spawned threads (UI-242). */
     stoppedSpawned: (count: number) => (count === 1 ? "Stopped 1 thread" : `Stopped ${count} threads`),
-    /** The tooltip of a thread a declared job made (UI-746). */
+    /** The tooltip of a thread a declared job made (UI-1784). */
     madeByJob: (title: string, job: string) => `${title} · job ${job}`,
   },
   /** Dragging and moving rows and sections of the left column (UI-620..UI-627). */
@@ -129,9 +129,9 @@ export const shell = {
   header: {
     /** The icon button counting running background work beside the model (UI-274), and its tooltip (UI-747). */
     inBackground: (count: number) => `${count} background ${count === 1 ? "command runs" : "commands run"}: show them`,
-    /** A thread a declared job made (UI-746): its provenance, and the button revealing the jobs. */
+    /** A thread a declared job made (UI-1784): its provenance, and its tooltip. */
     madeByJob: (job: string) => `job ${job}`,
-    showJobs: (job: string) => `Made by job ${job}: show the jobs`,
+    madeByJobTitle: (job: string) => `Made by job ${job}`,
     rename: "Rename",
     renameLabel: "Title",
     save: "Save",
@@ -256,15 +256,11 @@ export const shell = {
     /** The collapsed group of the older finished rows (UI-641). */
     older: (count: number) => `Finished (${count})`,
   },
-  /** `omfp:jobs`, the left column's job counts and the job commands (UI-740..UI-745). */
+  /** The left column's jobs (UI-740, UI-1781) and the job and run rows of the SDK (UI-1783). */
   jobs: {
-    label: "Jobs",
     noWorkspace: "No workspace",
     loading: "Reading the jobs…",
     none: "No jobs",
-    noneHint:
-      "Declare jobs in .omfp/init.ts with ctx.jobs.define: commands, prompts or code run by hand, on a schedule or kept running as services.",
-    openFile: "Open init.ts",
     /** The tooltip and name of a workspace's job marks (UI-740), its parts joined by ` · `. */
     counts: (total: number, parts: string) => `${total} ${total === 1 ? "job" : "jobs"}: ${parts}`,
     countService: (count: number) => `${count} ${count === 1 ? "service" : "services"}`,
@@ -279,13 +275,13 @@ export const shell = {
     threadState: { awaiting: "thread awaiting input", failed: "thread failed" },
     invalid: (error: string | undefined) =>
       error === undefined ? "job declarations refused" : `job declarations refused: ${error}`,
-    /** A row's trigger (UI-742). */
+    /** A row's trigger (UI-1783). */
     manual: "manual",
     schedule: (cron: string, next: string | undefined) => (next === undefined ? cron : `${cron} · next ${next}`),
     service: (restart: "always" | "on-failure") =>
       `service · restart ${restart === "always" ? "always" : "on failure"}`,
     prompt: (thread: "new" | "reuse") => `prompt · ${thread === "new" ? "new thread" : "reuse thread"}`,
-    /** A row's state (UI-742). */
+    /** A row's state (UI-1783). */
     status: {
       running: (duration: string | undefined) => (duration === undefined ? "running" : `running ${duration}`),
       waiting: (at: string | undefined) => (at === undefined ? "waiting" : `waiting · restart ${at}`),
@@ -295,7 +291,7 @@ export const shell = {
     },
     /** A scheduled job's next time, at the end of its row in the left column (UI-740). */
     next: (when: string) => `next ${when}`,
-    /** A run's end (UI-742, UI-743). */
+    /** A run's end (UI-1783). */
     runStatus: {
       running: "running",
       succeeded: "succeeded",
@@ -307,8 +303,7 @@ export const shell = {
     exit: (code: number) => `exit ${code}`,
     signal: (signal: number) => `signal ${signal}`,
     lastRun: (when: string, outcome: string) => `last ${when}: ${outcome}`,
-    never: "never ran",
-    /** What started a run (UI-743). */
+    /** What started a run (UI-1783). */
     trigger: {
       manual: "by hand",
       schedule: "scheduled",
@@ -319,30 +314,15 @@ export const shell = {
     startedBy: (who: string) => `by ${who}`,
     /** Who asked for a run (its `startedBy`, DMN-330). */
     who: { user: "you", mcp: "an MCP client", agent: (title: string) => title, job: (name: string) => `job ${name}` },
-    run: "Run",
-    start: "Start",
-    stop: "Stop",
-    enable: "Enable",
-    disable: "Disable",
     runLabel: (name: string) => `Run ${name}`,
     startLabel: (name: string) => `Start ${name}`,
     stopLabel: (name: string) => `Stop ${name}`,
     /** A job's row in the left column: selects its thread (UI-993). */
     openThreadLabel: (name: string) => `Open the thread of ${name}`,
-    enableLabel: (name: string) => `Enable ${name}`,
-    disableLabel: (name: string) => `Disable ${name}`,
-    runs: (name: string) => `Runs of ${name}`,
-    noRuns: "No runs yet",
-    readingRuns: "Reading the runs…",
-    loadOlder: "Load older",
-    output: (id: string) => `Output of run ${id}`,
-    openThread: (title: string) => `Open ${title}`,
     ended: (start: string, end: string) => `${start} – ${end}`,
-    /** Commands and init files acting on a job (UI-745, UI-748). */
-    started: (name: string) => `${name} started`,
+    /** Widgets and init files acting on a job (AGT-090, UI-748). */
     notRunning: (name: string) => `${name} is not running`,
     unknown: (name: string) => `No job ${name} in this workspace`,
-    needsName: "Name a job of the current workspace",
   },
   /** Permission requested by a desktop web guest (UI-1708). */
   guestMedia: {
@@ -692,7 +672,7 @@ export const shell = {
   },
   /** Floating widget panels (UI-230). */
   panels: {
-    /** A widget revealed for another workspace than the current one (UI-741). */
+    /** A widget revealed for another workspace than the current one (UI-1782). */
     ofWorkspace: (title: string, workspace: string) => `${title} · ${workspace}`,
     move: (title: string) => `Move ${title} (arrow keys)`,
     resize: (title: string) => `Resize ${title} (arrow keys)`,
@@ -745,7 +725,6 @@ export const shell = {
       "omfp:canvas": "Canvas",
       "omfp:file": "File",
       "omfp:background": "Background",
-      "omfp:jobs": "Jobs",
       "omfp:todos": "Todos",
       "omfp:debug": "Debug",
       "omfp:tree": "Tree",
@@ -982,12 +961,6 @@ export const shell = {
     paneRight: "Focus the pane on the right",
     nextTab: "Next tab of the focused tabs",
     prevTab: "Previous tab of the focused tabs",
-    /** The job commands (UI-745). */
-    jobRun: "Run a job of the current workspace (:job-run <name>)",
-    jobKill: "Stop the running run of a job of the current workspace (:job-kill <name>)",
-    jobEnable: "Enable a job of the current workspace until the daemon restarts (:job-enable <name>)",
-    jobDisable: "Disable a job of the current workspace until the daemon restarts (:job-disable <name>)",
-    jobList: "Show the jobs of the current workspace (omfp:jobs)",
     theme:
       "Colour scheme (system, light, dark) and theme (synth, catppuccin, gruvbox, …; matugen: the user theme file, Synth without one); the theme lasts until the daemon restarts",
     density: "Density (compact, normal), until the daemon restarts",

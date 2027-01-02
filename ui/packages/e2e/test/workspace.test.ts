@@ -1,5 +1,5 @@
 // What a workspace's `.omfp/init.ts` declares, used from the window: a key binding running a window command, a
-// command job run from its row with its output, a file edited and saved (and a stale save shown as a conflict),
+// command job run from its row in the left column, a file edited and saved (and a stale save shown as a conflict),
 // and a thread renamed and archived from its header.
 
 import { afterEach, expect, test } from "bun:test";
@@ -34,21 +34,23 @@ test(
 );
 
 test(
-  "a job declared in init.ts runs from its row and shows its output",
+  "a job declared in init.ts runs from its row in the left column",
   async () => {
     const journey = await start("jobs", {
-      home: { "alpha/.omfp/init.ts": initFile(`  ctx.jobs.define("greet", { command: "echo hello-from-job" });`) },
+      home: {
+        "alpha/.omfp/init.ts": initFile(
+          `  ctx.jobs.define("greet", { command: "echo hello-from-job > greeting.txt" });`,
+        ),
+      },
     });
     const id = await journey.workspaceId("alpha");
     const section = `[data-testid=workspace-section][data-workspace-id="${id}"]`;
     await journey.click(`${section} [data-testid=jobs-toggle]`);
-    await journey.click(`${section} [data-testid=job-side-row][data-job=greet] [data-testid=job-side-open]`);
-    const row = "[data-testid=jobs] [data-testid=job-row][data-job=greet]";
-    await journey.click(`${row} [data-testid=job-run]`);
-    await journey.element(`${row} [data-testid=job-last-run][data-status=succeeded]`);
-    const run = `${row} [data-testid=job-run-row][data-status=succeeded]`;
-    await journey.click(`${run} [data-testid=job-run-output-toggle]`);
-    await journey.element(`${run} [data-testid=job-run-output]`, "hello-from-job");
+    const row = `${section} [data-testid=job-side-row][data-job=greet]`;
+    // Run shows while the row is hovered or focused.
+    await journey.click(`${row} [data-testid=job-side-open]`);
+    await journey.click(`${row} [data-testid=job-side-run]`);
+    await journey.untilFile(join(journey.home, "alpha", "greeting.txt"), "hello-from-job\n");
     await journey.screenshot("ran");
   },
   JOURNEY_MS,

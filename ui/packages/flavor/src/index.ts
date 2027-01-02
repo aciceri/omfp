@@ -15,7 +15,7 @@
  * - `layout` (`layout.ts`): the default view and the shell's slots (threads column, view tabs, phone bar);
  * - `keys` (`keys.ts`): vim-style moves, the `Space` leader, the composer's readline keys;
  * - `settings` (`settings.ts`): omfp's own look, Crush and Synth;
- * - `widgets` (`widgets.ts`): the ready widgets (terminal, jobs, todos, changes, …), as `omfp:<name>`;
+ * - `widgets` (`widgets.ts`): the ready widgets (terminal, todos, changes, …), as `omfp:<name>`;
  * - `fileViewers` (`file-viewers/`): previews of Markdown, CSV/TSV, JSON/JSONC and YAML in opened files;
  * - `web` (`web.ts`): `https://` and `http://` pages for agents' `read`, as Markdown;
  * - `git` (`git.ts`): the Git provider and the changes widget's root discovery;

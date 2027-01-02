@@ -68,6 +68,14 @@ The version's section is also the source of the GitHub release notes.
 - Touchpad pinch magnifies a native desktop web view around the pointer without reflowing the page;
   two-finger scrolling pans the magnified view.
 
+### Removed
+
+- **Incompatible:** the `omfp:jobs` widget, the `:jobs`, `:job-run`, `:job-kill`, `:job-enable` and `:job-disable`
+  commands, and the SDK's `OPEN_JOB`. Declared jobs run as before, and the left column's `Jobs (N)` still runs and stops
+  them. Pressing a job's row, which opened the jobs tab, now opens the job's newest thread; the expanded list says why
+  job declarations are refused. To migrate, remove `omfp:jobs` from your views and close its tab if it was open. For run
+  history, enabling or key bindings, declare your own widget and commands: `omfp://docs/jobs` has an example of each.
+
 ## 0.5.3 — 2026-12-12
 
 ### Added

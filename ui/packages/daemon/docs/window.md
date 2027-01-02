@@ -69,7 +69,6 @@ modules add items (omfp://docs/keys).
 | `:stop`, `:stop!`, `:restart`, `:compact [focus]` | Stop the thread's pi (with its background commands; `!` also its spawned threads); restart it; compact its context. |
 | `:approvals [yolo\|write\|always-ask\|always-ask-cached]` | The thread's approval mode (only a window may loosen it). |
 | `:copy`, `:export` | The conversation as Markdown to the clipboard / a file. |
-| `:jobs`, `:job-run <name>` | Declared jobs. |
 | `:theme`, `:set <key>=<value>` | Appearance and settings (omfp://docs/settings). |
 | `:app`, `:app-full` | The current view as an installable app of its own (`/app/<workspace>/<view>`). |
 | `:login [<provider>]`, `:logout <provider>`, `:model` | Logging in; the thread's model. |

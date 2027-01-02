@@ -664,41 +664,6 @@
       ]
     },
     {
-      "id": "job.disable",
-      "title": "Disable a job of the current workspace until the daemon restarts (:job-disable <name>)",
-      "aliases": [
-        "job-disable"
-      ]
-    },
-    {
-      "id": "job.enable",
-      "title": "Enable a job of the current workspace until the daemon restarts (:job-enable <name>)",
-      "aliases": [
-        "job-enable"
-      ]
-    },
-    {
-      "id": "job.kill",
-      "title": "Stop the running run of a job of the current workspace (:job-kill <name>)",
-      "aliases": [
-        "job-kill"
-      ]
-    },
-    {
-      "id": "job.list",
-      "title": "Show the jobs of the current workspace (omfp:jobs)",
-      "aliases": [
-        "jobs"
-      ]
-    },
-    {
-      "id": "job.run",
-      "title": "Run a job of the current workspace (:job-run <name>)",
-      "aliases": [
-        "job-run"
-      ]
-    },
-    {
       "id": "menu.open",
       "title": "Open the context menu of the focused message, file or thread",
       "aliases": [

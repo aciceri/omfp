@@ -39,7 +39,7 @@ ctx.plugin(flavor, {
 | `keys` | Vim-style moves (`j`/`k`, `g g`, `Ctrl-d`…), the `Space` leader and its groups, `] v`/`[ v`, `Alt-…` chords, readline keys in the composer: the "Flavor bindings" of omfp://keymap. | |
 | `settings` | omfp's own look: `ui.skin: "crush"`, `ui.theme: "synth"` (the core's are `boring` and `graphite`); `threads.autoResume: true`: interrupted turns resume by themselves (the core's is `false`, omfp://docs/settings); `threads.prewarm: 1`: one spare thread worker kept loaded (the core's is off). | |
 | `fileViewers` | Read-only previews in opened text files: Markdown, CSV/TSV tables and JSON/JSONC/YAML trees. With `false` these files open as source, with editing and diffs unchanged. | |
-| `widgets` | The ready widgets as `omfp:<name>` (omfp://docs/builtins): activity, background, canvas, changes, debug, jobs, mcp, rail, terminal, todos, tree, web, workspace. | `exclude` (names) |
+| `widgets` | The ready widgets as `omfp:<name>` (omfp://docs/builtins): activity, background, canvas, changes, debug, mcp, rail, terminal, todos, tree, web, workspace. | `exclude` (names) |
 | `web` | `https://` and `http://` for agents' `read`: a page as Markdown (omfp://docs/uris). | `private`, `timeoutMs`, `maxBytes`, `maxRedirects`, `cacheSize`, `cacheTtlMs`, `userAgent`, `readability` |
 | `git` | A Git provider for file search, base diffs against HEAD, and path completion, plus the `git.roots` workspace method for `omfp:changes`. | |
 | `github` | `pr://` and `issue://` for agents' `read`, through the user's `gh`. | `gh`, `git`, `remotes`, `hosts`, `timeoutMs`, `listLimit` |

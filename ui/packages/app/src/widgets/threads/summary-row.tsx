@@ -83,7 +83,7 @@ export function SummaryRow({
   const lineage = forkLineage(thread, useThreads());
   // A thread created with a tool list carries a small wrench, its tooltip the allowed tools (UI-1240, UI-1242).
   const tools = threadTools(thread);
-  // A thread a declared job made says so in its tooltip (UI-746).
+  // A thread a declared job made says so in its tooltip (UI-1784).
   const job = threadJob(thread);
   // The row's `×` and a middle click: archive a live thread, delete an archived one (UI-026).
   const close = () => void (archived ? actions.remove(thread.id) : actions.archive(thread.id));

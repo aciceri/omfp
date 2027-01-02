@@ -341,7 +341,7 @@ describe("hidden tabs come back", () => {
     expect(tabs()).toEqual(["Workspace", "Todos"]);
   });
 
-  // spec: UI-741
+  // spec: UI-1782
   test("a reveal for another workspace selects no tab of this one and leaves its side panel collapsed", () => {
     const test = setup();
     const reveal = (workspaceId: string, nonce: number) =>
@@ -352,6 +352,7 @@ describe("hidden tabs come back", () => {
     test.flush();
     expect([before, tab("Changes").getAttribute("aria-selected")]).toEqual(["false", "false"]);
     expect(test.host.window.get(SIDE_COLLAPSED)).toEqual(["w1/work"]);
+    expect(screen.getByTestId("floating-widget-title").textContent).toBe("Changes · w2");
     reveal("w1", 2);
     test.flush();
     expect(tab("Changes").getAttribute("aria-selected")).toBe("true");

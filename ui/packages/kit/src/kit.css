@@ -3114,6 +3114,10 @@
     text-align: start;
   }
 
+  .omfp-nested-row__select[aria-disabled="true"] {
+    cursor: default;
+  }
+
   .omfp-thread[data-unread] .omfp-row__title {
     font-weight: var(--omfp-fw-strong);
   }

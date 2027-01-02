@@ -66,7 +66,7 @@ describe("hidden tabs", () => {
   test("a command is a widget's when its id starts with the widget's name and a dot", () => {
     expect(namesCommand("viewer", "viewer.open")).toBe(true);
     expect(namesCommand("./widgets/viewer", "viewer.open")).toBe(true);
-    expect(namesCommand("omfp:jobs", "jobs.run")).toBe(true);
+    expect(namesCommand("omfp:changes", "changes.refresh")).toBe(true);
     expect(namesCommand("viewer", "viewer-open")).toBe(false);
     expect(namesCommand("view", "viewer.open")).toBe(false);
   });

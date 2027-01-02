@@ -1,6 +1,6 @@
 /**
- * Declared jobs (DMN-323..DMN-336) for widgets, commands and init files: {@link useJobs} (AGT-090) follows a
- * workspace's `jobs/<id>` (PRT-200), and {@link jobActions} acts on its jobs by name (UI-743, UI-745, UI-748).
+ * Declared jobs (DMN-323..DMN-336) for widgets and init files: {@link useJobs} (AGT-090) follows a
+ * workspace's `jobs/<id>` (PRT-200), and {@link jobActions} acts on its jobs by name (UI-748).
  */
 
 import { type JobView, jobsTopic, type RunInfo } from "@omfp/protocol";

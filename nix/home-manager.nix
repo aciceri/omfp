@@ -24,6 +24,7 @@ let
   darwinPath = lib.concatStringsSep ":" [
     "${config.home.profileDirectory}/bin"
     "/nix/var/nix/profiles/default/bin"
+    "/run/current-system/sw/bin"
     "${config.home.homeDirectory}/.local/bin"
     "/opt/homebrew/bin"
     "/usr/local/bin"

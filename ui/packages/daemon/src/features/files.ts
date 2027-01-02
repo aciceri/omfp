@@ -15,9 +15,15 @@ import { type BaseLookup, readFile, writeFile } from "./files/files.ts";
 import { findFile, namedFiles } from "./files/find.ts";
 import { type RawBase, serveRaw } from "./files/raw.ts";
 
-/** Wait for the init declarations before serving a client, but not when init code itself is the caller. */
+/**
+ * Wait for the init declarations before serving a client, but not when init code itself is the caller. An agent's read
+ * waits for a host that is starting and starts none: approvals do not ask about it (DMN-953).
+ */
 async function hasProviders(workspace: WorkspaceRuntime, caller?: Principal): Promise<boolean> {
-  if (caller?.kind !== "workspace" && caller?.kind !== "user" && workspace.host.state !== "running") {
+  const { state } = workspace.host;
+  const waits =
+    caller?.kind === "agent" ? state === "starting" : caller?.kind !== "workspace" && caller?.kind !== "user";
+  if (waits && state !== "running") {
     await workspace.host.start().catch(() => {});
   }
   return workspace.host.state === "running" && workspace.registry.vcs === true;

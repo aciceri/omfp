@@ -34,7 +34,12 @@ export const READS_OWN_THREAD: readonly string[] = [
  * Those of {@link READS_OWN_THREAD} the thread's host answers, started for it when it does not run, its MCP servers
  * with it: approvals ask before one that names another thread than the caller's own (DMN-1720).
  */
-export const STARTS_READ_THREAD: readonly string[] = ["thread.models", "thread.thinking_levels", "thread.tree"];
+export const STARTS_READ_THREAD: readonly string[] = [
+  "thread.state",
+  "thread.models",
+  "thread.thinking_levels",
+  "thread.tree",
+];
 
 /** Methods that only read one workspace: a missing `workspaceId` means the calling thread's workspace (AGT-041). */
 export const READS_OWN_WORKSPACE: readonly string[] = [

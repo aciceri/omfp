@@ -2,6 +2,7 @@
 // calls that only tell or show the user something run freely outside `yolo`.
 
 import { expect, test } from "bun:test";
+import { READS_OWN_THREAD, STARTS_READ_THREAD } from "../../src/features/agents/catalog.ts";
 import { asked, modeAsks } from "../../src/pi/features/approvals.ts";
 
 // spec: DMN-953, DMN-1720
@@ -28,6 +29,7 @@ test("outside yolo every tool that may write or execute asks; only reads run fre
     // A card that brings its own code runs it in the user's window.
     ["omfp_card", { code: "export default () => null" }],
     // Another thread's host may be started to answer, its MCP servers with it.
+    ["omfp_call", { method: "thread.state", params: { threadId: "another" } }],
     ["omfp_call", { method: "thread.tree", params: { threadId: "another" } }],
     ["omfp_call", { method: "thread.models", params: { threadId: "another" } }],
     ["omfp_call", { method: " thread.thinking_levels ", params: { threadId: "another" } }],
@@ -54,11 +56,13 @@ test("outside yolo every tool that may write or execute asks; only reads run fre
     ]) {
       expect([mode, method, modeAsks(mode, "omfp_call", { method })]).toEqual([mode, method, false]);
     }
-    for (const params of [undefined, {}, { threadId: null }, { threadId: "own" }]) {
-      expect(modeAsks(mode, "omfp_call", { method: "thread.tree", params }, "own")).toBe(false);
+    for (const method of STARTS_READ_THREAD) {
+      for (const params of [undefined, {}, { threadId: null }, { threadId: "own" }]) {
+        expect(modeAsks(mode, "omfp_call", { method, params }, "own")).toBe(false);
+      }
     }
-    // These answer from what the kernel shows while the thread's host does not run.
-    for (const method of ["thread.state", "thread.session", "thread.commands", "thread.mcp_servers"]) {
+    // These start nothing (`reads.test.ts` calls each): they answer from what the kernel shows of a stopped thread.
+    for (const method of READS_OWN_THREAD.filter((name) => !STARTS_READ_THREAD.includes(name))) {
       expect(modeAsks(mode, "omfp_call", { method, params: { threadId: "another" } }, "own")).toBe(false);
     }
   }

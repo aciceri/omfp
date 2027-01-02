@@ -281,6 +281,8 @@ export const shell = {
     schedule: (cron: string, next: string | undefined) => (next === undefined ? cron : `${cron} · next ${next}`),
     service: (restart: "always" | "on-failure") =>
       `service · restart ${restart === "always" ? "always" : "on failure"}`,
+    /** The action of a job that runs a function. */
+    code: "code",
     prompt: (thread: "new" | "reuse") => `prompt · ${thread === "new" ? "new thread" : "reuse thread"}`,
     /** A row's state (UI-1783). */
     status: {

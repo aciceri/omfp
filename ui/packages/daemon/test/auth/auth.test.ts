@@ -255,30 +255,61 @@ test("a login without OAuth asks the window for the API key and keeps it in omfp
   expect(JSON.stringify(refused)).toContain(KEYED);
 });
 
+/** Logs in to `providerId`, answering each question with `answer`'s value; its questions and its response. */
+async function answering(providerId: string, answer: (request: Record<string, unknown>) => unknown) {
+  const start = socket.frames.length;
+  const login = socket.request("auth.login", { providerId });
+  const requests: Record<string, unknown>[] = [];
+  for (let seen = start; ; ) {
+    const frame = await socket.next("a question or the login's end", (next) => {
+      if (socket.frames.indexOf(next) < seen) return false;
+      if (next.type === "window_request") return next.request.kind === "login_input";
+      return next.type === "event" && next.event.kind === "login_changed" && next.event.login === null;
+    });
+    if (frame.type !== "window_request") return { requests, response: await login };
+    seen = socket.frames.indexOf(frame) + 1;
+    const request = frame.request as unknown as Record<string, unknown>;
+    requests.push(request);
+    const value = answer(request);
+    resultOf(await socket.request("windows.answer", { requestId: frame.id, answer: { kind: "login_input", value } }));
+  }
+}
+
 // spec: PRT-640
-test("a question that may stay empty says so and takes an empty answer", async () => {
-  const login = socket.request("auth.login", { providerId: "amazon-bedrock" });
-  const asked = new Set<string>();
-  const input = async (what: string) => {
-    const frame = await socket.next(
-      what,
-      (next) => next.type === "window_request" && next.request.kind === "login_input" && !asked.has(next.id),
-    );
-    if (frame.type !== "window_request") throw new Error(what);
-    asked.add(frame.id);
-    return frame;
-  };
-  const answer = (requestId: string, value: string) =>
-    socket.request("windows.answer", { requestId, answer: { kind: "login_input", value } });
-  const choice = await input("the choice of credentials");
-  expect(choice.request).not.toHaveProperty("optional");
-  expect(choice.request).not.toHaveProperty("secret");
-  resultOf(await answer(choice.id, "credential-chain"));
-  const ready = await input("the wait for Enter");
-  expect(ready.request).toMatchObject({ kind: "login_input", optional: true });
-  expect(ready.request).not.toHaveProperty("secret");
-  resultOf(await answer(ready.id, ""));
-  expect(resultOf(await login)).toEqual({ providerId: "amazon-bedrock", name: "Amazon Bedrock" });
+test("only a question that takes a blank says so and takes an empty answer", async () => {
+  const bedrock = await answering("amazon-bedrock", ({ message }) =>
+    String(message).startsWith("Select") ? "credential-chain" : "",
+  );
+  expect(bedrock.requests.map(({ optional, secret }) => [optional, secret])).toEqual([
+    [undefined, undefined],
+    [true, undefined],
+  ]);
+  expect(resultOf(bedrock.response)).toEqual({ providerId: "amazon-bedrock", name: "Amazon Bedrock" });
+
+  // An account id is needed: without it the login fails and stores nothing.
+  const cloudflare = await answering("cloudflare-workers-ai", ({ secret }) => (secret === true ? "a-key" : ""));
+  expect(cloudflare.requests.map(({ optional, secret }) => [optional, secret])).toEqual([
+    [undefined, true],
+    [undefined, undefined],
+  ]);
+  expect(cloudflare.response).toMatchObject({ ok: false, error: { code: "omp_error" } });
+  expect(JSON.parse(readFileSync(authFile(), "utf8"))).not.toHaveProperty("cloudflare-workers-ai");
+});
+
+// spec: DMN-1724
+test("a typed key reaches the provider as typed, and a missing one leaves the stored credential", async () => {
+  const ran = join(daemon.dir, "ran");
+  const used = async () =>
+    (await (await createModelRuntime(join(daemon.dataDir, "pi-agent"))).getAuth(KEYED))?.auth.apiKey;
+  for (const key of [`!touch ${ran}`, "a$HOME-$$-${HOME}!b", "$!x", "!$"]) {
+    expect(resultOf((await answering(KEYED, () => key)).response)).toEqual({ providerId: KEYED, name: "Keyed" });
+    expect(await used()).toBe(key);
+  }
+  expect(existsSync(ran)).toBe(false);
+  for (const bad of ["  ", 5, { key: "x" }]) {
+    expect((await answering(KEYED, () => bad)).response.ok).toBe(false);
+    expect(await used()).toBe("!$");
+  }
 });
 
 // spec: DMN-1711

@@ -392,6 +392,7 @@ describe("logging in", () => {
     expect(within(picker).getByTestId("login-provider-meta").textContent).toBe("googleGemini API key");
     await test.user.click(within(picker).getByTestId("login-provider"));
     expect(test.client.callsTo("auth.login").map((call) => call.params)).toEqual([{ providerId: "google" }]);
+    expect(screen.getByTestId("login-progress").textContent).not.toContain("browser");
     request(test, "k1", {
       kind: "login_input",
       ...google,

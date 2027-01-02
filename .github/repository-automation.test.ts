@@ -7,7 +7,9 @@ const text = (path: string) => Bun.file(new URL(`../${path}`, import.meta.url)).
 
 // spec: ENV-085
 test("the flake's nixConfig names the project's binary cache and exactly the keys it signs with", async () => {
-  const nixConfig = /^ {2}nixConfig = \{\n([\s\S]*?)\n {2}\};$/m.exec(await text("flake.nix"))?.[1] ?? "";
+  // A key in a comment is none.
+  const flake = (await text("flake.nix")).replace(/^\s*#.*\n/gm, "");
+  const nixConfig = /^ {2}nixConfig = \{\n([\s\S]*?)\n {2}\};$/m.exec(flake)?.[1] ?? "";
   expect(nixConfig).toContain('extra-substituters = [ "https://omfp.cachix.org" ];');
   // A key too few and Nix ignores the paths it signs; a key too many and users are asked to trust a stranger.
   const trusted = /extra-trusted-public-keys = \[([^\]]*)\];/.exec(nixConfig)?.[1] ?? "";

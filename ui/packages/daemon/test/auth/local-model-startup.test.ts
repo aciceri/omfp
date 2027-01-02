@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import type { AvailableModels, ThreadList } from "@omfp/protocol";
 import { RawSocket, resultOf, type TestDaemon, testDaemon, testDaemonPaths, within } from "../kernel/support.ts";
 
-// spec: DMN-1690, DMN-222
+// spec: DMN-1690, PRT-637
 test("cold window calls wait for user init without blocking a cold call from init itself", async () => {
   const paths = testDaemonPaths();
   const offline = process.env.PI_OFFLINE;
@@ -73,13 +73,16 @@ test("cold window calls wait for user init without blocking a cold call from ini
     expect(threads.find((thread) => thread.id === threadId)?.process.state).toBe("stopped");
     expect(socket.frames.some((frame) => frame.type === "response" && frame.id === id)).toBe(false);
 
-    // A login asked for now can be cancelled before it runs, too.
-    socket.send({ type: "request", id: "cold-login", method: "auth.login", params: { providerId: "google" } });
-    expect(resultOf(await socket.request("auth.login_cancel", {}))).toEqual({ providerId: "google" });
+    // The provider list waits for the declarations as well.
+    socket.send({ type: "request", id: "cold-providers", method: "auth.providers", params: {} });
+    await socket.request("threads.list", {});
+    expect(socket.frames.some((frame) => frame.type === "response" && frame.id === "cold-providers")).toBe(false);
 
     released.resolve();
-    const login = await socket.next("the login", (frame) => frame.type === "response" && frame.id === "cold-login");
-    expect(login).toMatchObject({ error: { code: "conflict", message: "the login to google was cancelled" } });
+    await socket.next(
+      "the providers",
+      (frame) => frame.type === "response" && frame.id === "cold-providers" && frame.ok,
+    );
     const reply = await socket.next("the window's cold call", (frame) => frame.type === "response" && frame.id === id);
     if (reply.type !== "response") throw new Error("expected a response to the cold call");
     expect(resultOf(reply)).toMatchObject({ levels: expect.arrayContaining(["high"]) });

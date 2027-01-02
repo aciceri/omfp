@@ -16,7 +16,6 @@ import type { LoggedIn, LoginActivity, WindowRequest } from "@omfp/protocol";
 import type { DeclaredModelProvider } from "../../contracts.ts";
 import type { CallContext, KernelContext } from "../../kernel/context.ts";
 import { RpcFailure } from "../../rpc.ts";
-import { modelDeclarationsReady } from "./models.ts";
 
 /** How long a login and each of its `login_input`s may take. */
 const LOGIN_TIMEOUT_MS = 10 * 60_000;
@@ -62,13 +61,6 @@ function literalKey(key: string): string {
   return escaped.startsWith("!") ? `$${escaped}` : escaped;
 }
 
-/** A login asked for that does not run yet. */
-interface Starting {
-  providerId: string;
-  /** The window that will show it. */
-  connection: number | undefined;
-}
-
 /** The running login. */
 interface Running {
   providerId: string;
@@ -83,8 +75,6 @@ interface Running {
 
 export class Logins {
   #running: Running | undefined;
-  /** The login still waiting for the init file's providers, before it runs. */
-  #starting: Starting | undefined;
 
   constructor(
     private readonly k: KernelContext,
@@ -93,8 +83,7 @@ export class Logins {
     private readonly stored: () => void,
   ) {
     k.windows.onClosed((connection) => {
-      if (this.#starting?.connection === connection) this.#starting = undefined;
-      if (this.#running?.connection === connection) this.#cancelRunning();
+      if (this.#running?.connection === connection) this.cancel();
     });
     k.onStop(() => {
       this.cancel();
@@ -106,14 +95,8 @@ export class Logins {
     return this.#running;
   }
 
-  /** Cancels the running login and one about to run; answers its provider, `null` when there was none. */
+  /** Cancels the running login; answers its provider, `null` when none ran. */
   cancel(): string | null {
-    const starting = this.#starting;
-    this.#starting = undefined;
-    return this.#cancelRunning() ?? starting?.providerId ?? null;
-  }
-
-  #cancelRunning(): string | null {
     const running = this.#running;
     if (running === undefined) return null;
     this.#end();
@@ -123,22 +106,15 @@ export class Logins {
   }
 
   async login(providerId: string, call: CallContext): Promise<LoggedIn> {
-    const connection = this.#window(call);
-    const starting: Starting = { providerId, connection };
-    this.#starting = starting;
-    await modelDeclarationsReady(this.k, call.principal);
     const models = await this.runtime();
-    // Meanwhile a cancel, a newer login or the window closing took it away (DMN-222).
-    if (this.#starting !== starting) throw new RpcFailure("conflict", `the login to ${providerId} was cancelled`);
-    this.#starting = undefined;
     const methods = loginMethods(models, this.k.user.registry.modelProviders);
     const method = methods.get(providerId);
     if (method === undefined) {
       const known = [...methods.keys()].join(", ");
       throw new RpcFailure("bad_request", `unknown login provider ${providerId}; known: ${known}`);
     }
-    if (connection === undefined) throw new RpcFailure("conflict", "no window is connected to show the login");
-    this.#cancelRunning();
+    const connection = this.#window(call);
+    this.cancel();
     const { name } = method;
     const cancelled = Promise.withResolvers<never>();
     const running: Running = {
@@ -177,8 +153,8 @@ export class Logins {
     return { providerId, name };
   }
 
-  /** The caller's window, else the window used last, if any (a connection that never reported is none). */
-  #window(call: CallContext): number | undefined {
+  /** The caller's window, else the window used last; `conflict` with none (a connection that never reported is none). */
+  #window(call: CallContext): number {
     const windows = this.k.windows.connections();
     const own = windows.find((window) => window.connection === call.connection);
     if (own !== undefined) return own.connection;
@@ -186,7 +162,8 @@ export class Logins {
       (best, window) => (best === undefined || window.lastActiveAt > best.lastActiveAt ? window : best),
       undefined,
     );
-    return latest?.connection;
+    if (latest === undefined) throw new RpcFailure("conflict", "no window is connected to show the login");
+    return latest.connection;
   }
 
   #interaction(running: Running): AuthInteraction {

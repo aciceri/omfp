@@ -59,6 +59,15 @@ let
   failures =
     config: map (failed: failed.message) (lib.filter (check: !check.assertion) config.assertions);
   macos = evaluateOn "aarch64-darwin" { } { systemd.user.enable = true; };
+  spaced = evaluateOn "aarch64-darwin" { } {
+    systemd.user.enable = true;
+    home.profileDirectory = "/home/my me/.nix-profile";
+    xdg = {
+      enable = true;
+      dataHome = "/home/me/Library/Application Support";
+      configHome = "/home/me/.config";
+    };
+  };
   macosWithoutSystemL = evaluateOn "aarch64-darwin" { } { };
   macosTray = evaluateOn "aarch64-darwin" { tray = true; } { systemd.user.enable = true; };
   headless = (evaluate { } { }).systemd.user.services.omfp;
@@ -119,6 +128,13 @@ assert
   macos.systemd.user.services.omfp.Service.Environment == [
     "OMFP_SYSTEMD_SERVICE=1"
     "PATH=/home/me/.nix-profile/bin:/nix/var/nix/profiles/default/bin:/home/me/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+  ];
+assert
+  spaced.systemd.user.services.omfp.Service.Environment == [
+    "OMFP_SYSTEMD_SERVICE=1"
+    "\"PATH=/home/my me/.nix-profile/bin:/nix/var/nix/profiles/default/bin:/home/me/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin\""
+    "\"XDG_DATA_HOME=/home/me/Library/Application Support\""
+    "XDG_CONFIG_HOME=/home/me/.config"
   ];
 assert lib.length (failures macosWithoutSystemL) == 1;
 assert lib.hasInfix "SystemL" (lib.head (failures macosWithoutSystemL));

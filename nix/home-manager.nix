@@ -32,6 +32,8 @@ let
     "/usr/sbin"
     "/sbin"
   ];
+  # systemd splits an assignment at its spaces unless it is quoted, as in `~/Library/Application Support`.
+  quoted = assignment: if lib.hasInfix " " assignment then "\"${assignment}\"" else assignment;
 in
 {
   options.services.omfp = {
@@ -115,14 +117,16 @@ in
         Restart = "on-failure";
         RestartSec = 2;
         # Keep the tray's daemon in this service rather than moving it to a transient scope.
-        Environment = [
-          "OMFP_SYSTEMD_SERVICE=1"
-        ]
-        ++ lib.optional isDarwin "PATH=${darwinPath}"
-        ++ lib.optionals (xdg.enable or false) [
-          "XDG_DATA_HOME=${xdg.dataHome}"
-          "XDG_CONFIG_HOME=${xdg.configHome}"
-        ];
+        Environment = map quoted (
+          [
+            "OMFP_SYSTEMD_SERVICE=1"
+          ]
+          ++ lib.optional isDarwin "PATH=${darwinPath}"
+          ++ lib.optionals (xdg.enable or false) [
+            "XDG_DATA_HOME=${xdg.dataHome}"
+            "XDG_CONFIG_HOME=${xdg.configHome}"
+          ]
+        );
         # A command killed by the OOM killer must not stop the daemon or other commands.
         OOMPolicy = "continue";
         # SIGTERM to the daemon alone (with the tray, to omfp, which passes it on): it stops its workers and jobs

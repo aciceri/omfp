@@ -1462,7 +1462,7 @@
      space. */
   .omfp-code--block > code {
     display: block;
-    grid-area: 1 / 1 / -1 / -1;
+    grid-area: 1 / 1 / -1;
     min-block-size: 0;
     overflow: auto;
     padding: 0 0 max(var(--omfp-scrollbar-clearance), var(--omfp-s3));
@@ -1510,22 +1510,14 @@
   }
 
   .omfp-code--block[data-lang] > code {
-    grid-row-start: 2;
+    grid-area: 2 / 1 / -1 / -1;
   }
 
-  /* What the window offers for the code (UI-2198): beside the language, or else over the end of the first line, which
-     scrolls out from under it. */
+  /* What the window offers for the code (UI-2198): beside the language, or else beside the code. Never over it: once
+     the code scrolls, WebKit may paint it on top. */
   .omfp-code__action {
     grid-area: 1 / 2 / -1;
-    position: relative;
     align-self: start;
-    border-radius: var(--omfp-r-ctl);
-    background: var(--omfp-code-bg);
-    box-shadow: 0 0 var(--omfp-s1) var(--omfp-s1) var(--omfp-code-bg);
-  }
-
-  .omfp-code--block:not([data-lang]) > code:has(+ .omfp-code__action) {
-    padding-inline-end: calc(var(--omfp-ctl-h-sm) + var(--omfp-s2));
   }
 
   /* Touch screens: the small button takes a whole fingertip, reaching inwards, where the block does not cut it. */

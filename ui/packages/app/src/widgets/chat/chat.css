@@ -662,10 +662,14 @@
     mask-image: linear-gradient(to bottom, var(--omfp-on-surface) 80%, transparent);
   }
 
-  /* A body that scrolls keeps the button that copies it in view (UI-2198). */
+  /* A body that scrolls keeps the button that copies it in view, beside all of its text (UI-2198). */
   .omfp-bounded:is([data-live="true"], [data-expanded="true"]) .omfp-code__action {
     position: sticky;
     inset-block-start: var(--omfp-s1);
+  }
+
+  .omfp-bounded:is([data-live="true"], [data-expanded="true"]) .omfp-code--block > code {
+    grid-column-end: 2;
   }
 
   /* Only the text fades, not that button at its top. */

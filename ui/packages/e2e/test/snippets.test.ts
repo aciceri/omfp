@@ -75,23 +75,18 @@ test(
           [[shell, plain]],
         ),
       ).toEqual([true, true]);
-      // A line wider than the block starts under the button; scrolled to its end, it is out from under it.
+      // A line wider than the block scrolls beside the button, never under it.
       expect(
         await session.execute(
           `
           const button = document.querySelector(arguments[0]);
           const code = button.closest('pre').querySelector('code');
-          const line = document.createRange();
-          line.setStart(code.firstChild, 0);
-          line.setEnd(code.firstChild, arguments[1]);
-          const under = () => line.getBoundingClientRect().right > button.getBoundingClientRect().left;
-          const before = under();
-          code.scrollLeft = code.scrollWidth;
-          return [before, under(), document.documentElement.scrollWidth <= innerWidth];
+          const beside = code.getBoundingClientRect().right <= button.getBoundingClientRect().left;
+          return [code.scrollWidth > code.clientWidth, beside, document.documentElement.scrollWidth <= innerWidth];
         `,
-          [plain, LONG.length],
+          [plain],
         ),
-      ).toEqual([true, false, true]);
+      ).toEqual([true, true, true]);
       await j.screenshot("reply");
 
       await session.navigate("about:blank");
@@ -106,12 +101,14 @@ test(
           const body = document.querySelector(arguments[0] + ' > .omfp-bounded__body');
           body.scrollTop = body.scrollHeight;
           const button = body.querySelector('[data-testid=copy-code]').getBoundingClientRect();
+          const code = body.querySelector('code').getBoundingClientRect();
           const box = body.getBoundingClientRect();
-          return [body.scrollTop > 0, button.top >= box.top && button.bottom <= box.bottom];
+          const inView = button.top >= box.top && button.bottom <= box.bottom;
+          return [body.scrollTop > 0, inView, code.right <= button.left];
         `,
           [card],
         ),
-      ).toEqual([true, true]);
+      ).toEqual([true, true, true]);
       await j.screenshot("card");
       expect(await copied(`${card} [data-testid=copy-code]`)).toBe(notes);
     } finally {

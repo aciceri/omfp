@@ -78,6 +78,9 @@ fn in_use(app: &Path) -> io::Result<bool> {
         .arg(app)
         .output()
         .map_err(|e| Error::new(e.kind(), format!("Could not start {LSOF} ({e})")))?;
+    if !matches!(found.status.code(), Some(0 | 1)) {
+        return Err(Error::other(format!("{LSOF} ended with {}", found.status)));
+    }
     // lsof exits with 1 both when nothing has the files open and when it fails. Only a failure explains itself.
     if found.stdout.is_empty() && !found.stderr.is_empty() {
         return Err(Error::other(String::from_utf8_lossy(&found.stderr).trim().to_owned()));

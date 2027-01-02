@@ -68,15 +68,16 @@ test("a snapshot larger than the outbound limit to an empty buffer, with nothing
 function draining(
   topics: Record<string, EventLog<string, string> | Promise<EventLog<string, string>>>,
   bufferLimitBytes = Number.MAX_SAFE_INTEGER,
+  compressedSize?: number,
 ) {
   const sent: string[] = [];
   const closes: number[] = [];
   let buffered = 0;
   const waiters: (() => void)[] = [];
   const socket = {
-    send(frame: string) {
+    send(frame: string, compress: boolean) {
       sent.push(frame);
-      buffered += wireSize(Buffer.byteLength(frame));
+      buffered += compress && compressedSize !== undefined ? compressedSize : wireSize(Buffer.byteLength(frame));
       for (const wake of waiters.splice(0)) wake();
     },
     getBufferedAmount: () => buffered,
@@ -166,6 +167,25 @@ test("a thread's snapshot far beyond the outbound limit does not hold back the c
   index.push("z".repeat(LIMIT));
   expect(JSON.parse(socket.sent.at(-1) ?? "")).toEqual({ type: "resync_required", topic: "index" });
   socket.connection.closed();
+});
+
+// spec: PRT-630
+test("a compressed snapshot can shrink or expand without hiding the lag of subsequent events", async () => {
+  for (const bytes of [LIMIT * 2, LIMIT * 33]) {
+    const topic = "thread/big";
+    const thread = new EventLog<string, string>(topic, "e1", "x".repeat(LIMIT * 32), (_, event) => event, 16);
+    const socket = draining({ [topic]: thread }, Number.MAX_SAFE_INTEGER, bytes);
+    socket.drain(socket.buffered);
+    socket.request("t", "subscribe", { topic });
+    await socket.answer("t");
+    expect(socket.buffered).toBe(bytes);
+    thread.push("a".repeat(LIMIT / 2));
+    expect(socket.sent.at(-1)).toContain('"type":"event"');
+    socket.drain(bytes / 2);
+    thread.push("b".repeat(LIMIT / 2));
+    expect(JSON.parse(socket.sent.at(-1) ?? "")).toEqual({ type: "resync_required", topic });
+    socket.connection.closed();
+  }
 });
 
 // spec: PRT-630

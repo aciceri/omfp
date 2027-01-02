@@ -7,6 +7,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { connect, type Socket } from "node:net";
 import { join } from "node:path";
+import { constants, inflateRawSync } from "node:zlib";
 import { PROTOCOL_VERSION, threadTopic } from "@omfp/protocol";
 import type { DaemonOptions, Feature } from "../../src/index.ts";
 import { imageKey } from "../../src/kernel/thread-images.ts";
@@ -29,6 +30,7 @@ async function started(overrides: Partial<DaemonOptions> = {}, paths?: TestDaemo
 
 /** A frame the server sent: its opcode and payload. */
 interface Frame {
+  compressed: boolean;
   opcode: number;
   payload: Buffer;
 }
@@ -42,6 +44,7 @@ class SlowWindow {
   /** The whole size (header and payload) of the frame being received, once its header is in. */
   #needed: number | undefined;
   readonly frames: unknown[] = [];
+  readonly compressedBytes: number[] = [];
   /** The close code the server sent, if it closed. */
   closeCode: number | undefined;
   readonly #waiters = new Set<() => void>();
@@ -52,7 +55,15 @@ class SlowWindow {
       this.#chunks.push(chunk);
       this.#received += chunk.length;
       for (let frame = this.#frame(); frame !== undefined; frame = this.#frame()) {
-        if (frame.opcode === 1) this.frames.push(JSON.parse(frame.payload.toString("utf8")));
+        if (frame.opcode === 1) {
+          if (frame.compressed) this.compressedBytes.push(frame.payload.length);
+          const text = frame.compressed
+            ? inflateRawSync(Buffer.concat([frame.payload, Buffer.from([0, 0, 255, 255])]), {
+                finishFlush: constants.Z_SYNC_FLUSH,
+              })
+            : frame.payload;
+          this.frames.push(JSON.parse(text.toString("utf8")));
+        }
         if (frame.opcode === 8) this.closeCode = frame.payload.readUInt16BE(0);
       }
       for (const wake of this.#waiters) wake();
@@ -63,7 +74,7 @@ class SlowWindow {
   }
 
   /** Opens the socket, upgrades it and completes `system.hello`. */
-  static async open(test: TestDaemon, imageUrls = true): Promise<SlowWindow> {
+  static async open(test: TestDaemon, imageUrls = true, deflate = false): Promise<SlowWindow> {
     const url = new URL(test.daemon.url);
     const socket = connect(Number(url.port), url.hostname);
     await within("the TCP connection", new Promise<void>((resolve) => socket.once("connect", () => resolve())));
@@ -75,6 +86,7 @@ class SlowWindow {
         "Connection: Upgrade",
         `Sec-WebSocket-Key: ${Buffer.alloc(16, 7).toString("base64")}`,
         "Sec-WebSocket-Version: 13",
+        ...(deflate ? ["Sec-WebSocket-Extensions: permessage-deflate; client_max_window_bits"] : []),
         "",
         "",
       ].join("\r\n"),
@@ -174,7 +186,11 @@ class SlowWindow {
     const data = this.#join(this.#received);
     const short = (data[1] ?? 0) & 0x7f;
     const offset = short === 126 ? 4 : short === 127 ? 10 : 2;
-    const frame = { opcode: (data[0] ?? 0) & 0x0f, payload: data.subarray(offset, this.#needed) };
+    const frame = {
+      compressed: ((data[0] ?? 0) & 0x40) !== 0,
+      opcode: (data[0] ?? 0) & 0x0f,
+      payload: data.subarray(offset, this.#needed),
+    };
     this.#chunks = [data.subarray(this.#needed)];
     this.#received = data.length - this.#needed;
     this.#needed = undefined;
@@ -233,11 +249,16 @@ test("a response far beyond the outbound limit to a window that is not reading l
 /** A session file of a thread that read `count` screenshots of `bytes` bytes each, inline as pi writes them. */
 const PREVIEW = Buffer.from("nested preview bytes").toString("base64");
 
-function sessionWithImages(cwd: string, count: number, bytes: number): { transcript: string; images: string[] } {
+function sessionWithImages(
+  cwd: string,
+  count: number,
+  bytes: number,
+  prompt = "Look at the screenshots.",
+): { transcript: string; images: string[] } {
   const timestamp = "2026-01-01T00:00:00.000Z";
   const images = Array.from({ length: count }, (_, index) => Buffer.alloc(bytes, index + 1).toString("base64"));
   const messages = [
-    { role: "user", content: [{ type: "text", text: "Look at the screenshots." }], timestamp: 1 },
+    { role: "user", content: [{ type: "text", text: prompt }], timestamp: 1 },
     ...images.flatMap((data, index) => [
       {
         role: "assistant",
@@ -303,6 +324,40 @@ test("a window that leaves more than the buffer limit unread is closed and recon
   // The client's next connection works.
   const next = await SlowWindow.open(test);
   next.close();
+});
+
+// spec: PRT-021, PRT-630
+test("large thread snapshots shrink on the wire and decode independently to the same complete state", async () => {
+  const first = await started();
+  const creator = wsClient(first.daemon);
+  const [workspace] = (await creator.call("workspaces.list", {})).workspaces;
+  const thread = await creator.call("threads.create", { workspace: { id: workspace?.id ?? "" } });
+  creator.close();
+  await first.stop();
+  running.splice(running.indexOf(first), 1);
+  const sessions = join(first.dataDir, "threads", thread.id, "sessions");
+  mkdirSync(sessions, { recursive: true });
+  const text = Array.from({ length: 12000 }, (_, i) => `line ${i} — test output for a long conversation`).join("\n");
+  writeFileSync(join(sessions, "2026-01-01_big.jsonl"), sessionWithImages("/", 0, 0, text).transcript);
+  const daemon = await started({ model: { provider: "fake", id: "resume-history" } }, first);
+  const plain = await SlowWindow.open(daemon);
+  const compressed = await SlowWindow.open(daemon, true, true);
+  try {
+    const params = { topic: threadTopic(thread.id) };
+    plain.request("plain", "subscribe", params);
+    const snapshot = (await plain.response("plain")).result;
+    expect(JSON.stringify(snapshot)).toContain("line 11999");
+    expect(plain.compressedBytes).toEqual([]);
+    for (const id of ["first", "again"]) {
+      compressed.request(id, "subscribe", params);
+      expect((await compressed.response(id)).result).toEqual(snapshot);
+    }
+    expect(compressed.compressedBytes).toHaveLength(2);
+    for (const bytes of compressed.compressedBytes) expect(bytes).toBeLessThan(Buffer.byteLength(text) / 2);
+  } finally {
+    plain.close();
+    compressed.close();
+  }
 });
 
 // spec: DMN-1697, PRT-630

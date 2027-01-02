@@ -194,12 +194,12 @@ export class Connection implements WindowLink {
 
   /** Sends a frame the daemon decided to send (a window request, a broadcast). */
   send(frame: string): void {
-    if (!this.#closed) this.#write(frame, true);
+    if (!this.#closed) this.#write(frame, "owed");
   }
 
   /** Sends a transient frame of `topic` if this window follows it and is not behind. */
   transient(topic: string, frame: string): void {
-    if (!this.#closed && this.#subscriptions.has(topic) && this.#fits(frame)) this.#write(frame, false);
+    if (!this.#closed && this.#subscriptions.has(topic) && this.#fits(frame)) this.#write(frame, "event");
   }
 
   follows(topic: string): boolean {
@@ -286,7 +286,11 @@ export class Connection implements WindowLink {
       this.#drop(topic);
       const subscription = source.subscribe(position, (frame) => this.#event(topic, frame));
       this.#subscriptions.set(topic, { close: subscription.close, watch: this.context.watch(topic, watching) });
-      this.#write(this.#responseText(id, { result: subscription.result }, this.#inlineImages(topic)), true);
+      const snapshot = topic.startsWith("thread/") && subscription.result.mode === "snapshot";
+      this.#write(
+        this.#responseText(id, { result: subscription.result }, this.#inlineImages(topic)),
+        snapshot ? "threadSnapshot" : "owed",
+      );
       // Check the whole replay before writing it, without expanding an unbounded legacy image replay in memory.
       const replay: string[] = [];
       let replaySize = 0;
@@ -300,7 +304,7 @@ export class Connection implements WindowLink {
         this.#resync(topic);
         return;
       }
-      for (const frame of replay) this.#write(frame, false);
+      for (const frame of replay) this.#write(frame, "event");
     } catch (error) {
       this.#respond(id, { error: toErrorBody(error) });
     } finally {
@@ -333,7 +337,7 @@ export class Connection implements WindowLink {
 
   #event(topic: string, frame: string): void {
     frame = this.#inlineFrame(topic, frame);
-    if (this.#fits(frame)) this.#write(frame, false);
+    if (this.#fits(frame)) this.#write(frame, "event");
     else this.#resync(topic);
   }
 
@@ -362,33 +366,39 @@ export class Connection implements WindowLink {
   }
 
   /**
-   * Hands a frame to the socket; `owed` when it is sent whatever the topics' limit. A client with more than
+   * Only events count towards the topic limit. Both snapshots and other owed frames bypass it. A client with more than
    * `bufferLimitBytes` waiting, or a frame the socket refused, closes the connection rather than leave the client
    * waiting for it (PRT-630).
    */
-  #write(frame: string, owed: boolean): void {
+  #write(frame: string, kind: "event" | "owed" | "threadSnapshot"): void {
     if (this.#closed) return;
     const buffered = this.socket.getBufferedAmount();
     if (buffered > this.context.bufferLimitBytes) {
       this.#close(CLOSE_TOO_SLOW, "the client reads too slowly");
       return;
     }
-    const size = wireSize(Buffer.byteLength(frame));
-    if (owed) {
+    const bytes = Buffer.byteLength(frame);
+    // Only compress a large snapshot on an empty socket. With no older bytes in flight the entire
+    // buffered suffix belongs to this response, even if deflate expands it. Events keep exact wire sizes.
+    const compress = kind === "threadSnapshot" && buffered === 0 && bytes >= 16 * 1024;
+    if (this.socket.send(frame, compress) === 0) {
+      this.#close(CLOSE_TOO_SLOW, "the socket refused a frame");
+      return;
+    }
+    const size = compress ? Math.max(wireSize(bytes), this.socket.getBufferedAmount()) : wireSize(bytes);
+    if (kind !== "event") {
       // A connection that only gets responses keeps no record of those already sent.
       this.#delivered(buffered);
       this.#owed.push({ end: this.#written + size, size });
     }
     this.#written += size;
-    // Bun answers 0 for a frame it dropped.
-    if (this.socket.send(frame) === 0) this.#close(CLOSE_TOO_SLOW, "the socket refused a frame");
   }
 
   /** Drops `topic`, which the client fell behind on, and tells it to subscribe again. */
   #resync(topic: string): void {
     this.#drop(topic);
     const resync: ResyncRequired = { type: "resync_required", topic };
-    this.#write(JSON.stringify(resync), true);
+    this.#write(JSON.stringify(resync), "owed");
   }
 
   #drop(topic: string): void {
@@ -417,7 +427,7 @@ export class Connection implements WindowLink {
       principal: { kind: "window", connection: this.number },
       ...(notifyThreadStart && {
         onThreadStart: (threadId: string) =>
-          this.#write(JSON.stringify({ type: "thread_starting", id, threadId } satisfies ThreadStarting), true),
+          this.#write(JSON.stringify({ type: "thread_starting", id, threadId } satisfies ThreadStarting), "owed"),
       }),
     };
     try {
@@ -427,7 +437,7 @@ export class Connection implements WindowLink {
         !this.#imageUrls && method === "thread.state"
           ? this.#inlineImages(`thread/${new Params(method, params).string("threadId")}`)
           : undefined;
-      if (!this.#closed) this.#write(this.#responseText(id, { result }, inline), true);
+      if (!this.#closed) this.#write(this.#responseText(id, { result }, inline), "owed");
     } catch (error) {
       this.#respond(id, { error: toErrorBody(error) });
     }
@@ -440,7 +450,7 @@ export class Connection implements WindowLink {
       !this.#agentErrors && "error" in outcome && outcome.error.code === "unsupported"
         ? { error: { ...outcome.error, code: "omp_error" as const } }
         : outcome;
-    this.#write(this.#responseText(id, wire), true);
+    this.#write(this.#responseText(id, wire), "owed");
   }
 
   #responseText(

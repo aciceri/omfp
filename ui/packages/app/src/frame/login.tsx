@@ -122,7 +122,15 @@ export function startLogin(host: OmfpHost, providerId: string): void {
   lastRun += 1;
   const id = lastRun;
   const name = providerName(knownProviders(host), providerId);
-  host.window.set(LOGIN_RUN, { id, providerId, name, progress: undefined, cancelled: false });
+  const asksKey = knownProviders(host)?.some((known) => known.id === providerId && known.keyName !== undefined);
+  host.window.set(LOGIN_RUN, {
+    id,
+    providerId,
+    name,
+    progress: undefined,
+    cancelled: false,
+    ...(asksKey === true ? { asksKey } : {}),
+  });
   host.client.call("auth.login", { providerId }).then(
     (result) => {
       finish(host, id);

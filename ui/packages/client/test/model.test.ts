@@ -520,6 +520,10 @@ describe("model", () => {
     expect(model.applyEvent(indexFrame("i1", 3, { kind: "login_changed", login: null }))).toBe("applied");
     expect(model.index.login).toBeNull();
     const keyed = { ...login, asksKey: true as const };
+    const keyedModel = new Model();
+    keyedModel.track(INDEX_TOPIC);
+    expect(keyedModel.applySubscribed(INDEX_TOPIC, snapshot("i9", 1, { ...indexState(), login: keyed })).ok).toBe(true);
+    expect(keyedModel.index.login).toEqual(keyed);
     expect(model.applyEvent(indexFrame("i1", 4, { kind: "login_changed", login: keyed }))).toBe("applied");
     expect(model.index.login).toEqual({ ...login, asksKey: true });
     const partial = { providerId: "kimi-code", name: "Kimi Code" };

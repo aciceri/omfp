@@ -88,7 +88,9 @@ ctx.jobs.define("digest", { schedule: "@daily", run: async ({ signal, log }) => 
 
 omfp ships no widget and no commands for declared jobs: declare the ones you want. `useJobs()` follows the jobs and
 acts on them; `jobRow` and `runRow` (`omfp/sdk`) put a job and a run in words; `useCall()("jobs.runs", { workspaceId,
-job })` answers a job's run history and `jobs.output` a command run's lines.
+job })` answers a job's run history. For a command run's output, kept across daemon restarts, follow its topic with
+``useTopic(`job/${run.id}`)`` and read `useSnapshot((snapshot) => snapshot.jobs.get(run.id))?.lines` (each `{ text }`);
+`jobs.output` reads only the jobs in the daemon's memory.
 
 ```tsx
 // .omfp/widgets/jobs.tsx, with ctx.widgets.define("jobs", "./widgets/jobs.tsx") in init.ts

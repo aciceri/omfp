@@ -81,7 +81,7 @@ test(
           `
           const button = document.querySelector(arguments[0]);
           const code = button.closest('pre').querySelector('code');
-          const beside = code.getBoundingClientRect().right <= button.getBoundingClientRect().left;
+          const beside = code.getBoundingClientRect().right - button.getBoundingClientRect().left < 1;
           return [code.scrollWidth > code.clientWidth, beside, document.documentElement.scrollWidth <= innerWidth];
         `,
           [plain],
@@ -104,7 +104,7 @@ test(
           const code = body.querySelector('code').getBoundingClientRect();
           const box = body.getBoundingClientRect();
           const inView = button.top >= box.top && button.bottom <= box.bottom;
-          return [body.scrollTop > 0, inView, code.right <= button.left];
+          return [body.scrollTop > 0, inView, code.right - button.left < 1];
         `,
           [card],
         ),

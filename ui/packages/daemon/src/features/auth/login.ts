@@ -1,20 +1,20 @@
 /**
  * `auth.login` (PRT-130..PRT-132, DMN-1716, DMN-221, DMN-222, DMN-290, DMN-940): runs a provider's pi-ai OAuth flow
- * in the daemon, or asks for the API key of a provider without one, and stores the credential in omfp's `auth.json`.
- * The key goes nowhere else (PRT-638), and reaches the provider as typed (DMN-1724). The flow reaches one window as
- * `login_*` window requests — the page to open (`login_url`), progress (`login_progress`), text to paste
- * (`login_input`, answered with `windows.answer`, retired by `login_input_closed` if the callback wins, PRT-627) — and
- * every window sees it on the `index` topic's `login`, including the provider's sign-in notice (PRT-629). A choice
- * with a default takes it without asking (DMN-1711). One login runs at a time: a new `auth.login`,
- * `auth.login_cancel`, closing the window that shows it or the daemon stopping cancel it, and the cancelled call fails
- * with `conflict`.
+ * in the daemon, or asks for the API key of a provider without one, and stores the credential in omfp's `auth.json`. A
+ * window that would not mask the key is refused (PRT-642). The key goes nowhere else (PRT-638), and reaches the
+ * provider as typed (DMN-1724). The flow reaches one window as `login_*` window requests — the page to open
+ * (`login_url`), progress (`login_progress`), text to paste (`login_input`, answered with `windows.answer`, retired by
+ * `login_input_closed` if the callback wins, PRT-627) — and every window sees it on the `index` topic's `login`,
+ * including the provider's sign-in notice (PRT-629). A choice with a default takes it without asking (DMN-1711). One
+ * login runs at a time: a new `auth.login`, `auth.login_cancel`, closing the window that shows it or the daemon
+ * stopping cancel it, and the cancelled call fails with `conflict`.
  */
 
 import type { AuthEvent, AuthInteraction, AuthPrompt, AuthType, Provider } from "@earendil-works/pi-ai";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { LoggedIn, LoginActivity, WindowRequest } from "@omfp/protocol";
 import type { DeclaredModelProvider } from "../../contracts.ts";
-import type { CallContext, KernelContext } from "../../kernel/context.ts";
+import type { CallContext, KernelContext, WindowInfo } from "../../kernel/context.ts";
 import { RpcFailure } from "../../rpc.ts";
 
 /** How long a login and each of its `login_input`s may take. */
@@ -113,7 +113,11 @@ export class Logins {
       const known = [...methods.keys()].join(", ");
       throw new RpcFailure("bad_request", `unknown login provider ${providerId}; known: ${known}`);
     }
-    const connection = this.#window(call);
+    const { connection, secretInput } = this.#window(call);
+    if (method.type === "api_key" && !secretInput) {
+      const why = "this window is older than the daemon and would show the key: reload it, then log in again";
+      throw new RpcFailure("conflict", why);
+    }
     this.cancel();
     const { name } = method;
     const cancelled = Promise.withResolvers<never>();
@@ -154,16 +158,16 @@ export class Logins {
   }
 
   /** The caller's window, else the window used last; `conflict` with none (a connection that never reported is none). */
-  #window(call: CallContext): number {
+  #window(call: CallContext): WindowInfo {
     const windows = this.k.windows.connections();
     const own = windows.find((window) => window.connection === call.connection);
-    if (own !== undefined) return own.connection;
+    if (own !== undefined) return own;
     const latest = windows.reduce<(typeof windows)[number] | undefined>(
       (best, window) => (best === undefined || window.lastActiveAt > best.lastActiveAt ? window : best),
       undefined,
     );
     if (latest === undefined) throw new RpcFailure("conflict", "no window is connected to show the login");
-    return latest.connection;
+    return latest;
   }
 
   #interaction(running: Running): AuthInteraction {

@@ -19,6 +19,8 @@ import { Params } from "./errors.ts";
 export interface WindowLink {
   readonly connection: number;
   readonly client: string;
+  /** Whether it masks a secret it is asked for (PRT-642). */
+  readonly secretInput: boolean;
   /** Sends a serialized frame. */
   send(frame: string): void;
   /** Sends a serialized `transient` frame of `topic` if the window follows it and is not behind. */
@@ -47,7 +49,14 @@ export class Windows implements WindowRegistry {
     const now = Date.now();
     this.#links.set(link.connection, {
       link,
-      info: { connection: link.connection, client: link.client, connectedAt: now, lastActiveAt: now, focused: false },
+      info: {
+        connection: link.connection,
+        client: link.client,
+        secretInput: link.secretInput,
+        connectedAt: now,
+        lastActiveAt: now,
+        focused: false,
+      },
       reported: false,
     });
   }

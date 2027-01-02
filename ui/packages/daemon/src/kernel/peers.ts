@@ -87,7 +87,7 @@ export class PeerBridge {
     private readonly limit: number,
     private readonly close: (code: number, reason: string) => void,
     id: string,
-    params: { client: string; protocol: number; imageUrls: boolean },
+    params: { client: string; protocol: number; imageUrls: boolean; secretInput: boolean },
   ) {
     const upstream = new WebSocket(`${peer.origin.replace(/^http/, "ws")}/api/ws`);
     this.#upstream = upstream;

@@ -105,7 +105,7 @@ describe("session", () => {
         type: "request",
         id: frames[0]?.id,
         method: "system.hello",
-        params: { token: TOKEN, protocol: PROTOCOL_VERSION, client: "test/l1", imageUrls: true },
+        params: { token: TOKEN, protocol: PROTOCOL_VERSION, client: "test/l1", imageUrls: true, secretInput: true },
       },
     ]);
     expect(rig.status).toEqual({ kind: "connecting" });

@@ -19,8 +19,8 @@ function fake(following: number[]): Fake {
   const events: ThreadEvent[] = [];
   const requests: Fake["requests"] = [];
   const windows: WindowInfo[] = [
-    { connection: 1, client: "phone", connectedAt: 0, lastActiveAt: 20, focused: true },
-    { connection: 2, client: "laptop", connectedAt: 0, lastActiveAt: 10, focused: false },
+    { connection: 1, client: "phone", secretInput: true, connectedAt: 0, lastActiveAt: 20, focused: true },
+    { connection: 2, client: "laptop", secretInput: true, connectedAt: 0, lastActiveAt: 10, focused: false },
   ];
   const k = {
     windows: {

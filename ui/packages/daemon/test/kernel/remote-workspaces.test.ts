@@ -74,7 +74,7 @@ test("only a local hello opens the native peer connection; relay follows configu
     const { token } = local.test.daemon;
     await expect(RawSocket.open(url, { Origin: "https://other.invalid" })).rejects.toThrow();
     const wrong = await RawSocket.open(url);
-    const hello = { token, client: "test", protocol: PROTOCOL_VERSION, imageUrls: true };
+    const hello = { token, client: "test", protocol: PROTOCOL_VERSION, imageUrls: true, secretInput: true };
     expect((await wrong.request("system.hello", { ...hello, token: peer.test.daemon.token })).ok).toBe(false);
     expect((await within("unauthorized", wrong.closed)).code).toBe(4401);
     const bridge = await RawSocket.open(url);
@@ -87,6 +87,13 @@ test("only a local hello opens the native peer connection; relay follows configu
     resultOf(await bridge.request("subscribe", { topic: "index" }));
     resultOf(await peer.socket.request("threads.create", { workspace: { id: row.workspaceId }, title: "live update" }));
     await bridge.next("peer event", (frame) => frame.type === "event" && JSON.stringify(frame).includes("live update"));
+    // The peer knows what the window behind the bridge can do (PRT-642).
+    resultOf(await bridge.request("widgets.report", { widgets: [] }));
+    const login = bridge.request("auth.login", { providerId: "google" });
+    const asked = await bridge.next("the key's input", (frame) => frame.type === "window_request");
+    expect(asked).toMatchObject({ request: { kind: "login_input", secret: true } });
+    resultOf(await bridge.request("auth.login_cancel", {}));
+    expect((await login).ok).toBe(false);
     expect(JSON.stringify(bridge.frames)).not.toContain(peer.test.daemon.token);
     const path = join(peer.test.dir, "alpha", "sample.txt");
     writeFileSync(path, "testing");

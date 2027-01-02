@@ -129,8 +129,8 @@ export function RevealedWidget({
       setRequest(undefined);
     }
   }, [app, request, held, inTabs, tab, workspaceId, setOpened, setRequest]);
-  // Without a current workspace, the other workspace's panel floats in its own.
-  const host = workspaceId ?? other;
+  // Another workspace's widget is that workspace's: its declarations, module and SDK scope (UI-1782).
+  const host = other ?? workspaceId;
   if (request === undefined || host === undefined || held || tab || heldBy.current === request) {
     return null;
   }
@@ -163,7 +163,7 @@ export function RevealedWidget({
       panel={panel}
       index={panels.length}
       workspaceId={host}
-      views={host === workspaceId ? views : otherViews}
+      views={other === undefined ? views : otherViews}
       registry={registry}
       onClose={() => setRequest(undefined)}
     />

@@ -44,7 +44,8 @@ export function install(k: KernelContext): void {
           name,
           ...(keyName === undefined ? {} : { keyName }),
           available: true,
-          authenticated: (await models.checkAuth(id)) !== undefined,
+          // A stored key pi cannot read leaves the other providers listed.
+          authenticated: (await models.checkAuth(id).catch(() => undefined)) !== undefined,
         })),
       ),
     };

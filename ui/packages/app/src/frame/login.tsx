@@ -177,6 +177,8 @@ interface InputRequest {
   readonly placeholder: string | undefined;
   /** An API key: masked while typed (UI-1736). */
   readonly secret: boolean;
+  /** The login takes an empty answer too (UI-1739). */
+  readonly optional: boolean;
 }
 
 /**
@@ -290,6 +292,7 @@ export function Login(): ReactNode {
               message: asked.message,
               placeholder: asked.placeholder ?? undefined,
               secret: asked.secret === true,
+              optional: asked.optional === true,
             });
             return;
           case "login_input_closed":
@@ -486,7 +489,7 @@ function LoginInputForm({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const typed = value.trim();
-    if (typed !== "") {
+    if (typed !== "" || input.optional) {
       onSubmit(typed);
     }
   };

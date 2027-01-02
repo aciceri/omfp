@@ -255,6 +255,32 @@ test("a login without OAuth asks the window for the API key and keeps it in omfp
   expect(JSON.stringify(refused)).toContain(KEYED);
 });
 
+// spec: PRT-640
+test("a question that may stay empty says so and takes an empty answer", async () => {
+  const login = socket.request("auth.login", { providerId: "amazon-bedrock" });
+  const asked = new Set<string>();
+  const input = async (what: string) => {
+    const frame = await socket.next(
+      what,
+      (next) => next.type === "window_request" && next.request.kind === "login_input" && !asked.has(next.id),
+    );
+    if (frame.type !== "window_request") throw new Error(what);
+    asked.add(frame.id);
+    return frame;
+  };
+  const answer = (requestId: string, value: string) =>
+    socket.request("windows.answer", { requestId, answer: { kind: "login_input", value } });
+  const choice = await input("the choice of credentials");
+  expect(choice.request).not.toHaveProperty("optional");
+  expect(choice.request).not.toHaveProperty("secret");
+  resultOf(await answer(choice.id, "credential-chain"));
+  const ready = await input("the wait for Enter");
+  expect(ready.request).toMatchObject({ kind: "login_input", optional: true });
+  expect(ready.request).not.toHaveProperty("secret");
+  resultOf(await answer(ready.id, ""));
+  expect(resultOf(await login)).toEqual({ providerId: "amazon-bedrock", name: "Amazon Bedrock" });
+});
+
 // spec: DMN-1711
 test("a login's choice with a default takes it without asking the window", async () => {
   flow.choose = true;

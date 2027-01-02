@@ -414,6 +414,19 @@ describe("logging in", () => {
     expect((await screen.findByTestId("login-input")).getAttribute("type")).toBe("text");
   });
 
+  // spec: UI-1739
+  test("Enter on an empty field answers only a question that may stay empty", async () => {
+    const test = setup();
+    run(test, "login anthropic");
+    request(test, "i1", { kind: "login_input", ...ANTHROPIC, message: "Paste the code", placeholder: null });
+    await test.user.type(await screen.findByTestId("login-input"), "{Enter}");
+    expect(answers(test)).toEqual([]);
+    const blank = { message: "Domain (blank for the default)", placeholder: null, optional: true } as const;
+    request(test, "i2", { kind: "login_input", ...ANTHROPIC, ...blank });
+    await test.user.type(await screen.findByLabelText(blank.message), "{Enter}");
+    expect(answers(test)).toEqual([{ requestId: "i2", answer: { kind: "login_input", value: "" } }]);
+  });
+
   // spec: UI-1607
   test("a sign-in notice stays visible through progress and in the paste dialog, with safe links only", async () => {
     const test = setup();

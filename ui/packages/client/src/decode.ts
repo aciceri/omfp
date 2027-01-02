@@ -376,7 +376,7 @@ function decodeWindowRequest(request: unknown): Decoded<WindowRequest> {
         : invalid("`login_progress` needs a string `providerId`, `name` and `message`");
     }
     case "login_input": {
-      const { providerId, name, message, placeholder, secret } = request;
+      const { providerId, name, message, placeholder, optional, secret } = request;
       return typeof providerId === "string" &&
         typeof name === "string" &&
         typeof message === "string" &&
@@ -387,6 +387,7 @@ function decodeWindowRequest(request: unknown): Decoded<WindowRequest> {
             name,
             message,
             placeholder: placeholder ?? null,
+            ...(optional === true ? { optional } : {}),
             ...(secret === true ? { secret } : {}),
           })
         : invalid("`login_input` needs a string `providerId`, `name` and `message`");

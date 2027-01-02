@@ -393,6 +393,8 @@ describe("session", () => {
     });
     const key = { kind: "login_input", ...login, message: "Enter Gemini API key", placeholder: null, secret: true };
     server.send({ type: "window_request", id: "k1", request: key });
+    const blank = { kind: "login_input", ...login, message: "Press Enter", placeholder: null, optional: true };
+    server.send({ type: "window_request", id: "k3", request: blank });
     // Anything but `true` is no secret.
     server.send({ type: "window_request", id: "k2", request: { ...key, secret: "yes" } });
     const closed = { type: "window_request", id: "l6", request: { kind: "login_input_closed", requestId: "l5" } };
@@ -425,6 +427,7 @@ describe("session", () => {
         request: { kind: "login_input", ...login, message: "Code", placeholder: "code#state" },
       },
       { type: "window_request", id: "k1", request: key },
+      { type: "window_request", id: "k3", request: blank },
       {
         type: "window_request",
         id: "k2",

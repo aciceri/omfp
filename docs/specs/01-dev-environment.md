@@ -1,7 +1,5 @@
 # 01 — Development environment and versions
 
-AI-assisted macOS package notes by OpenAI Codex (GPT-6). Reasoning effort unavailable.
-
 The dev shell of the flake provides Bun and the tools the daemon and its tests use, plus Electron for the
 desktop shell (D-25), at least the version `ui/packages/desktop/package.json` pins even while nixpkgs trails it
 (`nix/electron.nix`). JavaScript dependencies come from `ui/bun.lock` through `bun2nix` (`ui/bun.nix`), so builds and

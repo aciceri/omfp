@@ -1,4 +1,4 @@
-/** L4: declared jobs in the window (UI-740..UI-748) over a fake client. */
+/** L4: declared jobs in the window (UI-740, UI-744, UI-748, UI-992..UI-995, UI-1780, UI-1781, UI-1784) over a fake client. */
 
 import { afterEach, describe, expect, test } from "bun:test";
 import { CallError, type CallMethod } from "@omfp/client";
@@ -11,16 +11,13 @@ import {
   DRAFT_THREAD,
   ERRORS,
   type InitApi,
-  OPEN_FILES,
-  OPEN_JOB,
   REVEAL_WIDGET,
   SELECTED_THREAD,
-  SUCCESSES,
   type WidgetComponent,
 } from "../../src/sdk/index.ts";
 import { strings } from "../../src/strings/index.ts";
 import type { WidgetRegistry } from "../../src/view/resolve.ts";
-import { DEFAULT_BINDINGS, jobView, runInfo, thread, workspace } from "../support/fixtures.ts";
+import { jobView, runInfo, thread, workspace } from "../support/fixtures.ts";
 import { renderWithHost, testHost } from "../support/host.tsx";
 
 afterEach(cleanup);
@@ -32,7 +29,6 @@ const stub =
 const registry: WidgetRegistry = new Map<string, WidgetComponent>([
   ["omfp:header", stub("header")],
   ["omfp:chat", stub("chat")],
-  ["omfp:jobs", stub("jobs")],
 ]);
 
 const COUNTS: JobCounts = { total: 3, manual: 1, schedule: 1, service: 1, running: 1, failing: 1, error: false };
@@ -148,8 +144,8 @@ describe("jobs in the left column", () => {
     ).toEqual(["error"]);
   });
 
-  // spec: UI-740, UI-741, UI-742, UI-092
-  test("expanded, a row per job (mark, name, state); pressing one reveals omfp:jobs on that job, a floating panel for another workspace", async () => {
+  // spec: UI-740, UI-092, UI-1780
+  test("expanded, a row per job (mark, name, state); pressing one without a thread does nothing", async () => {
     const test = setup();
     test.client.jobs("w1", {
       jobs: [
@@ -158,7 +154,6 @@ describe("jobs in the left column", () => {
         jobView("lint", {}, { lastRun: runInfo("r3", "lint", { status: "failed", exitCode: 1 }) }),
       ],
     });
-    test.client.jobs("w3", { jobs: [jobView("mail")] });
     test.flush();
     await press(test.user, inSection("w1", "jobs-toggle"));
     expect(inSection("w1", "jobs-toggle")?.getAttribute("aria-expanded")).toBe("true");
@@ -194,33 +189,29 @@ describe("jobs in the left column", () => {
         .getAttribute("title"),
     ).toBe("Ship it");
 
-    await press(test.user, within(rows[1] as HTMLElement).getByTestId("job-side-open"));
+    const open = within(rows[1] as HTMLElement).getByTestId("job-side-open");
+    expect(open.getAttribute("aria-disabled")).toBe("true");
+    await press(test.user, open);
     test.flush();
-    expect(test.host.window.get(OPEN_FILES).w1?.widgets).toEqual([{ reference: "omfp:jobs" }]);
-    expect(test.host.window.get(OPEN_JOB)).toMatchObject({ workspaceId: "w1", job: "watch" });
-    expect(screen.queryByTestId("floating-widget")).toBeNull();
-
-    await press(test.user, inSection("w3", "jobs-toggle"));
-    await press(test.user, within(jobRows("w3")[0] as HTMLElement).getByTestId("job-side-open"));
-    test.flush();
-    expect(test.host.window.get(OPEN_JOB)).toMatchObject({ workspaceId: "w3", job: "mail" });
-    const panel = screen.getByTestId("floating-widget");
-    expect(within(panel).getByTestId("floating-widget-title").textContent).toBe("Jobs · w3");
-    expect(within(panel).getByTestId("stub-jobs").textContent).toBe("w3");
-    await test.user.click(within(panel).getByTestId("floating-widget-close"));
-
-    // `:jobs` reveals omfp:jobs for the current workspace.
-    act(() => test.host.window.set(OPEN_FILES, {}));
-    act(() => {
-      test.host.commands.run("jobs");
-    });
-    test.flush();
-    expect(test.host.window.get(OPEN_FILES).w1?.widgets).toEqual([{ reference: "omfp:jobs" }]);
+    expect(test.host.window.get(SELECTED_THREAD)).toBe("t1");
     expect(test.host.window.get(REVEAL_WIDGET)).toBeUndefined();
   });
 
-  // spec: UI-740, UI-743
-  test("a job row's Run or Stop takes its state's place on hover and focus, through the calls of omfp:jobs; an error is a toast", async () => {
+  // spec: UI-1781
+  test("the expanded list says why the declarations are refused, above the jobs still declared", async () => {
+    const test = setup();
+    test.client.jobs("w1", { jobs: [jobView("deploy")], error: "jobs.a: unknown key" });
+    test.flush();
+    await press(test.user, inSection("w1", "jobs-toggle"));
+    const items = [...(inSection("w1", "jobs-list")?.children ?? [])];
+    expect(items.map((item) => item.getAttribute("data-job") ?? item.textContent)).toEqual([
+      "job declarations refused: jobs.a: unknown key",
+      "deploy",
+    ]);
+  });
+
+  // spec: UI-740
+  test("a job row's Run or Stop takes its state's place on hover and focus, through jobs.run and jobs.kill; an error is a toast", async () => {
     const test = setup();
     test.client.jobs("w1", {
       jobs: [
@@ -259,7 +250,7 @@ describe("jobs in the left column", () => {
     expect(test.host.window.get(ERRORS).map(({ text }) => text)).toEqual(["deploy is running (conflict)"]);
   });
 
-  // spec: UI-746, UI-992
+  // spec: UI-1784, UI-992
   test("a thread a job made says so in its row's tooltip where the column lists it, under Archived (N)", async () => {
     const test = setup();
     test.client.indexEvents({
@@ -298,7 +289,7 @@ describe("jobs in the left column", () => {
     expect([listed(), count()]).toEqual([["t1", "t2", "t3"], "2"]);
   });
 
-  // spec: UI-993, UI-994, UI-415
+  // spec: UI-993, UI-994, UI-415, UI-1780
   test("a job's row opens its newest thread next to Run, absent for a command job, and is current while one is selected", async () => {
     const test = setup();
     test.client.indexEvents({
@@ -338,6 +329,10 @@ describe("jobs in the left column", () => {
     expect(current()[0]).toEqual(["mail", true, "true"]);
     act(() => test.host.window.set(SELECTED_THREAD, "t1"));
     expect(current()[0]).toEqual(["mail", false, null]);
+    const row = within(mail as HTMLElement).getByTestId("job-side-open");
+    expect(row.hasAttribute("aria-disabled")).toBe(false);
+    await press(test.user, row);
+    expect(test.host.window.get(SELECTED_THREAD)).toBe("t4");
   });
 
   // spec: UI-995, UI-740
@@ -490,49 +485,6 @@ describe("closing a thread with its runs", () => {
     expect(dialog.textContent).toContain("Its agent started a subagent that still runs.");
     await test.user.click(within(dialog).getByTestId("close-runs-keep"));
     expect(test.client.callsTo("threads.delete")[1]?.params).toEqual({ threadId: "t1", jobs: "keep" });
-  });
-});
-
-describe("job commands", () => {
-  // spec: UI-745
-  test("job.run, job.kill, job.enable and job.disable act on the current workspace's job, completing its names", async () => {
-    const test = setup();
-    test.client.jobs("w1", {
-      jobs: [jobView("deploy"), jobView("watch", {}, { status: "running", run: runInfo("r4", "watch") })],
-    });
-    test.flush();
-    const run = test.host.commands.resolve("job-run");
-    expect(run?.id).toBe("job.run");
-    expect(run?.args?.([])).toEqual(["deploy", "watch"]);
-    expect(run?.args?.(["deploy"])).toEqual([]);
-    for (const [name, args] of [
-      ["job-run", ["deploy"]],
-      ["job-kill", ["watch"]],
-      ["job-enable", ["deploy"]],
-      ["job-disable", ["deploy"]],
-    ] as const) {
-      act(() => {
-        test.host.commands.run(name, args);
-      });
-    }
-    expect(
-      test.client.calls.filter((call) => call.method.startsWith("jobs.")).map((call) => [call.method, call.params]),
-    ).toEqual([
-      ["jobs.run", { workspaceId: "w1", job: "deploy" }],
-      ["jobs.kill", { jobId: "r4" }],
-      ["jobs.enable", { workspaceId: "w1", name: "deploy", enabled: true }],
-      ["jobs.enable", { workspaceId: "w1", name: "deploy", enabled: false }],
-    ]);
-    await act(async () => {
-      test.client.callsTo("jobs.run")[0]?.resolve(runInfo("r5", "deploy"));
-      await Promise.resolve();
-    });
-    expect(test.host.window.get(SUCCESSES).map((success) => success.text)).toEqual(["deploy started"]);
-    act(() => {
-      test.host.commands.run("job-run", []);
-    });
-    expect(test.host.window.get(ERRORS).map(({ text }) => text)).toEqual(["Name a job of the current workspace"]);
-    expect(DEFAULT_BINDINGS.filter((binding) => binding.command.startsWith("job."))).toEqual([]);
   });
 });
 

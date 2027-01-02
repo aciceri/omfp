@@ -945,17 +945,16 @@ describe("a fork's header", () => {
 });
 
 describe("a job's thread in the header", () => {
-  // spec: UI-746
-  test("a thread a job made says `job <name>` where a fork names its source, and reveals omfp:jobs", async () => {
+  // spec: UI-1784
+  test("a thread a job made says `job <name>` where a fork names its source, with nothing to press", async () => {
     const made = thread("t1", "mail · 2026-11-16 07:00", "w1", {
       provenance: { createdBy: { kind: "job", job: "mail" }, client: "omfp-daemon" },
     });
     const test = setup(made);
     const mark = within(await openMore(test.user)).getByTestId("thread-job");
     expect(mark.textContent).toBe("job mail");
-    expect(mark.getAttribute("aria-label")).toBe("Made by job mail: show the jobs");
-    await test.user.click(mark);
-    expect(test.host.window.get(REVEAL_WIDGET)).toMatchObject({ reference: "omfp:jobs", workspaceId: "w1" });
+    expect(within(mark).getByTitle("Made by job mail").textContent).toBe("job mail");
+    expect([mark.tagName, within(mark).queryAllByRole("button").length]).toEqual(["SPAN", 0]);
     cleanup();
     const plain = setup();
     await openMore(plain.user);

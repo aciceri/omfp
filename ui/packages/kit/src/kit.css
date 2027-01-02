@@ -3114,6 +3114,10 @@
     text-align: start;
   }
 
+  .omfp-nested-row__select[aria-disabled="true"] {
+    cursor: default;
+  }
+
   .omfp-thread[data-unread] .omfp-row__title {
     font-weight: var(--omfp-fw-strong);
   }
@@ -3269,7 +3273,12 @@
     display: none;
   }
 
+  /* Its text wraps and keeps its line breaks: a hint may be an error of several lines. */
   .omfp-hint-row {
+    block-size: auto;
+    min-block-size: var(--omfp-row-h);
+    overflow-wrap: anywhere;
+    white-space: pre-line;
     font-size: var(--omfp-fs-xs);
     color: var(--omfp-on-surface-variant);
     cursor: default;

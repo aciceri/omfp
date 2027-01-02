@@ -68,7 +68,7 @@ export interface RevealedWidgetProps extends FloatingWidgetsProps {
  * holds it: a closable tab of the view's `main` slot (with the open files, window-local per workspace, UI-373), else,
  * in a view without a `main` slot, a floating panel of this window only (`views.json` is not written); closing it
  * drops the request. A request for another workspace than the current one always floats, its widget given that
- * workspace as its `workspaceId` prop (UI-741). While a `tabs` container holds the widget, the request waits for the
+ * workspace as its `workspaceId` prop (UI-1782). While a `tabs` container holds the widget, the request waits for the
  * innermost one to select its tab and drop it: the containers show and select their tabs level by level, one inside a
  * tab not selected or a declared tab this window closed running only once that tab shows (UI-274, UI-1132). A request
  * the shown view held is dropped once it no longer holds it (another view shows), so it never floats there. A request
@@ -89,7 +89,7 @@ export function RevealedWidget({
   const workspaces = useWorkspaces();
   const other =
     request?.workspaceId !== undefined && request.workspaceId !== workspaceId ? request.workspaceId : undefined;
-  // The other workspace's views: its declared widgets (the flavor's `omfp:jobs` among them) resolve against them.
+  // The other workspace's views: its declared widgets (the flavor's among them) resolve against them.
   const otherViews = useViews(other);
   // With an `instance`, only the node of that instance holds it (UI-1105).
   const target = request === undefined || other !== undefined ? undefined : request;

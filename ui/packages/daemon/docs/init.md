@@ -114,6 +114,6 @@ const thread = await ctx.call("threads.create", {
   title: "Flaky tests",
   prompt: "Find which tests failed in the last three CI runs and why.",
 });
-await ctx.call("views.mount", { workspaceId: ctx.omfp.workspaceId, id: "ci", widget: "omfp:jobs" });
+await ctx.call("views.mount", { workspaceId: ctx.omfp.workspaceId, id: "ci", widget: "omfp:activity" });
 return thread.id;
 ```

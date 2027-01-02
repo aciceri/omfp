@@ -192,7 +192,7 @@ export const AUTH_REVISION = windowKey<number>("authRevision", 0);
 
 /** A request to show a built-in widget (UI-274): the frame selects the tab holding `reference` in the current view,
  * else floats it in a panel of this window; `nonce` tells one request from the next. With `workspaceId` of another
- * workspace than the current one, it floats `reference { workspaceId }` (UI-741). With `instance`, only the node of
+ * workspace than the current one, it floats `reference { workspaceId }` (UI-1782). With `instance`, only the node of
  * `reference` whose `instance` prop is `instance` answers, and a tab or panel the reveal opens renders
  * `reference { instance }` (UI-1105). */
 export interface RevealRequest {
@@ -222,18 +222,6 @@ export interface CloseRequest {
 }
 
 export const CLOSE_THREAD = windowKey<CloseRequest | undefined>("closeThread", undefined);
-
-/**
- * A request to open a declared job's row (its runs) in `omfp:jobs` showing `workspaceId` (UI-742); reveal `omfp:jobs`
- * with it to show it. `nonce` tells one request from the next.
- */
-export interface OpenJobRequest {
-  readonly workspaceId: string;
-  readonly job: string;
-  readonly nonce: number;
-}
-
-export const OPEN_JOB = windowKey<OpenJobRequest | undefined>("openJob", undefined);
 
 /**
  * A request to show background job `jobId` of thread `threadId` in `omfp:background` (UI-1072): once that thread's

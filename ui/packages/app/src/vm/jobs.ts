@@ -1,6 +1,6 @@
 /**
- * Declared jobs in the window (UI-740..UI-748): the left column's job marks and job rows, the rows and runs of
- * `omfp:jobs`, the job a thread was made by, and the init files' run events, as data the components render.
+ * Declared jobs in the window (UI-740, UI-748, UI-1780..UI-1784): the left column's job marks and job rows, a job and a run
+ * as rows for widgets, the job a thread was made by, and the init files' run events, as data the components render.
  */
 
 import type { ThreadState as MarkState } from "@omfp/kit";
@@ -109,7 +109,7 @@ export function runMark(status: JobRunStatus): MarkState | "done" {
   }
 }
 
-/** One row of `omfp:jobs` (UI-742, UI-743). */
+/** A declared job as a widget's row (UI-1783). */
 export interface JobRow {
   readonly name: string;
   readonly description: string | undefined;
@@ -255,7 +255,7 @@ export function startedByText(
   }
 }
 
-/** One run under an expanded row of `omfp:jobs` (UI-743). */
+/** A job's run as a widget's row (UI-1783). */
 export interface RunRow {
   readonly id: string;
   /** What started it, and who asked. */

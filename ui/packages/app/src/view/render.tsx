@@ -217,7 +217,7 @@ function Node({ tree, path, scope }: { tree: LayoutTree; path: string; scope: Sc
  * Selects the tab whose subtree holds the widget of the window's latest reveal request (UI-274), when it arrives (with
  * an `instance`, the tab holding that instance's node, UI-1105); a
  * declared tab this window closed shows again first (UI-1132), unless the request names another workspace than the
- * view's (`workspaceId`), whose widget floats instead (UI-741). `tabs` are the container's own children with their tab
+ * view's (`workspaceId`), whose widget floats instead (UI-1782). `tabs` are the container's own children with their tab
  * ids, `show` shows hidden ones again. The request stays until the innermost container holding the widget selected its
  * tab, which then drops it: a container inside a tab not selected (its effects paused) or hidden (not mounted) selects
  * its own once the outer one showed it, so every tab around the widget ends up selected. On a `phone` the cells shown
@@ -278,7 +278,7 @@ function useRevealCell(
     if (request === undefined || index === -1) {
       return;
     }
-    // Another workspace's request floats (UI-741): a cell here with the same widget is not what it asks for.
+    // Another workspace's request floats (UI-1782): a cell here with the same widget is not what it asks for.
     if (target !== undefined && ours) {
       latest.current(target);
     }
@@ -290,7 +290,7 @@ function useRevealCell(
 
 /**
  * Shows the view's collapsed side panel when the window's latest reveal request names a widget it holds (UI-1001), so
- * the header's background badge or `:jobs` show what they reveal.
+ * the header's background badge shows what it reveals.
  */
 function useRevealSide(
   tree: Exclude<LayoutTree, { kind: "widget" }>,

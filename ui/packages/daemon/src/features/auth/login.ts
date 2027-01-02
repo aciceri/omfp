@@ -1,13 +1,13 @@
 /**
  * `auth.login` (PRT-130..PRT-132, DMN-1716, DMN-221, DMN-222, DMN-290, DMN-940): runs a provider's pi-ai OAuth flow
  * in the daemon, or asks for the API key of a provider without one, and stores the credential in omfp's `auth.json`.
- * The key goes nowhere else (PRT-638); a text may stay empty (PRT-640). The flow reaches one window as `login_*` window requests —
- * the page to open (`login_url`), progress (`login_progress`), text to paste (`login_input`, answered with
- * `windows.answer`, retired by `login_input_closed` if the callback wins, PRT-627) — and every window sees it on
- * the `index` topic's `login`, including the provider's sign-in notice (PRT-629). A choice with a default takes it
- * without asking (DMN-1711). One login runs at a time: a new
- * `auth.login`, `auth.login_cancel`, closing the window that shows it or the daemon stopping cancel it, and the cancelled
- * call fails with `conflict`.
+ * The key goes nowhere else (PRT-638), and reaches the provider as typed (DMN-1724). The flow reaches one window as
+ * `login_*` window requests — the page to open (`login_url`), progress (`login_progress`), text to paste
+ * (`login_input`, answered with `windows.answer`, retired by `login_input_closed` if the callback wins, PRT-627) — and
+ * every window sees it on the `index` topic's `login`, including the provider's sign-in notice (PRT-629). A choice
+ * with a default takes it without asking (DMN-1711). One login runs at a time: a new `auth.login`,
+ * `auth.login_cancel`, closing the window that shows it or the daemon stopping cancel it, and the cancelled call fails
+ * with `conflict`.
  */
 
 import type { AuthEvent, AuthInteraction, AuthPrompt, AuthType, Provider } from "@earendil-works/pi-ai";
@@ -42,6 +42,15 @@ export function loginMethods(models: ModelRuntime): Map<string, LoginMethod> {
   });
   const keyed = ([, { type }]: [string, LoginMethod]) => type === "api_key";
   return new Map([...methods.filter((entry) => !keyed(entry)), ...methods.filter(keyed)]);
+}
+
+/** pi's plain text questions that take an empty answer say so in their words; it has no field for it (PRT-640). */
+const TAKES_BLANK = /\bblank\b|\bpress enter\b/i;
+
+/** `key` as pi's `auth.json` has to hold it to mean just that: there `$NAME` is a variable and `!…` a command. */
+function literalKey(key: string): string {
+  const escaped = key.replaceAll("$", () => "$$");
+  return escaped.startsWith("!") ? `$${escaped}` : escaped;
 }
 
 /** The running login. */
@@ -184,6 +193,7 @@ export class Logins {
             ? `${prompt.message} (${prompt.options.map((option) => `${option.id}: ${option.label}`).join(", ")})`
             : prompt.message;
         const placeholder = prompt.type === "select" ? null : (prompt.placeholder ?? null);
+        const optional = prompt.type === "text" && TAKES_BLANK.test(prompt.message);
         const flowSignal = running.abort.signal;
         const signal = prompt.signal === undefined ? flowSignal : AbortSignal.any([flowSignal, prompt.signal]);
         const answer = await this.k.windows
@@ -195,8 +205,7 @@ export class Logins {
               name,
               message,
               placeholder,
-              // Pi takes an empty text for some questions ("blank for github.com"), never an empty key, code or choice.
-              ...(prompt.type === "text" ? { optional: true } : {}),
+              ...(optional ? { optional: true } : {}),
               ...(prompt.type === "secret" ? { secret: true } : {}),
             },
             {
@@ -210,13 +219,15 @@ export class Logins {
             prompt.signal?.throwIfAborted();
             return null;
           });
-        const value = answer?.kind === "login_input" ? (answer.value ?? null) : null;
+        // The kernel checks an answer's kind only.
+        const value = answer?.kind === "login_input" && typeof answer.value === "string" ? answer.value : null;
         if (value === null) {
           // No answer, `null` or a closed window cancel the login (DMN-221).
           if (this.#running === running) this.cancel();
           throw new Error("login cancelled");
         }
-        return value;
+        if (!optional && value.trim() === "") throw new Error(`the login needs an answer to "${message}"`);
+        return prompt.type === "secret" ? literalKey(value) : value;
       },
     };
   }

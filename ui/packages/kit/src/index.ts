@@ -49,6 +49,7 @@ export {
   type RadioProps,
 } from "./choice.tsx";
 export { cx } from "./class.ts";
+export { type CodeAction, CodeActionScope, CodeBlock, type CodeBlockProps } from "./code-block.tsx";
 export {
   type Key,
   ListBox,

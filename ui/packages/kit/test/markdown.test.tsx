@@ -1,6 +1,16 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { cleanup, render, screen } from "@testing-library/react";
-import { Code, Markdown, type MarkdownThreadLinkProps, threadLinkId, threadLinkUrl } from "../src/index.ts";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
+import {
+  Code,
+  type CodeAction,
+  CodeActionScope,
+  CodeBlock,
+  Markdown,
+  type MarkdownThreadLinkProps,
+  threadLinkId,
+  threadLinkUrl,
+} from "../src/index.ts";
 
 afterEach(cleanup);
 
@@ -103,6 +113,79 @@ function ThreadProbe({ threadId, bare, children }: MarkdownThreadLinkProps) {
     </span>
   );
 }
+
+describe("what a window offers for a block of code", () => {
+  /** The texts the blocks of `content` offer, in order: each gets a button that takes its own. */
+  function offered(content: ReactNode): string[] {
+    const taken: string[] = [];
+    render(
+      <CodeActionScope value={(text) => <button type="button" aria-label="Take" onClick={() => taken.push(text())} />}>
+        {content}
+      </CodeActionScope>,
+    );
+    for (const button of screen.queryAllByRole("button", { name: "Take" })) {
+      fireEvent.click(button);
+    }
+    return taken;
+  }
+
+  // spec: UI-2198
+  test("stands in every block with that block's own text, without its last line break", () => {
+    expect(
+      offered(
+        <>
+          <Markdown text={"Run `just check`, then:\n\n```sh\njust check\n\ngit push\n```\n\n    an indented one"} />
+          <Code block language="ts" code="const a = 1;" />
+          <Code code="inline" />
+        </>,
+      ),
+    ).toEqual(["just check\n\ngit push", "an indented one", "const a = 1;"]);
+  });
+
+  // spec: UI-2198
+  test("takes the whole text where the block shows a part of it, as it is when pressed", () => {
+    let output = "";
+    const content = (
+      <>
+        <Code block code="line 9" source={"line 1\nline 9\n"} />
+        <CodeBlock text={() => output}>
+          <code>colored</code>
+        </CodeBlock>
+      </>
+    );
+    output = "plain\n\n";
+    expect(offered(content)).toEqual(["line 1\nline 9", "plain\n"]);
+  });
+
+  // spec: UI-2198
+  test("is drawn once while a reply is written, and takes what the block holds by then", () => {
+    let drawn = 0;
+    const taken: string[] = [];
+    const action: CodeAction = (text) => {
+      drawn += 1;
+      return <button type="button" aria-label="Take" onClick={() => taken.push(text())} />;
+    };
+    const reply = (text: string) => (
+      <CodeActionScope value={action}>
+        <Markdown text={text} />
+      </CodeActionScope>
+    );
+    const { rerender } = render(reply("```sh\njust"));
+    rerender(reply("```sh\njust check\ngit"));
+    rerender(reply("```sh\njust check\ngit push\n```\n\nDone."));
+    fireEvent.click(screen.getByRole("button", { name: "Take" }));
+    expect([drawn, taken]).toEqual([1, ["just check\ngit push"]]);
+  });
+
+  // spec: UI-2198
+  test("adds nothing to what the block reads, and without it a block is its code alone", () => {
+    render(<Code block language="ts" code="const a = 1;" data-testid="alone" />);
+    expect(screen.getByTestId("alone").children).toHaveLength(1);
+    offered(<Code block language="ts" code="const a = 1;" data-testid="block" />);
+    expect(screen.getByTestId("block").textContent).toBe("const a = 1;");
+    expect(screen.getByTestId("block").firstElementChild?.tagName).toBe("CODE");
+  });
+});
 
 describe("thread links", () => {
   // spec: UI-045

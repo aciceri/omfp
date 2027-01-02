@@ -5,6 +5,7 @@
  */
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "./button.tsx";
+import { CodeBlock } from "./code-block.tsx";
 import type { ThemeVariables } from "./mermaid/render.ts";
 import { cssColorReader } from "./theme-colors.ts";
 import { watchTheme } from "./theme-watch.ts";
@@ -134,9 +135,9 @@ export function MermaidDiagram({ source }: MermaidDiagramProps): ReactNode {
       data-state={drawing === undefined ? "drawing" : svg === undefined ? "failed" : "drawn"}
     >
       {shown === undefined ? (
-        <pre className="omfp-code omfp-code--block" data-lang="mermaid">
+        <CodeBlock text={() => source} language="mermaid">
           <code className="language-mermaid">{source}</code>
-        </pre>
+        </CodeBlock>
       ) : (
         <div
           ref={drawingRef}

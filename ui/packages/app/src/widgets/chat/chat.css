@@ -658,11 +658,18 @@
     overflow-y: auto;
   }
 
-  .omfp-bounded[data-cut="true"] > .omfp-bounded__body {
+  .omfp-bounded[data-cut="true"]:not([data-tail="true"]) > .omfp-bounded__body {
     mask-image: linear-gradient(to bottom, var(--omfp-on-surface) 80%, transparent);
   }
 
-  .omfp-bounded[data-cut="true"][data-tail="true"] > .omfp-bounded__body {
+  /* A body that scrolls keeps the button that copies it in view (UI-2198). */
+  .omfp-bounded:is([data-live="true"], [data-expanded="true"]) .omfp-code__action {
+    position: sticky;
+    inset-block-start: var(--omfp-s1);
+  }
+
+  /* Only the text fades, not that button at its top. */
+  .omfp-bounded[data-cut="true"][data-tail="true"] > .omfp-bounded__body > .omfp-code--block > code {
     mask-image: linear-gradient(to top, var(--omfp-on-surface) 80%, transparent);
   }
 

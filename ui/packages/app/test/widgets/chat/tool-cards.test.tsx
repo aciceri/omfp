@@ -13,6 +13,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import userEvent from "@testing-library/user-event";
 import { type ReactNode, useState } from "react";
 import { findRule, parseCss } from "../../../../kit/test/support/css.ts";
+import { CodeCopying } from "../../../src/sdk/copy-code.tsx";
 import { type OmfpHost, OPEN_FILES, SELECTED_THREAD, strings } from "../../../src/sdk/index.ts";
 import { type CardStatus, type ToolCard, toolCard } from "../../../src/vm/tool.ts";
 import type { SubagentRun } from "../../../src/vm/tool-view.ts";
@@ -579,6 +580,45 @@ describe("bounded bodies", () => {
     expect(byTestId(live, "tool-output").textContent).toBe(output);
     expect(byTestId(live, "tool-earlier").textContent).toBe("… 18 earlier lines");
     expect(within(live).queryByTestId("tool-more")).toBeNull();
+  });
+
+  // spec: UI-2198, UI-935
+  test("Copy takes the whole of a command, its output and a file, not the lines shown, and no colors", async () => {
+    const copied = async (call: ToolCard) => {
+      renderWithHost(
+        <CodeCopying>
+          <ToolCardView threadId="t1" cardKey={call.toolCallId} card={call} />
+        </CodeCopying>,
+        threadHost(),
+      );
+      const element = screen.getByTestId("tool-card");
+      if (element.querySelector("[aria-expanded=false]") !== null) {
+        await userEvent.click(within(element).getByTestId("toggle"));
+      }
+      const taken: string[] = [];
+      for (const button of within(element).getAllByRole("button", { name: "Copy snippet" })) {
+        await userEvent.click(button);
+        taken.push(await navigator.clipboard.readText());
+      }
+      cleanup();
+      return taken;
+    };
+    const bash: ToolCard["view"] = {
+      kind: "bash",
+      command: numbered(20),
+      cwd: undefined,
+      output: `\u001b[31mfailed\u001b[0m\n${numbered(30)}`,
+      exitCode: 1,
+      background: undefined,
+    };
+    expect(await copied({ ...card("bash_tool_call", "call_bash_1"), view: bash })).toEqual([
+      numbered(20).trimEnd(),
+      `failed\n${numbered(30).trimEnd()}`,
+    ]);
+    const read = card("read_tool_calls", "call_read_1");
+    expect(await copied({ ...read, view: { ...read.view, content: numbered(15) } as ToolCard["view"] })).toEqual([
+      numbered(15).trimEnd(),
+    ]);
   });
 
   // spec: UI-935, UI-055

@@ -24,6 +24,9 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Added
 
+- One tap copies a block of code. Commands and code in a reply, and the command, output or file of a tool card, have
+  a copy button in their corner, on phones and desktops. It takes the whole text, also where a card shows only a part
+  of it, and leaves out the last line break, so a command pasted into a terminal waits for you to run it.
 - Search and jump to workspaces directly from the command palette (`Ctrl+K` / `Cmd+K`) by workspace name, folder name,
   or `workspace` / `workspaces` / `ws` keywords, or browse them on the new **Workspaces** filter shelf. Choosing a
   workspace opens its latest active chat, or starts a new draft in that workspace when it has no active chats.

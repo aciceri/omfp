@@ -1457,11 +1457,12 @@
     font-family: var(--omfp-font-code);
   }
 
-  /* Scroll only the text: the frame and language remain anchored (UI-166). Keep a lane below the last line for
-     overlay scrollbars, including their expanded hover state; scrollbar-gutter does not reserve overlay space. */
+  /* Scroll only the text: the frame, the language and the action remain anchored (UI-166). Keep a lane below the last
+     line for overlay scrollbars, including their expanded hover state; scrollbar-gutter does not reserve overlay
+     space. */
   .omfp-code--block > code {
     display: block;
-    flex: 1 1 auto;
+    grid-area: 1 / 1 / -1 / -1;
     min-block-size: 0;
     overflow: auto;
     padding: 0 0 max(var(--omfp-scrollbar-clearance), var(--omfp-s3));
@@ -1483,12 +1484,13 @@
   }
 
   .omfp-code--block {
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template: minmax(var(--omfp-ctl-h-sm), auto) minmax(0, 1fr) / minmax(0, 1fr) auto;
     min-inline-size: 0;
+    min-block-size: 0;
     margin: 0;
     padding: var(--omfp-s3) var(--omfp-s4);
-    overflow: hidden;
+    overflow: clip;
     border: var(--omfp-bw) solid var(--omfp-rule);
     border-inline-start: 2px solid var(--omfp-primary);
     border-radius: var(--omfp-r-card);
@@ -1501,11 +1503,41 @@
 
   .omfp-code--block[data-lang]::before {
     content: attr(data-lang);
-    flex: none;
-    align-self: flex-end;
-    padding: 0 var(--omfp-s2) var(--omfp-s1);
+    place-self: center end;
+    padding: 0 var(--omfp-s2);
     font-size: var(--omfp-fs-2xs);
     color: var(--omfp-on-surface-variant);
+  }
+
+  .omfp-code--block[data-lang] > code {
+    grid-row-start: 2;
+  }
+
+  /* What the window offers for the code (UI-2198): beside the language, or else over the end of the first line, which
+     scrolls out from under it. */
+  .omfp-code__action {
+    grid-area: 1 / 2 / -1;
+    position: relative;
+    align-self: start;
+    border-radius: var(--omfp-r-ctl);
+    background: var(--omfp-code-bg);
+    box-shadow: 0 0 var(--omfp-s1) var(--omfp-s1) var(--omfp-code-bg);
+  }
+
+  .omfp-code--block:not([data-lang]) > code:has(+ .omfp-code__action) {
+    padding-inline-end: calc(var(--omfp-ctl-h-sm) + var(--omfp-s2));
+  }
+
+  /* Touch screens: the small button takes a whole fingertip, reaching inwards, where the block does not cut it. */
+  @media (pointer: coarse) {
+    .omfp-code__action > .omfp-button::after {
+      content: "";
+      position: absolute;
+      inset-block-start: 0;
+      inset-inline-end: 0;
+      inline-size: var(--omfp-touch);
+      block-size: var(--omfp-touch);
+    }
   }
 
   .omfp-log {

@@ -724,6 +724,8 @@ export const shell = {
   /** Copying and exporting a conversation (UI-790, UI-791, UI-793). */
   conversation: {
     copy: "Copy conversation",
+    code: "Copy snippet",
+    copiedCode: "Copied the snippet",
     export: "Export",
     copied: "Copied the conversation",
     copiedMessage: "Copied the message",

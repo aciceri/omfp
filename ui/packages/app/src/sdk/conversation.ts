@@ -21,6 +21,8 @@ const text = strings.shell.conversation;
 const OBJECT_URL_MS = 60_000;
 
 export interface ConversationActions {
+  /** UI-2198. The text of a block of code, confirmed by its button; nothing while it has none. */
+  copyCode(code: string, confirm: () => void): Promise<void>;
   /** Copies the conversation of `threadId` as Markdown. */
   copy(threadId: string): Promise<void>;
   /** Copies one message (`messageView`) as Markdown, without its heading. */
@@ -85,6 +87,18 @@ export function conversationActions(host: OmfpHost): ConversationActions {
       (error: unknown) => reportError(host, error),
     );
   return {
+    copyCode: async (code, confirm) => {
+      if (code === "") return;
+      try {
+        // In the press itself: WebKit allows the write only there.
+        await navigator.clipboard.writeText(code);
+      } catch (error) {
+        return reportError(host, error);
+      }
+      confirm();
+      host.announcer.announce(text.copiedCode);
+      host.notices.remember("success", text.copiedCode);
+    },
     copy: (threadId) =>
       attempt(async () => {
         // Before any await: Safari allows the write only during the user's gesture, while the text may wait for the

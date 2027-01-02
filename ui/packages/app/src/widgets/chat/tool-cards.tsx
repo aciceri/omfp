@@ -11,6 +11,8 @@ import {
   BoxRule,
   Button,
   Code,
+  CodeActionScope,
+  CodeBlock,
   Diff,
   type DiffLine,
   languageOfPath,
@@ -156,13 +158,14 @@ function Subject({ children }: { children: ReactNode }): ReactNode {
 /** Command output with its ANSI colors and attributes as theme classes; bounded, its preview its last lines (UI-935). */
 function AnsiOutput({ output, live }: { output: string; live: boolean }): ReactNode {
   const lines = useMemo(() => ansiLines(output), [output]);
+  const plain = () => lines.map((runs) => runs.map((run) => run.text).join("")).join("\n");
   return (
     <BoundedBody
       total={lines.length}
       live={live}
       cut={bodyCut(lines.length, BODY_LINES, "tail")}
       render={(start, end) => (
-        <pre className="omfp-code omfp-code--block" data-testid="tool-output">
+        <CodeBlock text={plain} data-testid="tool-output">
           <code>
             {lines.slice(start, end).map((runs, offset) => {
               const line = start + offset;
@@ -184,7 +187,7 @@ function AnsiOutput({ output, live }: { output: string; live: boolean }): ReactN
             })}
             {end === lines.length && output.endsWith("\n") && "\n"}
           </code>
-        </pre>
+        </CodeBlock>
       )}
     />
   );
@@ -216,6 +219,7 @@ function BoundedCode({
       render={(start, end) => (
         <Code
           code={start === 0 && end === lines.length ? code : lines.slice(start, end).join("\n")}
+          source={code}
           block
           language={language}
           data-testid={testId}
@@ -682,7 +686,8 @@ function CardCancel({ title }: { title: string }): ReactNode {
 
 /**
  * An `ast_grep` file's matches (UI-916): each match's first line opens the file there, its code is highlighted in the
- * file's language, its metavariable captures under it. A long list shows its first matches (UI-935).
+ * file's language, its metavariable captures under it. A long list shows its first matches (UI-935). A line of code each,
+ * they come without the window's offers for a block of code (UI-2198).
  */
 function Matches({ path, matches }: { path: string; matches: readonly AstMatch[] }): ReactNode {
   const language = languageOfPath(path);
@@ -700,7 +705,9 @@ function Matches({ path, matches }: { path: string; matches: readonly AstMatch[]
               <LineLink path={path} line={match.line} data-testid="tool-match-line">
                 {match.line}
               </LineLink>
-              <Code code={match.code} block language={language} data-testid="tool-match-code" />
+              <CodeActionScope value={undefined}>
+                <Code code={match.code} block language={language} data-testid="tool-match-code" />
+              </CodeActionScope>
               {match.captures !== undefined && (
                 <p className="omfp-tool-card__meta omfp-tool-card__captures" data-testid="tool-match-captures">
                   {match.captures}

@@ -15,6 +15,7 @@ import ReactMarkdown, {
 } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { cx } from "./class.ts";
+import { CodeBlock } from "./code-block.tsx";
 import { Highlighted } from "./highlight.tsx";
 import { remarkMath } from "./math/syntax.ts";
 import { MathFormula } from "./math.tsx";
@@ -82,19 +83,20 @@ function remarkClosedFences(this: {
 
 /** A fenced code block, highlighted (UI-090); a closed `mermaid` block is drawn instead (UI-981), a closed `math` fence
  * or `$$` block typeset (UI-850). */
-function FencedBlock({ node, className, ...props }: ComponentProps<"pre"> & ExtraProps) {
+function FencedBlock({ node, ...props }: ComponentProps<"pre"> & ExtraProps) {
   const fence = fenceLanguage(node);
   const language = fence?.toLowerCase() ?? "";
   const code = node?.children[0];
+  const text = () =>
+    code?.type === "element" ? code.children.map((child) => (child.type === "text" ? child.value : "")).join("") : "";
   if (DRAWN_FENCES[language] === true && code?.type === "element" && code.properties["data-fence-closed"] === true) {
-    const text = code.children.map((child) => (child.type === "text" ? child.value : "")).join("");
-    const source = text.replace(/\n$/, "");
+    const source = text().replace(/\n$/, "");
     if (language === "math") {
       return <MathFormula source={source} display />;
     }
     return <MermaidDiagram source={source} />;
   }
-  return <pre {...props} className={cx("omfp-code omfp-code--block", className)} data-lang={fence} />;
+  return <CodeBlock {...props} text={text} language={fence} />;
 }
 
 /**
@@ -333,18 +335,19 @@ export interface CodeProps extends Omit<HTMLAttributes<HTMLElement>, "children">
   block?: boolean;
   /** Highlights a block as this language (a name, alias or file extension, UI-090); plain text when unknown. */
   language?: string | undefined;
+  /** The whole text a block shows a part of, for what the window offers for it (UI-2198); `code` by default. */
+  source?: string | undefined;
 }
 
-/** Monospace code (UI-166), inline or as a block; a block names its language in its top-right corner
- * (`data-lang`, drawn by kit.css). */
-export function Code({ code, block = false, language, className, ...props }: CodeProps) {
+/** Monospace code (UI-166), inline or as a {@link CodeBlock}. */
+export function Code({ code, block = false, language, source = code, className, ...props }: CodeProps) {
   if (block) {
     return (
-      <pre {...props} className={cx("omfp-code omfp-code--block", className)} data-lang={language}>
+      <CodeBlock {...props} className={className} text={() => source} language={language}>
         <code>
           <Highlighted code={code} language={language} />
         </code>
-      </pre>
+      </CodeBlock>
     );
   }
   return (

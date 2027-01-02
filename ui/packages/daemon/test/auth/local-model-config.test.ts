@@ -3,7 +3,13 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type AvailableModels, type ThreadSummary, threadTopic, type WorkspaceList } from "@omfp/protocol";
+import {
+  type AuthProviders,
+  type AvailableModels,
+  type ThreadSummary,
+  threadTopic,
+  type WorkspaceList,
+} from "@omfp/protocol";
 import { FakeLlm } from "../fake-llm/server.ts";
 import { RawSocket, resultOf, type TestDaemon, testDaemon, testDaemonPaths } from "../kernel/support.ts";
 
@@ -28,7 +34,7 @@ async function promptReply(socket: RawSocket, threadId: string, text: string): P
     .join("");
 }
 
-// spec: DMN-1690, DMN-1691
+// spec: DMN-1690, DMN-1691, PRT-637
 test("only user init supplies local models to the daemon catalog and real thread workers", async () => {
   const provider = "example-local";
   const workspaceProvider = "workspace-only";
@@ -57,6 +63,7 @@ test("only user init supplies local models to the daemon catalog and real thread
       userInit,
       `export default (ctx) => {
         ctx.models.defineProvider(${JSON.stringify(provider)}, ${JSON.stringify({ baseUrl: llm.baseUrl, models })});
+        ctx.models.defineProvider("example-keyed", ${JSON.stringify({ baseUrl: llm.baseUrl, apiKeyEnv: "OMFP_TEST_UNSET_KEY", models: [defaultModel] })});
         ctx.methods.define("probe.user_init_loaded", () => true);
       };`,
     );
@@ -97,6 +104,10 @@ test("only user init supplies local models to the daemon catalog and real thread
     for (const method of ["probe.user_init_loaded", "probe.workspace_init_attempted"]) {
       expect(resultOf(await socket.request("workspace.call", { workspaceId: workspace.id, method }))).toBe(true);
     }
+    // A server declared without a key has nothing to log in to.
+    const { providers } = resultOf(await socket.request("auth.providers", {})) as AuthProviders;
+    expect(providers.find(({ id }) => id === "example-keyed")).toMatchObject({ authenticated: false });
+    expect(providers.some(({ id }) => id === provider)).toBe(false);
     const auth = resultOf(await socket.request("auth.models", {})) as AvailableModels;
     expect(auth.models.filter((model) => model.provider === provider)).toEqual(expected);
     expect(auth.models.some((model) => model.provider === workspaceProvider)).toBe(false);

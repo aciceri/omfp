@@ -13,8 +13,10 @@
 import type { AuthEvent, AuthInteraction, AuthPrompt, AuthType, Provider } from "@earendil-works/pi-ai";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { LoggedIn, LoginActivity, WindowRequest } from "@omfp/protocol";
+import type { DeclaredModelProvider } from "../../contracts.ts";
 import type { CallContext, KernelContext } from "../../kernel/context.ts";
 import { RpcFailure } from "../../rpc.ts";
+import { modelDeclarationsReady } from "./models.ts";
 
 /** How long a login and each of its `login_input`s may take. */
 const LOGIN_TIMEOUT_MS = 10 * 60_000;
@@ -34,10 +36,17 @@ function loginMethod({ name, auth: { oauth, apiKey } }: Provider): LoginMethod |
   return apiKey?.login === undefined ? undefined : { type: "api_key", name, keyName: apiKey.name };
 }
 
-/** The providers omfp can log in to, in pi's order, the ones with OAuth first (PRT-637). */
-export function loginMethods(models: ModelRuntime): Map<string, LoginMethod> {
+/**
+ * The providers omfp can log in to, in pi's order, the ones with OAuth first (PRT-637). A server `declared` without a
+ * key needs none: pi holds a placeholder for it.
+ */
+export function loginMethods(
+  models: ModelRuntime,
+  declared: readonly DeclaredModelProvider[] = [],
+): Map<string, LoginMethod> {
+  const keyless = new Set(declared.filter(({ apiKeyEnv }) => apiKeyEnv === undefined).map(({ id }) => id));
   const methods = models.getProviders().flatMap((provider): [string, LoginMethod][] => {
-    const method = loginMethod(provider);
+    const method = keyless.has(provider.id) ? undefined : loginMethod(provider);
     return method === undefined ? [] : [[provider.id, method]];
   });
   const keyed = ([, { type }]: [string, LoginMethod]) => type === "api_key";
@@ -98,8 +107,9 @@ export class Logins {
   }
 
   async login(providerId: string, call: CallContext): Promise<LoggedIn> {
+    await modelDeclarationsReady(this.k, call.principal);
     const models = await this.runtime();
-    const methods = loginMethods(models);
+    const methods = loginMethods(models, this.k.user.registry.modelProviders);
     const method = methods.get(providerId);
     if (method === undefined) {
       const known = [...methods.keys()].join(", ");

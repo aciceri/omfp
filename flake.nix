@@ -1,11 +1,15 @@
 {
   description = "omfp: web and desktop GUI for coding agents (TypeScript daemon on the pi SDK, Electron desktop shell)";
 
-  # ENV-034: the project's binary cache (CI pushes the dev shell and the packages); Nix asks before using it.
+  # ENV-085: the project's binary cache (CI pushes the dev shell and the packages); Nix asks before using it. The cache
+  # has nix-community's as its upstream: a path that one holds is not stored again, omfp.cachix.org answers with
+  # nix-community's entry and signature. So both keys are named, as `cachix use omfp` names them; with the first alone
+  # Nix ignores every such path ("not signed by any of the keys in 'trusted-public-keys'") and builds it.
   nixConfig = {
     extra-substituters = [ "https://omfp.cachix.org" ];
     extra-trusted-public-keys = [
       "omfp.cachix.org-1:WcxTiZMXSYmi9k6fxowUuIMmszu9aWymk2djl9kXjHc="
+      "nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs="
     ];
   };
 
@@ -54,8 +58,9 @@
         }:
         let
           pkgs = import inputs.nixpkgs { inherit system; };
-          # The desktop shell (D-25): nixpkgs' Electron, which runs ui/packages/desktop as it is.
-          inherit (pkgs) electron;
+          # The desktop shell (D-25): Electron, which runs ui/packages/desktop as it is, at a version with the known
+          # security fixes (nix/electron.nix).
+          electron = pkgs.callPackage ./nix/electron.nix { };
 
           # bun2nix with nix-community/bun2nix#110 (open, commit 0456acb): 2.1.2 refuses the `lockfileVersion: 2` of
           # Bun 1.4 although the `packages` layout is unchanged. Drop the patch once the PR is released.
@@ -208,6 +213,13 @@
               pkgs.dash
             ]
             ++ config.pre-commit.settings.enabledPackages
+            ++ lib.optionals pkgs.stdenv.hostPlatform.isDarwin [
+              # `just test-e2e` with the Mac's own Google Chrome (nixpkgs has no Chromium here), whose major version must
+              # match; without this, a quarantined chromedriver on the user's PATH opens a Gatekeeper dialog. setsid is
+              # util-linux's.
+              pkgs.chromedriver
+              pkgs.util-linux
+            ]
             ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
               # Web UI E2E over WebDriver (versions aligned in nixpkgs)
               pkgs.chromium

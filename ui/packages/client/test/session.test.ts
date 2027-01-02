@@ -105,7 +105,7 @@ describe("session", () => {
         type: "request",
         id: frames[0]?.id,
         method: "system.hello",
-        params: { token: TOKEN, protocol: PROTOCOL_VERSION, client: "test/l1", imageUrls: true },
+        params: { token: TOKEN, protocol: PROTOCOL_VERSION, client: "test/l1", imageUrls: true, secretInput: true },
       },
     ]);
     expect(rig.status).toEqual({ kind: "connecting" });
@@ -391,6 +391,12 @@ describe("session", () => {
       id: "l5",
       request: { kind: "login_input", ...login, message: "Code", placeholder: "code#state" },
     });
+    const key = { kind: "login_input", ...login, message: "Enter Gemini API key", placeholder: null, secret: true };
+    server.send({ type: "window_request", id: "k1", request: key });
+    const blank = { kind: "login_input", ...login, message: "Press Enter", placeholder: null, optional: true };
+    server.send({ type: "window_request", id: "k3", request: blank });
+    // Anything but `true` is no secret.
+    server.send({ type: "window_request", id: "k2", request: { ...key, secret: "yes" } });
     const closed = { type: "window_request", id: "l6", request: { kind: "login_input_closed", requestId: "l5" } };
     server.send(closed);
     // Invalid: no URL, a number message, no request ID.
@@ -419,6 +425,13 @@ describe("session", () => {
         type: "window_request",
         id: "l5",
         request: { kind: "login_input", ...login, message: "Code", placeholder: "code#state" },
+      },
+      { type: "window_request", id: "k1", request: key },
+      { type: "window_request", id: "k3", request: blank },
+      {
+        type: "window_request",
+        id: "k2",
+        request: { kind: "login_input", ...login, message: "Enter Gemini API key", placeholder: null },
       },
       closed,
     ]);

@@ -377,6 +377,71 @@ describe("logging in", () => {
     expect(test.host.window.get(ERRORS).map(({ text }) => text)).toEqual([]);
   });
 
+  // spec: UI-1736
+  test("an API key is typed masked, and the progress toast sends nobody to a browser", async () => {
+    const test = setup();
+    const google = { providerId: "google", name: "Google" };
+    run(test, "login");
+    const picker = await screen.findByTestId("login-picker");
+    const [providers] = test.client.callsTo("auth.providers");
+    await settle(() =>
+      providers?.resolve({
+        providers: [{ id: "google", name: "Google", keyName: "Gemini API key", available: true, authenticated: false }],
+      }),
+    );
+    expect(within(picker).getByTestId("login-provider-meta").textContent).toBe("googleGemini API key");
+    await test.user.click(within(picker).getByTestId("login-provider"));
+    expect(test.client.callsTo("auth.login").map((call) => call.params)).toEqual([{ providerId: "google" }]);
+    expect(screen.getByTestId("login-progress").textContent).not.toContain("browser");
+    request(test, "k1", {
+      kind: "login_input",
+      ...google,
+      message: "Enter Gemini API key",
+      placeholder: null,
+      secret: true,
+    });
+    const dialog = await screen.findByTestId("login-input-dialog");
+    const field = within(dialog).getByLabelText("Enter Gemini API key");
+    expect([field.getAttribute("type"), field.getAttribute("autocomplete")]).toEqual(["password", "off"]);
+    expect(within(dialog).queryAllByTestId("login-page").length).toBe(0);
+    expect(screen.getByTestId("login-progress").textContent).not.toContain("browser");
+    await test.user.type(field, " typed-key {Enter}");
+    expect(answers(test)).toEqual([{ requestId: "k1", answer: { kind: "login_input", value: "typed-key" } }]);
+
+    // A code to paste stays readable, and its login finishes in the browser.
+    run(test, "login anthropic");
+    expect(screen.getByTestId("login-progress").textContent).toContain("finish in your browser");
+    request(test, "i1", { kind: "login_input", ...ANTHROPIC, message: "Paste the code", placeholder: null });
+    expect((await screen.findByTestId("login-input")).getAttribute("type")).toBe("text");
+  });
+
+  // spec: UI-1736, UI-640
+  test("the index tells every window that a login asks for a key", () => {
+    const test = setup();
+    const google = { providerId: "google", name: "Google", url: null, instructions: null, progress: null };
+    act(() => {
+      test.client.indexEvents({ kind: "login_changed", login: { ...google, asksKey: true } });
+      test.flush();
+    });
+    const progress = screen.getByTestId("login-progress");
+    expect(progress.dataset.own).toBe("false");
+    expect(progress.textContent).toContain("Logging in to Google…");
+    expect(progress.textContent).not.toContain("browser");
+  });
+
+  // spec: UI-1739
+  test("Enter on an empty field answers only a question that may stay empty", async () => {
+    const test = setup();
+    run(test, "login anthropic");
+    request(test, "i1", { kind: "login_input", ...ANTHROPIC, message: "Paste the code", placeholder: null });
+    await test.user.type(await screen.findByTestId("login-input"), "{Enter}");
+    expect(answers(test)).toEqual([]);
+    const blank = { message: "Domain (blank for the default)", placeholder: null, optional: true } as const;
+    request(test, "i2", { kind: "login_input", ...ANTHROPIC, ...blank });
+    await test.user.type(await screen.findByLabelText(blank.message), "{Enter}");
+    expect(answers(test)).toEqual([{ requestId: "i2", answer: { kind: "login_input", value: "" } }]);
+  });
+
   // spec: UI-1607
   test("a sign-in notice stays visible through progress and in the paste dialog, with safe links only", async () => {
     const test = setup();

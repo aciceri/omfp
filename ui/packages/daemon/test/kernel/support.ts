@@ -152,12 +152,13 @@ export class RawSocket {
   }
 
   /** Opens a socket and completes `system.hello`. */
-  static async ready(daemon: Daemon): Promise<RawSocket> {
+  static async ready(daemon: Daemon, extra: Record<string, unknown> = {}): Promise<RawSocket> {
     const socket = await RawSocket.open(daemon.url);
     const hello = await socket.request("system.hello", {
       token: daemon.token,
       protocol: PROTOCOL_VERSION,
       client: "raw",
+      ...extra,
     });
     if (!hello.ok) throw new Error(`hello failed: ${hello.error.message}`);
     return socket;

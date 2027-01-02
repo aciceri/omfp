@@ -97,6 +97,7 @@ export class Connection implements WindowLink {
   #client: string | undefined;
   #bridge: PeerBridge | undefined;
   #imageUrls = false;
+  #secretInput = false;
   #helloTimer: ReturnType<typeof setTimeout> | undefined;
   #closed = false;
   /** Live subscriptions by topic. */
@@ -201,6 +202,10 @@ export class Connection implements WindowLink {
     return this.#client ?? "";
   }
 
+  get secretInput(): boolean {
+    return this.#secretInput;
+  }
+
   /** Sends a frame the daemon decided to send (a window request, a broadcast). */
   send(frame: string): void {
     if (!this.#closed) this.#write(frame, true);
@@ -231,6 +236,7 @@ export class Connection implements WindowLink {
       token = params.string("token");
       client = params.string("client");
       this.#imageUrls = params.optionalBoolean("imageUrls") ?? false;
+      this.#secretInput = params.optionalBoolean("secretInput") ?? false;
       const version = params.raw("protocol");
       if (typeof version !== "number" || !Number.isSafeInteger(version) || version < 0) throw new Error();
       protocol = version;
@@ -269,7 +275,7 @@ export class Connection implements WindowLink {
         this.context.bufferLimitBytes,
         (code, reason) => this.#close(code, reason),
         id,
-        { client, protocol, imageUrls: this.#imageUrls },
+        { client, protocol, imageUrls: this.#imageUrls, secretInput: this.#secretInput },
       );
       return;
     }

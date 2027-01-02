@@ -17,6 +17,8 @@ The version's section is also the source of the GitHub release notes.
   The thread keys step through local and remote threads alike, in the order shown.
   Select a local thread or draft in the sidebar to return to this machine; the sidebar stays reachable on phones and
   while the other machine is offline.
+- `:login` and the provider picker also take API keys, for providers without a browser login: `:login google` asks for a
+  Gemini API key.
 - Desktop web pages ask before using the microphone or camera, with an option to remember the choice for that site.
 - Desktop `WebView` widgets can reserve shortcuts with `shortcuts` and `onShortcut`, even when a cross-origin child
   frame has keyboard focus. Other keys stay with the page; widget scripts and messaging remain top-frame only.
@@ -26,6 +28,11 @@ The version's section is also the source of the GitHub release notes.
 - Open a workspace view without a thread or draft with `:app-standalone` or `omfp desktop --standalone`. The window
   shows only the view, with no mode line or navigation; `:` still opens the command line over it.
 - Set subagent thinking effort to `minimal`, `xhigh` or `max` with `task.effort`, subject to the model's supported levels.
+- The home-manager module runs the daemon on macOS too, under [SystemL](https://github.com/cognivore/systeml). Without
+  SystemL, `services.omfp.enable` on macOS now fails with an explanation instead of silently installing no service.
+- On macOS the home-manager module also copies `omfp.app` to `~/Applications`, so that Spotlight lists it. An
+  `omfp.app` you put there yourself stays. An update while the app is open keeps the files it runs from until it quits,
+  and says to reopen it.
 
 ### Changed
 
@@ -50,8 +57,12 @@ The version's section is also the source of the GitHub release notes.
 ### Fixed
 
 - On a phone without the bottom bar (`phoneBar: false`, or no flavor), the cells beside the chat are now reachable as tabs.
+- On macOS the Nix package's desktop app is named omfp in the Dock, the menu bar and permission dialogs, not Electron.
 - Desktop `WebView` pages report `userGesture: false` for windows a script opens without the user's input, and such
   a `window.open` no longer becomes a popup with its opener.
+- A login question that may stay empty takes an empty answer: logging in to GitHub Copilot needs no typed domain for
+  github.com.
+- The first run's welcome shows an API key's entry in `auth.json` as the JSON it has to be, not as a `NAME=…` line.
 - Stopping or restarting a thread while Pi refreshes an OAuth login no longer loses that login: the thread waits up
   to 20 s for the new token to be saved. A daemon stop now forces its exit after 25 s instead of 10 s.
 - Links in replies and Markdown that cannot open anything (`local://`, `pr://`, anchors, paths where nothing opens
@@ -77,6 +88,13 @@ The version's section is also the source of the GitHub release notes.
   history, enabling or key bindings, declare your own widget and commands: `omfp://docs/jobs` has an example of each.
   A copy of `omfp:jobs` made with `:widget copy` needs its `OPEN_JOB` request and its `strings.shell.jobs` texts replaced
   with its own.
+
+### Security
+
+- Updated Electron to 45.8.2, with the Chromium fixes released since 45.4.1, and Bun to 1.4.5, which fixes a
+  use-after-free in HTTP/3 header decoding.
+- Updated the JavaScript dependencies with known advisories: DOMPurify, ws, semver, domutils and css-what;
+  standardwebhooks no longer brings the affected `@stablelib/ed25519`.
 
 ## 0.5.3 — 2026-12-12
 

@@ -214,7 +214,7 @@ export type ApprovalMode =
   /** Runs every tool without asking (the default). */
   | "yolo";
 
-/** One provider of `auth.providers` (PRT-129): one pi-ai can log in to with OAuth. */
+/** One provider of `auth.providers` (PRT-637): one omfp can log in to, with OAuth or an API key. */
 export type AuthProvider = {
   /** A credential authenticates it: a login or key omfp stored, or a key from the environment. */
   authenticated: boolean;
@@ -222,11 +222,13 @@ export type AuthProvider = {
   available: boolean;
   /** pi's provider id, e.g. `anthropic`, `openai-codex`: what `auth.login` takes. */
   id: string;
+  /** What the API key its login asks for is called, e.g. `Gemini API key`; absent when it logs in with OAuth. */
+  keyName?: string;
   /** What the user reads, e.g. `Anthropic (Claude Pro/Max)`. */
   name: string;
 };
 
-/** `auth.providers` result (PRT-129): the providers pi can log in to with OAuth, in pi's order. */
+/** `auth.providers` result (PRT-637): the providers omfp can log in to, in pi's order, the ones with OAuth first. */
 export type AuthProviders = {
   providers: AuthProvider[];
 };
@@ -719,6 +721,8 @@ export type HelloParams = {
   client: string;
   /** Protocol version the client speaks (PRT-004). */
   protocol: number;
+  /** The window masks a `login_input` marked `secret` (PRT-642); without it no login asks it for a key. */
+  secretInput?: boolean;
   /** The daemon's access token (PRT-002). */
   token: string;
 };
@@ -1137,6 +1141,8 @@ export type LoggedOut = {
  * its flow, so a window that did not start it can show it (an agent's `auth.login`, another window's).
  */
 export type LoginActivity = {
+  /** It asks for an API key (PRT-641): nothing happens in a browser. */
+  asksKey?: true;
   /** What the provider's page asks of the user, as pi's login flow words it; `null` when it says nothing. */
   instructions?: string | null;
   /** The provider's name, as `auth.providers` gives it. */
@@ -2613,8 +2619,12 @@ export type WindowRequest =
     kind: "login_input";
     message: string;
     name: string;
+    /** The question takes an empty text too (PRT-640), e.g. a step that only waits for Enter. */
+    optional?: true;
     placeholder?: string | null;
     providerId: string;
+    /** The text is a secret, an API key (PRT-638): the window masks it. */
+    secret?: true;
   }
   /** Close the matching login input without answering it (PRT-627). */
   | {

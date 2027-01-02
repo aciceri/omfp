@@ -61,7 +61,7 @@ export interface LoginRun {
   readonly name: string;
   /** omp's latest `login_progress` message. */
   readonly progress: string | undefined;
-  /** It asked for an API key: nothing happens in a browser (UI-1736). */
+  /** It asked for an API key: nothing happens in a browser (UI-1736). A window without the provider list learns it so. */
   readonly asksKey?: boolean;
   /** The user cancelled it (Cancel, or the paste dialog's Cancel): its rejection is no error. */
   readonly cancelled: boolean;
@@ -552,6 +552,7 @@ function LoginInputForm({
 export function LoginProgressToast(): ReactNode {
   const host = useHost();
   const [run] = useWindowState(LOGIN_RUN);
+  const [providers] = useWindowState(AUTH_PROVIDERS);
   const indexed = useIndexLogin();
   const shown =
     run ??
@@ -566,6 +567,11 @@ export function LoginProgressToast(): ReactNode {
   if (shown === undefined) {
     return null;
   }
+  // The list names the providers that take a key; without it, the question for the key tells (UI-1736).
+  const asksKey =
+    run?.asksKey === true ||
+    (providers.kind === "loaded" &&
+      providers.providers.some(({ id, keyName }) => id === shown.providerId && keyName !== undefined));
   return (
     <Toast
       tone="info"
@@ -586,7 +592,7 @@ export function LoginProgressToast(): ReactNode {
         </Button>
       }
     >
-      {run?.asksKey === true ? text.progressKey(shown.name) : text.progress(shown.name)}
+      {asksKey ? text.progressKey(shown.name) : text.progress(shown.name)}
       {shown.progress !== undefined && (
         <span className="omfp-login__progress" data-testid="login-progress-message">
           {shown.progress}

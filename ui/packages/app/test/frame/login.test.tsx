@@ -392,7 +392,7 @@ describe("logging in", () => {
     expect(within(picker).getByTestId("login-provider-meta").textContent).toBe("googleGemini API key");
     await test.user.click(within(picker).getByTestId("login-provider"));
     expect(test.client.callsTo("auth.login").map((call) => call.params)).toEqual([{ providerId: "google" }]);
-    expect(screen.getByTestId("login-progress").textContent).toContain("finish in your browser");
+    expect(screen.getByTestId("login-progress").textContent).not.toContain("browser");
     request(test, "k1", {
       kind: "login_input",
       ...google,
@@ -408,10 +408,22 @@ describe("logging in", () => {
     await test.user.type(field, " typed-key {Enter}");
     expect(answers(test)).toEqual([{ requestId: "k1", answer: { kind: "login_input", value: "typed-key" } }]);
 
-    // A code to paste stays readable.
+    // A code to paste stays readable, and its login finishes in the browser.
     run(test, "login anthropic");
+    expect(screen.getByTestId("login-progress").textContent).toContain("finish in your browser");
     request(test, "i1", { kind: "login_input", ...ANTHROPIC, message: "Paste the code", placeholder: null });
     expect((await screen.findByTestId("login-input")).getAttribute("type")).toBe("text");
+  });
+
+  // spec: UI-1736
+  test("before the provider list is known, the question for the key drops the browser from the toast", async () => {
+    const test = setup();
+    run(test, "login google");
+    expect(screen.getByTestId("login-progress").textContent).toContain("finish in your browser");
+    const key = { providerId: "google", name: "Google", message: "Enter Gemini API key", placeholder: null };
+    request(test, "k1", { kind: "login_input", ...key, secret: true });
+    await screen.findByTestId("login-input-dialog");
+    expect(screen.getByTestId("login-progress").textContent).not.toContain("browser");
   });
 
   // spec: UI-1739

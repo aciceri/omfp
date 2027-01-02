@@ -53,17 +53,11 @@ const ASKED_PARAMS = 2_000;
 
 /**
  * What the call does, as the user reads it (DMN-1721): the command, the path, or the code (a `codemode` script, an
- * `omfp_eval`, a card's), after the tool's name; a protocol call's method with its params.
+ * `omfp_eval`, a card's), after the tool's name; a protocol call's method with its params. A tool takes properties its
+ * schema does not name, so a call may carry several of the three: each is then shown with its name, none hiding
+ * another.
  */
 export function asked(tool: string, input: Record<string, unknown>): string {
-  const detail =
-    "command" in input && typeof input.command === "string"
-      ? input.command
-      : "path" in input && typeof input.path === "string"
-        ? input.path
-        : "code" in input && typeof input.code === "string"
-          ? input.code
-          : "";
   if (tool === CALL_TOOL && "method" in input && typeof input.method === "string") {
     const params = JSON.stringify(input.params ?? {});
     const shown =
@@ -72,7 +66,12 @@ export function asked(tool: string, input: Record<string, unknown>): string {
         : params;
     return `${tool}: ${input.method} ${shown}`;
   }
-  return detail === "" ? tool : `${tool}: ${detail}`;
+  const told = ["command", "path", "code"].flatMap((name) => {
+    const value = input[name];
+    return typeof value === "string" && value !== "" ? [{ name, value }] : [];
+  });
+  if (told.length > 1) return `${tool}:\n${told.map(({ name, value }) => `${name}: ${value}`).join("\n")}`;
+  return told[0] === undefined ? tool : `${tool}: ${told[0].value}`;
 }
 
 /** The method of an `omfp_call`; `undefined` for other tools. */

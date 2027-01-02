@@ -255,7 +255,8 @@ export class Host {
       const drained = isObject(frame) && frame.rpc === "notice" && frame.name === DRAINED;
       if (worker !== this.worker && !drained) return;
       try {
-        endpoint.receive(frame);
+        // Only frames cross this port: workers a host starts itself post to the host, not to the kernel.
+        if (!endpoint.receive(frame)) throw new RpcFailure("bad_request", "it is no frame of the host protocol");
       } catch (error) {
         // What a host sends is the host's own: a message the kernel cannot take ends that host, never the kernel.
         if (generation !== this.generation) return;

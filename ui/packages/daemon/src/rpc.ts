@@ -275,7 +275,8 @@ function parseFrame(message: unknown): RpcFrame | undefined {
   if (rpc === "call" && typeof id === "number" && typeof method === "string")
     return { rpc, id, method, params, ...trace };
   if (rpc === "notice" && typeof name === "string") return { rpc, name, payload, ...trace };
-  if (rpc === "result" && typeof id === "number" && ok === true) return { rpc, id, ok, value };
+  // A result without a value (a handler that returns nothing) still has the field: `settle` writes it.
+  if (rpc === "result" && typeof id === "number" && ok === true && "value" in message) return { rpc, id, ok, value };
   if (rpc === "result" && typeof id === "number" && ok === false && isObject(error)) {
     const { code, message: text, details } = error;
     if (typeof code === "string" && typeof text === "string") {
@@ -285,7 +286,7 @@ function parseFrame(message: unknown): RpcFrame | undefined {
   throw new RpcFailure(
     "bad_request",
     `malformed "${String(rpc)}" frame of a host port: a call carries a numeric id and a method, a result a numeric id ` +
-      `and, failed, its error's code and message, a notice a name; this one carries ${Object.keys(message).join(", ")}`,
+      `and its value or, failed, its error's code and message, a notice a name; this one carries ${Object.keys(message).join(", ")}`,
   );
 }
 

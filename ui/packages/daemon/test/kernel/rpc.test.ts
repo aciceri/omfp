@@ -56,6 +56,7 @@ test("a malformed frame is refused whole, and the call it names still waits", as
   // one of them, not only when all are wrong.
   for (const frame of [
     { rpc: "result", id: 1, ok: false },
+    { rpc: "result", id: 1, ok: true },
     { rpc: "result", id: 1, ok: false, error: { code: "conflict" } },
     { rpc: "result", id: 1, ok: false, error: { message: "taken" } },
     { rpc: "result", id: "1", ok: true, value: null },

@@ -76,6 +76,12 @@ async function rejection(promise: Promise<unknown>): Promise<RpcFailure> {
   throw new Error("expected a rejection");
 }
 
+test("a handler that returns nothing answers its call", async () => {
+  const { host } = supervised();
+  await host.start();
+  expect(await host.call("nothing", null)).toBeUndefined();
+});
+
 test("a host answers calls once its init answered", async () => {
   const { host, starts } = supervised();
   await host.start();
@@ -204,7 +210,7 @@ test("calls in flight fail with host_restarted when another call restarts the ho
 test("a message of a host the kernel cannot handle fails that host with the reason, and the kernel goes on", async () => {
   const starts = new Signals<unknown>();
   const exits = new Signals<Exit>();
-  const host = new Host(spec(), {
+  const host = new Host(spec({ maxRestarts: 10 }), {
     attach: (endpoint) =>
       endpoint.onNotice("declared", () => {
         throw new Error("no list of methods");
@@ -215,10 +221,15 @@ test("a message of a host the kernel cannot handle fails that host with the reas
   hosts.push(host);
   await host.start();
   await starts.next();
-  // A notice whose handler throws, then a frame that is none: each ends the host that sent it and nothing else.
+  // A notice whose handler throws, a frame that lacks something, then messages that are no frame at all: each ends the
+  // host that sent it and nothing else.
   for (const [message, reason] of [
     [{ rpc: "notice", name: "declared", payload: {} }, "no list of methods"],
     [{ rpc: "result", id: 1, ok: false }, 'malformed "result" frame'],
+    [{ rpc: "result", id: 1, ok: true }, 'malformed "result" frame'],
+    [null, "no frame of the host protocol"],
+    ["ready", "no frame of the host protocol"],
+    [{}, "no frame of the host protocol"],
   ] as const) {
     // The call that made the host post it was still in flight: it ends with its host.
     expect((await rejection(host.call("post", message))).code).toBe(HOST_RESTARTED);

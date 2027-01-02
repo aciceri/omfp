@@ -14,6 +14,8 @@ const endpoint = serveHost<{ tag: string }>((_endpoint, init) => {
 
 endpoint.handle("echo", (params) => params);
 
+endpoint.handle("nothing", () => {});
+
 // Posts `params` as it is, as code running in a host can.
 endpoint.handle("post", (params) => {
   postMessage(params);

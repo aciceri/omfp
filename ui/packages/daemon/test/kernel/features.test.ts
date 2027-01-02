@@ -244,6 +244,7 @@ test("a defect thrown in a method is logged once with the method and where it wa
       k.methods.define("probe.refusal", () => {
         throw new RpcFailure("conflict", "taken");
       });
+      k.methods.define("probe.nested", (params, call) => k.methods.call("probe.defect", params, call));
     },
   };
   const test = await started({ features: [broken], log: (line) => lines.push(line) });
@@ -253,11 +254,15 @@ test("a defect thrown in a method is logged once with the method and where it wa
     ok: false,
     error: { code: "internal", message: "no such list" },
   });
-  socket.close();
   const logged = lines.filter((line) => line.includes("probe."));
   expect(logged.length).toBe(1);
   expect(logged[0]).toStartWith("probe.defect failed on a defect: TypeError: no such list");
   expect(logged[0]).toContain("features.test.ts");
+  // A method that calls another fails on the same error, which is logged where it was thrown.
+  lines.length = 0;
+  expect(await socket.request("probe.nested", {})).toMatchObject({ ok: false, error: { code: "internal" } });
+  expect(lines.filter((line) => line.includes("probe.")).map((line) => line.split(" ")[0])).toEqual(["probe.defect"]);
+  socket.close();
 });
 
 // spec: DMN-1722

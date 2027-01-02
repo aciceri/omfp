@@ -33,6 +33,8 @@ const TOPIC_ID = /^[A-Za-z0-9_-]+$/;
 export class Methods implements MethodRegistry {
   readonly #handlers = new Map<string, MethodHandler>();
   readonly #called = new Set<CalledListener>();
+  /** The defects logged already: a method that calls another fails on the same error again. */
+  readonly #logged = new WeakSet<Error>();
 
   /** `log` hears of a method that failed on a defect, the one place every caller's call passes (DMN-1723). */
   constructor(private readonly log: (line: string) => void) {}
@@ -81,7 +83,8 @@ export class Methods implements MethodRegistry {
         countError("rpc", failure.code);
         // A refusal is an answer; anything else thrown is a defect, and this is where its trace still exists. The
         // message goes first, by itself: not every runtime's trace repeats it.
-        if (!(error instanceof RpcFailure)) {
+        if (!(error instanceof RpcFailure || (error instanceof Error && this.#logged.has(error)))) {
+          if (error instanceof Error) this.#logged.add(error);
           const trace = error instanceof Error && error.stack !== undefined ? `\n${error.stack}` : "";
           this.log(`${name} failed on a defect: ${String(error)}${trace}`.slice(0, 4_000));
         }

@@ -2,7 +2,7 @@
 use std::{
     env, fs,
     io::{self, BufRead, BufReader},
-    os::unix::fs::symlink,
+    os::unix::fs::{symlink, PermissionsExt},
     path::Path,
     process::{Command, Stdio},
 };
@@ -55,7 +55,11 @@ fn main() -> io::Result<()> {
     assert!(activate(&first)?.is_empty());
     assert!(app.join("untouched").exists());
     let state = apps.join(".omfp-install");
-    fs::create_dir(state.join("new"))?;
+    // What an activation cut short while copying leaves: the store's read-only folders.
+    let cut = state.join("new/Contents");
+    fs::create_dir_all(&cut)?;
+    fs::write(cut.join("Info.plist"), "cut")?;
+    fs::set_permissions(&cut, fs::Permissions::from_mode(0o555))?;
     fs::create_dir(state.join("old"))?;
     fs::write(state.join("unrelated"), "keep")?;
     assert!(activate(&second)?.is_empty());

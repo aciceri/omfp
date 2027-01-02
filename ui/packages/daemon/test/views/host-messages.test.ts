@@ -112,6 +112,11 @@ test("every list of a registry is checked, the ones only some hosts send too; a 
     [{ ...peer, token: undefined }],
     [{ ...peer, origin: "peer.example" }],
     [{ ...peer, origin: "ftp://peer.example" }],
+    [{ ...peer, origin: "https://peer.example/" }],
+    [{ ...peer, origin: "https://peer.example/omfp" }],
+    [{ ...peer, origin: "https://s3cret@peer.example" }],
+    [{ ...peer, origin: "https://peer.example?s3cret" }],
+    [{ ...peer, origin: "https://peer.example#s3cret" }],
   ]) {
     expect(() => parsePeers(broken)).toThrow(/^(?!.*s3cret).*peers need a list/);
   }

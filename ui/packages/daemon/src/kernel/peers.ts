@@ -19,11 +19,14 @@ export function parsePeers(payload: unknown): PeerTarget[] {
   const targets = Array.isArray(payload) ? payload : [undefined];
   return targets.map((target: unknown) => {
     const { method, origin, token } = isObject(target) ? target : {};
+    const url = typeof origin === "string" ? URL.parse(origin) : null;
     if (
       typeof method === "string" &&
       typeof token === "string" &&
       typeof origin === "string" &&
-      /^https?:$/.test(URL.parse(origin)?.protocol ?? "")
+      // An origin and nothing else: paths are appended to it, and credentials travel in the hello only.
+      url?.origin === origin &&
+      (url.protocol === "https:" || url.protocol === "http:")
     ) {
       return { method, origin, token };
     }

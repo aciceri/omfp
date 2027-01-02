@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import type { AvailableModels, ThreadList } from "@omfp/protocol";
 import { RawSocket, resultOf, type TestDaemon, testDaemon, testDaemonPaths, within } from "../kernel/support.ts";
 
-// spec: DMN-1690
+// spec: DMN-1690, DMN-222
 test("cold window calls wait for user init without blocking a cold call from init itself", async () => {
   const paths = testDaemonPaths();
   const offline = process.env.PI_OFFLINE;
@@ -73,7 +73,13 @@ test("cold window calls wait for user init without blocking a cold call from ini
     expect(threads.find((thread) => thread.id === threadId)?.process.state).toBe("stopped");
     expect(socket.frames.some((frame) => frame.type === "response" && frame.id === id)).toBe(false);
 
+    // A login asked for now can be cancelled before it runs, too.
+    socket.send({ type: "request", id: "cold-login", method: "auth.login", params: { providerId: "google" } });
+    expect(resultOf(await socket.request("auth.login_cancel", {}))).toEqual({ providerId: "google" });
+
     released.resolve();
+    const login = await socket.next("the login", (frame) => frame.type === "response" && frame.id === "cold-login");
+    expect(login).toMatchObject({ error: { code: "conflict", message: "the login to google was cancelled" } });
     const reply = await socket.next("the window's cold call", (frame) => frame.type === "response" && frame.id === id);
     if (reply.type !== "response") throw new Error("expected a response to the cold call");
     expect(resultOf(reply)).toMatchObject({ levels: expect.arrayContaining(["high"]) });

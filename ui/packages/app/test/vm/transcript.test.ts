@@ -1567,3 +1567,175 @@ describe("transcript outline", () => {
     expect(transcriptOutline(state, rows)).toBe(outline);
   });
 });
+
+describe("row height estimates", () => {
+  // spec: UI-042
+  test("estimates reflect prose length, narrow phone wrapping, code blocks, strips, images, notices and day marks", async () => {
+    const { estimateRowHeight } = await import("../../src/vm/transcript.ts");
+    const longProse = Array.from(
+      { length: 16 },
+      (_, i) =>
+        `Paragraph ${i + 1}: keeping mobile scroll estimates closely proportional to wrapped line count prevents deferred hold offsets from drifting on narrow phone screens.`,
+    ).join("\n\n");
+    const codeBlock = [
+      "Here is the patch:",
+      "",
+      "```ts",
+      ...Array.from({ length: 24 }, (_, i) => `const line${i} = computeSomething(${i});`),
+      "```",
+    ].join("\n");
+    const state: ThreadState = {
+      ...emptyThreadState(),
+      transcript: [
+        { message_id: null, message: { role: "user", content: "short", timestamp: local(12, 9) } },
+        { message_id: "1", message: { role: "assistant", content: [{ type: "text", text: longProse }] } },
+        { message_id: "2", message: { role: "assistant", content: [{ type: "text", text: codeBlock }] } },
+        {
+          message_id: "3",
+          message: {
+            role: "assistant",
+            content: [
+              { type: "thinking", thinking: "checking" },
+              { type: "toolCall", id: "t1", name: "bash", arguments: { command: "ls" } },
+              { type: "toolCall", id: "t2", name: "read", arguments: { path: "a.ts" } },
+            ],
+          },
+        },
+        {
+          message_id: null,
+          message: {
+            role: "user",
+            content: [
+              { type: "image", mimeType: "image/png", data: "AQID" },
+              { type: "text", text: "screenshot" },
+            ],
+            timestamp: local(13, 9),
+          },
+        },
+        { message_id: null, message: { role: "custom", display: false, content: "hidden" } },
+      ],
+      notices: [{ position: 6, frame: { type: "unknown", data: { type: "note" } } }],
+      streaming: {
+        message_id: "live",
+        message: { role: "assistant", content: [{ type: "text", text: "Streaming line one\n\nStreaming line two" }] },
+      },
+    };
+    const squareRows = items(state, "squares");
+    const [shortRow, longRow, codeRow, stripRow, imageRow, systemRow, noticeRow, streamRow] = squareRows;
+    if (!shortRow || !longRow || !codeRow || !stripRow || !imageRow || !systemRow || !noticeRow || !streamRow) {
+      throw new Error("expected all row kinds");
+    }
+    const phoneShort = estimateRowHeight(state, shortRow, 390);
+    const phoneLong = estimateRowHeight(state, longRow, 390);
+    const desktopLong = estimateRowHeight(state, longRow, 1280);
+    const phoneCode = estimateRowHeight(state, codeRow, 390);
+    const phoneStrip = estimateRowHeight(state, stripRow, 390);
+    const phoneImage = estimateRowHeight(state, imageRow, 390);
+    const phoneSystem = estimateRowHeight(state, systemRow, 390);
+    const phoneNotice = estimateRowHeight(state, noticeRow, 390);
+    const phoneStream = estimateRowHeight(state, streamRow, 390);
+
+    // Narrow phone wraps prose taller than wide desktop; long prose is far taller than short user prompts or strips.
+    expect(phoneShort).toBeGreaterThan(40);
+    expect(phoneShort).toBeLessThan(120);
+    expect(phoneLong).toBeGreaterThan(700);
+    expect(phoneLong).toBeGreaterThan(desktopLong);
+    // Code block height scales with its 24 code lines rather than collapsing to 120 px.
+    expect(phoneCode).toBeGreaterThan(450);
+    // Compact activity strip in squares mode stays short (especially when continuing a turn).
+    expect(phoneStrip).toBeGreaterThan(20);
+    expect(phoneStrip).toBeLessThan(70);
+    // Image + day separator > plain short prompt.
+    expect(phoneImage).toBeGreaterThan(260);
+    expect(phoneSystem).toBeGreaterThan(20);
+    expect(phoneNotice).toBeGreaterThan(20);
+    expect(phoneStream).toBeGreaterThan(phoneStrip);
+
+    // Full detail shows tool cards + thinking row instead of one compact strip.
+    const fullRows = items(state, "full");
+    const fullWorkRow = fullRows.find((row) => row.key === "m3");
+    expect(fullWorkRow).toBeDefined();
+    if (fullWorkRow) {
+      expect(estimateRowHeight(state, fullWorkRow, 390)).toBeGreaterThan(phoneStrip);
+    }
+
+    // Cover narration thinking, redacted thinking, images, consecutive reads, errors, records, empty text and missing rows.
+    const edgeState: ThreadState = {
+      ...emptyThreadState(),
+      transcript: [
+        { message_id: null, message: { role: "user", content: [{ type: "text", text: "   " }] } },
+        {
+          message_id: "e1",
+          message: {
+            role: "assistant",
+            errorMessage: "rate limited",
+            content: [
+              { type: "thinking", thinking: "   " },
+              { type: "thinking", thinking: "narrating progress", narration: true },
+              { type: "redactedThinking" },
+              { type: "image", mimeType: "image/png", data: "AQID" },
+              { type: "toolCall", id: "r1", name: "read", arguments: { path: "a.ts" } },
+              { type: "toolCall", id: "r2", name: "read", arguments: { path: "b.ts" } },
+              { type: "text", text: "   \n  " },
+            ],
+          },
+        },
+        { message_id: null, message: { role: "bashExecution", command: "ls", output: "ok", exitCode: 0 } },
+      ],
+    };
+    const edgeRows = items(edgeState, "full");
+    for (const row of edgeRows) {
+      expect(estimateRowHeight(edgeState, row, 390)).toBeGreaterThan(20);
+    }
+    const missingRow: Item = {
+      key: "missing",
+      kind: { type: "message", index: 999, continues: false, day: undefined, joined: [], live: false },
+      detail: "full",
+    };
+    expect(estimateRowHeight(edgeState, missingRow, 390)).toBeGreaterThan(20);
+    const noStreamRow: Item = { key: "live", kind: { type: "streaming", continues: true }, detail: "squares" };
+    expect(estimateRowHeight(edgeState, noStreamRow, 390)).toBeGreaterThan(20);
+  });
+
+  // spec: UI-042
+  test("never reads offscreen tool payloads and scales cleanly for huge messages", async () => {
+    const { estimateRowHeight } = await import("../../src/vm/transcript.ts");
+    let reads = 0;
+    const huge = "word ".repeat(40_000);
+    const smaller = "word ".repeat(4_000);
+    const state: ThreadState = {
+      ...emptyThreadState(),
+      transcript: [
+        {
+          message_id: "1",
+          message: {
+            role: "assistant",
+            content: [
+              {
+                type: "toolCall",
+                id: "c",
+                name: "bash",
+                arguments: {
+                  get command() {
+                    reads++;
+                    return "ls";
+                  },
+                },
+              },
+            ],
+          },
+        },
+        { message_id: null, message: { role: "user", content: smaller } },
+        { message_id: null, message: { role: "user", content: huge } },
+      ],
+    };
+    const rows = items(state, "full");
+    for (const row of rows) {
+      expect(estimateRowHeight(state, row, 390)).toBeGreaterThan(0);
+    }
+    expect(reads).toBe(0);
+    const smallEst = estimateRowHeight(state, rows[1] as Item, 390);
+    const hugeEst = estimateRowHeight(state, rows[2] as Item, 390);
+    expect(hugeEst).toBeGreaterThan(smallEst * 5);
+  });
+});

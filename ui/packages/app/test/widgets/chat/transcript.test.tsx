@@ -17,6 +17,7 @@ import {
   useTranscriptView,
 } from "../../../src/sdk/index.ts";
 import { TranscriptWidget } from "../../../src/widgets/chat/index.ts";
+import { pinKey } from "../../../src/widgets/chat/state.ts";
 import { renderWithHost } from "../../support/host.tsx";
 import { installResizeObserver, resize } from "../../support/resize.ts";
 import { fixtureEvents, isEvent } from "./fixtures.ts";
@@ -911,6 +912,192 @@ describe("transcript", () => {
       fireEvent.touchEnd(row);
     } finally {
       restore();
+    }
+  });
+
+  // spec: UI-042
+  test("stale async follow echoes stay pinned and re-sync to the bottom, while explicit user input still unpins", () => {
+    const restore = pagedLayout(() => 100);
+    try {
+      const clock = new ManualClock(0);
+      const { client, flush } = renderThread(withRail(<TranscriptWidget />), longHistory(40), clock);
+      const element = transcript();
+      const firstBottom = element.scrollTop;
+      expect([element.dataset.pinned, firstBottom > 1000]).toEqual(["true", true]);
+
+      // Thread grows and follow writes a new bottom before the earlier follow's async scroll event arrives.
+      clock.advance(30);
+      client.thread(THREAD, longHistory(55));
+      flush();
+      const secondBottom = element.scrollTop;
+      expect(secondBottom).toBeGreaterThan(firstBottom + 500);
+
+      // Stale iOS UIScrollView scroll event delivers the earlier bottom offset: must NOT unpin or strand the view.
+      clock.advance(25);
+      element.scrollTop = firstBottom;
+      fireEvent.scroll(element);
+      expect([element.dataset.pinned, element.scrollTop, screen.getByTestId("probe-rail").dataset.last]).toEqual([
+        "true",
+        secondBottom,
+        "app",
+      ]);
+
+      // Even if a follow tick runs while the browser holds an earlier recorded follow offset, stay pinned and re-sync.
+      clock.advance(20);
+      client.thread(THREAD, longHistory(60));
+      flush();
+      const thirdBottom = element.scrollTop;
+      clock.advance(10);
+      element.scrollTop = secondBottom;
+      client.thread(THREAD, longHistory(61));
+      flush();
+      expect([element.dataset.pinned, element.scrollTop >= thirdBottom]).toEqual(["true", true]);
+
+      // Once the user starts a touch, scrolling to that earlier offset unpins immediately.
+      const row = within(element).getAllByTestId("transcript-item")[0] ?? element;
+      fireEvent.touchStart(row, { touches: [{ clientY: 300 }] });
+      element.scrollTop = secondBottom;
+      fireEvent.scroll(element);
+      expect(element.dataset.pinned).toBe("false");
+      fireEvent.touchEnd(row);
+    } finally {
+      restore();
+    }
+  });
+
+  // spec: UI-042
+  test("touching a streaming transcript pauses follow until release; near-bottom upward drag resists thumb-lift wobble", () => {
+    const restore = pagedLayout(() => 100);
+    try {
+      const clock = new ManualClock(0);
+      const { client, flush } = renderThread(<TranscriptWidget />, longHistory(50), clock);
+      const element = transcript();
+      fireEvent.scroll(element);
+      const startBottom = element.scrollTop;
+      expect(element.dataset.pinned).toBe("true");
+      const row = within(element).getAllByTestId("transcript-item")[0] ?? element;
+
+      // Holding a finger on a streaming chat does not jump text out from under the thumb; lifting resumes following.
+      fireEvent.touchStart(row, { touches: [{ clientY: 300 }] });
+      client.thread(THREAD, longHistory(52));
+      flush();
+      expect([element.scrollTop, element.dataset.pinned]).toEqual([startBottom, "true"]);
+      fireEvent.touchEnd(row);
+      const resumedBottom = element.scrollTop;
+      expect(resumedBottom).toBeGreaterThan(startBottom);
+
+      // Dragging up 24 px from bottom (within 32 px pin threshold) + 4 px thumb-lift wobble stays unpinned.
+      clock.advance(50);
+      fireEvent.touchStart(row, { touches: [{ clientY: 300 }] });
+      fireEvent.touchMove(row, { touches: [{ clientY: 324 }] });
+      element.scrollTop = resumedBottom - 24;
+      fireEvent.scroll(element);
+      expect(element.dataset.pinned).toBe("false");
+      fireEvent.touchMove(row, { touches: [{ clientY: 320 }] });
+      element.scrollTop = resumedBottom - 20;
+      fireEvent.scroll(element);
+      expect(element.dataset.pinned).toBe("false");
+      fireEvent.touchEnd(row);
+      // Trailing wobble 20 ms after lift still stays unpinned.
+      clock.advance(20);
+      element.scrollTop = resumedBottom - 16;
+      fireEvent.scroll(element);
+      expect(element.dataset.pinned).toBe("false");
+      // Incoming reply leaves the reading position intact.
+      client.thread(THREAD, longHistory(54));
+      flush();
+      expect([element.scrollTop, element.dataset.pinned]).toEqual([resumedBottom - 16, "false"]);
+    } finally {
+      restore();
+    }
+  });
+
+  // spec: UI-042
+  test("1 px upward scroll steps while content is actively growing still accumulate and unpin", () => {
+    const restore = pagedLayout(() => 100);
+    try {
+      const { client, flush } = renderThread(<TranscriptWidget />, longHistory(50));
+      const element = transcript();
+      fireEvent.scroll(element);
+      const bottom = element.scrollTop;
+      expect(element.dataset.pinned).toBe("true");
+      // First 1 px step up while a new message grows the transcript.
+      element.scrollTop = bottom - 1;
+      client.thread(THREAD, longHistory(51));
+      flush();
+      expect(element.scrollTop).toBe(bottom - 1);
+      fireEvent.scroll(element);
+      // Second 1 px step up crosses the 1 px threshold and unpins instead of snapping to bottom.
+      element.scrollTop = bottom - 2;
+      fireEvent.scroll(element);
+      expect([element.scrollTop, element.dataset.pinned]).toEqual([bottom - 2, "false"]);
+    } finally {
+      restore();
+    }
+  });
+
+  // spec: UI-042, UI-191
+  test("unpinned scrolling does not publish per-frame pin updates, yet switching threads restores the last position", () => {
+    const restore = pagedLayout(() => 100);
+    try {
+      const { client, flush, host } = renderThread(<TranscriptWidget />, longHistory(50));
+      const element = transcript();
+      fireEvent.wheel(element, { deltaY: -120 });
+      element.scrollTop = 2000;
+      fireEvent.scroll(element);
+      expect(element.dataset.pinned).toBe("false");
+
+      let updates = 0;
+      const unsub = host.window.subscribe(pinKey(THREAD), () => {
+        updates += 1;
+      });
+      for (const top of [650, 600, 550, 500, 450, 400]) {
+        element.scrollTop = top;
+        fireEvent.scroll(element);
+      }
+      expect(updates).toBe(0);
+      unsub();
+
+      // Switch away and back: unmount persisted the latest unpinned scrollTop (400).
+      act(() => host.window.set(SELECTED_THREAD, "02T"));
+      client.thread("02T", longHistory(3));
+      flush();
+      act(() => host.window.set(SELECTED_THREAD, THREAD));
+      client.thread(THREAD, longHistory(50));
+      flush();
+      expect([transcript().scrollTop, transcript().dataset.pinned]).toEqual([400, "false"]);
+    } finally {
+      restore();
+    }
+  });
+
+  // spec: UI-042
+  test("measuring a taller row above while unpinned near the bottom grows list height before scrolling so it never clamps", () => {
+    const restoreResize = installResizeObserver();
+    let heights = (index: number) => (index < 25 ? 100 : 100);
+    const restore = pagedLayout((index) => heights(index));
+    try {
+      renderThread(<TranscriptWidget />, longHistory(30));
+      const element = transcript();
+      fireEvent.scroll(element);
+      const bottom = element.scrollTop;
+      // Scroll up slightly near the bottom so row 22 sits just above the viewport top.
+      fireEvent.wheel(element, { deltaY: -120 });
+      element.scrollTop = bottom - 20;
+      fireEvent.scroll(element);
+      expect(element.dataset.pinned).toBe("false");
+      const targetRow = element.querySelector<HTMLElement>('[data-index="20"]');
+      if (targetRow === null) throw new Error("expected row 20 in overscan above viewport");
+      const topBefore = element.scrollTop;
+      // Row 20 grows by 500 px (e.g. unmeasured tall turn or expanded card above): scrollTop must advance by the full
+      // 500 px immediately rather than clamping to the old scrollHeight (bottom).
+      heights = (index) => (index === 20 ? 600 : 100);
+      act(() => resize(targetRow, 800, 600));
+      expect(element.scrollTop).toBe(topBefore + 500);
+      expect(element.dataset.pinned).toBe("false");
+    } finally {
+      restore();
+      restoreResize();
     }
   });
 

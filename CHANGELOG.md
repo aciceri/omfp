@@ -21,6 +21,7 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 *AI-assisted notes on following a trunk by Claude (Fable 5.2, `claude-fable-5-2`). Reasoning effort max.*
 *AI-assisted note on keeping loaded modules in outdated windows by Antigravity (Gemini).*
 *AI-assisted notes on selecting and copying on a phone by Claude (Opus 5.6, `claude-opus-5-6`). Reasoning effort max.*
+*AI-assisted notes on mobile scroll-up stability and reading-position anchoring by Antigravity (Gemini).*
 
 ### Added
 
@@ -174,6 +175,11 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Fixed
 
+- Scrolling up in a chat on a phone no longer jitters, jumps back to the bottom, or hits a false top mid-history.
+  Stale iOS scroll events from earlier auto-follows no longer unpin the chat on load; holding a finger on a streaming
+  reply pauses auto-follow until release; a small upward drag near the bottom resists thumb-lift wobble; content-aware
+  row height estimates keep virtualized touch scrolling smooth across long unmeasured messages; and scrolling up no
+  longer triggers per-frame re-renders while still restoring your reading position across thread switches.
 - On an iPhone you can select text, copy and paste. Hold a word to select it and get the menu with Copy; hold the
   message box or a field in a dialog to get Paste. omfp used to cancel a touch as soon as the finger drifted a fraction
   of a pixel, which also lost some taps on the message box.

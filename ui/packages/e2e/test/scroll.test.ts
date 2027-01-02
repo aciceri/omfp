@@ -244,3 +244,217 @@ test(
   },
   JOURNEY_MS,
 );
+
+function variedMobilePrompt(turn: number): string {
+  if (turn % 3 === 0) return `short check ${turn}`;
+  if (turn % 3 === 1) {
+    return [
+      `Turn ${turn} analysis`,
+      "",
+      ...Array.from(
+        { length: 10 },
+        (_, i) =>
+          `Paragraph ${turn}.${i + 1}: scrolling up on a phone must preserve reading position without jitter as unmeasured turns measure above.`,
+      ),
+      "",
+      "```ts",
+      ...Array.from({ length: 8 }, (_, i) => `export const line_${turn}_${i} = ${i};`),
+      "```",
+    ].join("\n");
+  }
+  return Array.from(
+    { length: 5 },
+    (_, i) => `Medium turn ${turn} item ${i + 1}: checking narrow mobile wrapping.`,
+  ).join("\n\n");
+}
+
+// spec: UI-042
+test(
+  "touch scrolling up on a phone resists near-bottom wobble, avoids jitter across unmeasured history and holds position through new replies",
+  async () => {
+    const j = await start("scroll-mobile", { folders: ["alpha"], size: { width: 900, height: 900 } });
+    await j.connected();
+    const workspaceId = await j.workspaceId("alpha");
+    const { url, token } = j.daemon;
+    const thread = await j.call<{ id: string }>("threads.create", {
+      workspace: { id: workspaceId },
+      prompt: variedMobilePrompt(0),
+    });
+    await sendAndSettle(url, token, thread.id);
+    for (let i = 1; i <= 15; i++) {
+      await sendAndSettle(url, token, thread.id, variedMobilePrompt(i));
+    }
+
+    const [port, path] = readFileSync(join(j.dir, "profile", "DevToolsActivePort"), "utf8").split("\n");
+    if (!port || !path) throw new Error("Chromium did not publish its DevTools endpoint");
+    const cdp = await Cdp.connect(`ws://127.0.0.1:${port}${path}`);
+    try {
+      const { targetInfos } = await cdp.send<{ targetInfos: { targetId: string; type: string }[] }>(
+        "Target.getTargets",
+      );
+      const current = await j.session.activeTarget();
+      const target = targetInfos.find(({ type, targetId }) => type === "page" && targetId === current);
+      if (!target) throw new Error("No matching Chromium target");
+      const { sessionId } = await cdp.send<{ sessionId: string }>("Target.attachToTarget", {
+        targetId: target.targetId,
+        flatten: true,
+      });
+      await cdp.send(
+        "Emulation.setDeviceMetricsOverride",
+        { width: 390, height: 844, deviceScaleFactor: 2, mobile: true },
+        sessionId,
+      );
+      await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true }, sessionId);
+      await j.element("[data-testid=app][data-layout=mobile]");
+
+      // Open the thread from the mobile Threads tab so the transcript mounts fresh at 390 px width.
+      await j.click("button", "Threads");
+      await j.click(`[data-testid=thread-row][data-thread-id="${thread.id}"]`);
+      await j.element(`[data-testid=transcript][data-thread-id="${thread.id}"][data-pinned=true]`);
+      await j.until(
+        "mobile transcript settled at bottom",
+        `(() => {
+          const el = document.querySelector('[data-testid=transcript]');
+          return Boolean(el && el.scrollHeight > 6000 && el.scrollHeight - el.scrollTop - el.clientHeight <= 2);
+        })()`,
+      );
+
+      const point = (await j.session.execute(`
+        const r = document.querySelector('[data-testid=transcript]').getBoundingClientRect();
+        return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height * 0.45) };
+      `)) as { x: number; y: number };
+
+      const touchDrag = async (startY: number, steps: readonly number[]) => {
+        await cdp.send(
+          "Input.dispatchTouchEvent",
+          { type: "touchStart", touchPoints: [{ x: point.x, y: startY, id: 1 }] },
+          sessionId,
+        );
+        for (const y of steps) {
+          await cdp.send(
+            "Input.dispatchTouchEvent",
+            { type: "touchMove", touchPoints: [{ x: point.x, y, id: 1 }] },
+            sessionId,
+          );
+          await Bun.sleep(16);
+        }
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }, sessionId);
+      };
+
+      // 1. Small upward scroll near bottom (within 32 px threshold) + 4 px thumb-lift wobble back must stay unpinned
+      //    and hold position when a new reply arrives.
+      await touchDrag(point.y, [point.y + 10, point.y + 20, point.y + 26, point.y + 22]);
+      await Bun.sleep(120);
+      const afterWobble = (await j.session.execute(`
+        const el = document.querySelector('[data-testid=transcript]');
+        const rect = el.getBoundingClientRect();
+        const vis = [...el.querySelectorAll('[data-testid=transcript-item]')].find((item) => {
+          const box = item.getBoundingClientRect();
+          return box.top >= rect.top + 8 && box.top < rect.bottom - 40;
+        });
+        return {
+          pinned: el.dataset.pinned,
+          key: vis?.dataset.key ?? null,
+          top: vis ? vis.getBoundingClientRect().top - rect.top : null,
+          scrollHeight: el.scrollHeight,
+        };
+      `)) as { pinned: string; key: string | null; top: number | null; scrollHeight: number };
+      expect(afterWobble.pinned).toBe("false");
+      expect(afterWobble.key).not.toBeNull();
+
+      await sendAndSettle(url, token, thread.id, variedMobilePrompt(16));
+      await j.until(
+        "new reply grew mobile transcript",
+        `(() => { const el = document.querySelector('[data-testid=transcript]'); return el && el.scrollHeight > args[0] + 100; })()`,
+        [afterWobble.scrollHeight],
+      );
+      const heldAfterReply = (await j.session.execute(
+        `
+        const el = document.querySelector('[data-testid=transcript]');
+        const rect = el.getBoundingClientRect();
+        const vis = el.querySelector('[data-key="' + arguments[0] + '"]');
+        return { pinned: el.dataset.pinned, top: vis ? vis.getBoundingClientRect().top - rect.top : null };
+      `,
+        [afterWobble.key],
+      )) as { pinned: string; top: number | null };
+      expect(heldAfterReply.pinned).toBe("false");
+      expect(Math.abs((heldAfterReply.top ?? 0) - (afterWobble.top ?? 0))).toBeLessThanOrEqual(2);
+
+      // 2. Continuous touch drags UP through unmeasured tall turns: monitor every rAF frame for backward reversals,
+      //    inter-item spread jitter, negative translateY, or hitting scrollTop = 0 mid-chat.
+      await j.session.execute(`
+        window.__scrollProbe = { running: true, reversals: 0, maxRev: 0, spreads: 0, maxSpread: 0, negTr: 0, hitTopMid: 0, prev: null };
+        const step = () => {
+          const p = window.__scrollProbe;
+          if (!p.running) return;
+          const el = document.querySelector('[data-testid=transcript]');
+          if (el) {
+            const rect = el.getBoundingClientRect();
+            const map = new Map();
+            let minIdx = Infinity;
+            for (const item of el.querySelectorAll('[data-testid=transcript-item]')) {
+              const idx = Number(item.dataset.index);
+              if (idx < minIdx) minIdx = idx;
+              const m = /translateY\\((-?[\\d.]+)px\\)/.exec(item.style.transform);
+              if (m && Number(m[1]) < -1) p.negTr++;
+              const box = item.getBoundingClientRect();
+              if (box.bottom > rect.top && box.top < rect.bottom) {
+                map.set(item.dataset.key, box.top - rect.top);
+              }
+            }
+            if (el.scrollTop <= 1 && minIdx > 0) p.hitTopMid++;
+            if (p.prev) {
+              const deltas = [];
+              for (const [k, top] of map) {
+                if (p.prev.has(k)) deltas.push(top - p.prev.get(k));
+              }
+              if (deltas.length >= 2) {
+                deltas.sort((a, b) => a - b);
+                const med = deltas[Math.floor(deltas.length / 2)];
+                const spread = deltas[deltas.length - 1] - deltas[0];
+                if (med < -3) { p.reversals++; p.maxRev = Math.max(p.maxRev, -med); }
+                if (spread > 3) { p.spreads++; p.maxSpread = Math.max(p.maxSpread, spread); }
+              }
+            }
+            p.prev = map;
+          }
+          requestAnimationFrame(step);
+        };
+        requestAnimationFrame(step);
+      `);
+
+      for (let d = 0; d < 8; d++) {
+        await touchDrag(220, [260, 310, 370, 440, 520, 590]);
+        await Bun.sleep(60);
+      }
+      await Bun.sleep(250);
+
+      const probe = (await j.session.execute(`
+        window.__scrollProbe.running = false;
+        const el = document.querySelector('[data-testid=transcript]');
+        const { reversals, maxRev, spreads, maxSpread, negTr, hitTopMid } = window.__scrollProbe;
+        return { reversals, maxRev, spreads, maxSpread, negTr, hitTopMid, pinned: el.dataset.pinned };
+      `)) as {
+        reversals: number;
+        maxRev: number;
+        spreads: number;
+        maxSpread: number;
+        negTr: number;
+        hitTopMid: number;
+        pinned: string;
+      };
+      expect(probe).toEqual({
+        reversals: 0,
+        maxRev: 0,
+        spreads: 0,
+        maxSpread: 0,
+        negTr: 0,
+        hitTopMid: 0,
+        pinned: "false",
+      });
+    } finally {
+      cdp.close();
+    }
+  },
+  JOURNEY_MS,
+);

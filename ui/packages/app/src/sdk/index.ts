@@ -331,6 +331,7 @@ export {
   type DaySeparator,
   type Detail as TranscriptDetail,
   daySeparator,
+  estimateRowHeight as estimateTranscriptRowHeight,
   type Item as TranscriptItem,
   items as transcriptItems,
   type MessageView,
@@ -373,11 +374,13 @@ export {
   nextScrollPosition,
   type PinEvent,
   type PinState,
+  ProgrammaticScrolls,
   pagerScroll,
   pinReducer,
   refocusAfterScroll,
   type ScrollPosition,
   scrollPosition,
+  TouchScrollGuard,
 } from "../vm/virtual.ts";
 export { type FolderRow, type WorkspaceRow, workspaceRow } from "../vm/workspaces.ts";
 export {

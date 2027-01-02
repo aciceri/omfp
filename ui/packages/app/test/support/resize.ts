@@ -29,11 +29,11 @@ class FakeResizeObserver {
     FakeResizeObserver.live.delete(this);
   }
 
-  report(target: Element, width: number): void {
+  report(target: Element, width: number, height = 0): void {
     const entry = {
       target,
-      contentRect: { width, height: 0 },
-      borderBoxSize: [{ inlineSize: width, blockSize: 0 }],
+      contentRect: { width, height },
+      borderBoxSize: [{ inlineSize: width, blockSize: height }],
     } as unknown as ResizeObserverEntry;
     this.#callback([entry], this as unknown as ResizeObserver);
   }
@@ -48,12 +48,12 @@ export function installResizeObserver(): () => void {
   };
 }
 
-/** Tells the observers of `element` that it is `width` px wide (border box). */
-export function resize(element: Element, width: number): void {
+/** Tells the observers of `element` that it is `width` px wide (border box), and optionally `height` px tall. */
+export function resize(element: Element, width: number, height = 0): void {
   act(() => {
     for (const observer of [...FakeResizeObserver.live]) {
       if (observer.targets.has(element)) {
-        observer.report(element, width);
+        observer.report(element, width, height);
       }
     }
   });

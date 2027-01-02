@@ -10,9 +10,11 @@ import {
   navTarget,
   nextScrollPosition,
   type PinState,
+  ProgrammaticScrolls,
   pagerScroll,
   pinReducer,
   refocusAfterScroll,
+  TouchScrollGuard,
 } from "../../src/vm/virtual.ts";
 
 /** A scroll event to `scrollTop` from `previousScrollTop` (none: the first), the content `previousScrollHeight` tall
@@ -168,6 +170,116 @@ describe("pinning", () => {
     const pinned = pinReducer(INITIAL_PIN, scroll(4400, 5000, 600));
     expect(pinned).toBe(INITIAL_PIN);
     expect(pinReducer(pinned, scroll(1000, 5000, 600))).toBe(INITIAL_PIN);
+  });
+
+  // spec: UI-042
+  test("canRepin: false keeps an unpinned view unpinned even on a small downward wobble near the bottom", () => {
+    const unpinned = pinReducer(INITIAL_PIN, scroll(4375, 5000, 600, 4400));
+    expect(unpinned.pinned).toBe(false);
+    // Moving 5 px down within PIN_THRESHOLD_PX (32 px) stays unpinned when canRepin is false.
+    const wobbled = pinReducer(unpinned, { ...scroll(4380, 5000, 600, 4375), canRepin: false });
+    expect([wobbled.pinned, mountScrollTop(wobbled)]).toEqual([false, 4380]);
+    // Once canRepin is true again, moving down into the threshold pins.
+    const repinned = pinReducer(wobbled, { ...scroll(4390, 5000, 600, 4380), canRepin: true });
+    expect(repinned.pinned).toBe(true);
+  });
+});
+
+describe("programmatic scroll tracking", () => {
+  // spec: UI-042
+  test("delayed follow echoes from earlier writes match without clobbering newer writes, expire, and clear on input", () => {
+    const scrolls = new ProgrammaticScrolls();
+    scrolls.recordFollow(13_559, 611);
+    scrolls.recordFollow(16_744, 641);
+    // Peek does not consume so follow() and the queued scroll event both recognize the stale echo.
+    expect(scrolls.hasFollow(13_559, 660)).toBe(true);
+    expect(scrolls.hasFollow(15_000, 660)).toBe(false);
+    expect(scrolls.matchFollow(13_559, 663)).toBe(true);
+    // Consumed once matched; the newer follow write remains available.
+    expect(scrolls.matchFollow(13_559, 664)).toBe(false);
+    expect(scrolls.matchFollow(16_744, 680)).toBe(true);
+    // Entries expire after the programmatic window.
+    scrolls.recordFollow(20_000, 1000);
+    expect(scrolls.hasFollow(20_000, 1600)).toBe(false);
+    // Zero or negative follow offsets are ignored so scrolling to the top never matches an empty initial follow.
+    scrolls.recordFollow(0, 2000);
+    expect(scrolls.hasFollow(0, 2010)).toBe(false);
+    // Updating an existing offset refreshes it, and history stays bounded to recent writes.
+    for (let i = 1; i <= 20; i += 1) {
+      scrolls.recordFollow(i * 100, 2000 + i);
+    }
+    scrolls.recordFollow(2000, 2025);
+    expect(scrolls.hasFollow(100, 2030)).toBe(false);
+    expect(scrolls.hasFollow(2000, 2030)).toBe(true);
+    // Clearing follows on touch/pointer leaves pending unpinned adjust writes intact.
+    scrolls.recordFollow(21_000, 2000);
+    scrolls.recordAdjust(1200, 2000);
+    scrolls.recordAdjust(1450, 2010);
+    scrolls.clearFollows();
+    expect(scrolls.hasFollow(21_000, 2020)).toBe(false);
+    expect(scrolls.matchAdjust(1200, 2025)).toBe(true);
+    expect(scrolls.matchAdjust(1450, 2030)).toBe(true);
+    expect(scrolls.matchAdjust(1450, 2035)).toBe(false);
+    // Full clear removes both kinds.
+    scrolls.recordFollow(22_000, 3000);
+    scrolls.recordAdjust(1600, 3000);
+    scrolls.clear();
+    expect(scrolls.hasFollow(22_000, 3010)).toBe(false);
+    expect(scrolls.matchAdjust(1600, 3010)).toBe(false);
+  });
+});
+
+describe("touch scroll guard", () => {
+  // spec: UI-042
+  test("upward touch drag suppresses re-pinning through thumb-lift wobble and post-lift grace; deliberate down drag allows it", () => {
+    const guard = new TouchScrollGuard();
+    expect([guard.holding(), guard.canRepin(0)]).toEqual([false, true]);
+    guard.start(300);
+    expect(guard.holding()).toBe(true);
+    // Drag finger down (scroll transcript up) 30 px.
+    expect(guard.move(330)).toBe("up");
+    expect(guard.canRepin(120)).toBe(false);
+    // Small 4 px thumb-lift wobble back upward stays suppressed.
+    expect(guard.move(326)).toBe("none");
+    expect(guard.canRepin(130)).toBe(false);
+    // Lifting starts a short post-lift grace period.
+    guard.end(140);
+    expect([guard.holding(), guard.canRepin(200), guard.canRepin(340)]).toEqual([false, false, true]);
+
+    // Reversing deliberately downward (>= 16 px) within the same touch allows re-pinning immediately.
+    guard.start(300);
+    expect(guard.move(330)).toBe("up");
+    expect(guard.move(312)).toBe("down");
+    expect(guard.canRepin(520)).toBe(true);
+    guard.end(530);
+    expect(guard.canRepin(540)).toBe(true);
+
+    // A new deliberate downward drag during post-lift grace clears grace immediately.
+    guard.start(300);
+    guard.move(320);
+    guard.end(720);
+    expect(guard.canRepin(740)).toBe(false);
+    guard.start(320);
+    expect(guard.move(300)).toBe("down");
+    expect(guard.canRepin(760)).toBe(true);
+    guard.end(770);
+
+    // Scroll-detected upward move during a touch (e.g. when small touchmove was filtered) also guards against wobble.
+    guard.start(300);
+    guard.noteScrolledUp();
+    expect(guard.canRepin(910)).toBe(false);
+    guard.end(920);
+    expect(guard.canRepin(980)).toBe(false);
+    guard.clear();
+    expect(guard.canRepin(980)).toBe(true);
+
+    // A plain tap without upward drag never suppresses re-pinning; undefined Y moves are ignored safely.
+    guard.start(undefined);
+    expect(guard.move(undefined)).toBe("none");
+    expect(guard.move(300)).toBe("none");
+    expect(guard.move(300)).toBe("none");
+    guard.end(1250);
+    expect([guard.holding(), guard.canRepin(1250)]).toEqual([false, true]);
   });
 });
 

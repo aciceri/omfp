@@ -1234,3 +1234,226 @@ export function transcriptOutline(state: ThreadState, items: readonly Item[]): r
     }),
   );
 }
+
+/** Layout constants for unmeasured row height estimates (UI-042). */
+const DEFAULT_CONTENT_WIDTH_PX = 680;
+const MIN_TEXT_WIDTH_PX = 200;
+const MAX_PROSE_WIDTH_PX = 560;
+const CONTAINER_CHROME_PX = 32;
+const ROW_PADDING_PX = 16;
+const ROLE_HEADER_PX = 28;
+const DAY_SEPARATOR_PX = 28;
+const PROSE_LINE_PX = 22;
+const PARAGRAPH_GAP_PX = 10;
+const CODE_LINE_PX = 19;
+const CODE_BLOCK_CHROME_PX = 36;
+const IMAGE_BLOCK_PX = 240;
+const THINKING_BLOCK_PX = 34;
+const TOOL_CARD_PX = 44;
+const ERROR_BLOCK_PX = 72;
+const STRIP_BLOCK_PX = 20;
+const NOTICE_ROW_PX = 48;
+const SYSTEM_ROW_PX = 40;
+const BLOCK_GAP_PX = 8;
+const CHAR_WIDTH_PX = 7.5;
+const MAX_ESTIMATE_SCAN_CHARS = 8192;
+
+function hasNonSpace(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    if (text.charCodeAt(i) > 32) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isFence(text: string, start: number, end: number): boolean {
+  if (end - start < 3) {
+    return false;
+  }
+  const ch = text.charCodeAt(start);
+  return (ch === 96 || ch === 126) && text.charCodeAt(start + 1) === ch && text.charCodeAt(start + 2) === ch;
+}
+
+/**
+ * Estimates the rendered height (px) of a prose/Markdown string at `charsPerLine` without allocating substrings or
+ * parsing Markdown, bounded to O(1) work on huge pastes.
+ */
+function estimateTextHeight(text: string, charsPerLine: number): number {
+  if (text.length === 0) {
+    return 0;
+  }
+  const limit = Math.min(text.length, MAX_ESTIMATE_SCAN_CHARS);
+  let pos = 0;
+  let inCode = false;
+  let height = 0;
+  let prevBlank = true;
+  let hasVisible = false;
+  while (pos < limit) {
+    const nl = text.indexOf("\n", pos);
+    const lineEnd = nl < 0 || nl >= limit ? limit : nl;
+    let start = pos;
+    while (start < lineEnd && text.charCodeAt(start) <= 32) {
+      start += 1;
+    }
+    let end = lineEnd;
+    while (end > start && text.charCodeAt(end - 1) <= 32) {
+      end -= 1;
+    }
+    if (isFence(text, start, end)) {
+      inCode = !inCode;
+      if (inCode) {
+        height += CODE_BLOCK_CHROME_PX;
+        hasVisible = true;
+      }
+      prevBlank = false;
+    } else if (inCode) {
+      height += CODE_LINE_PX;
+      hasVisible = true;
+    } else if (start === end) {
+      if (!prevBlank) {
+        height += PARAGRAPH_GAP_PX;
+        prevBlank = true;
+      }
+    } else {
+      height += Math.max(1, Math.ceil((end - start) / charsPerLine)) * PROSE_LINE_PX;
+      prevBlank = false;
+      hasVisible = true;
+    }
+    pos = lineEnd + 1;
+  }
+  if (!hasVisible) {
+    return 0;
+  }
+  return text.length > limit ? Math.round(height * (text.length / limit)) : height;
+}
+
+function estimateAssistantBlocks(message: AssistantMessage, detail: Detail, charsPerLine: number): number {
+  let height = 0;
+  let blockCount = 0;
+  let inWorkRun = false;
+  let inReadRun = false;
+  for (const block of message.content ?? []) {
+    if (block.type === "text") {
+      const h = estimateTextHeight(block.text ?? "", charsPerLine);
+      if (h > 0) {
+        inWorkRun = false;
+        inReadRun = false;
+        height += h;
+        blockCount += 1;
+      }
+    } else if (block.type === "image") {
+      inWorkRun = false;
+      inReadRun = false;
+      height += IMAGE_BLOCK_PX;
+      blockCount += 1;
+    } else if (detail === "squares" && isWork(block)) {
+      inReadRun = false;
+      if (!inWorkRun) {
+        inWorkRun = true;
+        height += STRIP_BLOCK_PX;
+        blockCount += 1;
+      }
+    } else if (block.type === "thinking") {
+      inWorkRun = false;
+      inReadRun = false;
+      if (block.narration === true) {
+        const h = estimateTextHeight(block.thinking ?? "", charsPerLine);
+        if (h > 0) {
+          height += h;
+          blockCount += 1;
+        }
+      } else if (hasNonSpace(block.thinking ?? "")) {
+        height += THINKING_BLOCK_PX;
+        blockCount += 1;
+      }
+    } else if (block.type === "redactedThinking") {
+      inWorkRun = false;
+      inReadRun = false;
+      height += THINKING_BLOCK_PX;
+      blockCount += 1;
+    } else if (block.type === "toolCall") {
+      inWorkRun = false;
+      if (block.name === "read") {
+        if (!inReadRun) {
+          inReadRun = true;
+          height += TOOL_CARD_PX;
+          blockCount += 1;
+        }
+      } else {
+        inReadRun = false;
+        height += TOOL_CARD_PX;
+        blockCount += 1;
+      }
+    }
+  }
+  height += Math.max(0, blockCount - 1) * BLOCK_GAP_PX;
+  if (message.errorMessage !== undefined) {
+    height += ERROR_BLOCK_PX;
+  }
+  return height;
+}
+
+/**
+ * Cheap content-aware height estimate (px) for an unmeasured virtualized transcript row (UI-042).
+ *
+ * Reads only raw message structure without constructing offscreen row views, tool cards, or JSON previews, keeping
+ * first-screen layout O(1) per row while preventing huge estimate-to-actual drift (and iOS deferred-hold runaway) when
+ * scrolling up through long unmeasured history on narrow phone screens.
+ */
+export function estimateRowHeight(state: ThreadState, row: Item, contentWidth = DEFAULT_CONTENT_WIDTH_PX): number {
+  const effectiveWidth = Math.min(MAX_PROSE_WIDTH_PX, Math.max(MIN_TEXT_WIDTH_PX, contentWidth - CONTAINER_CHROME_PX));
+  const charsPerLine = Math.max(24, Math.floor(effectiveWidth / CHAR_WIDTH_PX));
+  switch (row.kind.type) {
+    case "notice":
+      return NOTICE_ROW_PX;
+    case "streaming": {
+      const message = state.streaming?.message;
+      const header = row.kind.continues ? 0 : ROLE_HEADER_PX;
+      const body =
+        message === undefined
+          ? PROSE_LINE_PX
+          : Math.max(PROSE_LINE_PX, estimateAssistantBlocks(message, row.detail, charsPerLine));
+      return ROW_PADDING_PX + header + body;
+    }
+    case "message": {
+      const message = state.transcript[row.kind.index]?.message;
+      if (message === undefined) {
+        return NOTICE_ROW_PX;
+      }
+      if (systemMessage(message) !== undefined) {
+        return SYSTEM_ROW_PX;
+      }
+      const day = row.kind.day === undefined ? 0 : DAY_SEPARATOR_PX;
+      const header = row.kind.continues ? 0 : ROLE_HEADER_PX;
+      if (message.role === "user") {
+        let body = 0;
+        if (typeof message.content === "string") {
+          body = estimateTextHeight(message.content, charsPerLine);
+        } else {
+          let parts = 0;
+          for (const part of message.content ?? []) {
+            if (part.type === "text") {
+              const h = estimateTextHeight(part.text ?? "", charsPerLine);
+              if (h > 0) {
+                body += h;
+                parts += 1;
+              }
+            } else {
+              body += IMAGE_BLOCK_PX;
+              parts += 1;
+            }
+          }
+          body += Math.max(0, parts - 1) * BLOCK_GAP_PX;
+        }
+        return ROW_PADDING_PX + day + header + Math.max(PROSE_LINE_PX, body);
+      }
+      if (message.role === "assistant") {
+        const body = estimateAssistantBlocks(message, row.detail, charsPerLine);
+        const stripWrap = row.detail === "squares" && row.kind.joined.length > 20 ? 12 : 0;
+        return ROW_PADDING_PX + day + header + Math.max(STRIP_BLOCK_PX, body) + stripWrap;
+      }
+      return ROW_PADDING_PX + day + ROLE_HEADER_PX + TOOL_CARD_PX;
+    }
+  }
+}

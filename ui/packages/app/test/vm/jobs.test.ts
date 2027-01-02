@@ -2,15 +2,14 @@
 
 import { describe, expect, test } from "bun:test";
 import type { JobCounts } from "@omfp/protocol";
+import { jobRow, runRow } from "../../src/sdk/index.ts";
 import {
   formatWhen,
   jobCountsView,
-  jobRow,
   jobSideRow,
   runEventKinds,
   runMark,
   runOutcome,
-  runRow,
   startedByText,
   threadJob,
 } from "../../src/vm/jobs.ts";

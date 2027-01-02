@@ -587,7 +587,7 @@ function MadeByJob({ summary }: { summary: ThreadSummary }): ReactNode {
   return (
     <span className="omfp-thread-header__lineage" data-testid="thread-job" data-job={job}>
       <Icon name="clock" />
-      <span className="omfp-thread-header__lineage-label" title={text.madeByJobTitle(job)}>
+      <span className="omfp-thread-header__lineage-label" title={text.showJobs(job)}>
         {text.madeByJob(job)}
       </span>
     </span>

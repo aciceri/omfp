@@ -75,6 +75,8 @@ The version's section is also the source of the GitHub release notes.
   them. Pressing a job's row, which opened the jobs tab, now opens the job's newest thread; the expanded list says why
   job declarations are refused. To migrate, remove `omfp:jobs` from your views and close its tab if it was open. For run
   history, enabling or key bindings, declare your own widget and commands: `omfp://docs/jobs` has an example of each.
+  A copy of `omfp:jobs` made with `:widget copy` needs its `OPEN_JOB` request and its `strings.shell.jobs` texts replaced
+  with its own.
 
 ## 0.5.3 — 2026-12-12
 

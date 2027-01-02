@@ -129,9 +129,10 @@ export const shell = {
   header: {
     /** The icon button counting running background work beside the model (UI-274), and its tooltip (UI-747). */
     inBackground: (count: number) => `${count} background ${count === 1 ? "command runs" : "commands run"}: show them`,
-    /** A thread a declared job made (UI-1784): its provenance, and its tooltip. */
+    /** A thread a declared job made (UI-1784): its provenance, and its tooltip (`showJobs`, the
+     * name copied headers call). */
     madeByJob: (job: string) => `job ${job}`,
-    madeByJobTitle: (job: string) => `Made by job ${job}`,
+    showJobs: (job: string) => `Made by job ${job}`,
     rename: "Rename",
     renameLabel: "Title",
     save: "Save",

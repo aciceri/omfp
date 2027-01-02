@@ -222,7 +222,7 @@ test("the providers list OAuth logins first, then the ones that take an API key,
   expect(providers.slice(0, firstKeyed).map(({ id }) => id)).toEqual(expect.arrayContaining([PROVIDER, "anthropic"]));
 });
 
-// spec: DMN-1716, PRT-638
+// spec: DMN-1716, PRT-638, PRT-641
 test("a login without OAuth asks the window for the API key and keeps it in omfp's auth.json alone", async () => {
   const login = socket.request("auth.login", { providerId: KEYED });
   const input = await socket.next(
@@ -247,7 +247,11 @@ test("a login without OAuth asks the window for the API key and keeps it in omfp
   expect(resultOf(await socket.request("auth.models", {}))).toEqual({
     models: expect.arrayContaining([{ id: "keyed-1", name: "Keyed 1", provider: KEYED }]),
   });
-  expect(indexEvents("login_changed").at(-1)).toEqual({ kind: "login_changed", login: null });
+  const keyedLogin = { providerId: KEYED, name: "Keyed", url: null, instructions: null, progress: null, asksKey: true };
+  expect(indexEvents("login_changed")).toEqual([
+    { kind: "login_changed", login: keyedLogin },
+    { kind: "login_changed", login: null },
+  ]);
   expect(JSON.stringify(socket.frames)).not.toContain(key);
 
   const refused = await socket.request("auth.login", { providerId: UNASKED });

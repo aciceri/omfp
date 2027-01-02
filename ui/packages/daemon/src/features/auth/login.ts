@@ -123,7 +123,14 @@ export class Logins {
       providerId,
       name,
       connection,
-      activity: { providerId, name, url: null, instructions: null, progress: null },
+      activity: {
+        providerId,
+        name,
+        url: null,
+        instructions: null,
+        progress: null,
+        ...(method.type === "api_key" ? { asksKey: true } : {}),
+      },
       abort: new AbortController(),
       cancelled: cancelled.reject,
     };

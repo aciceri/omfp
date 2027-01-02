@@ -1139,6 +1139,8 @@ export type LoggedOut = {
  * its flow, so a window that did not start it can show it (an agent's `auth.login`, another window's).
  */
 export type LoginActivity = {
+  /** It asks for an API key (PRT-641): nothing happens in a browser. */
+  asksKey?: true;
   /** What the provider's page asks of the user, as pi's login flow words it; `null` when it says nothing. */
   instructions?: string | null;
   /** The provider's name, as `auth.providers` gives it. */

@@ -34,11 +34,12 @@ export function install(k: KernelContext): void {
   };
   const logins = new Logins(k, runtime, recount);
 
-  k.methods.define("auth.providers", async (): Promise<AuthProviders> => {
+  k.methods.define("auth.providers", async (_params, call): Promise<AuthProviders> => {
+    await modelDeclarationsReady(k, call.principal);
     const models = await runtime();
     return {
       providers: await Promise.all(
-        [...loginMethods(models)].map(async ([id, { name, keyName }]) => ({
+        [...loginMethods(models, k.user.registry.modelProviders)].map(async ([id, { name, keyName }]) => ({
           id,
           name,
           ...(keyName === undefined ? {} : { keyName }),

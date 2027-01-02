@@ -1557,6 +1557,20 @@
     overflow: hidden;
   }
 
+  /* Paste ends the first line of an empty box on a touch screen (UI-2199): a target as tall as the line, its label level
+   * with the placeholder. */
+  .omfp-compose__ghost-host:has(> .omfp-composer__paste-now) {
+    flex-direction: row;
+  }
+
+  .omfp-composer__paste-now {
+    flex: none;
+    align-self: start;
+    block-size: calc(var(--omfp-fs-prose) * var(--omfp-lh-prose) + var(--omfp-s2) + var(--omfp-s1));
+    margin-inline-end: var(--omfp-s1);
+    padding-block: var(--omfp-s2) var(--omfp-s1);
+  }
+
   .omfp-compose__ghost {
     position: absolute;
     box-sizing: border-box;

@@ -246,6 +246,7 @@ export {
   isLargePaste,
   isRawPaste,
   lineCount,
+  normalizePaste,
   rawPasteKeys,
   removePaste,
 } from "../vm/paste.ts";

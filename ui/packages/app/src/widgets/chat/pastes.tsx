@@ -29,7 +29,7 @@ type SetDraft = (update: (previous: Draft) => Draft) => void;
 
 /** Puts `value` into the field with the caret at `caret`, before React renders the same value (which then leaves
  * the caret alone). */
-function place(input: HTMLTextAreaElement, value: string, caret: number): void {
+export function place(input: HTMLTextAreaElement, value: string, caret: number): void {
   input.value = value;
   input.setSelectionRange(caret, caret);
 }
@@ -43,11 +43,24 @@ export function usePastes(
 ): {
   onKeyDown: (event: KeyboardEvent, modifiers: Modifiers) => void;
   onPaste: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
+  /** Pastes a large text over the selection of `input`; `false` leaves any other text to the caller. */
+  take: (pasted: string, input: HTMLTextAreaElement) => boolean;
   onChange: (value: string) => void;
 } {
   const announce = useAnnounce();
   // The paste keys were the raw ones: the next paste goes in as it is.
   const raw = useRef(false);
+  const take = (pasted: string, input: HTMLTextAreaElement): boolean => {
+    if (!isLargePaste(pasted)) return false;
+    const edited = insertPaste(draft, pasted, input.selectionStart, input.selectionEnd);
+    place(input, edited.draft.text, edited.caret);
+    setDraft(() => edited.draft);
+    const paste = edited.draft.pastes.at(-1);
+    if (paste !== undefined) {
+      announce(text.pasted(paste.id, lineCount(paste.text), keyLabel(rawPasteKeys())));
+    }
+    return true;
+  };
   return {
     onKeyDown: (event, modifiers) => {
       raw.current = isRawPaste(event.key, modifiers);
@@ -55,20 +68,9 @@ export function usePastes(
     onPaste: (event) => {
       const asIs = raw.current;
       raw.current = false;
-      const pasted = event.clipboardData.getData("text/plain");
-      if (asIs || !isLargePaste(pasted)) {
-        return;
-      }
-      event.preventDefault();
-      const input = event.currentTarget;
-      const edited = insertPaste(draft, pasted, input.selectionStart, input.selectionEnd);
-      place(input, edited.draft.text, edited.caret);
-      setDraft(() => edited.draft);
-      const paste = edited.draft.pastes.at(-1);
-      if (paste !== undefined) {
-        announce(text.pasted(paste.id, lineCount(paste.text), keyLabel(rawPasteKeys())));
-      }
+      if (!asIs && take(event.clipboardData.getData("text/plain"), event.currentTarget)) event.preventDefault();
     },
+    take,
     onChange: (value) => {
       const input = inputRef.current;
       const edited = applyEdit(draft, value, input?.selectionStart ?? value.length);

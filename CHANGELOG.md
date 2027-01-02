@@ -24,6 +24,8 @@ the pre-upgrade copy. Keep the upgraded directory for its receipts. Restoring a 
 
 ### Added
 
+- On a touch screen, one tap on **Paste** puts a copied text, link or picture into an empty message box. iPhones ask
+  first when another app did the copying.
 - One tap copies a block of code. Commands and code in a reply, and the command, output or file of a tool card, have
   a copy button in their corner, on phones and desktops. It takes the whole text, also where a card shows only a part
   of it, and leaves out the last line break, so a command pasted into a terminal waits for you to run it.

@@ -1,4 +1,4 @@
-/** Copying code with a finger in the built app. Every clipboard write stays in this disposable browser. */
+/** Copying code and pasting it with a finger in the built app. The clipboard stays in this disposable browser. */
 import { afterEach, expect, test } from "bun:test";
 import { phone } from "./phone.ts";
 import { JOURNEY_MS, start, stopJourneys } from "./support.ts";
@@ -8,9 +8,9 @@ afterEach(stopJourneys);
 const LONG = `error: ${"a line far wider than a phone, ".repeat(4)}and its last word`;
 const PROMPT = `this:\n\n\`\`\`sh\njust check\ngit push\n\`\`\`\n\nIt prints:\n\n\`\`\`\n${LONG}\nok\n\`\`\``;
 
-// spec: UI-2198, UI-415
+// spec: UI-2198, UI-2199, UI-415
 test(
-  "320 CSS px: one tap copies a block of a reply, and a whole file from a card scrolled to its end",
+  "320 CSS px: one tap copies a block of a reply, one more makes it the message; a scrolled card copies its whole file",
   async () => {
     const notes = Array.from({ length: 60 }, (_, at) => `note ${at + 1}`).join("\n");
     const j = await start("snippets", { home: { "atlas/notes.txt": `${notes}\n` } });
@@ -24,12 +24,17 @@ test(
     });
     const touch = await phone(j, 320, { mobile: true });
     const copied = async (css: string) => {
-      // The string offered to the clipboard during a real tap, without touching the host clipboard.
+      // What a real tap writes to the clipboard, and reads back, without touching the host's.
       await session.execute(`
-        delete document.documentElement.dataset.clip;
+        const root = document.documentElement;
+        const tapped = (value) => navigator.userActivation.isActive ? value : 'missing user gesture';
+        delete root.dataset.clip;
         Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
-          async writeText(value) {
-            document.documentElement.dataset.clip = navigator.userActivation.isActive ? value : 'missing user gesture';
+          async writeText(value) { root.dataset.clip = tapped(value); },
+          async readText() { return tapped(root.dataset.clip); },
+          async read() {
+            const type = 'text/plain';
+            return [new ClipboardItem({ [type]: new Blob([await this.readText()], { type }) })];
           }
         }});
       `);
@@ -88,6 +93,37 @@ test(
         ),
       ).toEqual([true, true, true]);
       await j.screenshot("reply");
+
+      // The on-screen keyboard stays down, or up when the box has the focus.
+      const box = "[data-testid=composer-input]";
+      const paste = "[data-testid=paste]";
+      for (const focused of [false, true]) {
+        if (focused) await touch.tap(box);
+        await touch.tap(paste);
+        await j.gone(paste);
+        expect(
+          await session.execute(
+            "const box = document.querySelector(arguments[0]); return [box.value, box === document.activeElement];",
+            [box],
+          ),
+        ).toEqual([`${LONG}\nok`, focused]);
+        await touch.tap("[data-testid=send]");
+      }
+      // A large text becomes a chip instead, which grows with its text once that is opened.
+      await session.execute("document.documentElement.dataset.clip = arguments[0];", [notes]);
+      await touch.tap(paste);
+      await touch.tap("[data-testid=paste-toggle]");
+      await j.element("[data-testid=paste-text]");
+      expect(
+        await session.execute(
+          `
+          const [chip, opened, box] = arguments[0].map((css) => document.querySelector(css).getBoundingClientRect());
+          return [chip.bottom >= opened.bottom, box.top >= opened.bottom];
+        `,
+          [["[data-testid=paste-chip]", "[data-testid=paste-text]", box]],
+        ),
+      ).toEqual([true, true]);
+      await j.screenshot("chip");
 
       await session.navigate("about:blank");
       await session.navigate(`${j.origin}/#thread=${read.id}`);

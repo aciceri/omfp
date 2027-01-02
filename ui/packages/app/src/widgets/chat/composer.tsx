@@ -66,6 +66,7 @@ import {
   MODEL_CHANGING,
   type Modifiers,
   mayHaveRun,
+  normalizePaste,
   type OmfpHost,
   preferredNewlineKey,
   preferredQueueKey,
@@ -118,6 +119,7 @@ import {
   type DragEvent,
   type KeyboardEvent,
   memo,
+  type ReactNode,
   type RefObject,
   type SyntheticEvent,
   useCallback,
@@ -132,7 +134,8 @@ import { useCompletions } from "./completion.tsx";
 import { usePromptHistory } from "./history.ts";
 import { useLineKeys } from "./line-keys.ts";
 import { DraftSwitcher, ThreadSwitcher } from "./model.tsx";
-import { PasteChips, usePastes } from "./pastes.tsx";
+import { PasteButton } from "./paste-button.tsx";
+import { PasteChips, place, usePastes } from "./pastes.tsx";
 import { trackPending } from "./pending.tsx";
 import { testId, type WidgetProps } from "./props.ts";
 import { QueueChips } from "./queue.tsx";
@@ -466,6 +469,7 @@ function DraftComposer({ draft, launch }: { draft: DraftThread; launch: () => vo
             keys: composerAriaKeys(composerBindings.sendKeys, undefined, composerBindings.newlineKeys, false),
             placeholder: labels.placeholder,
             onPaste: dropped.onPaste,
+            onImages: attach,
           })}
           <ComposerBar
             lead={<DraftSwitcher key={draft.workspaceId} draft={draft} />}
@@ -562,19 +566,18 @@ function KeyHints({
 }
 
 /**
- * Alt+Enter (UI-060): a line break replaces the selection, the caret after it; a read-only field (the message on its
- * way) takes none. The field's value and caret are set first so React, finding the same value, leaves the caret where
- * it is.
+ * `inserted`, such as the line break of Alt+Enter (UI-060), replaces the selection, the caret after it; a read-only
+ * field (the message on its way) takes none. The field's value and caret are set first so React, finding the same
+ * value, leaves the caret where it is.
  */
-function insertLineBreak(input: HTMLTextAreaElement, apply: (text: string) => void) {
+function insertText(input: HTMLTextAreaElement, inserted: string, apply: (text: string) => void) {
   if (input.readOnly) {
     return;
   }
   const { selectionStart, selectionEnd, value } = input;
-  const text = `${value.slice(0, selectionStart)}\n${value.slice(selectionEnd)}`;
-  input.value = text;
-  input.setSelectionRange(selectionStart + 1, selectionStart + 1);
-  apply(text);
+  const next = value.slice(0, selectionStart) + inserted + value.slice(selectionEnd);
+  place(input, next, selectionStart + inserted.length);
+  apply(next);
 }
 
 /**
@@ -631,7 +634,7 @@ function composerKey(
   if (action.type === "send") {
     actions.send(action.mode);
   } else if (action.type === "newline") {
-    insertLineBreak(input, actions.onChange);
+    insertText(input, "\n", actions.onChange);
   } else if (action.type === "leave") {
     actions.leave();
   } else if (action.type === "accept") {
@@ -854,7 +857,7 @@ function useComposerCommands(
       const target = focusedComposerTarget();
       const input = target?.input() ?? null;
       if (target === undefined || input === null || target.locked()) return;
-      insertLineBreak(input, target.onChange);
+      insertText(input, "\n", target.onChange);
     },
   });
 }
@@ -868,10 +871,12 @@ interface ComposerTextAreaProps
   readonly onPaste: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
   /** The word completion drawn after the caret (UI-175). */
   readonly ghost: WordGhost | undefined;
+  /** A button at the end of its first line (UI-2199). */
+  readonly action: ReactNode;
 }
 
 /** The text area of a composer, the thread's and the draft's (UI-060, UI-422), with its word completion (UI-175). */
-function ComposerTextArea({ touch, keys, inputRef, onPaste, ghost, ...props }: ComposerTextAreaProps) {
+function ComposerTextArea({ touch, keys, inputRef, onPaste, ghost, action, ...props }: ComposerTextAreaProps) {
   return (
     <div className="omfp-compose__ghost-host">
       <TextArea
@@ -897,6 +902,7 @@ function ComposerTextArea({ touch, keys, inputRef, onPaste, ghost, ...props }: C
         }}
       />
       {ghost !== undefined && <GhostText inputRef={inputRef} ghost={ghost} />}
+      {action}
     </div>
   );
 }
@@ -1082,6 +1088,7 @@ function useComposerInput({
   bindings?: readonly Binding[] | undefined;
 }) {
   const host = useHost();
+  const fingers = useCoarsePointer();
   const [insert, setInsert] = useState(false);
   const pastes = usePastes(draft, setDraft, inputRef);
   const completions = useCompletions({
@@ -1180,16 +1187,26 @@ function useComposerInput({
     completions.onSelect(event);
     word.onSelect(event);
   };
+  const pasteText = (pasted: string) => {
+    const input = inputRef.current;
+    if (input === null) return;
+    // A button pressed with a key has the focus, and goes once the box has text.
+    if (input.form?.contains(document.activeElement)) input.focus();
+    if (!pastes.take(pasted, input)) insertText(input, normalizePaste(pasted), typed);
+  };
   /** The attached images and files, the paste chips and the text area with its suggestions. */
   const field = ({
     keys,
     placeholder,
     onPaste,
+    onImages,
     onBlur,
   }: {
     keys: string;
     placeholder: string;
     onPaste: (event: ClipboardEvent<HTMLTextAreaElement>) => void;
+    /** Takes the pictures of the Paste button (UI-2199). */
+    onImages: (images: readonly File[]) => void;
     onBlur?: () => void;
   }) => (
     <>
@@ -1212,6 +1229,7 @@ function useComposerInput({
           inputRef={inputRef}
           onPaste={onPaste}
           ghost={word.ghost}
+          action={fingers && !locked && draft.text === "" && <PasteButton onText={pasteText} onImages={onImages} />}
         />
         {!locked && completions.menu}
       </Autocomplete>
@@ -1658,6 +1676,7 @@ export const Composer = memo(function Composer({
           ),
           placeholder,
           onPaste,
+          onImages: attach,
           onBlur: () => setQueueHeld(false),
         })}
         <ComposerActions

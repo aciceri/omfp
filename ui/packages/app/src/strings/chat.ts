@@ -290,6 +290,11 @@ export const chat = {
     pasted: (id: number, lines: number, rawKey: string) =>
       `Pasted ${lines} ${lines === 1 ? "line" : "lines"} as pasted text #${id}; ${rawKey} pastes it raw`,
     pasteRemoved: (id: number) => `Removed pasted text #${id}`,
+    /** The button of an empty box on a touch screen (UI-2199). */
+    pasteNow: "Paste",
+    pasteNothing: "Nothing to paste. Copy some text or a picture first.",
+    pasteFailed: (why: string) =>
+      `Nothing was pasted. Tap the message box, hold it and choose Paste instead. The browser said: ${why}`,
     commands: "Commands",
     /** The menu of `@` file completions (UI-732). */
     files: "Files",

@@ -7,10 +7,13 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import {
   OmfpProvider,
+  OPEN_FILES,
   SELECTED_THREAD,
   useCall,
   useFile,
+  useFileUrl,
   useJob,
+  useOpenFile,
   type WidgetInfoScope,
   WidgetScope,
 } from "../../src/sdk/index.ts";
@@ -266,5 +269,42 @@ describe("useJob", () => {
     test.flush();
     expect(text("job")).toBe("running one|two|three done");
     unmount();
+  });
+});
+
+function Foreign() {
+  const { file, save } = useFile("notes.md", { follow: false });
+  const open = useOpenFile();
+  return (
+    <>
+      <p data-testid="foreign">{`${file?.content ?? "-"} ${useFileUrl("notes.md") ?? "-"}`}</p>
+      <button type="button" data-testid="foreign-save" onClick={() => void save("mine")} />
+      <button type="button" data-testid="foreign-open" onClick={() => open("notes.md")} />
+    </>
+  );
+}
+
+describe("a widget of another workspace", () => {
+  // spec: UI-2990
+  test("reads, saves, links and opens the files of its own workspace, not the current one's", async () => {
+    const test = testHost();
+    const file = { path: "notes.md", content: "theirs", hash: "h1", size: 6 } as FileContent;
+    test.client.answers.set("workspaces.read_file", () => file);
+    test.client.answers.set("workspaces.write_file", () => ({ hash: "h2", size: 4 }));
+    test.client.connected();
+    test.client.index({ workspaces: [workspace("w1"), workspace("w2")], threads: [thread("t1", "one", "w1")] });
+    test.host.window.set(SELECTED_THREAD, "t1");
+    test.host.frames.commit();
+    mount(test, <Foreign />, { ...SCOPE, workspaceId: "w2" });
+    await act(async () => {});
+    expect(text("foreign")).toMatch(/^theirs \S+\/w2\/notes\.md$/);
+    await act(async () => screen.getByTestId("foreign-save").click());
+    act(() => screen.getByTestId("foreign-open").click());
+    const files = test.client.calls.filter(({ method }) => method.startsWith("workspaces."));
+    expect(files.map(({ method, params }) => [method, (params as { workspaceId: string }).workspaceId])).toEqual([
+      ["workspaces.read_file", "w2"],
+      ["workspaces.write_file", "w2"],
+    ]);
+    expect(Object.keys(test.host.window.get(OPEN_FILES))).toEqual(["w2"]);
   });
 });

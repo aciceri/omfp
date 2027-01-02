@@ -191,6 +191,7 @@ describe("job rows", () => {
     expect(jobRow(jobView("new", { command: null, prompt: { text: "x", thread: "new" } }), NOON).action).toBe(
       "prompt · new thread",
     );
+    expect(jobRow(jobView("digest", { command: null, prompt: null }), NOON).action).toBe("code");
   });
 
   test("times are the hour on the same day, else the date too", () => {

@@ -382,7 +382,10 @@ function useStepCommands(
           ? `[data-testid="thread-row"][data-thread-id="${CSS.escape(target)}"]`
           : `[data-remote-method="${CSS.escape(imported.method)}"][data-remote-thread="${CSS.escape(threadId)}"]`,
       );
-      if (inColumn && focused?.closest("[data-thread-id], [data-remote-thread]") !== null) {
+      if (
+        inColumn &&
+        focused?.closest("[data-thread-id], [data-remote-thread], [data-testid='job-side-row']") !== null
+      ) {
         row?.focus();
       } else if (!inColumn && modeAt(focused) === "insert") {
         if (imported === undefined) host.window.set(FOCUS_COMPOSER, target);

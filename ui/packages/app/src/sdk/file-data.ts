@@ -7,7 +7,7 @@ import { CallError } from "@omfp/client";
 import type { FileCandidates, FileContent } from "@omfp/protocol";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { strings } from "../strings/index.ts";
-import { errorMessage, useCurrentWorkspaceId } from "./actions.ts";
+import { errorMessage, useCurrentWorkspaceId, useWidgetWorkspaceId } from "./actions.ts";
 import { useChangeRuns } from "./change-runs.ts";
 import type { FileViewer } from "./file-viewers.ts";
 import { useCall, useSnapshot } from "./hooks.ts";
@@ -121,7 +121,7 @@ function startOf(results: ResultCache, key: string): Loaded {
 }
 
 /**
- * A file of the current workspace (`workspaces.read_file`, DMN-1471), or, by an absolute path, a file outside its folder,
+ * A file of the widget's workspace (UI-2990; `workspaces.read_file`, DMN-1471), or, by an absolute path, a file outside its folder,
  * read-only (`file.outside`, DMN-310). With `follow` (the default) it is checked again by the host's poll (`knownHash`,
  * so an unchanged file costs no transfer; `knownBaseHash` for a file in a repository, so a commit made anywhere
  * refreshes its base text) and read again whenever an `edit`, `write` or `bash` run of the selected thread ends.
@@ -130,7 +130,7 @@ function startOf(results: ResultCache, key: string): Loaded {
 export function useFile(path: string, { follow = true }: { readonly follow?: boolean } = {}): FileState {
   const host = useHost();
   const call = useCall();
-  const workspaceId = useCurrentWorkspaceId();
+  const workspaceId = useWidgetWorkspaceId();
   const key = resultKey(useContext(WidgetScope), "workspaces.read_file", `${workspaceId ?? ""}\u0000${path}`);
   const [loaded, setLoaded] = useState<Loaded>(() => startOf(host.results, key));
   const current = useRef<FileContent | undefined>(undefined);
@@ -271,14 +271,14 @@ function useFileBase(): string | undefined {
 }
 
 /**
- * The URL of the raw bytes of a file of the current workspace (UI-540, DMN-250), for `<video>`, `<audio>`, `<img>` or
+ * The URL of the raw bytes of a file of the widget's workspace (UI-2990, UI-540, DMN-250), for `<video>`, `<audio>`, `<img>` or
  * `fetch`: `path` as `useFile` takes it (an absolute path outside the workspace folder too, DMN-314), served with its
  * type, byte ranges and cache validators. `undefined` without
- * a current workspace or before the first `system.hello`. The URL carries a secret of this daemon's run instead of
+ * a workspace or before the first `system.hello`. The URL carries a secret of this daemon's run instead of
  * the token, so it works where no header can be set; keep it inside the window.
  */
 export function useFileUrl(path: string): string | undefined {
-  const workspaceId = useCurrentWorkspaceId();
+  const workspaceId = useWidgetWorkspaceId();
   const base = useFileBase();
   return base === undefined || workspaceId === undefined || path === "" ? undefined : fileUrl(base, workspaceId, path);
 }

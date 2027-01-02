@@ -56,6 +56,10 @@ The version's section is also the source of the GitHub release notes.
 
 ### Fixed
 
+- A widget revealed for another workspace loads from that workspace, also when only that one declares it, and
+  its files are read, saved and opened there. This covers `omfp:changes` too.
+- `jobRow` says `code` for a job that runs a function, not `prompt · new thread`.
+- Stepping through the threads from a job's row in the left column moves the keyboard focus to the new thread.
 - On a phone without the bottom bar (`phoneBar: false`, or no flavor), the cells beside the chat are now reachable as tabs.
 - On macOS the Nix package's desktop app is named omfp in the Dock, the menu bar and permission dialogs, not Electron.
 - Desktop `WebView` pages report `userGesture: false` for windows a script opens without the user's input, and such

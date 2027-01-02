@@ -115,7 +115,7 @@ export interface JobRow {
   readonly description: string | undefined;
   /** `manual`, the cron expression with its next time, or `service` with its restart policy. */
   readonly trigger: string;
-  /** The command, or `prompt` with `new`/`reuse`. */
+  /** The command, `prompt` with `new`/`reuse`, or `code` for a function (`run`). */
   readonly action: string;
   readonly status: JobView["status"];
   readonly mark: MarkState;
@@ -144,7 +144,9 @@ export function jobRow(job: JobView, now: number): JobRow {
   const action =
     definition.command !== undefined && definition.command !== null
       ? definition.command
-      : text.prompt(prompt?.thread ?? "new");
+      : prompt !== undefined && prompt !== null
+        ? text.prompt(prompt.thread)
+        : text.code;
   const run = job.run ?? undefined;
   const statusText =
     job.status === "running"

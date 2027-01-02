@@ -28,7 +28,7 @@ omfp://protocol/methods.
 | `useMcp(server, { workspaceId? })` | `{ tools, error, refreshing, refresh, call(tool, args?) }` of the workspace's MCP server. |
 | `useMcpTool(server, tool, args, { workspaceId? })` | `useCall("mcp.call", …)`: `{ data, error, refreshing, refresh }`; `args` `null` calls nothing. |
 | `mcpText(result)` | The text blocks of an MCP result, joined with newlines. |
-| `useFile(path, { follow? })` | `{ status, file, error, refreshing, reload, save }`: a file of the workspace (`status`: `loading`, `ready`, `missing`, `error`), checked every 2 s unless `follow: false`. A path outside the folder is read-only. `save(content, expectedHash?)` resolves `{ ok: true, file }` or `{ ok: false, conflict, error }`. |
+| `useFile(path, { follow? })` | `{ status, file, error, refreshing, reload, save }`: a file of the widget's workspace (`status`: `loading`, `ready`, `missing`, `error`), checked every 2 s unless `follow: false`. A path outside the folder is read-only. `save(content, expectedHash?)` resolves `{ ok: true, file }` or `{ ok: false, conflict, error }`. |
 | `useFileUrl(path)` | A URL of the file's raw bytes for `<img>`, `<video>`, `<audio>`, `fetch`: any size, byte ranges; `?v=<hash>` reloads it, `?rev=base` gives the provider's base version. Never print or send it out of the window. |
 | `parseYaml(text)` | `Promise<{ ok: true, documents } \| { ok: false, message, line, column }>`. |
 
@@ -62,7 +62,7 @@ omfp://protocol/methods.
 | Export | What it does |
 | --- | --- |
 | `useThreadActions()` | `select`, `rename`, `archive`, `stop`, `restart`, `sendDraft()`, `createDraft(created?)` (the draft's thread, its message, if any, the first one), `compact(threadId, instructions?)`, … |
-| `useOpenFile()` | `openFile(path, { line?, diff? })`: opens a file in a tab of the `main` slot (else a panel); a bare or partial name finds the file. |
+| `useOpenFile()` | `openFile(path, { line?, diff? })`: opens a file in a tab of the `main` slot (else a panel); a bare or partial name finds the file. In a widget revealed for another workspace, the tab opens in that one. |
 | `useMissingFile(path, missing, { line?, diff? })` | While `missing`, finds the file `path` names and opens it or lets the user pick. |
 | `useFileTabs(workspaceId)` | `{ tabs, widgets, active, select(id), close(path), closeTab(id) }`: this window's tabs of the `main` slot. |
 | `useNotify()` | `notify({ title, body, threadId?, url?, tag?, urgency? })` (omfp://docs/notifications). |

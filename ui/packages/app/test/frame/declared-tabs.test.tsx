@@ -16,6 +16,7 @@ import {
   SELECTED_THREAD,
   SUCCESSES,
   useCommand,
+  useWidget,
   type WidgetComponent,
 } from "../../src/sdk/index.ts";
 import { HIDDEN_TABS } from "../../src/sdk/keys.ts";
@@ -35,6 +36,11 @@ afterEach(() => {
 const stub =
   (name: string): WidgetComponent =>
   ({ workspaceId }) => <p data-for={typeof workspaceId === "string" ? workspaceId : undefined}>{name}</p>;
+
+/** A widget saying the workspace it is given and the one it belongs to. */
+const Garden: WidgetComponent = ({ workspaceId }) => (
+  <p data-testid="garden">{`${String(workspaceId)} ${useWidget().workspaceId}`}</p>
+);
 
 /** A widget registering `todos.ping`, which counts its runs into `pings`. */
 const pings: string[][] = [];
@@ -117,11 +123,14 @@ const NESTED = {
   },
 };
 
-function setup(views: Partial<ViewsState> = { manifest: DECLARED }) {
+function setup(
+  views: Partial<ViewsState> = { manifest: DECLARED },
+  importer: (url: string) => Promise<unknown> = () => new Promise<unknown>(() => {}),
+) {
   pings.length = 0;
   gate.open = false;
   const base = testHost(undefined, {
-    importer: () => new Promise<unknown>(() => {}),
+    importer,
     reportTimers: new ManualTimers(),
   });
   base.client.answers.set("widgets.report", () => ({}));
@@ -359,6 +368,23 @@ describe("hidden tabs come back", () => {
     test.flush();
     expect(tab("Changes").getAttribute("aria-selected")).toBe("true");
     expect(test.host.window.get(SIDE_COLLAPSED)).toEqual([]);
+  });
+
+  // spec: UI-1782
+  test("a widget only another workspace declares is revealed from there, with that workspace as its own", async () => {
+    const urls: string[] = [];
+    const test = setup({ manifest: DECLARED }, (url) => {
+      urls.push(url);
+      return Promise.resolve({ default: Garden });
+    });
+    test.client.indexEvents({ kind: "workspace_upserted", workspace: workspace("w2") });
+    act(() => test.host.window.set(REVEAL_WIDGET, { reference: "garden", nonce: 1, workspaceId: "w2" }));
+    test.client.views("w2", {
+      widgets: [{ source: "workspace", name: "garden", version: "g1", entry: "index.tsx" }],
+    });
+    test.flush();
+    expect((await screen.findByTestId("garden")).textContent).toBe("w2 w2");
+    expect(urls.filter((url) => url.includes("garden"))).toEqual(["/widgets/test/w2/garden/g1/index.tsx"]);
   });
 
   // spec: UI-1132

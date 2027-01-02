@@ -335,6 +335,25 @@ describe("jobs in the left column", () => {
     expect(test.host.window.get(SELECTED_THREAD)).toBe("t4");
   });
 
+  // spec: UI-991
+  test("stepping the threads from a job's row moves the focus to the new thread's row", async () => {
+    const test = setup();
+    test.client.jobs("w1", { jobs: [jobView("mail", PROMPT)] });
+    test.client.indexEvents({ kind: "thread_upserted", thread: thread("t3", "deploy", "w1", { position: 4 }) });
+    test.flush();
+    await press(test.user, inSection("w1", "jobs-toggle"));
+    act(() =>
+      within(jobRows("w1")[0] as HTMLElement)
+        .getByTestId("job-side-open")
+        .focus(),
+    );
+    act(() => {
+      test.host.commands.run("thread.next");
+    });
+    expect(test.host.window.get(SELECTED_THREAD)).toBe("t3");
+    expect(document.activeElement?.closest<HTMLElement>("[data-thread-id]")?.dataset.threadId).toBe("t3");
+  });
+
   // spec: UI-995, UI-740
   test("a job's thread awaiting the user or failed shows on its job's row and on Jobs (N)'s marks", async () => {
     const test = setup();

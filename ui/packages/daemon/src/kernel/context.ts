@@ -60,7 +60,7 @@ import type { MethodCaller, Registry, ThreadInit, WorkspaceReady } from "../cont
 import type { TelemetryHub } from "../telemetry/hosts.ts";
 import type { DaemonOptions } from "./daemon.ts";
 import type { EventLog, TopicSource } from "./event-log.ts";
-import type { ThreadRow } from "./store.ts";
+import type { Migrations, ThreadRow } from "./store.ts";
 import type { ThreadRuntime } from "./threads.ts";
 import type { WorkspaceRuntime } from "./workspaces.ts";
 
@@ -422,5 +422,10 @@ export interface KernelContext {
 
 /** A feature module. */
 export interface Feature {
+  /**
+   * Every list of statements the feature gives `store.migrate`, by the name it gives there: the store compares them
+   * with what it ran before it changes anything (DMN-1722).
+   */
+  readonly migrations?: Migrations;
   install(k: KernelContext): void;
 }

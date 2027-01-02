@@ -63,6 +63,8 @@ export function agentJobsOf(k: KernelContext): AgentJobs | undefined {
   return agentJobs.get(k);
 }
 
+export { migrations } from "./jobs/store.ts";
+
 export function install(k: KernelContext): void {
   const clock = k.options.clock ?? systemClock;
   const engine = new JobEngine(

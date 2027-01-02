@@ -12,6 +12,7 @@
 import type { PushDevice, PushDevices, PushKey, Urgency } from "@omfp/protocol";
 import type { KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
+import type { Migrations } from "../kernel/store.ts";
 import type { ThreadRuntime } from "../kernel/threads.ts";
 import { RpcFailure } from "../rpc.ts";
 import { checkEndpoint, decodeKeys, encrypt, generateVapidKey, topic, VapidKey } from "./push/webpush.ts";
@@ -39,6 +40,9 @@ const MIGRATIONS = [
   "CREATE TABLE push_subscriptions (endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL, " +
     "label TEXT, created_at INTEGER NOT NULL)",
 ];
+
+/** What the store runs for it (`Feature.migrations`). */
+export const migrations: Migrations = { push: MIGRATIONS };
 
 interface SubscriptionRow {
   endpoint: string;

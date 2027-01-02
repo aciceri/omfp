@@ -41,7 +41,7 @@ import { ulid, workspaceId } from "./ids.ts";
 import { checkWorkspaceCall } from "./principals.ts";
 import { Methods, Topics } from "./registry.ts";
 import { Routes } from "./routes.ts";
-import { Store, type ThreadRow, type WorkspaceRow } from "./store.ts";
+import { type Migrations, Store, type ThreadRow, type WorkspaceRow } from "./store.ts";
 import { ThreadRuntime } from "./threads.ts";
 import { UserHostRuntime } from "./user-host.ts";
 import { Windows } from "./windows.ts";
@@ -95,6 +95,9 @@ export interface KernelOptions {
   /** The user host's module (DMN-1272). */
   userHost: URL | string;
   timing: HostTiming;
+  /** The statements of the features to install, which the store compares with its data as it opens (DMN-1722);
+   * without them, each is compared when it migrates. */
+  migrations?: Migrations;
   log: (line: string) => void;
 }
 
@@ -148,7 +151,7 @@ export class Kernel implements KernelContext {
     this.options = config.daemon;
     this.#threadStandby = new HostStandby(config.threadHost, config.timing.deadlineMs);
     mkdirSync(join(config.paths.dataDir, "pi-agent"), { recursive: true });
-    this.#store = new Store(join(config.paths.dataDir, "omfp.sqlite"));
+    this.#store = new Store(join(config.paths.dataDir, "omfp.sqlite"), config.migrations);
     this.store = this.#store;
     this.index = this.#indexTopic();
     this.threads = this.#threadRegistry();

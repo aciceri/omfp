@@ -56,6 +56,7 @@ import type { ViewsEvent, ViewsState, WidgetInfo, WorkspaceBinding } from "@omfp
 import { type InitError, type Registry, WorkspaceNotices } from "../../contracts.ts";
 import type { KernelContext } from "../../kernel/context.ts";
 import type { EventLog } from "../../kernel/event-log.ts";
+import type { Migrations } from "../../kernel/store.ts";
 import type { WorkspaceRuntime } from "../../kernel/workspaces.ts";
 import {
   type CompileError,
@@ -124,6 +125,9 @@ const STORE_MIGRATIONS = [
      widgets TEXT NOT NULL
    )`,
 ];
+
+/** What the store runs for it (`Feature.migrations`). */
+export const migrations: Migrations = { views: STORE_MIGRATIONS };
 
 const HUBS = new WeakMap<KernelContext, ViewsHub>();
 

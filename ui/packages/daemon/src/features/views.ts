@@ -34,6 +34,8 @@ const PLACES: Record<string, Place> = { side_tab: "side_tab", main_tab: "main_ta
 /** A widget name or mount id: ASCII letters, digits, `_`, `-` and `.`, not first. */
 export const WIDGET_NAME = /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/;
 
+export { migrations } from "./views/hub.ts";
+
 export function install(k: KernelContext): void {
   const hub = hubOf(k);
   const mountsDir = join(k.paths.dataDir, "mounts");

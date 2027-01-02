@@ -13,6 +13,7 @@ import { join } from "node:path";
 import type { AgentsSettings, AvailableModels, Empty } from "@omfp/protocol";
 import type { KernelContext, Principal } from "../../kernel/context.ts";
 import { Params } from "../../kernel/errors.ts";
+import type { Migrations } from "../../kernel/store.ts";
 import { LONG_CALL_DEADLINE_MS } from "../../kernel/threads.ts";
 import {
   isLevel,
@@ -36,6 +37,9 @@ const MIGRATIONS = [
     thinking_level TEXT
   )`,
 ];
+
+/** What the store runs for it (`Feature.migrations`). */
+export const migrations: Migrations = { models: MIGRATIONS };
 
 /**
  * External callers wait for daemon-wide declarations. An init plugin may call the kernel while it loads, so a user

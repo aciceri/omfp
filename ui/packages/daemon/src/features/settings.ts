@@ -24,6 +24,7 @@ import { dirname, join } from "node:path";
 import type { KeymapEntry, KeymapMode, SetSettingsParams, Settings, Theme } from "@omfp/protocol";
 import type { KernelContext } from "../kernel/context.ts";
 import { Params } from "../kernel/errors.ts";
+import type { Migrations } from "../kernel/store.ts";
 import {
   archivedMs,
   checkSettings,
@@ -58,8 +59,13 @@ interface State {
 
 const states = new WeakMap<KernelContext, State>();
 
+const MIGRATIONS = ["CREATE TABLE sidebar_order (id TEXT PRIMARY KEY, position INTEGER NOT NULL)"];
+
+/** What the store runs for it (`Feature.migrations`). */
+export const migrations: Migrations = { sidebar_order: MIGRATIONS };
+
 export function install(k: KernelContext): void {
-  k.store.migrate("sidebar_order", ["CREATE TABLE sidebar_order (id TEXT PRIMARY KEY, position INTEGER NOT NULL)"]);
+  k.store.migrate("sidebar_order", MIGRATIONS);
   const saved = k.store.db.query<{ id: string }, []>("SELECT id FROM sidebar_order ORDER BY position").all();
   let published = "";
   const state: State = {

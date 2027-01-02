@@ -5,7 +5,8 @@
  *
  * Features keep their own tables in the same file: `migrate(feature, statements)` runs, in order, the statements of
  * `feature` it has not run yet (one transaction each, counted in `feature_migrations`), so a feature appends statements
- * and never edits one that shipped. The kernel's own tables are the feature `kernel`.
+ * and never edits one that shipped. The kernel's own tables are the feature `kernel`. The store is given the
+ * statements of every feature when it opens, and refuses data a newer omfp wrote before its first write (DMN-1722).
  */
 
 import { Database } from "bun:sqlite";
@@ -103,12 +104,46 @@ type StoredThread = Omit<ThreadRow, "createdBy" | "forkedFrom" | "readOnly" | "t
   ephemeral: number;
 };
 
+/** Lists of statements by the feature they belong to. */
+export type Migrations = Readonly<Record<string, readonly string[]>>;
+
+/** Throws when `feature` is at a later step than this omfp `knows` (DMN-1722). */
+function checkStep(feature: string, applied: number, knows: number): void {
+  if (applied <= knows) return;
+  throw new Error(
+    `this omfp is older than its data: \`${feature}\` of the store is at step ${applied}, and this omfp knows ` +
+      `${knows}; start the omfp that wrote the data, or give this one another data folder (--data)`,
+  );
+}
+
+/**
+ * Checks every step recorded in `db` against what this omfp knows, reading only. A feature it does not know at all
+ * says nothing about which omfp is newer: an older one may have left it, since removed.
+ */
+function checkSteps(db: Database, known: Migrations): void {
+  if (db.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'feature_migrations'").get() === null)
+    return;
+  for (const { feature, applied } of db
+    .query<{ feature: string; applied: number }, []>("SELECT feature, applied FROM feature_migrations")
+    .all()) {
+    const statements = Object.hasOwn(known, feature) ? known[feature] : undefined;
+    if (statements !== undefined) checkStep(feature, applied, statements.length);
+  }
+}
+
 /** The store of one daemon. */
 export class Store {
   readonly #db: Database;
 
-  constructor(file: string) {
+  /** Opens the store in `file`; `features`: the statements of every feature that will `migrate`. */
+  constructor(file: string, features: Migrations = {}) {
     this.#db = new Database(file, { create: true, strict: true });
+    try {
+      checkSteps(this.#db, { ...features, kernel: KERNEL_MIGRATIONS });
+    } catch (error) {
+      this.#db.close();
+      throw error;
+    }
     this.#db.run("PRAGMA journal_mode = WAL");
     this.#db.run("CREATE TABLE IF NOT EXISTS feature_migrations (feature TEXT PRIMARY KEY, applied INTEGER NOT NULL)");
     this.migrate("kernel", KERNEL_MIGRATIONS);
@@ -120,8 +155,8 @@ export class Store {
   }
 
   /**
-   * Runs the statements of `feature` not run yet, in order, one transaction each. A store further along than the
-   * statements given was written by a newer omfp: it is refused untouched (DMN-1722).
+   * Runs the statements of `feature` not run yet, in order, one transaction each. The steps of declared features were
+   * compared when the store opened; those of one that did not declare its statements are here (DMN-1722).
    */
   migrate(feature: string, statements: readonly string[]): void {
     const row = this.#db
@@ -134,12 +169,7 @@ export class Store {
         "ON CONFLICT (feature) DO UPDATE SET applied = $applied",
     );
     const applied = row?.applied ?? 0;
-    if (applied > statements.length) {
-      throw new Error(
-        `this omfp is older than its data: \`${feature}\` of the store is at step ${applied}, and this omfp knows ` +
-          `${statements.length}; start the omfp that wrote the data, or give this one another data folder (--data)`,
-      );
-    }
+    checkStep(feature, applied, statements.length);
     for (let step = applied; step < statements.length; step++) {
       const statement = statements[step] ?? "";
       this.#db.transaction(() => {

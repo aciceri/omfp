@@ -20,6 +20,7 @@
 
 import type { PromptAccepted } from "../../contracts.ts";
 import type { KernelContext } from "../../kernel/context.ts";
+import type { Migrations } from "../../kernel/store.ts";
 import type { ThreadRuntime } from "../../kernel/threads.ts";
 import { RpcFailure } from "../../rpc.ts";
 import { systemClock } from "../jobs/clock.ts";
@@ -52,6 +53,9 @@ const MIGRATIONS = [
     started_at INTEGER NOT NULL
   )`,
 ];
+
+/** What the store runs for it (`Feature.migrations`). */
+export const migrations: Migrations = { thread_interruptions: MIGRATIONS };
 
 /** Each kernel's start-time pass of `threads.autoResume`, settled once its resumes were tried. */
 const startResumes = new WeakMap<KernelContext, Promise<void>>();

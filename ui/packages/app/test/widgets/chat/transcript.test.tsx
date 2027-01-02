@@ -1607,11 +1607,20 @@ describe("transcript", () => {
     expect(host.announcer.getSnapshot().message).toBe("Agent finished");
   });
 
-  test("placeholders while no thread is selected or its snapshot is missing", () => {
-    const { host } = renderWithHost(<TranscriptWidget />);
+  // spec: UI-2200, UI-158
+  test("the loading bar appears only while the selected thread awaits its snapshot", () => {
+    const { host, client, flush } = renderWithHost(<TranscriptWidget />);
     expect(screen.getByTestId("no-thread")).toBeDefined();
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    client.connected();
     act(() => host.window.set(SELECTED_THREAD, THREAD));
     expect(screen.getByTestId("thread-loading").dataset.threadId).toBe(THREAD);
+    const bar = screen.getByRole("progressbar", { name: "Loading the thread…" });
+    expect(bar.hasAttribute("aria-valuenow")).toBe(false);
+    client.thread(THREAD, longHistory(1));
+    flush();
+    expect(transcript().dataset.threadId).toBe(THREAD);
+    expect(screen.queryByRole("progressbar")).toBeNull();
   });
 
   // spec: UI-335

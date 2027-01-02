@@ -35,6 +35,19 @@
     flex: 0 1 20vh;
   }
 
+  /* UI-2200: the snapshot arrives as a whole, so the bar has no percentage. */
+  .omfp-chat__loading {
+    align-self: center;
+    inline-size: min(100%, 16rem);
+    min-inline-size: 0;
+    gap: var(--omfp-s3);
+    font-size: inherit;
+  }
+
+  .omfp-chat__loading .omfp-progress__head {
+    justify-content: center;
+  }
+
   /* Thread header (UI-030): the kit's chat header (UI-171, UI-443) laid out in the view's gutter. */
   .omfp-thread-header {
     flex: none;

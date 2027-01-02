@@ -18,7 +18,7 @@
  */
 
 import type { ThreadState } from "@omfp/core";
-import { Button, Icon, IconButton, SearchField } from "omfp/kit";
+import { Button, Icon, IconButton, Progress, SearchField } from "omfp/kit";
 import {
   arrivalScroll,
   atBottom,
@@ -214,8 +214,8 @@ function LoadingThread({ threadId }: { threadId: string }) {
   const status = delivery.pending ?? delivery.sent;
   return (
     <div className="omfp-chat__empty" role="status" data-testid="thread-loading" data-thread-id={threadId}>
-      {status && <span>{status} · </span>}
-      {strings.chat.loading}
+      {status && <span>{status}</span>}
+      <Progress className="omfp-chat__loading" label={strings.chat.loading} />
     </div>
   );
 }

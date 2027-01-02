@@ -58,6 +58,23 @@ export function deviceCard(tool: string, args: JsonObject, answer: string, inner
   return toolCard("call_device", undefined, run, undefined, undefined);
 }
 
+/** The card of an `omfp_card` call with `wait` whose tool reports that it waits, still running or `ended` since. */
+export function waitingCard(args: JsonObject, id: string, ended?: { error: string }): ToolCard {
+  const waiting = { content: [{ type: "text", text: '{"status":"waiting"}' }], details: { status: "waiting" } };
+  const run: ToolRun = {
+    tool_call_id: id,
+    tool_name: "omfp_card",
+    args: { ...args, wait: true },
+    intent: null,
+    status: ended === undefined ? "running" : "failed",
+    partial_result: waiting,
+    preview: null,
+    result: ended === undefined ? null : { content: [{ type: "text", text: ended.error }] },
+    background: null,
+  };
+  return toolCard(id, undefined, run, undefined, undefined);
+}
+
 /**
  * The card of an `omfp_card` call (AGT-096) built by hand: its arguments, its run's status and, once it ended, the text
  * of its result (`{"status":"shown"}`, omp's error).

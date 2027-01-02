@@ -766,6 +766,7 @@ describe("card of omfp_card", () => {
       title: "Load",
       wait: false,
       answer: { state: "none", value: undefined },
+      allowed: true,
     });
     for (const reference of ["./widgets/clock", "omfp:file", "./widgets/tests"]) {
       expect(view(omfpCard({ widget: reference }, "succeeded", shown), "card").reference).toBe(reference);

@@ -234,7 +234,16 @@ export function toolCard(
         : (job.output ?? undefined),
     images: cardImages(output?.images ?? [], name, subjectOf(args) ?? summary),
     // omp's preview of the call (an `edit`'s diff) stands for its result until the call ends (UI-055).
-    view: toolView(name, args, output, status === "succeeded", job, ended, ended ? null : (run?.preview ?? null)),
+    view: toolView(
+      name,
+      args,
+      output,
+      status === "succeeded",
+      job,
+      ended,
+      ended ? null : (run?.preview ?? null),
+      status === "succeeded" || reportsWaiting(run),
+    ),
     nested:
       nested
         .get(toolCallId)
@@ -343,6 +352,16 @@ function resultOf(run: ToolRun | undefined, result: ToolResultMessage | undefine
     return resultText(value);
   }
   return result?.content === undefined ? undefined : userContentText(userBlocks(result.content));
+}
+
+/**
+ * Whether the tool itself said that its call waits for the user (an `omfp_card` with `wait`). A call runs only once it
+ * was allowed, and pi tells of its start before asking: so what the tool reports or a successful end says that it was,
+ * its being `running` does not, nor does a denied call's error (UI-1740).
+ */
+function reportsWaiting(run: ToolRun | undefined): boolean {
+  const partial = run?.partial_result;
+  return isObject(partial) && isObject(partial.details) && partial.details.status === "waiting";
 }
 
 /** `composing` while the model writes the arguments, even once omp sent a preview of the call (a pending run). */

@@ -88,3 +88,34 @@ test("the question before an omfp_eval shows its code", async () => {
   await a.client.call("threads.update", { threadId: thread, approvalMode: "always-ask" });
   expect(await deniedQuestion(thread, "omfp_eval", { code: "return 6 * 7;" })).toContain("omfp_eval: return 6 * 7;");
 });
+
+// spec: DMN-1720, UI-1740
+test("what a card's run says tells an allowed call from one only asked about or denied: a window runs its code on it", async () => {
+  const thread = await newThread(a);
+  await a.client.call("threads.update", { threadId: thread, approvalMode: "always-ask" });
+  const run = () => stateOf(a, thread).tools.at(-1);
+  const code = "export default function Card() { return null; }";
+  const ask = async (confirmed: boolean, args: object) => {
+    const before = await prompt(a, thread, JSON.stringify({ calls: [{ name: "omfp_card", args: { code, ...args } }] }));
+    let id = "";
+    await until(a.client, "the question before the card", (model) => {
+      id = model.thread(thread)?.state.interactions[0]?.id ?? "";
+      return id !== "";
+    });
+    // pi told of the call's start already: its run is there, and says nothing of its own.
+    expect([run()?.status, run()?.partial_result]).toEqual(["running", null]);
+    await a.client.call("interaction.respond", { threadId: thread, interactionId: id, response: { confirmed } });
+    return before;
+  };
+  await answer(a, thread, "results: ", await ask(false, { wait: true }));
+  expect([run()?.status, run()?.partial_result]).toEqual(["failed", null]);
+  await answer(a, thread, "results: ", await ask(true, {}));
+  expect(run()?.status).toBe("succeeded");
+  const before = await ask(true, { wait: true });
+  await until(a.client, "the card to wait", () => run()?.partial_result !== null);
+  expect(run()).toMatchObject({ status: "running", partial_result: { details: { status: "waiting" } } });
+  const toolCallId = run()?.tool_call_id ?? "";
+  await a.client.call("card.answer", { threadId: thread, toolCallId, answer: { kind: "cancel" } });
+  await answer(a, thread, "results: ", before);
+  expect(run()?.status).toBe("succeeded");
+});

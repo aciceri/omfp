@@ -95,10 +95,11 @@ job })` answers a job's run history. For a command run's output, kept across dae
 ```tsx
 // .omfp/widgets/jobs.tsx, with ctx.widgets.define("jobs", "./widgets/jobs.tsx") in init.ts
 import { Button } from "omfp/kit";
-import { jobRow, useJobs, useReportError } from "omfp/sdk";
+import { jobRow, useJobs, useReportError, type WidgetProps } from "omfp/sdk";
 
-export default function Jobs() {
-  const { jobs, error, run, kill, enable } = useJobs();
+// `workspaceId`: set when the widget is revealed for another workspace, whose jobs it then shows and acts on.
+export default function Jobs({ workspaceId }: WidgetProps) {
+  const { jobs, error, run, kill, enable } = useJobs(typeof workspaceId === "string" ? workspaceId : undefined);
   const report = useReportError();
   return (
     <section>

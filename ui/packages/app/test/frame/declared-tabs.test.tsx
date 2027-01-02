@@ -34,7 +34,7 @@ afterEach(() => {
 
 const stub =
   (name: string): WidgetComponent =>
-  () => <p>{name}</p>;
+  ({ workspaceId }) => <p data-for={typeof workspaceId === "string" ? workspaceId : undefined}>{name}</p>;
 
 /** A widget registering `todos.ping`, which counts its runs into `pings`. */
 const pings: string[][] = [];
@@ -353,6 +353,8 @@ describe("hidden tabs come back", () => {
     expect([before, tab("Changes").getAttribute("aria-selected")]).toEqual(["false", "false"]);
     expect(test.host.window.get(SIDE_COLLAPSED)).toEqual(["w1/work"]);
     expect(screen.getByTestId("floating-widget-title").textContent).toBe("Changes · w2");
+    const panel = within(screen.getByTestId("floating-widget"));
+    expect(panel.getByText("changes").dataset.for).toBe("w2");
     reveal("w1", 2);
     test.flush();
     expect(tab("Changes").getAttribute("aria-selected")).toBe("true");

@@ -5,7 +5,7 @@
 
 import type { VimMode } from "@omfp/kit";
 import type { FileCandidate } from "@omfp/protocol";
-import { useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { strings } from "../strings/index.ts";
 import { MAIN_SLOT } from "../view/layout.ts";
 import {
@@ -32,6 +32,7 @@ import { useSnapshot, useWindowState } from "./hooks.ts";
 import { type OmfpHost, useHost } from "./host.tsx";
 import { PENDING_TAB, SELECTED_THREAD, SHOWN_VIEW, TAB_CHOICES } from "./keys.ts";
 import { chosenTabOf, selectTab, showMainSlot, useChosenTab } from "./tab-choices.ts";
+import { WidgetScope } from "./widget.ts";
 import { type WindowKey, windowKey } from "./window-store.ts";
 
 export {
@@ -182,10 +183,16 @@ function threadsOf(host: OmfpHost, workspaceId: string): (threadId: string) => b
 }
 
 /** `openFile(path, { line?, diff? })` for this window (AGT-027); an absolute path outside the workspace folder opens
- * too, read-only (UI-700, UI-701). */
+ * too, read-only (UI-700, UI-701). In a widget, a file of the widget's workspace (UI-2990): another one's tab shows once
+ * a thread of that workspace does. */
 export function useOpenFile(): (path: string, options?: OpenFileOptions) => void {
   const host = useHost();
-  return useMemo(() => (path: string, options?: OpenFileOptions) => openFile(host, path, options), [host]);
+  const workspaceId = useContext(WidgetScope)?.workspaceId;
+  return useMemo(
+    () => (path: string, options?: OpenFileOptions) =>
+      openFile(host, path, workspaceId === undefined ? options : { workspaceId, ...options }),
+    [host, workspaceId],
+  );
 }
 
 /** What became of a path that does not exist (UI-117): `opened` its only candidate, `choosing` among several in the

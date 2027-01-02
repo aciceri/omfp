@@ -59,7 +59,7 @@ function clean(branch: string, ahead = 0, behind = 0): string[] {
 }
 
 /** The widget in the slot of the view's `omfp:changes` (what `useStored` and `useJob` key their state by). */
-function inScope(ui: ReactNode, workspaceId: string): ReactNode {
+function inScope(ui: ReactNode, workspaceId: string | undefined): ReactNode {
   return <WidgetScope value={{ instance: "omfp:changes", reference: "omfp:changes", workspaceId }}>{ui}</WidgetScope>;
 }
 
@@ -502,12 +502,29 @@ describe("omfp:changes", () => {
     expect(screen.queryAllByTestId("changes-diff").length).toBe(1);
   });
 
+  // spec: UI-2990
+  test("revealed for another workspace, it discovers, runs Git and reads files there, not in the current one", async () => {
+    const test = await setup({ select: (host) => host.window.set(SELECTED_THREAD, "t2"), props: { repo: "fe" } });
+    statuses(test, { fe: ["# branch.head main", "1 .M N... 100644 100644 100644 a a a.ts"] });
+    await settle(test);
+    const targets = test.client.calls
+      .filter(({ method }) => ["jobs.start", "workspace.call", "workspaces.read_file"].includes(method))
+      .map(({ params }) => (params as { workspaceId: string }).workspaceId);
+    expect([...new Set(targets)]).toEqual(["w1"]);
+    cleanup();
+    const discovering = await setup({ select: (host) => host.window.set(SELECTED_THREAD, "t2") });
+    expect(discovering.client.callsTo("workspace.call").map(({ params }) => params)).toEqual([
+      { workspaceId: "w1", method: "git.roots" },
+    ]);
+  });
+
   // spec: UI-080
   test("without a repository or a workspace there is nothing to list", async () => {
     await setup({ select: (host) => host.window.set(SELECTED_THREAD, "t2"), workspaceId: "w2" });
     expect(screen.getByTestId("changes-no-repo")).toBeDefined();
     cleanup();
-    await setup({ select: () => {} });
+    // A slot without a current workspace gives its widget none.
+    renderWithHost(inScope(<ChangesWidget />, undefined), testHost());
     expect(screen.getByTestId("changes-none")).toBeDefined();
   });
 });

@@ -1,5 +1,5 @@
 /**
- * `omfp:changes` (UI-080): the git repositories of the current workspace, each with its branch, ahead/behind and
+ * `omfp:changes` (UI-080): the git repositories of its workspace (UI-2990), each with its branch, ahead/behind and
  * changed files with +/− counts; a file expands to its diff. It discovers roots with the flavor's `git.roots` method unless
  * given a repository path (UI-1263), then runs Git through `useJob` (`git.ts`): one job per root for its status and one
  * per expanded file for its patch. The clean repositories other than the workspace folder's (UI-341) are one
@@ -16,11 +16,11 @@ import {
   strings,
   useCall,
   useChangeRuns,
-  useCurrentWorkspaceId,
   useJob,
   useOpenFile,
   useReportError,
   useStored,
+  useWidget,
   useWorkspace,
   type WidgetProps,
 } from "omfp/sdk";
@@ -39,7 +39,7 @@ const text = strings.shell.changes;
 
 /** `{ repo? }`: only that workspace-relative repository path; discover working trees without it. */
 export function ChangesWidget({ repo }: WidgetProps): ReactNode {
-  const workspaceId = useCurrentWorkspaceId();
+  const { workspaceId } = useWidget();
   if (workspaceId === undefined) {
     return (
       <EmptyState icon="folder-open" title={text.none} className="omfp-changes__none" data-testid="changes-none" />

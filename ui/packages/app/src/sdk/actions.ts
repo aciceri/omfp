@@ -6,7 +6,7 @@
 import { CallError } from "@omfp/client";
 import { compactNumber } from "@omfp/kit";
 import { type CloseJobs, INDEX_TOPIC, type RunInfo } from "@omfp/protocol";
-import { useMemo } from "react";
+import { useContext, useMemo } from "react";
 import { strings } from "../strings/index.ts";
 import { isSkippedCompaction, tokensBefore } from "../vm/compaction.ts";
 import { expandPastes } from "../vm/paste.ts";
@@ -41,6 +41,7 @@ import {
   WORKSPACE_APP,
 } from "./keys.ts";
 import { indexLive } from "./launch-cache.ts";
+import { WidgetScope } from "./widget.ts";
 
 export interface ThreadActions {
   /** Shows `threadId` in this window (`undefined`: none); leaving an empty draft thread discards it (UI-023). */
@@ -233,6 +234,14 @@ export function useCurrentWorkspaceId(): string | undefined {
       (selected === undefined || indexLive(snapshot) ? undefined : host.launchCache?.thread(selected))
     );
   });
+}
+
+/** The workspace of the widget that calls it, another one than the window's in a panel revealed for it (UI-2990);
+ * outside a widget, the window's current one. */
+export function useWidgetWorkspaceId(): string | undefined {
+  const scope = useContext(WidgetScope);
+  const current = useCurrentWorkspaceId();
+  return scope?.workspaceId ?? current;
 }
 
 /** The workspace this window works in: the selected thread's, else the draft thread's (UI-100). */

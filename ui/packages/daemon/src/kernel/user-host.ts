@@ -130,6 +130,12 @@ export class UserHostRuntime implements UserHost {
   async call(method: string, params: unknown, caller: MethodCaller): Promise<unknown> {
     await this.ready();
     const host = this.#host;
+    if (host?.state === "failed" && !this.#stopped) {
+      // As a workspace's: started again once its restarts' window has room, else refused with why (DMN-1719).
+      await host.start().catch((error: unknown) => {
+        throw hostFailure(error, "internal");
+      });
+    }
     if (host === undefined || this.#stopped || !this.#methods.has(method)) {
       throw new RpcFailure("not_found", `the user's init file defines no method \`${method}\``);
     }

@@ -10,6 +10,7 @@ import type { ViewsState } from "@omfp/protocol";
 import type { Feature } from "../../src/kernel/context.ts";
 import { parsePeers } from "../../src/kernel/peers.ts";
 import { EMPTY_REGISTRY, parseRegistry } from "../../src/kernel/workspaces.ts";
+import { within } from "../kernel/support.ts";
 import { Signals } from "../workspace/harness.ts";
 import { call, type ViewsTest, views, viewsTest } from "./support.ts";
 
@@ -145,6 +146,38 @@ test("a user host posting remote workspaces the kernel cannot take is failed alo
 });
 
 // spec: DMN-1719
+test("a call of a failed user host starts it once its restarts' window has room", async () => {
+  const exits = new Signals<string>();
+  const observe: Feature = {
+    install(k) {
+      k.user.onExited(() => exits.push("user"));
+    },
+  };
+  // A short window: it has room again soon after the host is left failed, its one restart spent.
+  const t = await viewsTest(null, {
+    features: [observe],
+    userInit: { "init.ts": "process.exit(1);\n" },
+    timing: { maxRestarts: 1, restartWindowMs: 1_500 },
+  });
+  running.push(t);
+  await exits.next();
+  await exits.next();
+  writeFileSync(
+    join(t.dir, "config", "init.ts"),
+    'export default (ctx) => ctx.methods.define("ping", () => "pong");\n',
+  );
+  const asked = async () => {
+    for (;;) {
+      const answer = await call(t, "user.call", { method: "ping", params: null }).catch(String);
+      if (answer === "pong") return answer;
+      expect(answer).toContain("keeps failing");
+      await Bun.sleep(20);
+    }
+  };
+  expect(await within("the user host to start again", asked())).toBe("pong");
+});
+
+// spec: DMN-1719
 test("hosts a broken init file left failed are refused to calls, and start at the reload of the fixed one", async () => {
   const exits = new Signals<string>();
   const observe: Feature = {
@@ -162,7 +195,12 @@ test("hosts a broken init file left failed are refused to calls, and start at th
     () => undefined,
     (error: unknown) => String(error),
   );
+  expect(refusal).toContain("workspace/");
   expect(refusal).toContain("keeps failing and is not started again yet");
+  // The user's host says so too, not that its init file lacks the method.
+  expect(await call(t, "user.call", { method: "ping", params: null }).catch(String)).toContain(
+    "user keeps failing and is not started again yet",
+  );
   writeFileSync(
     join(t.dir, "config", "init.ts"),
     'export default (ctx) => ctx.methods.define("ping", () => "pong");\n',

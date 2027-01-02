@@ -61,6 +61,7 @@ export async function viewsTest(
     bundle?: Record<string, string>;
     withHome?: boolean;
     features?: DaemonOptions["features"];
+    timing?: DaemonOptions["timing"];
   } = {},
 ): Promise<ViewsTest> {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "omfp-views-")));
@@ -78,6 +79,7 @@ export async function viewsTest(
     ...(options.bundle === undefined ? {} : { webDir: bundle }),
     ...(options.withHome ? { home: join(dir, "home") } : {}),
     ...(options.features === undefined ? {} : { features: options.features }),
+    ...(options.timing === undefined ? {} : { timing: options.timing }),
   };
   const id = workspaceId(folder);
   const follow = (test: TestDaemon): Client => {

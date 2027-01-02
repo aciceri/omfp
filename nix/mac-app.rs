@@ -62,6 +62,10 @@ fn seal(package: &Path, daemon: &Path) -> io::Result<()> {
 }
 
 fn clear(path: &Path) -> io::Result<()> {
+    // A copy cut short keeps the store's read-only folders.
+    if path.symlink_metadata().is_ok_and(|found| found.is_dir()) {
+        run(Command::new("chmod").args(["-R", "u+w"]).arg(path))?;
+    }
     match fs::remove_dir_all(path) {
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
         result => result,

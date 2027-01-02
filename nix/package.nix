@@ -126,7 +126,8 @@ stdenvNoCC.mkDerivation {
     for key in CFBundleExecutable CFBundleName CFBundleDisplayName; do
       [ "$(PlistBuddy -c "Print :$key" "$app/Info.plist")" = omfp ]
     done
-    [ -x "$app/MacOS/omfp" ] && [ -e "$app/Resources/omfp/ui/packages/desktop/src/shell/main.ts" ]
+    [ -x "$app/MacOS/omfp" ]
+    [ -e "$app/Resources/omfp/ui/packages/desktop/src/shell/main.ts" ]
     [ "$("$app/Resources/omfp/bin/omfp" --version)" = "omfp ${version}" ]
     # ENV-083: a copy elsewhere finds omfp too.
     cp -R "$out/Applications/omfp.app" "$TMPDIR/copy.app"

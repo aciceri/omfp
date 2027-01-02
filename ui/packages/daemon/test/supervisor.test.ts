@@ -263,6 +263,18 @@ test("a host left failed is refused to calls, with why, until its restarts' wind
   now = 1_000;
   expect(await host.call("echo", "after the window")).toBe("after the window");
   expect(await starts.next()).toEqual({ tag: "t", started: 1 });
+  // That start was the one restart the new window allows: a failure now leaves the host failed.
+  await rejection(host.call("die", null));
+  expect((await exits.next()).willRestart).toBe(false);
+  expect((await rejection(host.call("echo", 3))).message).toContain("keeps failing");
+  // Its owner's own request starts it all the same, and spends nothing: the restart of the next window is left.
+  host.retry();
+  expect(await host.call("echo", "asked by its owner")).toBe("asked by its owner");
+  await starts.next();
+  now = 2_000;
+  await rejection(host.call("die", null));
+  expect((await exits.next()).willRestart).toBe(true);
+  await starts.next();
 });
 
 /** Uniform integers from a seed (mulberry32), so that a failing history can be run again. */
@@ -297,7 +309,8 @@ test("generated histories of crashes, calls, stops and passing time keep the hos
       exited: (exit, willRestart) => exits.push({ exit, willRestart }),
     });
     hosts.push(host);
-    // The model: when the host was restarted within the window, and where it is in its life. Nothing else decides.
+    // The model: when the host was restarted within the window (by the supervisor, or by a use of it once failed), and
+    // where it is in its life. Nothing else decides.
     let restarts: number[] = [];
     let state: Host["state"] = "stopped";
     let spawned = 0;
@@ -321,6 +334,8 @@ test("generated histories of crashes, calls, stops and passing time keep the hos
         expect((await rejection(host.call("echo", step))).message, said).toContain("keeps failing");
       } else {
         if (state !== "running") spawned++;
+        // A start of a failed host is a restart like the supervisor's own; one of a stopped host is not.
+        if (state === "failed") restarts.push(now);
         state = "running";
         if (command === "call") {
           expect(await host.call("echo", step), said).toBe(step);

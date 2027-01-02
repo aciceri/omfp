@@ -127,24 +127,28 @@ export class Host {
       const why = `${this.spec.name} keeps failing and is not started again yet: ${this.exit?.message}`;
       return Promise.reject(new RpcFailure(HOST_RESTARTED, why));
     }
-    return this.schedule();
+    // A start of a failed host is one of the restarts its window allows, whoever asks for it (DMN-1719).
+    return this.schedule({ counted: this.current === "failed" });
   }
 
   /**
-   * Lets a host left failed start once more when it is next used, whatever its window says: its owner asks for it, as
-   * the user who reloads the init files they fixed (DMN-1719). Should it fail again, it is left failed again.
+   * Lets a host left failed start once more when it is next used, whatever its window says and without
+   * spending a restart: its owner asks for it, as the user who reloads the init files they fixed (DMN-1719). Should it fail again, it is left failed again.
    */
   retry(): void {
     if (this.current === "failed") this.current = "stopped";
   }
 
-  /** Reserve one start synchronously. A stop before launch cancels the reservation for every waiter. */
-  private schedule(cause?: Link): Promise<void> {
+  /**
+   * Reserve one start synchronously; one that is `counted` spends a restart once it launches. A stop before launch
+   * cancels the reservation for every waiter.
+   */
+  private schedule({ counted, cause }: { counted: boolean; cause?: Link }): Promise<void> {
     this.current = "starting";
     const generation = this.generation;
     const start = this.drained.then(() => {
       if (generation !== this.generation) throw this.cancelled();
-      if (cause !== undefined) this.restarts.push(this.now());
+      if (counted) this.restarts.push(this.now());
       return this.spawn(cause);
     });
     const tracked = start.finally(() => {
@@ -334,7 +338,7 @@ export class Host {
     endSpan(span, { code: exit.reason, message: exit.message });
     // Reserve before notifying the owner. Its hook may call or stop this very host.
     // Waiters see the restart's outcome. Without a waiter, its own exit hook handles a failure.
-    if (willRestart) this.schedule({ context: span.spanContext() }).catch(() => {});
+    if (willRestart) this.schedule({ counted: true, cause: { context: span.spanContext() } }).catch(() => {});
     // What the owner logs of the failure belongs to its span.
     context.with(trace.setSpan(ROOT_CONTEXT, span), () => this.hooks.exited?.(exit, willRestart));
   }

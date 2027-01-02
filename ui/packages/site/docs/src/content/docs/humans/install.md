@@ -17,7 +17,8 @@ daemon and the web UI alone, for servers. On macOS the package also holds `Appli
 in `~/Applications/Home Manager Apps`. Open it from there, or run `omfp desktop` in a terminal. When home-manager links
 that folder into the Nix store, Spotlight does not list the app. The module's `services.omfp.enable` therefore also
 copies it to `~/Applications`; with the package alone, `targets.darwin.copyApps.enable` (and
-`targets.darwin.linkApps.enable = false`) copies it instead of linking. The app is ad-hoc signed: macOS asks for the microphone
+`targets.darwin.linkApps.enable = false`) copies it instead of linking. With `copyApps` on, as newer home-manager
+state versions have it, the module leaves the copying to home-manager: quit omfp before such an update. The app is ad-hoc signed: macOS asks for the microphone
 again after each update.
 
 ## Without Nix

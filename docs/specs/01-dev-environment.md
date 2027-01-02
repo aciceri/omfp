@@ -35,6 +35,7 @@ Electron (the desktop shell).
 | ENV-084 | On macOS the home-manager module MUST put a copy of the package's `omfp.app` in `~/Applications`, where Spotlight lists it, and replace that copy whole when the package changes. It MUST leave an `omfp.app` alone that it did not put there, with a warning, and copy nothing when `targets.darwin.copyApps` is on, which copies every app already. |
 | ENV-086 | On macOS the Nix desktop package MUST seal the assembled `omfp.app` with an ad-hoc signature under `dev.omfp.desktop`. The Home Manager copy MUST keep the sealed contents intact and keep the installation receipt outside the bundle. |
 | ENV-087 | Replacing the Home Manager copy of `omfp.app` MUST keep the files of an app that is still running until it has quit, and say that it needs reopening: macOS refuses Accessibility control of an app whose executable is gone. A later activation MUST remove the copies nothing runs from. |
+| ENV-088 | The desktop shell MUST work from a folder whose path holds spaces or other characters a URL escapes, such as home-manager's `~/Applications/Home Manager Apps`. |
 
 ## Release packages
 

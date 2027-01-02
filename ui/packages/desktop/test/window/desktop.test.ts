@@ -5,7 +5,7 @@
  */
 
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { cpSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { connect, webSocketConnector } from "../../../client/src/index.ts";
@@ -13,6 +13,7 @@ import { logFile, readToken } from "../../src/daemon.ts";
 import { DBusError, Variant } from "../../src/dbus.ts";
 import { redacted } from "../../src/shell/policy.ts";
 import {
+  APP,
   PrivateBus as Buses,
   isolated,
   LINUX,
@@ -97,6 +98,23 @@ test("the desktop window renders the shell", async () => {
   const native = state.desktop as { host: string; pid: number; title: string };
   expect(native).toEqual({ host: hostname(), pid: native.pid, title: "omfp · 1" });
   expect(native.pid).toBeGreaterThan(0);
+}, 120_000);
+
+// spec: ENV-088
+test("the shell runs from a folder whose path a URL would escape", async () => {
+  const home = place();
+  // What `omfp.app` holds of ui/: the shell finds everything from its own place.
+  const ui = join(home, "My Apps #1", "ui");
+  const app = join(ui, "packages", "desktop");
+  for (const part of ["src", "icons", "package.json"]) cpSync(join(APP, part), join(app, part), { recursive: true });
+  cpSync(join(APP, "../../package.json"), join(ui, "package.json"));
+  const args = ["desktop", "--data-dir", join(home, "data"), "--", "--web", WEB, "--home", join(home, "workspaces")];
+  const output = await run(shellCommand(args, [], "90s", app), isolated(home, { OMFP_SMOKE: "1" }));
+  expect(output.code).toBe(0);
+  // Both come from the window's preload.
+  const state = readyState(output);
+  expect(state.webViews).toBe("object");
+  expect(state.desktop).toMatchObject({ title: "omfp · 1" });
 }, 120_000);
 
 // spec: TST-033, DMN-128, UI-1101

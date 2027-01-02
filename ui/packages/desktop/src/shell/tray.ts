@@ -136,7 +136,7 @@ async function sayWhyNoIcon(): Promise<void> {
 const ICONS = { idle: "tray-idle", running: "tray-running", attention: "tray-attention" } as const;
 
 function image(icon: keyof typeof ICONS): Electron.NativeImage {
-  const base = new URL(`../../icons/${ICONS[icon]}-32.png`, import.meta.url).pathname;
+  const base = join(import.meta.dirname, `../../icons/${ICONS[icon]}-32.png`);
   const picture = nativeImage.createFromPath(base);
   picture.addRepresentation({
     scaleFactor: 2,

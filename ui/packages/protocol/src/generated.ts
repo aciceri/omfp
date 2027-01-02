@@ -2615,6 +2615,8 @@ export type WindowRequest =
     kind: "login_input";
     message: string;
     name: string;
+    /** The flow takes an empty text too (PRT-640), e.g. a step that only waits for Enter. */
+    optional?: true;
     placeholder?: string | null;
     providerId: string;
     /** The text is a secret, an API key (PRT-638): the window masks it. */

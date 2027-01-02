@@ -54,6 +54,8 @@ The version's section is also the source of the GitHub release notes.
 - On a phone without the bottom bar (`phoneBar: false`, or no flavor), the cells beside the chat are now reachable as tabs.
 - Desktop `WebView` pages report `userGesture: false` for windows a script opens without the user's input, and such
   a `window.open` no longer becomes a popup with its opener.
+- A login question that may stay empty takes an empty answer: logging in to GitHub Copilot needs no typed domain for
+  github.com.
 - The first run's welcome shows an API key's entry in `auth.json` as the JSON it has to be, not as a `NAME=…` line.
 - Stopping or restarting a thread while Pi refreshes an OAuth login no longer loses that login: the thread waits up
   to 20 s for the new token to be saved. A daemon stop now forces its exit after 25 s instead of 10 s.

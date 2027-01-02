@@ -1,7 +1,7 @@
 /**
  * `auth.login` (PRT-130..PRT-132, DMN-1716, DMN-221, DMN-222, DMN-290, DMN-940): runs a provider's pi-ai OAuth flow
  * in the daemon, or asks for the API key of a provider without one, and stores the credential in omfp's `auth.json`.
- * The key goes nowhere else (PRT-638). The flow reaches one window as `login_*` window requests —
+ * The key goes nowhere else (PRT-638); a text may stay empty (PRT-640). The flow reaches one window as `login_*` window requests —
  * the page to open (`login_url`), progress (`login_progress`), text to paste (`login_input`, answered with
  * `windows.answer`, retired by `login_input_closed` if the callback wins, PRT-627) — and every window sees it on
  * the `index` topic's `login`, including the provider's sign-in notice (PRT-629). A choice with a default takes it
@@ -195,6 +195,8 @@ export class Logins {
               name,
               message,
               placeholder,
+              // Pi takes an empty text for some questions ("blank for github.com"), never an empty key, code or choice.
+              ...(prompt.type === "text" ? { optional: true } : {}),
               ...(prompt.type === "secret" ? { secret: true } : {}),
             },
             {

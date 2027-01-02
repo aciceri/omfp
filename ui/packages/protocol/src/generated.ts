@@ -563,13 +563,28 @@ export type ErrorBody = {
 };
 
 /** Error codes; a closed set. */
-export type ErrorCode =
-  | "unauthorized" | "bad_request" | "not_found" | "conflict" | "already_resolved" | "limit_reached" | "version_mismatch" | "thread_failed" | "git_error" | "internal"
-  /**
-   * The agent side refused or failed (the name is the omp era's, kept on the wire): pi refused a prompt or a model
-   * change, a login failed, a plugin's call failed (the live voice).
-   */
-  | "omp_error";
+/** Every error code, written once: the type of a code and the check of one both come from this list. */
+export const ERROR_CODES = [
+  "unauthorized",
+  "bad_request",
+  "not_found",
+  "conflict",
+  "already_resolved",
+  "limit_reached",
+  "version_mismatch",
+  "thread_failed",
+  "internal",
+  // The agent side refused or failed (the name is the omp era's, kept on the wire): pi refused a prompt or a model
+  // change, a login failed, a plugin's call failed (the live voice).
+  "omp_error",
+] as const;
+
+export type ErrorCode = (typeof ERROR_CODES)[number];
+
+/** Whether `code` is an error code of the protocol. */
+export function isErrorCode(code: unknown): code is ErrorCode {
+  return ERROR_CODES.some((known) => known === code);
+}
 
 /** A file found by `workspaces.find_file` (DMN-1472). */
 export type FileCandidate = {
@@ -2889,110 +2904,3 @@ export interface Methods {
 export type MethodName = keyof Methods;
 export type ParamsOf<M extends MethodName> = Methods[M]["params"];
 export type ResultOf<M extends MethodName> = Methods[M]["result"];
-
-/** Every method name, in table order. */
-export const METHODS: readonly MethodName[] = [
-  "system.hello",
-  "subscribe",
-  "unsubscribe",
-  "watch",
-  "subscribe.pending",
-  "fs.complete",
-  "workspaces.create",
-  "workspaces.update",
-  "workspaces.remove",
-  "workspaces.rescan",
-  "workspaces.read_file",
-  "workspaces.find_file",
-  "workspaces.write_file",
-  "workspaces.reorder",
-  "threads.create",
-  "threads.update",
-  "threads.reorder",
-  "threads.archive",
-  "threads.unarchive",
-  "threads.delete",
-  "threads.fork",
-  "threads.search",
-  "thread.prompt",
-  "thread.steer",
-  "thread.follow_up",
-  "thread.abort",
-  "thread.queue.remove",
-  "thread.queue.promote",
-  "thread.set_model",
-  "thread.set_thinking",
-  "thread.models",
-  "thread.thinking_levels",
-  "thread.commands",
-  "thread.compact",
-  "thread.tree",
-  "thread.navigate",
-  "thread.label",
-  "thread.bash",
-  "thread.state",
-  "thread.session",
-  "thread.restart",
-  "thread.resume",
-  "thread.stop",
-  "interaction.respond",
-  "card.answer",
-  "theme.get",
-  "theme.set",
-  "settings.get",
-  "settings.set",
-  "views.set",
-  "views.reset",
-  "widgets.copy",
-  "widgets.state_set",
-  "widgets.report",
-  "widgets.compile",
-  "jobs.start",
-  "jobs.kill",
-  "jobs.output",
-  "terminals.start",
-  "terminals.screen",
-  "terminals.input",
-  "terminals.resize",
-  "terminals.kill",
-  "jobs.list",
-  "jobs.runs",
-  "jobs.run",
-  "jobs.enable",
-  "views.errors",
-  "windows.list",
-  "windows.state",
-  "windows.run",
-  "windows.check_widget",
-  "windows.answer",
-  "notify.send",
-  "agents.notify",
-  "agents.open_file",
-  "agents.set_title",
-  "push.key",
-  "push.subscribe",
-  "push.unsubscribe",
-  "push.devices",
-  "views.mount",
-  "views.mount_update",
-  "views.unmount",
-  "prompts.history",
-  "threads.list",
-  "workspaces.list",
-  "workspaces.mcp_servers",
-  "workspace.call",
-  "user.call",
-  "workspaces.reload_init",
-  "workspaces.check",
-  "thread.mcp_servers",
-  "thread.mcp_reconnect",
-  "mcp.test",
-  "mcp.tools",
-  "mcp.call",
-  "auth.status",
-  "auth.models",
-  "auth.providers",
-  "auth.login",
-  "auth.login_cancel",
-  "auth.logout",
-];

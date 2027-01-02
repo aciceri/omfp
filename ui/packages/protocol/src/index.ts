@@ -3,15 +3,19 @@
  *
  * - `generated.ts`: params, results, DTOs, topic events and errors, maintained by hand since the cutover to the
  *   TypeScript daemon, with the `Methods` table (method name → params and result types).
+ * - `methods.ts`: every method's name and one-line description, the one list of the names.
  * - `envelope.ts`: request, response, event, `resync_required` and transient frames.
  * - `topic.ts`: topic names.
+ * - `views.ts`: the reducer of a `views/<id>` topic.
  */
 
 import type { RemoteWorkspaceIndex, ThreadSummary } from "./generated.ts";
 
 export * from "./envelope.ts";
 export * from "./generated.ts";
+export * from "./methods.ts";
 export * from "./topic.ts";
+export * from "./views.ts";
 
 /** Place imports in the daemon's local ordering without creating synthetic workspaces (PRT-636). */
 export function sidebarIds(

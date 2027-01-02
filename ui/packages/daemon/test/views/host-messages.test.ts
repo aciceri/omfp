@@ -6,6 +6,7 @@ import { afterEach, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { ViewsState } from "@omfp/protocol";
 import type { Feature } from "../../src/kernel/context.ts";
 import { parsePeers } from "../../src/kernel/peers.ts";
 import { EMPTY_REGISTRY, parseRegistry } from "../../src/kernel/workspaces.ts";
@@ -33,6 +34,36 @@ test("a workspace declaring a widget file that cannot be looked at leaves the da
   running.push(t);
   const state = await views(t, "the declared widgets", (shown) => shown.widgets.some(({ name }) => name === "clock"));
   expect(state.widgets.map(({ name }) => name).sort()).toEqual(["clock", "notes"]);
+});
+
+// spec: DMN-1718
+test("a shown widget edited to import a file that cannot be looked at leaves the daemon up, and recovers once fixed", async () => {
+  const t = await viewsTest({
+    ".omfp/init.ts": 'export default (ctx) => ctx.widgets.define("clock", "./clock.tsx");\n',
+    ".omfp/clock.tsx": "export default () => <span>12:00</span>;\n",
+  });
+  running.push(t);
+  const version = (state: ViewsState) => state.widgets.find(({ name }) => name === "clock")?.version;
+  const first = version(await views(t, "the widget", (shown) => version(shown) !== undefined));
+  // The change is heard from the file watcher: no call and no host's message is there to fail for it. Bun registers a
+  // watcher off the main thread, so a write right after may go unheard: the file is saved again until it is heard.
+  const edit = async (text: string, last: string | undefined) => {
+    const save = () => writeFileSync(join(t.folder, ".omfp", "clock.tsx"), text);
+    save();
+    const again = setInterval(save, 100);
+    try {
+      return version(await views(t, "the edited widget", (shown) => version(shown) !== last));
+    } finally {
+      clearInterval(again);
+    }
+  };
+  const broken = await edit(
+    `import { time } from "./${"n".repeat(5000)}";\nexport default () => <span>{time}</span>;\n`,
+    first,
+  );
+  expect(await call(t, "settings.get", {})).toBeDefined();
+  await edit("export default () => <span>12:01</span>;\n", broken);
+  expect(await call(t, "widgets.compile", { code: "export default () => null;" })).toBeDefined();
 });
 
 // spec: DMN-1717

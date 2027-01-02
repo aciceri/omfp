@@ -6,7 +6,7 @@
  * size and modification time stay and each of its relative imports still resolves to the same file (or to none).
  */
 
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { extname } from "node:path";
 import {
   type CompileError,
@@ -16,6 +16,7 @@ import {
   isCompiled,
   relativeCandidates,
   resolveRelative,
+  statOf,
 } from "./compile.ts";
 
 /** A file as last seen. */
@@ -40,15 +41,6 @@ interface Compiled {
 }
 
 const SCANNED = new Set([".ts", ".tsx", ".mts", ".jsx", ".js", ".mjs"]);
-
-/** `file` as it is now; `undefined` when it is missing or may not be looked at: its compile says which (DMN-1718). */
-function stamped(file: string) {
-  try {
-    return statSync(file, { throwIfNoEntry: false });
-  } catch {
-    return undefined;
-  }
-}
 
 /** Scans and compiles of module files, cached by size and modification time. */
 export class ModuleFiles {
@@ -75,7 +67,7 @@ export class ModuleFiles {
   version(files: readonly string[], extra = ""): string {
     const hasher = new Bun.CryptoHasher("sha256");
     for (const file of files) {
-      const stamp = stamped(file);
+      const stamp = statOf(file);
       hasher.update(`${file}\0${stamp?.size ?? -1}\0${stamp?.mtimeMs ?? -1}\n`);
     }
     hasher.update(extra);
@@ -115,7 +107,7 @@ export class ModuleFiles {
 
   /** `file`'s scan, again when the file changed or one of its relative imports resolves differently. */
   #scan(file: string): Scanned | undefined {
-    const stamp = stamped(file);
+    const stamp = statOf(file);
     if (stamp === undefined || !stamp.isFile()) return undefined;
     const cached = this.#scans.get(file);
     const fresh = cached?.size === stamp.size && cached.mtimeMs === stamp.mtimeMs;

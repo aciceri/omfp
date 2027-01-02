@@ -127,12 +127,12 @@ assert failures macos == [ ];
 assert
   macos.systemd.user.services.omfp.Service.Environment == [
     "OMFP_SYSTEMD_SERVICE=1"
-    "PATH=/home/me/.nix-profile/bin:/nix/var/nix/profiles/default/bin:/home/me/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    "PATH=/home/me/.nix-profile/bin:/nix/var/nix/profiles/default/bin:/run/current-system/sw/bin:/home/me/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
   ];
 assert
   spaced.systemd.user.services.omfp.Service.Environment == [
     "OMFP_SYSTEMD_SERVICE=1"
-    "\"PATH=/home/my me/.nix-profile/bin:/nix/var/nix/profiles/default/bin:/home/me/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin\""
+    "\"PATH=/home/my me/.nix-profile/bin:/nix/var/nix/profiles/default/bin:/run/current-system/sw/bin:/home/me/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin\""
     "\"XDG_DATA_HOME=/home/me/Library/Application Support\""
     "XDG_CONFIG_HOME=/home/me/.config"
   ];

@@ -116,7 +116,8 @@ systemd user service:
   services.omfp.enable = true;   # `tray` is for Linux
   ```
 
-  The daemon finds the agents' tools in your home-manager profile, `~/.local/bin`, Homebrew and the system's folders;
+  The daemon finds the agents' tools in your home-manager profile, nix-darwin's system profile, `~/.local/bin`,
+  Homebrew and the system's folders;
   add others with `systemd.user.services.omfp.Service.Environment`.
 - **NixOS without home-manager**: `systemd.packages = [ omfp.packages.${pkgs.system}.omfp ];` and
   `systemd.user.services.omfp.wantedBy = [ "default.target" ];`. A profile install:

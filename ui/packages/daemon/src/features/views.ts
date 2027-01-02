@@ -167,6 +167,8 @@ export function install(k: KernelContext): void {
     );
     const workspaces = await Promise.all(
       targets.map(async (workspace): Promise<ReloadedWorkspace> => {
+        // The files may be fixed: a host they left failed starts once for it (DMN-1719).
+        workspace.host.retry();
         const ready = (await k.workspaces.call(workspace.id, WorkspaceMethods.reload, null)) as WorkspaceReady;
         resetLive(workspace.id);
         for (const { file, message } of ready.errors)

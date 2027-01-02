@@ -70,7 +70,8 @@ The version's section is also the source of the GitHub release notes.
 - A session whose saved messages hold content in a shape omfp does not know no longer breaks the thread's state: the
   message is kept as it is.
 - A thread's or workspace's host that keeps crashing is no longer started again by every use of it: after three
-  restarts within a minute it stays failed, says why, and is tried again once a minute has passed.
+  restarts within a minute it stays failed, says why, and is tried again once a minute has passed, or at once when its
+  init files are reloaded.
 - One workspace can no longer stop the whole daemon: a widget declared at a path the daemon may not look at, or any
   message of a host the daemon cannot take, now fails at most that workspace's or thread's host, which restarts.
 - Desktop `WebView` pages report `userGesture: false` for windows a script opens without the user's input, and such

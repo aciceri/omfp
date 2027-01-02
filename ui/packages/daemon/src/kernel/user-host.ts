@@ -117,6 +117,7 @@ export class UserHostRuntime implements UserHost {
 
   async reload(): Promise<WorkspaceReady | undefined> {
     if (this.#host === undefined || this.#stopped) return undefined;
+    this.#host.retry();
     try {
       const ready = (await this.#host.call(WorkspaceMethods.reload, null)) as WorkspaceReady;
       this.#loaded(this.#registry);

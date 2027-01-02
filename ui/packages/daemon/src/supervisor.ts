@@ -130,6 +130,14 @@ export class Host {
     return this.schedule();
   }
 
+  /**
+   * Lets a host left failed start once more when it is next used, whatever its window says: its owner asks for it, as
+   * the user who reloads the init files they fixed (DMN-1719). Should it fail again, it is left failed again.
+   */
+  retry(): void {
+    if (this.current === "failed") this.current = "stopped";
+  }
+
   /** Reserve one start synchronously. A stop before launch cancels the reservation for every waiter. */
   private schedule(cause?: Link): Promise<void> {
     this.current = "starting";

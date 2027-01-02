@@ -1,7 +1,9 @@
 // What a workspace's host declares or posts never ends the daemon (DMN-1717, DMN-1718): a real workspace host, the
-// two init files that ended it before.
+// two init files that ended it before. And the hosts that a broken init file
+// left failed, started again once by the reload of the fixed one (DMN-1719).
 
 import { afterEach, expect, test } from "bun:test";
+import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Feature } from "../../src/kernel/context.ts";
@@ -104,4 +106,32 @@ test("a user host posting remote workspaces the kernel cannot take is failed alo
   running.push(t);
   await exited.promise;
   expect(await call(t, "workspaces.list", {})).toBeDefined();
+});
+
+// spec: DMN-1719
+test("hosts a broken init file left failed are refused to calls, and start at the reload of the fixed one", async () => {
+  const exits = new Signals<string>();
+  const observe: Feature = {
+    install(k) {
+      k.workspaces.onHostExited(() => exits.push("workspace"));
+      k.user.onExited(() => exits.push("user"));
+    },
+  };
+  // The user's init file is loaded by the user host and by each workspace's: it ends both.
+  const t = await viewsTest({}, { features: [observe], userInit: { "init.ts": "process.exit(1);\n" } });
+  running.push(t);
+  // Each host's start and its three restarts.
+  for (let exit = 0; exit < 8; exit++) await exits.next();
+  const refusal = await call(t, "workspace.call", { workspaceId: t.id, method: "ping", params: null }).then(
+    () => undefined,
+    (error: unknown) => String(error),
+  );
+  expect(refusal).toContain("keeps failing and is not started again yet");
+  writeFileSync(
+    join(t.dir, "config", "init.ts"),
+    'export default (ctx) => ctx.methods.define("ping", () => "pong");\n',
+  );
+  expect(await call(t, "workspaces.reload_init", {})).toMatchObject({ workspaces: [{ errors: [] }] });
+  expect(await call(t, "workspace.call", { workspaceId: t.id, method: "ping", params: null })).toBe("pong");
+  expect(await call(t, "user.call", { method: "ping", params: null })).toBe("pong");
 });

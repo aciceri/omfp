@@ -18,7 +18,13 @@
 
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { isObject } from "@omfp/core";
-import { CALL_TOOL, READS_OWN_THREAD, READS_OWN_WORKSPACE, UNASKED_METHODS } from "../../features/agents/catalog.ts";
+import {
+  CALL_TOOL,
+  READS_OWN_THREAD,
+  READS_OWN_WORKSPACE,
+  STARTS_READ_THREAD,
+  UNASKED_METHODS,
+} from "../../features/agents/catalog.ts";
 import { type ApprovalDecision, DECIDE_METHOD } from "../../features/approvals.ts";
 import type { ThreadFeature, ThreadHostContext } from "../feature.ts";
 import { readOnlyTool } from "./declared-tools.ts";
@@ -80,12 +86,20 @@ function calledMethod(tool: string, input: unknown): string | undefined {
   return typeof input.method === "string" ? input.method.trim() : undefined;
 }
 
-/** Whether `mode` asks before calling `tool` with `input`. */
-export function modeAsks(mode: ApprovalDecision["mode"], tool: string, input: unknown): boolean {
+/** Whether an `omfp_call` names another thread than `own`, the calling one. */
+function namesAnotherThread(input: unknown, own: string | undefined): boolean {
+  const params = isObject(input) && isObject(input.params) ? input.params : {};
+  return (params.threadId ?? own) !== own;
+}
+
+/** Whether `mode` asks before the thread `own` calls `tool` with `input`. */
+export function modeAsks(mode: ApprovalDecision["mode"], tool: string, input: unknown, own?: string): boolean {
   if (mode === "yolo") return false;
   // A card that brings its own code runs it in the user's window: that is no reading (DMN-1720).
   if (Object.hasOwn(READ_ONLY_TOOLS, tool)) return tool === "omfp_card" && isObject(input) && input.code !== undefined;
   const method = calledMethod(tool, input);
+  // The calling thread's host runs; another thread's may be started to answer, which is no reading (DMN-1720).
+  if (method !== undefined && STARTS_READ_THREAD.includes(method) && namesAnotherThread(input, own)) return true;
   if (
     method !== undefined &&
     (READS_OWN_THREAD.includes(method) || READS_OWN_WORKSPACE.includes(method) || UNASKED_METHODS.includes(method))
@@ -128,7 +142,11 @@ export const approvals: ThreadFeature = {
             const confirmed = await ctx.ui.confirm("Allow this tool call?", `${decision.ask}\n\n${what}`, dialog);
             return confirmed ? undefined : { block: true, reason: "Denied: the user did not allow this tool call." };
           }
-          if (readOnly || !modeAsks(mode, event.toolName, event.input) || readOnlyTool(host, event.toolName)) {
+          if (
+            readOnly ||
+            !modeAsks(mode, event.toolName, event.input, host.init.threadId) ||
+            readOnlyTool(host, event.toolName)
+          ) {
             return undefined;
           }
           // An `omfp_call` is allowed per method: allowing `threads.list` must not allow `terminals.start`.

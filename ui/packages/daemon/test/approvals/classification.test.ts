@@ -27,11 +27,15 @@ test("outside yolo every tool that may write or execute asks; only reads run fre
     ["omfp_call", { method: "workspaces.check" }],
     // A card that brings its own code runs it in the user's window.
     ["omfp_card", { code: "export default () => null" }],
+    // Another thread's host may be started to answer, its MCP servers with it.
+    ["omfp_call", { method: "thread.tree", params: { threadId: "another" } }],
+    ["omfp_call", { method: "thread.models", params: { threadId: "another" } }],
+    ["omfp_call", { method: " thread.thinking_levels ", params: { threadId: "another" } }],
     ["omfp_call", {}],
   ];
   for (const mode of ["write", "always-ask", "always-ask-cached"] as const) {
     for (const [tool, input] of writing)
-      expect([mode, tool, input, modeAsks(mode, tool, input)]).toEqual([mode, tool, input, true]);
+      expect([mode, tool, input, modeAsks(mode, tool, input, "own")]).toEqual([mode, tool, input, true]);
     for (const tool of ["read", "grep", "find", "ls", "job_wait", "job_progress", "task_wait", "ask"]) {
       expect(modeAsks(mode, tool, {})).toBe(false);
     }
@@ -49,6 +53,13 @@ test("outside yolo every tool that may write or execute asks; only reads run fre
       "workspaces.mcp_servers",
     ]) {
       expect([mode, method, modeAsks(mode, "omfp_call", { method })]).toEqual([mode, method, false]);
+    }
+    for (const params of [undefined, {}, { threadId: null }, { threadId: "own" }]) {
+      expect(modeAsks(mode, "omfp_call", { method: "thread.tree", params }, "own")).toBe(false);
+    }
+    // These answer from what the kernel shows while the thread's host does not run.
+    for (const method of ["thread.state", "thread.session", "thread.commands", "thread.mcp_servers"]) {
+      expect(modeAsks(mode, "omfp_call", { method, params: { threadId: "another" } }, "own")).toBe(false);
     }
   }
   expect(modeAsks("write", "edit", {})).toBe(false);

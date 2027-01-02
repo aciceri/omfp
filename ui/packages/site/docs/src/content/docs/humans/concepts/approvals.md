@@ -21,6 +21,10 @@ Before every tool call, the thread's host asks the kernel what to do. Two things
 | `always-ask` | ask | ask |
 | `always-ask-cached` | ask, with a session allowance | ask, with a session allowance |
 
+The question shows what the call does: the command, the file's path or the code, and for a protocol call its method
+and params. Calls that start a process or run code to answer ask too, `mcp.test` or a card with its own code for
+instance.
+
 A session allowance covers one tool (one method for `omfp_call`) for the life of the thread host, or until you
 change the mode. It does not override workspace hooks.
 

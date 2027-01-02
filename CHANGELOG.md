@@ -65,7 +65,8 @@ The version's section is also the source of the GitHub release notes.
 - An older omfp no longer runs on data a newer one has migrated: it refuses to start and says so, leaving the data
   as it is.
 - Outside `yolo`, an agent is now asked before `mcp.test`, `mcp.tools` and `workspaces.check` (they start MCP servers
-  or load init files) and before a card that brings its own code; a question for a protocol call shows its params.
+  or load init files), before reading another thread's tree, models or thinking levels (its host may start to answer),
+  and before a card that brings its own code; a question for a protocol call shows its params.
 - A session whose saved messages hold content in a shape omfp does not know no longer breaks the thread's state: the
   message is kept as it is.
 - A thread's or workspace's host that keeps crashing is no longer started again by every use of it: after three

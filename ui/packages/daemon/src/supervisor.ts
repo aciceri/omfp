@@ -281,7 +281,8 @@ export class Host {
       if (generation === this.generation) {
         this.fail({ reason: "error", message: error instanceof Error ? error.message : String(error) });
       }
-      throw error;
+      // Only `init` was sent: a call waiting for this start was not, so its effect is known (PRT-639).
+      throw error instanceof RpcFailure ? new RpcFailure(error.code, error.message) : error;
     }
     if (generation !== this.generation) {
       const cancelled = this.cancelled();

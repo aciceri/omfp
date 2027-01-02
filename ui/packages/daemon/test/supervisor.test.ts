@@ -179,6 +179,18 @@ test.each(["stop", "call", "stop then call", "call then stop"] as const)(
   },
 );
 
+// spec: PRT-639
+test("a call whose host never started was not sent: it fails without an unknown effect, unlike one in flight", async () => {
+  // The host's `init` is sent and never answered: the failure of that call is not the failure of the one waiting.
+  const { host } = supervised({ entry: new URL("./fixtures/silent-host.ts", import.meta.url), maxRestarts: 0 });
+  const unsent = await rejection(host.call("echo", "waiting for the start"));
+  expect([unsent.code, unsent.details]).toEqual([DEADLINE, undefined]);
+  expect(host.state).toBe("failed");
+  const { host: running } = supervised({ maxRestarts: 0, deadlineMs: 5_000 });
+  await running.start();
+  expect((await rejection(running.call("die", null))).details).toEqual({ effect: "unknown" });
+});
+
 test("calls in flight fail with host_restarted when another call restarts the host", async () => {
   const { host } = supervised();
   await host.start();

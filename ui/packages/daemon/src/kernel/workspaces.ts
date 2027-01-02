@@ -79,9 +79,10 @@ export const EMPTY_REGISTRY: Registry = {
 };
 
 /**
- * A host's `workspace.registry` as the kernel takes it (DMN-1717): every list a list of records and every method
- * named, which is all the kernel itself reads of it. The fields of an entry stay as the host's registry wrote them:
- * a feature that reads one in a message's handler fails at worst the host that sent it.
+ * A host's `workspace.registry` as the kernel takes it (DMN-1717): every list a list of records (the user host's
+ * workspaces a list of paths) and every method named, which is all the kernel itself reads of it. The fields of an entry
+ * stay as the host's registry wrote them: a feature that reads one in a message's handler fails at worst the host that
+ * sent it.
  */
 export function parseRegistry(payload: unknown): Registry {
   const registry = isObject(payload) ? payload : {};
@@ -93,6 +94,16 @@ export function parseRegistry(payload: unknown): Registry {
       list.every((entry) => isObject(entry) && (key !== "methods" || typeof entry.name === "string"))
     );
   });
+  const { modelProviders, localWorkspaces } = registry;
+  if (modelProviders !== undefined && !(Array.isArray(modelProviders) && modelProviders.every(isObject))) {
+    throw new RpcFailure("bad_request", "the host's registry needs `modelProviders` as a list of records");
+  }
+  if (
+    localWorkspaces !== undefined &&
+    !(Array.isArray(localWorkspaces) && localWorkspaces.every((path) => typeof path === "string"))
+  ) {
+    throw new RpcFailure("bad_request", "the host's registry needs `localWorkspaces` as a list of paths");
+  }
   if (broken === undefined) return registry as unknown as Registry;
   throw new RpcFailure(
     "bad_request",

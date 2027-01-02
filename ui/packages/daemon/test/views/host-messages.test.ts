@@ -5,6 +5,8 @@ import { afterEach, expect, test } from "bun:test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Feature } from "../../src/kernel/context.ts";
+import { parsePeers } from "../../src/kernel/peers.ts";
+import { EMPTY_REGISTRY, parseRegistry } from "../../src/kernel/workspaces.ts";
 import { Signals } from "../workspace/harness.ts";
 import { call, type ViewsTest, views, viewsTest } from "./support.ts";
 
@@ -49,4 +51,57 @@ test("a workspace host posting a registry the kernel cannot take is failed alone
   running.push(t);
   expect(await exited.next()).toBe(t.id);
   expect(await call(t, "settings.get", {})).toBeDefined();
+});
+
+// spec: DMN-1717
+test("every list of a registry is checked, the ones only some hosts send too; a remote workspace needs an HTTP origin", () => {
+  const full = { ...EMPTY_REGISTRY, modelProviders: [{ id: "local" }], localWorkspaces: ["/srv/notes"] };
+  expect(parseRegistry(full) as unknown).toEqual(full);
+  for (const [key, value] of [
+    ["views", {}],
+    ["jobs", [null]],
+    ["methods", [{ origin: "init.ts" }]],
+    ["modelProviders", {}],
+    ["modelProviders", ["local"]],
+    ["localWorkspaces", "/srv/notes"],
+    ["localWorkspaces", [7]],
+  ] as const) {
+    expect(() => parseRegistry({ ...full, [key]: value })).toThrow(`\`${key}\``);
+  }
+  const peer = { method: "remote.index.1", origin: "https://peer.example", token: "s3cret" };
+  expect(parsePeers([peer])).toEqual([peer]);
+  expect(parsePeers([])).toEqual([]);
+  for (const broken of [
+    null,
+    {},
+    [null],
+    [{ ...peer, method: 1 }],
+    [{ ...peer, token: undefined }],
+    [{ ...peer, origin: "peer.example" }],
+    [{ ...peer, origin: "ftp://peer.example" }],
+  ]) {
+    expect(() => parsePeers(broken)).toThrow(/^(?!.*s3cret).*peers need a list/);
+  }
+});
+
+// spec: DMN-1717
+test("a user host posting remote workspaces the kernel cannot take is failed alone", async () => {
+  const exited = Promise.withResolvers<void>();
+  const observe: Feature = {
+    install(k) {
+      k.user.onExited(exited.resolve);
+    },
+  };
+  const t = await viewsTest(
+    {},
+    {
+      features: [observe],
+      userInit: {
+        "init.ts": 'export default () => {\n  postMessage({ rpc: "notice", name: "user.peers", payload: [{}] });\n};\n',
+      },
+    },
+  );
+  running.push(t);
+  await exited.promise;
+  expect(await call(t, "workspaces.list", {})).toBeDefined();
 });

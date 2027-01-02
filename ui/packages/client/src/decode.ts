@@ -157,6 +157,7 @@ function loginActivity(value: unknown): LoginActivity | null {
     instructions: login.instructions ?? null,
     progress: login.progress ?? null,
     ...(login.notice === undefined ? {} : { notice: login.notice }),
+    ...(login.asksKey === true ? { asksKey: true } : {}),
   };
 }
 

@@ -507,7 +507,7 @@ describe("model", () => {
     expect(decodeServerFrame(changed(1.5)).ok).toBe(false);
   });
 
-  // spec: DMN-290, UI-640
+  // spec: DMN-290, PRT-641, UI-640
   test("the running login: the index follows it; snapshots without one have none, missing parts read as null", () => {
     const model = new Model();
     expect(model.index.login).toBeNull();
@@ -519,6 +519,9 @@ describe("model", () => {
     expect(model.index.login).toEqual(login);
     expect(model.applyEvent(indexFrame("i1", 3, { kind: "login_changed", login: null }))).toBe("applied");
     expect(model.index.login).toBeNull();
+    const keyed = { ...login, asksKey: true as const };
+    expect(model.applyEvent(indexFrame("i1", 4, { kind: "login_changed", login: keyed }))).toBe("applied");
+    expect(model.index.login).toEqual({ ...login, asksKey: true });
     const partial = { providerId: "kimi-code", name: "Kimi Code" };
     expect(model.applySubscribed(INDEX_TOPIC, snapshot("i2", 1, { ...indexState(), login: partial })).ok).toBe(true);
     expect(model.index.login).toEqual({ ...partial, url: null, instructions: null, progress: null });

@@ -392,7 +392,6 @@ describe("logging in", () => {
     expect(within(picker).getByTestId("login-provider-meta").textContent).toBe("googleGemini API key");
     await test.user.click(within(picker).getByTestId("login-provider"));
     expect(test.client.callsTo("auth.login").map((call) => call.params)).toEqual([{ providerId: "google" }]);
-    expect(screen.getByTestId("login-progress").textContent).not.toContain("browser");
     request(test, "k1", {
       kind: "login_input",
       ...google,
@@ -415,15 +414,18 @@ describe("logging in", () => {
     expect((await screen.findByTestId("login-input")).getAttribute("type")).toBe("text");
   });
 
-  // spec: UI-1736
-  test("before the provider list is known, the question for the key drops the browser from the toast", async () => {
+  // spec: UI-1736, UI-640
+  test("the index tells every window that a login asks for a key", () => {
     const test = setup();
-    run(test, "login google");
-    expect(screen.getByTestId("login-progress").textContent).toContain("finish in your browser");
-    const key = { providerId: "google", name: "Google", message: "Enter Gemini API key", placeholder: null };
-    request(test, "k1", { kind: "login_input", ...key, secret: true });
-    await screen.findByTestId("login-input-dialog");
-    expect(screen.getByTestId("login-progress").textContent).not.toContain("browser");
+    const google = { providerId: "google", name: "Google", url: null, instructions: null, progress: null };
+    act(() => {
+      test.client.indexEvents({ kind: "login_changed", login: { ...google, asksKey: true } });
+      test.flush();
+    });
+    const progress = screen.getByTestId("login-progress");
+    expect(progress.dataset.own).toBe("false");
+    expect(progress.textContent).toContain("Logging in to Google…");
+    expect(progress.textContent).not.toContain("browser");
   });
 
   // spec: UI-1739
